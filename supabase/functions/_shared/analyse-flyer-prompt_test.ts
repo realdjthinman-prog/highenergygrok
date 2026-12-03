@@ -1,0 +1,43 @@
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import Ajv from "npm:ajv@8";
+import { ANALYSE_FLYER_JSON_SCHEMA, ANALYSE_FLYER_SYSTEM_PROMPT, buildGrokRequestBody, buildUserPrompt } from "./analyse-flyer-prompt.ts";
+import { processDateInfo } from "./dateTz.ts";
+
+const sample = {
+  title: "Neon Nights", venue: "Club Nova", address: "100 Main St", city: "Austin", state: "TX", country: "US",
+  description: null, ticket_url: null, ticket_price_raw: "GA $20",
+  ticket_pricing_tiers: [{ name: "GA", price: 20, currency: "USD", notes: null }],
+  promoters: [], hosts: [], entertainers: ["DJ A"], sponsors: [], ig_tags: ["@clubnova"],
+  age_restriction: "21+", dress_code: null, category: "nightlife", genre_tags: ["house"], table_reservation_info: null,
+  date_info: {
+    raw_date_text: "FRI DEC 11", dates: [{ month: 12, day: 11, year: null, weekday: "FRI" }], is_range: false,
+    year_explicit: false, recurring: null, start_time: "22:00", end_time: "03:00",
+  },
+  confidence: Object.fromEntries(["title","date_info","venue","address","ticket_url","ticket_pricing_tiers","entertainers","hosts","promoters","sponsors","ig_tags","age_restriction","dress_code","category","table_reservation_info"].map((k) => [k, 0.9])),
+};
+
+Deno.test("schema validates a sample, rejects bad ones", () => {
+  const validate = new Ajv.default({ strict: false }).compile(ANALYSE_FLYER_JSON_SCHEMA);
+  assert(validate(sample), JSON.stringify(validate.errors));
+  assert(!validate({ ...sample, state: "Texas" }));
+  assert(!validate({ ...sample, date_info: { ...sample.date_info, start_time: "10pm" } }));
+  const { title: _t, ...missing } = sample;
+  assert(!validate(missing));
+});
+
+Deno.test("sample output flows through processDateInfo", async () => {
+  const r = await processDateInfo(sample, { refDate: new Date("2026-12-02T12:00:00Z") });
+  assertEquals(r.occurrences[0].startUtc, "2026-12-12T04:00:00Z");
+});
+
+Deno.test("request body + prompt pieces", () => {
+  const b = buildGrokRequestBody({ imageUrl: "https://x/y.jpg" });
+  assertEquals(b.response_format.type, "json_schema");
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("NEVER infer the year"));
+  assert(buildUserPrompt({ venueHint: "Nova" }).includes("Nova"));
+  // every schema property is required (strict mode)
+  const s = ANALYSE_FLYER_JSON_SCHEMA;
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("WORD-FOR-WORD"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("ticket_price_raw"));
+  assertEquals([...s.required].sort(), Object.keys(s.properties).sort());
+});

@@ -1,6 +1,18 @@
 import { useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useNavigate } from 'react-router-dom'
+import { formInstants } from '../lib/tz'
+
+// Small badge shown next to the date when the analysis inferred the year or wants a second look
+function DateBadge({ meta }) {
+  if (!meta || (!meta.needs_review && !meta.year_inferred)) return null
+  const check = meta.needs_review
+  return (
+    <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-zinc-700 text-gray-300'}`}>
+      {check ? 'Check date' : 'Year inferred'}
+    </span>
+  )
+}
 
 export default function CreateEvent() {
   const nav = useNavigate()
@@ -24,6 +36,7 @@ export default function CreateEvent() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [partial, setPartial] = useState(false)
+  const [dateMeta, setDateMeta] = useState(null)
 
   async function onFile(e) {
     const f = e.target.files?.[0]
@@ -38,6 +51,7 @@ export default function CreateEvent() {
     setAnalyzing(true)
     setError('')
     setPartial(false)
+    setDateMeta(null)
     try {
       const base64 = await new Promise((resolve, reject) => {
         const reader = new FileReader()
@@ -87,6 +101,14 @@ export default function CreateEvent() {
       if (Array.isArray(data.ig_tags)) setIgTags(data.ig_tags)
       if (Array.isArray(data.genre_tags)) setGenreTags(data.genre_tags)
 
+      setDateMeta({
+        raw_date_text: data.raw_date_text || '',
+        tz: data.tz || null,
+        tz_source: data.tz_source || null,
+        needs_review: !!data.needs_review,
+        year_inferred: !!data.year_inferred,
+        warnings: Array.isArray(data.warnings) ? data.warnings : []
+      })
       setPartial(!!data._partial)
       setStep(3)
     } catch (err) {
@@ -116,6 +138,8 @@ export default function CreateEvent() {
       if (upErr) throw upErr
       const { data: urlData } = supabase.storage.from('flyers').getPublicUrl(path)
 
+      const { startsAt, endsAt } = formInstants(form.event_date, form.start_time, form.end_time, dateMeta?.tz)
+
       const event = {
         title: form.title,
         description: form.description || null,
@@ -125,6 +149,11 @@ export default function CreateEvent() {
         event_date: form.event_date,
         start_time: form.start_time || null,
         end_time: form.end_time || null,
+        raw_date_text: dateMeta?.raw_date_text || null,
+        event_tz: dateMeta?.tz || null,
+        starts_at: startsAt,
+        ends_at: endsAt,
+        needs_review: !!dateMeta?.needs_review,
         ticket_url: form.ticket_url || null,
         ticket_pricing_tiers: tiers,
         ticketing_mode: tiers.some(t => t.price > 0) ? 'in_app' : 'display',
@@ -187,6 +216,13 @@ export default function CreateEvent() {
             <input type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className="bg-zinc-800 rounded-xl px-4 py-3" />
             <input type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className="bg-zinc-800 rounded-xl px-4 py-3" />
           </div>
+          {dateMeta && (dateMeta.raw_date_text || dateMeta.tz) && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 -mt-3">
+              {dateMeta.raw_date_text && <span>Flyer says: <span className="text-gray-200">{dateMeta.raw_date_text}</span></span>}
+              <DateBadge meta={dateMeta} />
+              {dateMeta.tz && <span>Time zone: {dateMeta.tz}{dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? ' (estimated)' : ''}</span>}
+            </div>
+          )}
           <input value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue *" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
           <input value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
           <div className="grid grid-cols-2 gap-4">
@@ -237,7 +273,10 @@ export default function CreateEvent() {
           {preview && <img src={preview} className="w-full max-h-64 object-contain rounded-xl" />}
           <div className="bg-zinc-900 rounded-2xl p-5 space-y-2 text-sm">
             <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
-            <p><span className="text-gray-400">Date:</span> {form.event_date || '—'}</p>
+            <p>
+              <span className="text-gray-400">Date:</span> {form.event_date || '—'}{form.start_time ? ` ${form.start_time}` : ''}{dateMeta?.tz ? ` (${dateMeta.tz})` : ''} <DateBadge meta={dateMeta} />
+              {dateMeta?.raw_date_text && <span className="block text-xs text-gray-500">Flyer says: {dateMeta.raw_date_text}</span>}
+            </p>
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
             <p><span className="text-gray-400">Tiers:</span> {tiers.map(t => `${t.name} ($${t.price})`).join(', ')}</p>

@@ -1,0 +1,374 @@
+import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
+import {
+  chainGeocoders,
+  type Geocoder,
+  inferYear,
+  isValidDate,
+  nominatimGeocoder,
+  normalizeTime,
+  processDateInfo,
+  type RawDateInfo,
+  resolveTimezone,
+  stateToTimezone,
+  type TzCache,
+  type TzCacheEntry,
+} from "./dateTz.ts";
+
+// Fixed "now" so tests are deterministic: Wed 2026-12-02 12:00 UTC.
+const REF = new Date("2026-12-02T12:00:00Z");
+
+const info = (o: Partial<RawDateInfo>): RawDateInfo => ({
+  raw_date_text: "x",
+  dates: [],
+  is_range: false,
+  year_explicit: false,
+  recurring: null,
+  start_time: null,
+  end_time: null,
+  ...o,
+});
+
+// Austin, TX venue coords -> America/Chicago (no network).
+const AUSTIN = { lat: 30.2672, lng: -97.7431 };
+
+Deno.test("inferYear: missing year + weekday picks the year the weekday matches", () => {
+  // Dec 11 2026 is a Friday.
+  const r = inferYear(12, 11, "FRI", REF);
+  assertEquals(r.year, 2026);
+  assertEquals(r.method, "weekday");
+  // Dec 6 is a Saturday in 2025 (Sunday in 2026) -> weekday wins, even though it is in the past.
+  assertEquals(inferYear(12, 6, "Saturday", REF).year, 2025);
+  // Jan 9 is a Saturday in 2027.
+  assertEquals(inferYear(1, 9, "sat.", REF).year, 2027);
+});
+
+Deno.test("inferYear: weekday mismatch falls back to nearest and reports it", () => {
+  const r = inferYear(12, 11, "MON", REF);
+  assertEquals(r.weekdayMatched, false);
+  assertEquals(r.method, "nearest");
+  assertEquals(r.year, 2026);
+});
+
+Deno.test("inferYear: no weekday -> nearest on/after ref - grace", () => {
+  assertEquals(inferYear(12, 25, null, REF).year, 2026); // upcoming
+  assertEquals(inferYear(11, 20, null, REF).year, 2026); // 12 days ago: inside 30-day grace
+  assertEquals(inferYear(10, 1, null, REF).year, 2027); // 62 days ago: outside grace -> next year
+  assertEquals(inferYear(1, 15, null, REF).year, 2027); // wraps to next year
+  assertEquals(inferYear(11, 2, null, REF, 30).year, 2026); // exactly at grace boundary (30 days)
+  assertEquals(inferYear(11, 2, null, REF, 10).year, 2027); // smaller grace
+});
+
+Deno.test("inferYear: Feb 29 only lands on leap years; impossible dates throw", () => {
+  assertEquals(inferYear(2, 29, null, REF).year, 2028);
+  assert(isValidDate(2028, 2, 29));
+  assert(!isValidDate(2027, 2, 29));
+  assert(!isValidDate(2026, 4, 31));
+  try {
+    inferYear(2, 30, null, REF);
+    throw new Error("should have thrown");
+  } catch (e) {
+    assert(e instanceof RangeError);
+  }
+});
+
+Deno.test("normalizeTime handles common formats", () => {
+  const cases: [string | null, string | null][] = [
+    ["22:00", "22:00"], ["22:00:00", "22:00"], ["2200", "22:00"], ["10pm", "22:00"], ["10 PM", "22:00"],
+    ["10:30 PM", "22:30"], ["10.30pm", "22:30"], ["12am", "00:00"], ["12pm", "12:00"], ["12:15 a.m.", "00:15"],
+    ["noon", "12:00"], ["midnight", "00:00"], ["24:00", "00:00"], ["9", null], ["25:00", null], ["soon", null], [null, null],
+  ];
+  for (const [i, o] of cases) assertEquals(normalizeTime(i), o, `input ${i}`);
+});
+
+Deno.test("processDateInfo: missing year + weekday, provided tz -> correct UTC", async () => {
+  const r = await processDateInfo(
+    { date_info: info({ dates: [{ month: 12, day: 11, year: null, weekday: "FRI" }], start_time: "22:00", end_time: "03:00" }) },
+    { refDate: REF, tz: "America/Chicago" },
+  );
+  const o = r.occurrences[0];
+  assertEquals(o.localDate, "2026-12-11");
+  assertEquals(o.yearInferred, true);
+  assertEquals(o.yearMethod, "weekday");
+  assertEquals(o.tz, "America/Chicago");
+  assertEquals(o.tzSource, "provided");
+  assertEquals(o.startLocal, "2026-12-11T22:00");
+  assertEquals(o.startUtc, "2026-12-12T04:00:00Z"); // CST = UTC-6
+  assertEquals(o.endLocal, "2026-12-12T03:00");
+  assertEquals(o.endUtc, "2026-12-12T09:00:00Z");
+  assertEquals(o.needsReview, false);
+  assertEquals(r.needsReview, false);
+});
+
+Deno.test("processDateInfo: missing year, no weekday -> nearest future; grace window keeps recent past", async () => {
+  const mk = (month: number, day: number) =>
+    processDateInfo(
+      { date_info: info({ dates: [{ month, day, year: null, weekday: null }], start_time: "8pm" }), tz: "America/New_York" },
+      { refDate: REF },
+    );
+  const future = (await mk(12, 20)).occurrences[0];
+  assertEquals(future.localDate, "2026-12-20");
+  assertEquals(future.startUtc, "2026-12-21T01:00:00Z");
+  assert(future.yearInferred);
+  assert(future.needsReview, "unconfirmed inferred year should be flagged");
+
+  const recent = (await mk(11, 28)).occurrences[0]; // 4 days ago, inside grace
+  assertEquals(recent.localDate, "2026-11-28");
+
+  const old = (await mk(9, 5)).occurrences[0]; // well past grace -> next year
+  assertEquals(old.localDate, "2027-09-05");
+});
+
+Deno.test("processDateInfo: explicit year is used as-is and not flagged as inferred", async () => {
+  const r = await processDateInfo(
+    {
+      date_info: info({ year_explicit: true, dates: [{ month: 7, day: 4, year: 2027, weekday: "SUN" }], start_time: "6:00 PM" }),
+      tz: "America/Los_Angeles",
+    },
+    { refDate: REF },
+  );
+  const o = r.occurrences[0];
+  assertEquals(o.localDate, "2027-07-04");
+  assertEquals(o.yearInferred, false);
+  assertEquals(o.yearMethod, "explicit");
+  assertEquals(o.startUtc, "2027-07-05T01:00:00Z"); // PDT = UTC-7
+  assertEquals(o.needsReview, false);
+});
+
+Deno.test("processDateInfo: year ignored when model says year_explicit=false", async () => {
+  const r = await processDateInfo(
+    { date_info: info({ year_explicit: false, dates: [{ month: 12, day: 11, year: 2019, weekday: "FRI" }], start_time: "22:00" }), tz: "UTC" },
+    { refDate: REF },
+  );
+  assertEquals(r.occurrences[0].localDate, "2026-12-11");
+  assert(r.occurrences[0].warnings.some((w) => w.includes("ignored")));
+});
+
+Deno.test("processDateInfo: cross-year range (Dec 30 – Jan 2) bumps end year", async () => {
+  const r = await processDateInfo(
+    {
+      date_info: info({
+        is_range: true,
+        dates: [{ month: 12, day: 30, year: null, weekday: null }, { month: 1, day: 2, year: null, weekday: null }],
+        start_time: "20:00",
+        end_time: "02:00",
+      }),
+      tz: "America/New_York",
+    },
+    { refDate: REF },
+  );
+  assertEquals(r.isRange, true);
+  assertEquals(r.occurrences.length, 1);
+  const o = r.occurrences[0];
+  assertEquals(o.localDate, "2026-12-30");
+  assertEquals(o.endLocalDate, "2027-01-03"); // last night (Jan 2) ends 02:00 the next morning
+  assertEquals(o.startUtc, "2026-12-31T01:00:00Z");
+  assertEquals(o.endUtc, "2027-01-03T07:00:00Z");
+});
+
+Deno.test("processDateInfo: expandRanges gives one occurrence per day", async () => {
+  const input = {
+    date_info: info({
+      is_range: true,
+      dates: [{ month: 12, day: 30, year: null, weekday: null }, { month: 1, day: 2, year: null, weekday: null }],
+      start_time: "20:00",
+      end_time: "02:00",
+    }),
+    tz: "America/New_York",
+  };
+  const r = await processDateInfo(input, { refDate: REF, expandRanges: true });
+  assertEquals(r.occurrences.map((o) => o.localDate), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+  // Each night crosses midnight.
+  assertEquals(r.occurrences[1].endLocal, "2027-01-01T02:00");
+  assertEquals(r.occurrences[3].endLocal, "2027-01-03T02:00");
+});
+
+Deno.test("processDateInfo: range with printed end year only infers the start year", async () => {
+  const r = await processDateInfo(
+    {
+      date_info: info({
+        is_range: true,
+        year_explicit: true,
+        dates: [{ month: 12, day: 30, year: null, weekday: null }, { month: 1, day: 2, year: 2027, weekday: null }],
+      }),
+      tz: "UTC",
+    },
+    { refDate: REF },
+  );
+  assertEquals(r.occurrences[0].localDate, "2026-12-30");
+  assertEquals(r.occurrences[0].endLocalDate, "2027-01-02");
+});
+
+Deno.test("processDateInfo: midnight crossing (end <= start moves end to next day)", async () => {
+  const run = (start: string, end: string) =>
+    processDateInfo(
+      { date_info: info({ dates: [{ month: 12, day: 11, year: null, weekday: "FRI" }], start_time: start, end_time: end }), tz: "America/Chicago" },
+      { refDate: REF },
+    ).then((r) => r.occurrences[0]);
+  const a = await run("10pm", "3:00 AM");
+  assertEquals(a.endLocal, "2026-12-12T03:00");
+  assertEquals(a.endLocalDate, "2026-12-12");
+  const b = await run("21:00", "23:00"); // does NOT cross
+  assertEquals(b.endLocal, "2026-12-11T23:00");
+  const c = await run("22:00", "22:00"); // equal -> next day (24h event)
+  assertEquals(c.endLocal, "2026-12-12T22:00");
+  const d = await run("22:00", "midnight");
+  assertEquals(d.endLocal, "2026-12-12T00:00");
+});
+
+Deno.test("processDateInfo: DST day — 'next day' end keeps wall-clock time", async () => {
+  // US DST ends Sun 2027-11-07. Party Sat Nov 6 22:00 -> 03:00 Sun local (5h wall clock, 6h real).
+  const r = await processDateInfo(
+    { date_info: info({ year_explicit: true, dates: [{ month: 11, day: 6, year: 2027, weekday: "SAT" }], start_time: "22:00", end_time: "03:00" }), tz: "America/New_York" },
+    { refDate: REF },
+  );
+  const o = r.occurrences[0];
+  assertEquals(o.startUtc, "2027-11-07T02:00:00Z"); // EDT
+  assertEquals(o.endUtc, "2027-11-07T08:00:00Z"); // EST
+});
+
+Deno.test("processDateInfo: no start time -> allDay placeholder at 00:00", async () => {
+  const r = await processDateInfo(
+    { date_info: info({ dates: [{ month: 12, day: 20, year: null, weekday: null }] }), tz: "America/Chicago" },
+    { refDate: REF },
+  );
+  assert(r.occurrences[0].allDay);
+  assertEquals(r.occurrences[0].startLocal, "2026-12-20T00:00");
+  assertEquals(r.occurrences[0].endUtc, null);
+});
+
+Deno.test("processDateInfo: provided tz is preferred; invalid provided tz is ignored with a warning", async () => {
+  const good = await resolveTimezone({ tz: "Europe/Berlin", state: "TX" });
+  assertEquals(good.tz, "Europe/Berlin");
+  assertEquals(good.source, "provided");
+
+  const bad = await resolveTimezone({ tz: "Mars/Olympus", state: "NY", country: "US" });
+  assertEquals(bad.source, "state_fallback");
+  assertEquals(bad.tz, "America/New_York");
+  assert(bad.warnings.some((w) => w.includes("Mars/Olympus")));
+});
+
+Deno.test("resolveTimezone: state fallback with no network; split states need review", async () => {
+  const ny = await resolveTimezone({ address: "1 Main St", city: "Albany", state: "ny", country: "USA" });
+  assertEquals([ny.tz, ny.source, ny.needsReview], ["America/New_York", "state_fallback", false]);
+
+  const full = await resolveTimezone({ state: "California", country: "United States" });
+  assertEquals(full.tz, "America/Los_Angeles");
+
+  const tx = await resolveTimezone({ state: "TX" });
+  assertEquals([tx.tz, tx.source, tx.needsReview], ["America/Chicago", "state_fallback", true]);
+
+  // End-to-end through processDateInfo
+  const r = await processDateInfo(
+    { date_info: info({ dates: [{ month: 12, day: 11, year: null, weekday: "FRI" }], start_time: "22:00" }), state: "TX", country: "US" },
+    { refDate: REF },
+  );
+  assertEquals(r.tzSource, "state_fallback");
+  assertEquals(r.occurrences[0].startUtc, "2026-12-12T04:00:00Z");
+  assertEquals(r.occurrences[0].needsReview, true);
+
+  assertEquals(stateToTimezone("AZ")?.tz, "America/Phoenix");
+  assertEquals(stateToTimezone("ON", "Canada"), null);
+});
+
+Deno.test("resolveTimezone: default tz when nothing else works", async () => {
+  const d = await resolveTimezone({ city: "Paris", country: "France" }, { defaultTz: "America/Detroit" });
+  assertEquals([d.tz, d.source, d.needsReview], ["America/Detroit", "default", true]);
+  const u = await resolveTimezone({}, { defaultTz: "Not/AZone" });
+  assertEquals(u.tz, "UTC");
+});
+
+Deno.test("resolveTimezone: mock geocoder + cache (no live calls)", async () => {
+  const calls: string[] = [];
+  const geocoder: Geocoder = {
+    geocode(q) {
+      calls.push(q);
+      return Promise.resolve(AUSTIN);
+    },
+  };
+  const store = new Map<string, TzCacheEntry>();
+  const cache: TzCache = {
+    get: (k) => Promise.resolve(store.get(k)),
+    set: (k, v) => {
+      store.set(k, v);
+      return Promise.resolve();
+    },
+  };
+  const input = { address: "1100 S Lamar Blvd", city: "Austin", state: "TX", country: "US" };
+  const a = await resolveTimezone(input, { geocoder, cache });
+  assertEquals([a.tz, a.source, a.needsReview], ["America/Chicago", "geocoded", false]);
+  assertEquals(calls, ["1100 S Lamar Blvd, Austin, TX, US"]);
+  assertEquals(store.size, 1);
+
+  const b = await resolveTimezone(input, { geocoder, cache }); // cache hit, no second call
+  assertEquals(b.tz, "America/Chicago");
+  assertEquals(calls.length, 1);
+});
+
+Deno.test("resolveTimezone: geocoder errors / misses fall through to state fallback; city-level retry", async () => {
+  const boom: Geocoder = { geocode: () => Promise.reject(new Error("network down")) };
+  const r1 = await resolveTimezone({ address: "x", city: "Boise", state: "ID" }, { geocoder: boom });
+  assertEquals(r1.source, "state_fallback");
+  assert(r1.warnings.some((w) => w.includes("network down")));
+
+  const queries: string[] = [];
+  const cityOnly: Geocoder = {
+    geocode(q) {
+      queries.push(q);
+      return Promise.resolve(q.startsWith("12 Nowhere") ? null : { lat: 40.7128, lng: -74.006 });
+    },
+  };
+  const r2 = await resolveTimezone({ address: "12 Nowhere Rd", city: "New York", state: "NY" }, { geocoder: cityOnly });
+  assertEquals(r2.tz, "America/New_York");
+  assertEquals(r2.source, "geocoded");
+  assertEquals(queries.length, 2);
+  assert(r2.warnings.some((w) => w.includes("city-level")));
+});
+
+Deno.test("resolveTimezone: lat/lng supplied resolves offline; split-state coordinates resolve correctly", async () => {
+  const elPaso = await resolveTimezone({ lat: 31.7619, lng: -106.485, state: "TX" });
+  assertEquals(elPaso.tz, "America/Denver");
+  const pensacola = await resolveTimezone({ lat: 30.4213, lng: -87.2169, state: "FL" });
+  assertEquals(pensacola.tz, "America/Chicago");
+});
+
+Deno.test("chainGeocoders falls through errors and misses; nominatim requires a user agent", async () => {
+  const miss: Geocoder = { geocode: () => Promise.resolve(null) };
+  const err: Geocoder = { geocode: () => Promise.reject(new Error("x")) };
+  const ok: Geocoder = { geocode: () => Promise.resolve({ lat: 1, lng: 2 }) };
+  assertEquals(await chainGeocoders(err, miss, ok).geocode("q"), { lat: 1, lng: 2 });
+  assertEquals(await chainGeocoders(miss).geocode("q"), null);
+  await assertRejects(() => chainGeocoders(err).geocode("q"));
+  try {
+    nominatimGeocoder({ userAgent: "" });
+    throw new Error("should throw");
+  } catch (e) {
+    assert((e as Error).message.includes("userAgent"));
+  }
+});
+
+Deno.test("nominatimGeocoder sends User-Agent and parses result (mock fetch)", async () => {
+  let seenUA = "", seenUrl = "";
+  const fakeFetch = ((url: string, init: RequestInit) => {
+    seenUrl = String(url);
+    seenUA = (init.headers as Record<string, string>)["User-Agent"];
+    return Promise.resolve(new Response(JSON.stringify([{ lat: "30.27", lon: "-97.74" }]), { status: 200 }));
+  }) as unknown as typeof fetch;
+  const g = nominatimGeocoder({ userAgent: "HighEnergyEvents/1.0 (test@example.com)", fetch: fakeFetch });
+  assertEquals(await g.geocode("Austin, TX"), { lat: 30.27, lng: -97.74 });
+  assertEquals(seenUA, "HighEnergyEvents/1.0 (test@example.com)");
+  assert(seenUrl.includes("format=jsonv2"));
+});
+
+Deno.test("processDateInfo: bad model data never throws", async () => {
+  const none = await processDateInfo({ date_info: null }, { refDate: REF });
+  assertEquals(none.occurrences, []);
+  assert(none.needsReview);
+  const junk = await processDateInfo(
+    { date_info: info({ dates: [{ month: 2, day: 30, year: null, weekday: null }, { month: 13, day: 1, year: null, weekday: null }] }) },
+    { refDate: REF },
+  );
+  assertEquals(junk.occurrences, []);
+  const recurring = await processDateInfo({ date_info: info({ recurring: "every Friday" }) }, { refDate: REF });
+  assertEquals(recurring.recurring, "every Friday");
+  assertEquals(recurring.occurrences, []);
+});
