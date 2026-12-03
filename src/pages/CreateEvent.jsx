@@ -41,7 +41,7 @@ export default function CreateEvent() {
         reader.readAsDataURL(imageFile)
       })
 
-      const url = 'https://amcigukirevotwxzjlxq.supabase.co/functions/v1/analyze-flyer'
+      const url = 'https://amcigukirevotwxzjlxq.supabase.co/functions/v1/analyse-flyer'
       const res = await fetch(url, {
         method: 'POST',
         headers: {
