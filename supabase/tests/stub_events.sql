@@ -11,6 +11,6 @@ create table public.events (
   id :ID_TYPE primary key :ID_DEFAULT,
   title text, description text, flyer_url text, venue text, venue_address text, city text, state text,
   event_date date, start_time text, end_time text, promoter text, performers jsonb, hosts jsonb,
-  ticket_pricing_tiers jsonb, legacy_id text, status text default 'active', needs_review boolean not null default false,
+  ticket_pricing_tiers jsonb, genre_tags text[], ticket_url text, ticketing_mode text, age_restriction text, dress_code text, sponsors jsonb, ig_tags text[], legacy_id text, status text default 'active', needs_review boolean not null default false,
   created_at timestamptz not null default now()
 );

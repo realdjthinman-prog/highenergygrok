@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Read-only extraction of legacy people/venues data from a pg_dump *plain SQL* backup (COPY or INSERT format).
 
-    python3 extract_legacy.py /workspace/artifacts/backup.sql /workspace/high-energy/migration-data
+    python3 extract_legacy.py backup.sql OUTDIR [--events-json events.json] [--event-media-json event_media.json]
 
 Writes (never touches any database):
   inventory.csv                       every table found: name, columns, row count
   artists.csv event_artists.csv venues.csv flyer_corrections.csv
+  events.csv event_media.csv          ALL columns of the legacy events / event_media tables (sensitive columns dropped)
   events_promoter_distinct.csv        value,count   (events.promoter)
   events_performers_distinct.csv      value,count   (events.performers, raw string/JSON text)
   legacy_staging.sql                  INSERTs into legacy.raw (jsonb rows) for the SQL loaders in this folder
@@ -13,6 +14,9 @@ Writes (never touches any database):
 Table names are matched loosely (case, underscores): artists/entertainers, event_artists/eventArtists, venues,
 flyer_corrections/flyerCorrections. Anything else that looks person-related (promoters, hosts, organizations) is
 exported too (extra_<table>.csv + staged) so nothing is silently lost.
+--events-json / --event-media-json replace the table taken from the SQL dump (a JSON list of row objects, or
+{"events": [...]}); the dump is still used for every other table. Columns that hold secrets or personal data
+(password_hash, email, phone, scanner_pin, tokens, ip addresses ...) are never written to CSV or staging.
 Standard library only.
 """
 import csv, json, re, sys, os
@@ -25,9 +29,11 @@ TARGETS = {
     'flyer_corrections': {'flyercorrections', 'flyercorrection', 'corrections'},
     'events': {'events', 'event'},
 }
-EXTRA = {'promoters', 'promoter', 'hosts', 'host', 'organizations', 'organization', 'sponsors'}
-EVENT_KEEP = {'id', 'title', 'name', 'eventdate', 'date', 'startdate', 'promoter', 'promoters', 'performers',
-              'entertainers', 'hosts', 'venue', 'venueid', 'venueaddress', 'address', 'city', 'state'}
+TARGETS['event_media'] = {'eventmedia'}
+EXTRA = {'promoters', 'promoter', 'hosts', 'host', 'organizations', 'organization', 'sponsors',
+         'flyerhistory', 'eventgenres'}
+REDACT = {'passwordhash', 'email', 'phone', 'scannerpin', 'approvaltoken', 'sessionid', 'ipaddress', 'token',
+          'metaaccesstoken', 'stripecustomerid', 'birthday', 'useragent'}
 
 def norm(s): return re.sub(r'[^a-z0-9]', '', s.lower())
 def ident(s): return s.strip().strip('"')
@@ -89,7 +95,12 @@ def parse_values(s):
     return rows
 
 def main():
-    src, out = sys.argv[1], sys.argv[2]
+    args = sys.argv[1:]
+    json_over = {}
+    for flag, name in (('--events-json', 'events'), ('--event-media-json', 'event_media')):
+        if flag in args:
+            i = args.index(flag); json_over[name] = args[i + 1]; del args[i:i + 2]
+    src, out = args[0], args[1]
     os.makedirs(out, exist_ok=True)
     tables = OrderedDict()   # name -> {'cols': [...], 'rows': [...]}
     created_cols = {}
@@ -139,6 +150,12 @@ def main():
                 else: mode = 'insert'
     for n_, c in created_cols.items():
         tables.setdefault(n_, {'cols': c, 'rows': []})
+    for name, path in json_over.items():          # alternative inputs: events.json / event_media.json
+        data = json.load(open(path, encoding='utf-8'))
+        if isinstance(data, dict): data = data.get(name) or next((v for v in data.values() if isinstance(v, list)), [])
+        cols = list(OrderedDict((k, 1) for r in data for k in r))
+        tables[name] = {'cols': cols, 'rows': [[None if r.get(c) is None else (r[c] if isinstance(r[c], str) else json.dumps(r[c]) if isinstance(r[c], (dict, list)) else str(r[c])) for c in cols] for r in data]}
+        print('using %s from %s (%d rows)' % (name, path, len(data)))
 
     def write_csv(path, cols, rows):
         with open(os.path.join(out, path), 'w', newline='', encoding='utf-8') as f:
@@ -160,22 +177,36 @@ def main():
     summary = {}
     for target, n_ in picked.items():
         t = tables[n_]
+        keep = [i for i, c in enumerate(t['cols']) if norm(c) not in REDACT]
+        t = {'cols': [t['cols'][i] for i in keep], 'rows': [[r[i] for i in keep] for r in t['rows']]}
+        dropped = [c for c in tables[n_]['cols'] if norm(c) in REDACT]
+        if dropped: print('  (not exported from %s: %s)' % (n_, ', '.join(dropped)))
         if target == 'events':
-            keep = [i for i, c in enumerate(t['cols']) if norm(c) in EVENT_KEEP]
-            cols = [t['cols'][i] for i in keep]; rows = [[r[i] for i in keep] for r in t['rows']]
+            cols, rows = t['cols'], t['rows']
             for key, names in (('promoter', {'promoter', 'promoters'}), ('performers', {'performers', 'entertainers'})):
                 idx = next((i for i, c in enumerate(cols) if norm(c) in names), None)
                 if idx is not None:
                     cnt = Counter(r[idx] for r in rows if r[idx] not in (None, ''))
                     with open(os.path.join(out, f'events_{key}_distinct.csv'), 'w', newline='', encoding='utf-8') as f:
                         w = csv.writer(f); w.writerow(['value', 'count']); w.writerows(cnt.most_common())
-            write_csv('events_text.csv', cols, rows); tbl = 'events_text'
+            write_csv('events.csv', cols, rows); tbl = 'events'
         else:
             cols, rows = t['cols'], t['rows']; tbl = target
             write_csv(f'{target}.csv' if not target.startswith('extra_') else f'{target}.csv', cols, rows)
         summary[tbl] = (n_, len(rows), cols)
-        for i, r in enumerate(rows, 1):
-            staged.append((tbl, i, json.dumps(dict(zip(cols, r)), ensure_ascii=False)))
+        srows, scols = rows, cols
+        if norm(n_) == 'eventgenres' and 'event_id' in cols and 'genre' in cols:
+            # staged as one row per event (genres array) to keep the staging files small; the CSV keeps every row
+            ie, ig = cols.index('event_id'), cols.index('genre')
+            agg = OrderedDict()
+            for r in rows:
+                if r[ig]: agg.setdefault(r[ie], [])
+                if r[ig] and r[ig] not in agg[r[ie]]: agg[r[ie]].append(r[ig])
+            scols = ['event_id', 'genres']; srows = [[k, json.dumps(v)] for k, v in agg.items()]
+        for i, r in enumerate(srows, 1):
+            d = dict(zip(scols, r))
+            if 'genres' in d: d['genres'] = json.loads(d['genres'])
+            staged.append((tbl, i, json.dumps(d, ensure_ascii=False)))
 
     # legacy_staging.sql (everything) + legacy_staging_partNN.sql (<= ~400 KB each, for the SQL editor's paste limit).
     # Part 1 starts with the DELETE of the staged tables; every part is its own transaction and safe to re-run.
@@ -204,7 +235,7 @@ def main():
     print('tables found: %d (see inventory.csv)' % len(tables))
     for tbl, (n_, nrows, cols) in summary.items():
         print(f'  {tbl:18s} <- {n_:25s} {nrows:7d} rows  cols: {", ".join(cols)}')
-    missing = [t for t in TARGETS if t != 'events' and t not in summary] + ([] if 'events_text' in summary else ['events'])
+    missing = [t for t in TARGETS if t not in summary and t != 'events'] + ([] if 'events' in summary else ['events'])
     if missing: print('NOT FOUND in backup: ' + ', '.join(missing))
 
 if __name__ == '__main__':

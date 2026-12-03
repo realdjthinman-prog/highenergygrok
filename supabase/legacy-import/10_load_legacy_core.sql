@@ -1,5 +1,7 @@
--- Legacy import, part 1 (core): artists -> people, venues -> venues, event_artists -> event_people,
--- flyer_corrections -> flyer_corrections, then link events to venues.
+-- Legacy import, part 1 (generic loader for the people/venues design in migrations/20261202230000_*): artists -> people,
+-- venues -> venues, flyer_corrections -> flyer_corrections. Events are loaded by 15_*, linked (event_artists, venue_id) by 16_*.
+-- NOTE: in the real High Energy backup `artists` and `event_artists` are EMPTY (people live in users/user_roles/event_participants);
+-- those are handled by /workspace/he-migration (seed.sql). Use this file only with the matching migration's schema.
 -- Idempotent: re-running updates/skips, never duplicates. One transaction (all or nothing).
 -- Prereqs: 20261202230000_people_venues_matching.sql, 00_legacy_schema.sql, legacy_staging.sql.
 -- Legacy column names are matched loosely via legacy.pick(); adjust the key lists below if your backup differs.
@@ -122,22 +124,6 @@ insert into legacy.map_venues (legacy_key, venue_id)
 select v.lkey, p.id from _v4 v join public.venues p on p.legacy_id = v.canon_key
 on conflict (legacy_key) do update set venue_id = excluded.venue_id;
 
--- ═══ 3. event_artists -> event_people ═══
--- An event is found by events.legacy_id when that column exists, otherwise events.id::text (ids preserved from the old DB).
-insert into public.event_people (event_id, person_id, role, role_detail, billing_order, flyer_name, source, confidence)
-select e.id, mp.person_id,
-       coalesce(legacy.role_from_text(legacy.pick(r.data, array['role','type'])), 'entertainer'),
-       legacy.pick(r.data, array['role','type']),
-       coalesce(legacy.to_int(legacy.pick(r.data, array['position','sort_order','order','billing_order','display_order','sequence'])),
-                row_number() over (partition by legacy.pick(r.data, array['event_id','eventid']) order by r.row_no)),
-       p.name, 'legacy_event_artists', 1.0
-  from legacy.raw r
-  join legacy.map_people mp on mp.legacy_key = 'artists:' || legacy.pick(r.data, array['artist_id','artistid','entertainer_id','person_id'])
-  join public.people p on p.id = mp.person_id
-  join public.events e on coalesce(to_jsonb(e)->>'legacy_id', e.id::text) = legacy.pick(r.data, array['event_id','eventid'])
- where r.tbl = 'event_artists'
-on conflict (event_id, person_id, role) do nothing;
-
 -- ═══ 4. flyer_corrections ═══
 insert into public.flyer_corrections (field, original_value, corrected_value, flyer_url, legacy_id, legacy_data, created_at)
 select coalesce(legacy.pick(r.data, array['field','field_name','field_corrected','type','key']), 'unknown'),
@@ -149,32 +135,8 @@ select coalesce(legacy.pick(r.data, array['field','field_name','field_corrected'
   from legacy.raw r where r.tbl = 'flyer_corrections'
 on conflict (legacy_id) do nothing;
 
--- ═══ 5. events -> venue_id (only events that have none yet) ═══
--- 5a. via the legacy events row's venue id
-update public.events e set venue_id = mv.venue_id
-  from legacy.raw r join legacy.map_venues mv on mv.legacy_key = 'venues:' || legacy.pick(r.data, array['venue_id','venueid'])
- where r.tbl = 'events_text' and e.venue_id is null
-   and coalesce(to_jsonb(e)->>'legacy_id', e.id::text) = legacy.pick(r.data, array['id']);
--- 5b. otherwise the same address-first matcher the app uses (auto-link only)
-do $$
-declare e record; m jsonb; n int := 0;
-begin
-  for e in select ev.id, to_jsonb(ev) as j from public.events ev where ev.venue_id is null loop
-    m := public.match_venue(jsonb_build_object('name', e.j->>'venue', 'address', e.j->>'venue_address', 'city', e.j->>'city', 'state', e.j->>'state'));
-    if m->>'decision' = 'link' then
-      update public.events set venue_id = (m->>'venue_id')::uuid where id = e.id; n := n + 1;
-    end if;
-  end loop;
-  raise notice 'events linked to a venue by matcher: %', n;
-end $$;
-
 commit;
 -- report
 select 'people' as what, count(*) from public.people where legacy_id is not null
 union all select 'venues', count(*) from public.venues where legacy_id is not null
-union all select 'event_people (legacy artists)', count(*) from public.event_people where source = 'legacy_event_artists'
-union all select 'flyer_corrections', count(*) from public.flyer_corrections where legacy_id is not null
-union all select 'events with venue_id', count(*) from public.events where venue_id is not null
-union all select 'events WITHOUT venue_id', count(*) from public.events where venue_id is null
-union all select 'event_artists rows not linked to an event', count(*) from legacy.raw r where r.tbl = 'event_artists' and not exists (
-   select 1 from public.events e where coalesce(to_jsonb(e)->>'legacy_id', e.id::text) = legacy.pick(r.data, array['event_id','eventid']));
+union all select 'flyer_corrections', count(*) from public.flyer_corrections where legacy_id is not null;

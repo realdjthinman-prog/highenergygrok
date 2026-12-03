@@ -1,76 +1,73 @@
-# People / venues migration + matching: plan
+# Events + flyers import (and people/venues): plan
 
-Branch: `people-venues-matching` in realdjthinman-prog/highenergygrok. Nothing here has been run against Supabase.
-All SQL is idempotent, so re-running a step is safe. Run steps in order, one at a time.
+Branch: `people-venues-matching` in realdjthinman-prog/highenergygrok. **Nothing here has been run against Supabase.**
+Source: the user's `backup.sql` (a pg_dump of the original app). All SQL is idempotent: re-running a step is safe. Run the steps in order, one at a time.
+
+## What the dump contains (real numbers)
+370 events (2001–2027; 14 hidden; 126 recurring), 12 event_media (3 approved video, 4 approved audio, 5 pending video), 4,387 event_genres, 50 venues,
+10 flyer_corrections, 24 flyer_history. Flyer URLs: 303 are `/storage/flyers/<file>`, 12 are `/objects/uploads/<id>`, 55 are `https://highenergy.app/objects/...`; none are gs:// or signed.
+`artists` and `event_artists` are EMPTY in this dump (people live in users / user_roles / event_participants; see step 9).
+
+## How flyers work (important)
+The old app stores only relative paths. It serves them from its own domain, which answers each request with a 302 redirect to a 1-hour signed Google Cloud Storage link
+(bucket `replit-objstore-46e677ad-...`; the objects are private). So:
+- We store `https://highenergy.app/storage/flyers/<file>` in `events.flyer_url` (the original value is kept in `events.flyer_original_url`). All 370 + 12 URLs were checked live and return 200.
+- **These links keep working only while highenergy.app stays online.** Do not shut the old site down until step 12 (copy into Supabase Storage) is done.
+- We never store signed GCS links (they expire in 1 hour). If one is found, the event gets `needs_review = true` and a `flyer_signed_url` import note.
+- The website shows a grey "Flyer unavailable" box instead of a broken image if a flyer fails to load.
 
 ## What the user does (Supabase → SQL Editor → New query → paste → Run)
-
-1. **Back up first.** Dashboard → Database → Backups (or Settings → Database → "Download backup"). Takes 1 minute.
-2. **Pre-check (read-only).** Paste and run this. Send the three result tables to the bot.
+1. **Back up first.** Dashboard → Database → Backups (or Settings → Database → download). 1 minute.
+2. **Pre-check (read-only).** Run this and send the result to the bot:
    ```sql
-   select table_name from information_schema.tables
-    where table_schema = 'public' and table_name in ('people','venues','event_people','flyer_corrections');   -- expect 0 rows
-   select data_type from information_schema.columns
-    where table_schema = 'public' and table_name = 'events' and column_name = 'id';                            -- uuid / bigint, either is fine
-   select column_name from information_schema.columns
-    where table_schema = 'public' and table_name = 'events'
-      and column_name in ('raw_date_text','event_tz','starts_at','ends_at','needs_review');                    -- expect 5 rows (date-tz migration applied)
+   select data_type from information_schema.columns where table_schema='public' and table_name='events' and column_name='id';   -- uuid or bigint: both fine
+   select column_name from information_schema.columns where table_schema='public' and table_name='events'
+      and column_name in ('raw_date_text','event_tz','starts_at','ends_at','needs_review');                                      -- 5 rows expected
+   select count(*) from events;                                                                                                  -- how many events exist already
    ```
-   If the last query returns fewer than 5 rows, first run `supabase/migrations/20261202220000_event_date_tz.sql` (the pending date/timezone migration; it is safe to run twice).
-   If the first query returns any rows, stop and tell the bot (a `people`/`venues` table already exists; the migration adds missing columns but we want to look first).
-3. **Create the new tables and functions.** Paste the whole file `supabase/migrations/20261202230000_people_venues_matching.sql` and Run.
-   Expected: "Success. No rows returned". It creates people, venues, event_people, flyer_corrections, trigram indexes, RLS, `match_entities()` and `publish_event()`. It adds one nullable column, `events.venue_id`. It changes no existing data.
-4. **Check it** (expect `0, 0, 0, 0` and a JSON result):
+   If the date/timezone migration (`20261202220000_event_date_tz.sql`) is not applied, step 3 adds those columns itself, so nothing is blocked.
+3. **Add the new columns and the media table.** Paste the whole file `supabase/migrations/20261203000000_events_legacy_columns.sql` → Run. Expect "Success. No rows returned".
+   It adds columns to `events` (legacy_id, flyer_original_url, video_url, slug, is_hidden, recurring fields, import_notes, ...) and creates `event_media`. Nothing is deleted or changed.
+4. **Create the private staging area.** Paste `supabase/legacy-import/00_legacy_schema.sql` → Run.
+5. **Load the staged data.** The bot gives you `legacy_staging_part01.sql` … `part05.sql` (each under 400 KB). Paste and run each one, one at a time, in order. Each ends with "Success".
+6. **Import events + flyers.** Paste `supabase/legacy-import/15_load_legacy_events.sql` → Run. In the Messages/Results you should see `events: inserted 370` and then a few small report tables
+   (expected: 370 imported, about 21 flagged `needs_review`, 14 hidden, 12 event_media, 0 staged events not imported). Run it a second time: it must say `inserted 0, already imported (skipped) 370`.
+7. **Look at the result:**
    ```sql
-   select (select count(*) from people), (select count(*) from venues), (select count(*) from event_people), (select count(*) from flyer_corrections);
-   select match_entities('{"name":"Test Club","address":"1 Test St, Atlanta, GA"}', '[{"name":"Test DJ","role":"entertainer"}]');
+   select title, event_date, start_time, event_tz, starts_at, flyer_url from events where legacy_id is not null order by random() limit 10;
+   select title, import_notes from events where needs_review and legacy_id is not null order by event_date;   -- the ~21 to eyeball
    ```
-5. **Share `backup.sql` with the bot** (upload it in chat). It is NOT on the bot's computer yet, so no legacy data has been extracted so far.
-6. **Wait for the bot's data report** (`PROFILE.txt`: row counts, duplicates, near-duplicate names, multi-name strings, missing addresses/coords/timezones). Reply "go" or list merges/exclusions you want.
-7. **Load the legacy data.** The bot sends these files; run each in the SQL Editor in this order:
-   1. `supabase/legacy-import/00_legacy_schema.sql` (creates a private `legacy` staging schema)
-   2. `legacy_staging_part01.sql`, `part02`, ... (one at a time; each is under 400 KB)
-   3. `supabase/legacy-import/10_load_legacy_core.sql`: artists→people, venues→venues, event_artists→event_people, flyer_corrections, events→venue_id. It prints a report table at the end. Send it to the bot.
-8. **Optional: free-text promoter/performer names.** Run `supabase/legacy-import/20_load_legacy_text_people.sql`. It splits `events.promoter`/`events.performers`, links names to existing people and creates the rest as *unverified* people. Allow about 1 minute per 2,000 events; if the editor times out, tell the bot and it will run it another way. Names it was unsure about go to `legacy.text_review`.
-9. **Verify** with the queries below, and spot-check about 20 events against the old app.
-10. **Go live:** tell the bot "deploy". It ships the code in "What the bots do" (steps A–D). You only redeploy the `analyse-flyer` function and the site.
+   Open 5 of the `flyer_url` links in a browser: each should show the flyer image.
+8. **Open the website.** After the bot's frontend change is deployed, the Events page shows the imported flyers (hidden events are not listed). Spot-check about 10 events against the old site.
+9. **People and venues (decision needed, see "Open question" below).** Once chosen, run that people/venues SQL, then paste `supabase/legacy-import/16_link_legacy_events.sql` → Run. It links events to venues (`events.venue_id`) and to people (event_people),
+   and fills `event_id` on flyer_corrections. It reports each count in the Messages tab. Safe to run before the people/venues step too: it just reports 0 links and can be re-run later.
+10. **Optional, later: free-text names.** `supabase/legacy-import/20_load_legacy_text_people.sql` only applies to the matching-migration design. Not needed for the real data (promoter/performers text is filled on only about 9 and 7 events).
+11. **Clean up (optional, after everything is verified):** `drop schema legacy cascade;`
+12. **Optional, before shutting the old site down: copy flyers into Supabase Storage.** Dashboard → Storage → New bucket `flyers` (Public ON). Run `select id, flyer_url from events where flyer_url like 'https://highenergy.app/%';`,
+    export as CSV, then on your computer: `SUPABASE_URL=... SUPABASE_SERVICE_KEY=... python3 supabase/legacy-import/copy_flyers_to_supabase_storage.py flyers.csv`
+    (about 257 distinct files, about 416 MB, largest 15 MB). It writes `flyer_repoint.sql`; paste that in the SQL editor to switch events to the Supabase links. The bot has NOT run this.
 
-## What the bots do
+## Open question (blocks only step 9)
+Two people/venues designs exist and they must not both be applied: (a) `/workspace/he-migration` (real data: 451 people, 45 venues, 2,017 event_people, a venue_id_map; seed.sql is 557 KB so it must be split into ≤400 KB parts for the SQL editor) and
+(b) this branch's `20261202230000_people_venues_matching.sql` (adds `match_entities()` / `publish_event()` for the flyer-upload form). 16_link_legacy_events.sql works with (a) as is (tested end to end locally: 348/370 events get a venue, 2,017/2,017 event_people and 9/10 flyer_corrections get an event_id)
+and with (b). Reconciling the matching functions onto (a)'s table shapes is separate work.
 
-- **Task Runner (this bot):** extract + profile `backup.sql` (read-only, local scratch database), produce the staging files, hand you the SQL above, fix mapping issues if the old column names differ from the guesses in `10_load_legacy_core.sql` (they are matched loosely; unmatched names show up as missing data in the profile).
-- **A. `analyse-flyer`:** after the Grok call, call `match_entities(venue, people)` with the service-role key and return each entity as `linked`, `new` or `choose`. Also read recent `flyer_corrections` and add them to the prompt.
-- **B. `CreateEvent.jsx`:** show linked/new rows with no clicks. Show a checkbox or radio only for `choose` and for `confirm: true` venues. Submit calls `rpc('publish_event', {p_event, p_venue, p_people, p_corrections})` instead of `events.insert`.
-- **C. Tests** for the edge function changes and the form; PR for you to review.
-- **D. Tuning:** after real flyers, adjust thresholds (0.85 / 0.60 for people; address-first for venues) in the SQL if needed.
+## How matching works (design b, for reference)
+- **Venues:** same street number + street + city → link. Else same `place_id` → link. Else similar name and address within ~150 m → link. Else create new. No address: link only on one strong name+city match.
+- **People:** exact Instagram, name or alias, or similarity ≥ 0.85 → link. Below 0.60 → new. In between: link if one candidate with a compatible role, else a choice.
+- **Publish:** one transaction (venue, people, event, event_people, aliases, corrections). Any error rolls back everything.
 
-## How matching works (for reference)
-
-- **Venues:** same street number + street + city → link (flyer's name is saved as an alias). Else same `place_id` → link. Else similar name and address within about 150 m or ±2 street numbers → link and keep the saved address. Else address given but nothing matched: create new (checkbox if a same-named venue exists elsewhere). No address: link only if exactly one strong name+city match.
-- **People:** exact Instagram, name or alias, or similarity ≥ 0.85 → link. Below 0.60 → new. In between: link if there is one candidate with a compatible role, else a radio choice. Ties between identical names use the role to decide.
-- **Publish:** one transaction. It creates the missing venue/people, inserts the event and `event_people` (billing order = order on the flyer), adds flyer spellings as aliases, and records corrections. Any error rolls back everything.
-
-## Verification queries (after step 7/8)
-
+## Verification queries
 ```sql
-select (select count(*) from people) people, (select count(*) from venues) venues,
-       (select count(*) from event_people) event_people, (select count(*) from flyer_corrections) corrections;
-select count(*) as events_without_venue  from events where venue_id is null;
-select count(*) as events_without_people from events e where not exists (select 1 from event_people ep where ep.event_id = e.id);
-select normalized_name, count(*) from people group by 1 having count(*) > 1 order by 2 desc limit 20;      -- remaining duplicates
-select name, address, city, timezone, lat, lng from venues where timezone is null or lat is null limit 50;  -- need geocoding
-select * from legacy.text_review order by id limit 50;                                                     -- ambiguous names (step 8)
-select e.title, v.name as venue, string_agg(p.name || ' (' || ep.role || ')', ', ' order by ep.billing_order) as people
-  from events e left join venues v on v.id = e.venue_id
-  left join event_people ep on ep.event_id = e.id left join people p on p.id = ep.person_id
- group by e.id, e.title, v.name order by random() limit 20;                                                -- spot check
+select count(*) filter (where legacy_id is not null) imported, count(*) filter (where needs_review) needs_review, count(*) filter (where is_hidden) hidden from events;
+select count(*) from event_media;
+select count(*) as imported_without_venue from events where legacy_id is not null and venue_id is null;      -- after step 9
+select flyer_url, count(*) from events where legacy_id is not null group by 1 having count(*) > 1;           -- flyers shared by several events (9 expected)
 ```
 
-## Undo (only if needed; the pre-step backup is the real safety net)
-
+## Undo (only if needed; the backup is the real safety net)
 ```sql
-delete from event_people where source like 'legacy%';
-delete from flyer_corrections where legacy_id is not null;
-delete from people where source in ('legacy','legacy_text');
-delete from venues where source = 'legacy';
+delete from event_media where legacy_id is not null;
+delete from events where legacy_id is not null;     -- only the imported events; events created in the new app have no legacy_id
 drop schema legacy cascade;
 ```

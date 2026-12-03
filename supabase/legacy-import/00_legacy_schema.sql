@@ -74,9 +74,75 @@ begin
     part := btrim(regexp_replace(part, '^[\s\-–—:.]+|[\s\-–—:.]+$', '', 'g'));
     continue when length(part) < 2;
     continue when lower(part) ~ '^(live music|open bar|special guests?|guests?|more|and more|tba|tbd|food|free entry|surprise guests?)$';
-    nn := public.normalize_name(part);
+    nn := nullif(btrim(regexp_replace(lower(part), '[^[:alnum:]]+', ' ', 'g')), '');   -- self-contained (no dependency on the matching migration)
     continue when nn is null or nn = any(seen);
     seen := seen || nn; res := res || part;
   end loop;
   return res;
 end $$;
+
+-- ═════════════ events / flyers helpers (used by 15_load_legacy_events.sql) ═════════════
+create table if not exists legacy.settings (key text primary key, value text not null);
+alter table legacy.settings enable row level security;
+revoke all on legacy.settings from anon, authenticated;
+-- Where the OLD site's relative flyer paths (/storage/flyers/x.jpg, /objects/uploads/<id>) are served from.
+-- The old app answers those paths with a 302 to a short-lived signed Google Cloud Storage URL, so we store the
+-- old site's own address, never the signed link. Change this row if the old site moves.
+insert into legacy.settings (key, value) values ('flyer_origin', 'https://highenergy.app') on conflict (key) do nothing;
+insert into legacy.settings (key, value) values ('default_tz', 'America/Detroit') on conflict (key) do nothing;
+
+-- normalize_flyer_url(raw): gs://b/o -> https://storage.googleapis.com/b/o ; relative old-site paths -> flyer_origin + path ;
+-- dead dev hosts (*.replit.dev / *.repl.co) -> flyer_origin + their path ; '/objects//objects/x' -> '/objects/x' ; '/flyers/x' -> '/storage/flyers/x'.
+-- Absolute https URLs are kept as they are. Never returns a signed URL it created itself.
+create or replace function legacy.normalize_flyer_url(raw text) returns text language plpgsql stable as $$
+declare u text := nullif(btrim(coalesce(raw, '')), ''); origin text; path text;
+begin
+  if u is null then return null; end if;
+  select value into origin from legacy.settings where key = 'flyer_origin';
+  origin := regexp_replace(coalesce(origin, 'https://highenergy.app'), '/+$', '');
+  if u ~* '^gs://' then return 'https://storage.googleapis.com/' || regexp_replace(u, '^gs://', '', 'i'); end if;
+  if u ~* '^https?://[^/]*(\.replit\.dev|\.repl\.co|\.replit\.app)(/|$)' then
+    path := regexp_replace(u, '^https?://[^/]+', '');
+    if path ~ '^/(objects|storage|flyers)/' then u := path; else return u; end if;
+  end if;
+  if u ~* '^https?://' then return regexp_replace(u, '(https?://[^/]+)/objects//objects/', '\1/objects/'); end if;
+  u := regexp_replace(u, '^/objects//objects/', '/objects/');
+  u := regexp_replace(u, '^/flyers/', '/storage/flyers/');
+  if left(u, 1) <> '/' then u := '/' || u; end if;
+  return origin || u;
+end $$;
+
+-- flyer_url_flags(raw): why a URL may break. signed_url = expires (X-Goog-*, Signature, Expires); gs_scheme = needs https
+-- rewrite AND a public bucket; dev_host = dead Replit dev domain; relative = served only by the old site;
+-- private_object = /objects/... (private bucket folder, only the old site can sign it)
+create or replace function legacy.flyer_url_flags(raw text) returns text[] language sql immutable as $$
+  select array_remove(array[
+    case when raw ~* '(X-Goog-Signature|X-Goog-Expires|[?&]Signature=|[?&]Expires=)' then 'signed_url' end,
+    case when raw ~* '^gs://' then 'gs_scheme' end,
+    case when raw ~* '\.(replit\.dev|repl\.co|replit\.app)' then 'dev_host' end,
+    case when raw ~ '^/' then 'relative' end,
+    case when raw ~* '(^|https?://[^/]+)/objects/' then 'private_object' end,
+    case when raw ~ '/objects//objects/' then 'doubled_path' end], null)
+$$;
+
+-- parse_time('9:00 PM') -> '21:00' ; '22:00' -> '22:00' ; 'TBD'/'' -> null. First time in strings like '10pm - 2am'.
+create or replace function legacy.parse_time(t text) returns text language plpgsql immutable as $$
+declare m text[]; h int; mi int;
+begin
+  if t is null then return null; end if;
+  m := regexp_match(lower(btrim(t)), '^(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(a\.?m\.?|p\.?m\.?)?');
+  if m is null then return null; end if;
+  h := m[1]::int; mi := coalesce(m[2], '0')::int;
+  if mi > 59 or h > 24 then return null; end if;
+  if m[3] is not null then
+    if h < 1 or h > 12 then return null; end if;
+    if m[3] like 'p%' and h < 12 then h := h + 12; elsif m[3] like 'a%' and h = 12 then h := 0; end if;
+  end if;
+  if h = 24 then h := 0; end if;
+  return lpad(h::text, 2, '0') || ':' || lpad(mi::text, 2, '0');
+end $$;
+
+create or replace function legacy.state_abbr(s text) returns text language sql immutable as $$
+  select case when s is null then null when length(btrim(s)) = 2 then upper(btrim(s))
+    else coalesce((select a from (values ('michigan','MI'),('ohio','OH'),('ontario','ON'),('illinois','IL'),('indiana','IN'),('georgia','GA'),('florida','FL'),
+      ('new york','NY'),('texas','TX'),('california','CA'),('pennsylvania','PA'),('wisconsin','WI')) v(n, a) where n = lower(btrim(s))), btrim(s)) end $$;

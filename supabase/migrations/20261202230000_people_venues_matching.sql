@@ -1,3 +1,6 @@
+-- !! DO NOT RUN THIS TOGETHER WITH /workspace/he-migration/migration.sql (Code Guardian's real people/venues schema): both define
+-- !! public.people / public.venues with different columns. Pick one design first (see docs/people-venues-migration/PLAN.md, step 9).
+-- !! The events/flyers import (migration 20261203000000 + legacy-import/15, 16) works with either, or with neither.
 -- People / venues / event_people / flyer_corrections + matching helpers.
 -- DRAFT: NOT applied anywhere. Review, then paste into the Supabase SQL editor (or `supabase db push`).
 -- Run AFTER 20261202220000_event_date_tz.sql. Every statement is idempotent (safe to re-run).
