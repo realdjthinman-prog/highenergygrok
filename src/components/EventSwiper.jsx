@@ -11,8 +11,10 @@ export default function EventSwiper({ events, focusId }) {
     const f = focusId ? events.findIndex(e => e.id === focusId) : -1
     return f >= 0 ? f : initialIndex(events)
   })
+  // Reduced-motion users get a near-instant snap instead of the slide animation.
+  const [reduced] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   const [emblaRef, embla] = useEmblaCarousel({
-    loop: false, align: 'start', containScroll: 'trimSnaps', slidesToScroll: 1, duration: 20, startIndex: home,
+    loop: false, align: 'start', containScroll: 'trimSnaps', slidesToScroll: 1, duration: reduced ? 4 : 20, startIndex: home,
   })
   const [selected, setSelected] = useState(home)
   const [flyer, setFlyer] = useState(null)
@@ -51,7 +53,7 @@ export default function EventSwiper({ events, focusId }) {
   const curStatus = cur ? eventStatus(cur, now) : 'upcoming'
   const nowIdx = initialIndex(events, now)
   const atNow = selected === nowIdx
-  const arrow = 'h-10 w-10 rounded-full bg-zinc-800 text-lg flex items-center justify-center disabled:opacity-30 active:bg-zinc-700'
+  const arrow = 'h-11 w-11 rounded-full bg-raised text-xl flex items-center justify-center disabled:opacity-30'
 
   return (
     <section aria-roledescription="carousel" aria-label="Events in date order">
@@ -65,7 +67,7 @@ export default function EventSwiper({ events, focusId }) {
             type="button"
             onClick={goNow}
             disabled={atNow}
-            className="mt-0.5 text-xs font-semibold text-pink-400 disabled:text-gray-600"
+            className="min-h-[44px] -my-1.5 px-3 text-xs font-semibold text-brand disabled:text-gray-600"
           >
             {atNow ? 'You’re at the next event' : 'Jump to now'}
           </button>
@@ -83,12 +85,12 @@ export default function EventSwiper({ events, focusId }) {
         </div>
       </div>
 
-      <p className="hidden sm:block text-center text-xs text-gray-600 mt-3">Use ← → keys or swipe</p>
+      <p className="hidden sm:block text-center text-xs text-gray-500 mt-3">Use ← → keys or swipe</p>
 
       {flyer && (
-        <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${flyer.title} flyer`}>
+        <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 animate-sheet-in" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${flyer.title} flyer`}>
           <img src={flyer.flyer_url} alt={flyer.title} className="max-h-full max-w-full object-contain rounded-lg" />
-          <button type="button" className="absolute top-4 right-4 h-10 w-10 rounded-full bg-zinc-800 text-xl" onClick={() => setFlyer(null)} aria-label="Close flyer">✕</button>
+          <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={() => setFlyer(null)} aria-label="Close flyer">✕</button>
         </div>
       )}
     </section>

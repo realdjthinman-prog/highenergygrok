@@ -8,7 +8,7 @@ function DateBadge({ meta }) {
   if (!meta || (!meta.needs_review && !meta.year_inferred)) return null
   const check = meta.needs_review
   return (
-    <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-zinc-700 text-gray-300'}`}>
+    <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-raised text-gray-300'}`}>
       {check ? 'Check date' : 'Year inferred'}
     </span>
   )
@@ -31,14 +31,14 @@ function Stepper({ current }) {
           <li key={s.n} className="flex items-center gap-2 flex-1">
             <span
               className={`flex items-center justify-center w-7 h-7 rounded-full text-xs font-semibold shrink-0 ${
-                active ? 'bg-pink-600 text-white' : done ? 'bg-pink-600/30 text-pink-200' : 'bg-zinc-800 text-gray-400'
+                active ? 'bg-brand text-brand-fg' : done ? 'bg-brand/25 text-brand' : 'bg-raised text-gray-400'
               }`}
               aria-current={active ? 'step' : undefined}
             >
               {done ? '✓' : s.n}
             </span>
-            <span className={`text-xs sm:text-sm ${active ? 'text-white font-medium' : 'text-gray-500'}`}>{s.label}</span>
-            {i < items.length - 1 && <span className={`flex-1 h-px ${done ? 'bg-pink-600/40' : 'bg-zinc-800'}`} />}
+            <span className={`text-xs sm:text-sm ${active ? 'text-white font-medium' : 'text-gray-400'}`}>{s.label}</span>
+            {i < items.length - 1 && <span className={`flex-1 h-px ${done ? 'bg-brand/40' : 'bg-raised'}`} />}
           </li>
         )
       })}
@@ -60,7 +60,7 @@ function isImageFile(f) {
   return /\.(jpe?g|png|gif|webp|heic|heif|avif)$/i.test(f.name || '')
 }
 
-const inputClass = 'w-full bg-zinc-800 rounded-xl px-4 py-3 text-white placeholder:text-gray-500 [color-scheme:dark]'
+const inputClass = 'w-full bg-raised rounded-control px-4 py-3 text-white placeholder:text-gray-500 [color-scheme:dark]'
 
 // Reasons the date/time/price block should be double-checked by a human (drives the amber highlights)
 export function reviewFlags(meta, tiers) {
@@ -298,7 +298,7 @@ export default function CreateEvent() {
   function ReviewFlagsBanner({ compact }) {
     if (flags.length === 0 && lowKeys.length === 0 && !partial) return null
     return (
-      <div className="border border-amber-500/50 bg-amber-500/10 rounded-xl p-3 text-xs text-amber-300 space-y-1" data-testid="review-flags">
+      <div className="border border-amber-500/50 bg-amber-500/10 rounded-control p-3 text-xs text-amber-300 space-y-1" data-testid="review-flags">
         <p className="font-medium">Please check before publishing</p>
         {compact ? (
           <p>⚠ {reviewCount} item(s) flagged for review. Use Edit to review them before publishing.</p>
@@ -315,18 +315,18 @@ export default function CreateEvent() {
 
   const peopleLines = (
     <>
-      {entertainers.length > 0 && <div className="text-sm"><span className="text-gray-500">Entertainers: </span>{entertainers.map(e => e.name || e).join(', ')}</div>}
-      {promoters.length > 0 && <div className="text-sm"><span className="text-gray-500">Promoters: </span>{promoters.join(', ')}</div>}
-      {hosts.length > 0 && <div className="text-sm"><span className="text-gray-500">Hosts: </span>{hosts.join(', ')}</div>}
-      {sponsors.length > 0 && <div className="text-sm"><span className="text-gray-500">Sponsors: </span>{sponsors.join(', ')}</div>}
-      {igTags.length > 0 && <div className="text-sm"><span className="text-gray-500">IG: </span>{igTags.map(t => '@' + t).join(' ')}</div>}
-      {genreTags.length > 0 && <div className="text-sm"><span className="text-gray-500">Genres: </span>{genreTags.join(', ')}</div>}
+      {entertainers.length > 0 && <div className="text-sm"><span className="text-gray-400">Entertainers: </span>{entertainers.map(e => e.name || e).join(', ')}</div>}
+      {promoters.length > 0 && <div className="text-sm"><span className="text-gray-400">Promoters: </span>{promoters.join(', ')}</div>}
+      {hosts.length > 0 && <div className="text-sm"><span className="text-gray-400">Hosts: </span>{hosts.join(', ')}</div>}
+      {sponsors.length > 0 && <div className="text-sm"><span className="text-gray-400">Sponsors: </span>{sponsors.join(', ')}</div>}
+      {igTags.length > 0 && <div className="text-sm"><span className="text-gray-400">IG: </span>{igTags.map(t => '@' + t).join(' ')}</div>}
+      {genreTags.length > 0 && <div className="text-sm"><span className="text-gray-400">Genres: </span>{genreTags.join(', ')}</div>}
     </>
   )
 
   return (
     <div className="max-w-2xl mx-auto pb-8">
-      <h1 className="text-3xl font-bold text-pink-500 mb-1">Create Event</h1>
+      <h1 className="text-2xl sm:text-3xl font-bold text-brand mb-1">Create Event</h1>
       <p className="text-gray-400 mb-4 text-sm">Upload a flyer and we&apos;ll extract the event details.</p>
       <Stepper current={step} />
 
@@ -358,8 +358,8 @@ export default function CreateEvent() {
             onDragOver={e => { e.preventDefault(); setDragOver(true) }}
             onDragLeave={() => setDragOver(false)}
             onDrop={onDrop}
-            className={`border-2 border-dashed rounded-2xl p-10 sm:p-12 text-center cursor-pointer transition-colors ${
-              dragOver ? 'border-pink-500 bg-pink-500/10' : 'border-pink-500/50 bg-zinc-900/40'
+            className={`border-2 border-dashed rounded-card p-10 sm:p-12 text-center cursor-pointer transition-colors ${
+              dragOver ? 'border-brand bg-brand/10' : 'border-brand/50 bg-surface'
             }`}
           >
             <p className="text-xl">Drop a flyer here, or tap to choose one</p>
@@ -369,14 +369,14 @@ export default function CreateEvent() {
             <button
               type="button"
               onClick={() => cameraRef.current?.click()}
-              className="px-4 py-3 bg-zinc-800 rounded-xl text-sm font-medium"
+              className="px-4 min-h-[48px] bg-raised rounded-control text-sm font-medium"
             >
               Take photo
             </button>
             <button
               type="button"
               onClick={() => libraryRef.current?.click()}
-              className="px-4 py-3 bg-pink-600 rounded-xl text-sm font-semibold"
+              className="px-4 min-h-[48px] bg-brand text-brand-fg rounded-control text-sm font-bold"
             >
               Choose photo
             </button>
@@ -387,26 +387,26 @@ export default function CreateEvent() {
 
       {step === 2 && (
         <div className="text-center py-12">
-          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-xl bg-zinc-900 mb-6" />}
+          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-control bg-surface mb-6" />}
           {analyzing ? (
             <>
-              <div className="mx-auto mb-4 w-10 h-10 rounded-full border-2 border-pink-500 border-t-transparent animate-spin" aria-hidden="true" />
+              <div className="mx-auto mb-4 w-10 h-10 rounded-full border-2 border-brand border-t-transparent animate-spin" aria-hidden="true" />
               <p className="text-xl">Reading your flyer…</p>
               <p className="text-gray-400 mt-2 text-sm">Extracting title, tiers, people, venue and details</p>
-              <p className="mt-4 text-pink-400 animate-pulse">Analyzing with Grok…</p>
+              <p className="mt-4 text-brand animate-pulse">Analyzing with Grok…</p>
             </>
           ) : (
             <>
               <p className="text-xl text-red-300">Couldn&apos;t read that flyer</p>
               {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{error}</p>}
               <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-                <button type="button" onClick={() => file && analyzeFlyer(file)} className="px-6 py-3 bg-pink-600 rounded-xl font-semibold">
+                <button type="button" onClick={() => file && analyzeFlyer(file)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">
                   Try again
                 </button>
-                <button type="button" onClick={() => { setError(''); setStep(3) }} className="px-6 py-3 bg-zinc-700 rounded-xl">
+                <button type="button" onClick={() => { setError(''); setStep(3) }} className="px-6 py-3 bg-raised rounded-control">
                   Enter details manually
                 </button>
-                <button type="button" onClick={() => { setError(''); setStep(1) }} className="px-6 py-3 bg-zinc-800 rounded-xl">
+                <button type="button" onClick={() => { setError(''); setStep(1) }} className="px-6 py-3 bg-raised rounded-control">
                   Choose another flyer
                 </button>
               </div>
@@ -418,7 +418,7 @@ export default function CreateEvent() {
       {step === 3 && (
         <div className="space-y-5">
           {partial && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
-          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-80 object-contain rounded-xl bg-zinc-900" />}
+          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-80 object-contain rounded-control bg-surface" />}
 
           <Field id="title" label="Event title *">
             <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" className={`${inputClass} ${hl(lowConf('title'))}`} />
@@ -482,13 +482,13 @@ export default function CreateEvent() {
 
           {peopleLines}
 
-          <div className="border border-zinc-700 rounded-2xl p-4">
+          <div className="border border-white/10 rounded-card p-4">
             <div className="flex justify-between mb-3">
               <span className="font-medium">Ticket Tiers</span>
-              <button type="button" onClick={() => setTiers([...tiers, { name: 'Tier', price: 0, quantity: 50 }])} className="text-sm text-pink-400">+ Add</button>
+              <button type="button" onClick={() => setTiers([...tiers, { name: 'Tier', price: 0, quantity: 50 }])} className="touch -my-2 -mr-2 px-3 text-sm font-semibold text-brand">+ Add</button>
             </div>
             {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
-            <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs text-gray-500 px-1">
+            <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs text-gray-400 px-1">
               <span className="col-span-5">Label</span>
               <span className="col-span-3">Price</span>
               <span className="col-span-3">Quantity</span>
@@ -500,17 +500,17 @@ export default function CreateEvent() {
                   value={t.name}
                   onChange={e => updateTier(i, 'name', e.target.value)}
                   placeholder="Tier label (exact, from flyer)"
-                  className={`col-span-2 sm:col-span-5 bg-zinc-800 rounded-lg px-3 py-2 ${String(t.name || '').trim() && !lowConf('ticket_pricing_tiers') ? '' : 'ring-2 ring-amber-400'}`}
+                  className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${String(t.name || '').trim() && !lowConf('ticket_pricing_tiers') ? '' : 'ring-2 ring-amber-400'}`}
                 />
-                <input aria-label={`Tier ${i + 1} price`} type="number" value={t.price} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price" className="bg-zinc-800 rounded-lg px-3 py-2 sm:col-span-3" />
-                <input aria-label={`Tier ${i + 1} quantity`} type="number" value={t.quantity} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty" className="bg-zinc-800 rounded-lg px-3 py-2 sm:col-span-3" />
-                <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="text-red-400 sm:col-span-1 text-left sm:text-center" aria-label={`Remove tier ${i + 1}`}>✕</button>
+                <input aria-label={`Tier ${i + 1} price`} type="number" value={t.price} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                <input aria-label={`Tier ${i + 1} quantity`} type="number" value={t.quantity} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="touch text-red-400 sm:col-span-1 justify-self-start sm:justify-self-center" aria-label={`Remove tier ${i + 1}`}>✕</button>
               </div>
             ))}
           </div>
 
           {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
-            <div className="border border-zinc-700 rounded-2xl p-4 text-sm">
+            <div className="border border-white/10 rounded-card p-4 text-sm">
               <p className="font-medium mb-1">Table reservations</p>
               {dateMeta.table_reservation_info.text && <p className="text-gray-300">{dateMeta.table_reservation_info.text}</p>}
               {dateMeta.table_reservation_info.contact && <p className="text-gray-400">Contact: {dateMeta.table_reservation_info.contact}</p>}
@@ -518,11 +518,11 @@ export default function CreateEvent() {
             </div>
           )}
 
-          <div className="sticky bottom-0 -mx-2 sm:mx-0 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-zinc-950/95 backdrop-blur flex gap-3">
-            <button type="button" onClick={() => setStep(file ? 4 : 1)} className="px-6 py-3 bg-zinc-700 rounded-xl">
+          <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
+            <button type="button" onClick={() => setStep(file ? 4 : 1)} className="px-6 py-3 bg-raised rounded-control">
               {file ? 'Back to review' : 'Back'}
             </button>
-            <button type="button" onClick={() => setStep(4)} className="flex-1 bg-pink-600 py-3 rounded-xl font-semibold">
+            <button type="button" onClick={() => setStep(4)} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold">
               Review &amp; Confirm
             </button>
           </div>
@@ -531,15 +531,15 @@ export default function CreateEvent() {
 
       {step === 4 && (
         <div className="space-y-6">
-          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-xl" />}
-          <div className="bg-zinc-900 rounded-2xl p-5 space-y-2 text-sm">
+          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-control" />}
+          <div className="bg-surface rounded-card p-5 space-y-2 text-sm">
             <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
             <p>
               <span className="text-gray-400">Date:</span> {form.event_date || '—'}
               {form.start_time ? ` ${form.start_time}` : ''}
               {form.end_time ? `–${form.end_time}` : ''}
               {dateMeta?.tz ? ` (${dateMeta.tz})` : ''} <DateBadge meta={dateMeta} />
-              {dateMeta?.raw_date_text && <span className="block text-xs text-gray-500">Flyer says: {dateMeta.raw_date_text}</span>}
+              {dateMeta?.raw_date_text && <span className="block text-xs text-gray-400">Flyer says: {dateMeta.raw_date_text}</span>}
             </p>
             <ReviewFlagsBanner compact />
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
@@ -550,9 +550,9 @@ export default function CreateEvent() {
             {peopleLines}
           </div>
           {error && <p className="text-red-400 text-sm">{error}</p>}
-          <div className="sticky bottom-0 -mx-2 sm:mx-0 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-zinc-950/95 backdrop-blur flex gap-3">
-            <button type="button" onClick={() => setStep(3)} className="px-6 py-3 bg-zinc-700 rounded-xl">Edit</button>
-            <button type="button" onClick={publish} disabled={loading} className="flex-1 bg-pink-600 py-3 rounded-xl font-semibold disabled:opacity-60">
+          <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
+            <button type="button" onClick={() => setStep(3)} className="px-6 py-3 bg-raised rounded-control">Edit</button>
+            <button type="button" onClick={publish} disabled={loading} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold disabled:opacity-60">
               {loading ? 'Publishing…' : 'Confirm & Publish'}
             </button>
           </div>
