@@ -1,6 +1,7 @@
 // Share a link: native share sheet where available, otherwise copy to the clipboard.
+// `copyText` (default: the url) is what the clipboard fallback copies.
 // Resolves to 'shared' | 'copied' | 'cancelled' | 'failed'.
-export async function shareLink({ title, text, url }) {
+export async function shareLink({ title, text, url, copyText }) {
   if (navigator.share && (!navigator.canShare || navigator.canShare({ url }))) {
     try {
       await navigator.share({ title, text, url })
@@ -11,13 +12,13 @@ export async function shareLink({ title, text, url }) {
     }
   }
   try {
-    await navigator.clipboard.writeText(url)
+    await navigator.clipboard.writeText(copyText ?? url)
     return 'copied'
   } catch {
     // Last resort for insecure contexts / old WebViews.
     try {
       const ta = document.createElement('textarea')
-      ta.value = url
+      ta.value = copyText ?? url
       ta.setAttribute('readonly', '')
       ta.style.position = 'fixed'
       ta.style.opacity = '0'

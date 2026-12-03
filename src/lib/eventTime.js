@@ -105,7 +105,7 @@ export function initialIndex(events, now = new Date()) {
 
 const SHORT_MONTH_DAY = { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }
 
-// 'SAT, DEC 12' (+ ', 2025' when not the current year). Formatted in UTC from a UTC-pinned date so no zone shift.
+// 'Sat, Dec 12' (+ ', 2025' when not the current year). Formatted in UTC from a UTC-pinned date so no zone shift.
 export function formatDay(eventDate, now = new Date()) {
   const key = dateKey(eventDate)
   if (!key) return ''
@@ -113,7 +113,7 @@ export function formatDay(eventDate, now = new Date()) {
   const dt = new Date(Date.UTC(y, m - 1, d))
   let s = new Intl.DateTimeFormat('en-US', SHORT_MONTH_DAY).format(dt).replace(/^(\w+) /, '$1, ')
   if (y !== now.getFullYear()) s += `, ${y}`
-  return s.toUpperCase()
+  return s
 }
 
 export function formatTime(t) {
@@ -128,7 +128,7 @@ export function formatTimeRange(start, end) {
   const s = formatTime(start)
   if (!s) return ''
   const e = formatTime(end)
-  return e ? `${s}–${e}` : s
+  return e ? `${s} – ${e}` : s
 }
 
 // Relative badge text: 'Tonight', 'Tomorrow', 'In 3 days', 'Yesterday', '2 weeks ago', ...

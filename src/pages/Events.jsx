@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { RefreshIcon } from '../components/Icons'
-import { supabase } from '../lib/supabase'
-import { sortChronological, todayKey, addDays } from '../lib/eventTime'
+import { loadEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
-
-const PAST_LIMIT = 60
-const UPCOMING_LIMIT = 150
 
 export default function Events() {
   const [events, setEvents] = useState([])
@@ -14,22 +10,19 @@ export default function Events() {
   const [error, setError] = useState('')
   const [params] = useSearchParams()
 
-  const load = useCallback(async () => {
+  // A shared link (?focus=<id>) only applies to the first load; Refresh goes back to "now".
+  const [focusId, setFocusId] = useState(() => params.get('focus'))
+  const load = useCallback(async (focus = null) => {
     setLoading(true)
     setError('')
-    // Pivot one day back so an event that started last night and runs past midnight is still fetched.
-    const pivot = addDays(todayKey('America/Detroit'), -1)
-    const [recent, past] = await Promise.all([
-      supabase.from('events').select('*').gte('event_date', pivot).order('event_date', { ascending: true }).limit(UPCOMING_LIMIT),
-      supabase.from('events').select('*').lt('event_date', pivot).order('event_date', { ascending: false }).limit(PAST_LIMIT),
-    ])
-    const err = recent.error || past.error
-    if (err) setError(err.message || 'Could not load events')
-    else setEvents(sortChronological([...(past.data || []), ...(recent.data || [])]))
+    const r = await loadEvents({ focusId: focus })
+    if (r.error) setError(r.error)
+    else setEvents(r.events)
     setLoading(false)
   }, [])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => { load(focusId) }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
+  const refresh = () => { setFocusId(null); load() }
 
   // The swiper pans vertically-friendly but a pull-down at the top of the page would reload the browser tab
   // mid-swipe, so pull-to-refresh is switched off here only (other pages keep it). Refresh button replaces it.
@@ -48,15 +41,14 @@ export default function Events() {
           <div className="skeleton h-8 w-28" />
           <div className="skeleton h-11 w-11 rounded-full" />
         </div>
-        <div className="card p-3 sm:p-5">
+        <div className="px-1">
           <div className="skeleton h-6 w-28 rounded-full mb-3" />
-          <div className="skeleton h-7 w-4/5 mb-4" />
-          <div className="grid grid-cols-[42%_minmax(0,1fr)] gap-3">
-            <div className="skeleton aspect-[4/5] rounded-control" />
+          <div className="skeleton h-8 w-4/5 mb-5" />
+          <div className="grid grid-cols-[42%_minmax(0,1fr)] gap-4">
+            <div className="skeleton aspect-[4/5] rounded-[1.75rem]" />
             <div className="space-y-3">
               <div className="skeleton h-8 w-4/5" /><div className="skeleton h-5 w-1/2" />
-              <div className="skeleton h-5 w-full" /><div className="skeleton h-5 w-2/3" />
-              <div className="skeleton h-8 w-full" />
+              <div className="skeleton h-5 w-full" /><div className="skeleton h-8 w-2/3 rounded-full" />
             </div>
           </div>
         </div>
@@ -68,7 +60,7 @@ export default function Events() {
     return (
       <div className="max-w-3xl mx-auto text-center py-16">
         <p className="text-red-400 mb-4">{error}</p>
-        <button type="button" onClick={load} className="px-5 min-h-[44px] rounded-control bg-brand text-brand-fg font-semibold">Try again</button>
+        <button type="button" onClick={refresh} className="px-5 min-h-[44px] rounded-control bg-brand text-brand-fg font-semibold">Try again</button>
       </div>
     )
   }
@@ -84,16 +76,13 @@ export default function Events() {
 
   return (
     <div className="max-w-3xl mx-auto">
-      <div className="flex items-start justify-between gap-3 mb-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold mb-1">Events</h1>
-          <p className="text-gray-400 text-sm">Swipe through the scene in date order: past, happening now, and upcoming.</p>
-        </div>
-        <button type="button" onClick={load} className="touch shrink-0 rounded-full bg-raised text-gray-300" aria-label="Refresh events">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold tracking-tight sm:text-3xl">Events</h1>
+        <button type="button" onClick={refresh} className="touch shrink-0 rounded-full bg-white/[0.07] text-gray-300" aria-label="Refresh events">
           <RefreshIcon width="20" height="20" />
         </button>
       </div>
-      <EventSwiper events={events} focusId={params.get('focus')} />
+      <EventSwiper events={events} focusId={focusId} />
     </div>
   )
 }

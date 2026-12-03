@@ -22,10 +22,13 @@ export default {
         'page-in': { from: { opacity: '0', transform: 'translateY(8px)' }, to: { opacity: '1', transform: 'none' } },
         'sheet-in': { from: { opacity: '0', transform: 'translateY(16px)' }, to: { opacity: '1', transform: 'none' } },
         shimmer: { '100%': { transform: 'translateX(100%)' } },
+        bloom: { from: { opacity: '0' }, to: { opacity: '0.5' } },
       },
       animation: {
-        'page-in': 'page-in 220ms cubic-bezier(.2,.8,.2,1) both',
+        // 'backwards', not 'both': a lingering transform:matrix() would become the containing block for the fixed action bar
+        'page-in': 'page-in 220ms cubic-bezier(.2,.8,.2,1) backwards',
         'sheet-in': 'sheet-in 260ms cubic-bezier(.2,.8,.2,1) both',
+        bloom: 'bloom 700ms ease-out both',
       },
     },
   },

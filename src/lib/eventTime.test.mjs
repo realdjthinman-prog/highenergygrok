@@ -2,10 +2,10 @@ import * as T from './eventTime.js'
 import assert from 'node:assert'
 // Off-by-one: formatDay must not shift for a date-only value, in any process TZ
 const now = new Date('2026-12-03T17:00:00Z') // 12:00 PM Detroit
-assert.equal(T.formatDay('2026-12-12', now), 'SAT, DEC 12')
-assert.equal(T.formatDay('2026-12-12T00:00:00.000Z', now), 'SAT, DEC 12')
-assert.equal(T.formatDay('2025-12-12', now), 'FRI, DEC 12, 2025')
-assert.equal(T.formatTimeRange('21:00', '02:00'), '9 PM–2 AM')
+assert.equal(T.formatDay('2026-12-12', now), 'Sat, Dec 12')
+assert.equal(T.formatDay('2026-12-12T00:00:00.000Z', now), 'Sat, Dec 12')
+assert.equal(T.formatDay('2025-12-12', now), 'Fri, Dec 12, 2025')
+assert.equal(T.formatTimeRange('21:00', '02:00'), '9 PM – 2 AM')
 assert.equal(T.formatTime('09:30'), '9:30 AM'); assert.equal(T.formatTime('00:00'), '12 AM')
 const mk = (date, s, e, extra={}) => ({ event_date: date, start_time: s, end_time: e, ...extra })
 // wall-clock fallback: 12:00 PM Dec 3 Detroit

@@ -1,11 +1,63 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInstallState, promptInstall } from '../lib/install'
 import { shareLink } from '../lib/share'
-import { UserIcon, ShareIcon } from '../components/Icons'
+import { UserIcon, ShareIcon, StarIcon } from '../components/Icons'
+import { useFollows, nextEventFor } from '../lib/follow'
+import { loadEvents } from '../lib/events'
+import { eventStatus, formatDay } from '../lib/eventTime'
+import { calmTitle } from '../lib/text'
 
 function Row({ children, ...p }) {
   return <div className="flex items-center justify-between gap-3 border-t border-white/10 first:border-t-0 px-4 py-3 min-h-[56px]" {...p}>{children}</div>
+}
+
+// "Your entertainers": who you follow and when you can next catch them. Tap a row to open that event in the swiper.
+function Entertainers() {
+  const follows = useFollows()
+  const [events, setEvents] = useState(null)
+  const hasAny = follows.items.length > 0
+
+  useEffect(() => {
+    if (!hasAny || events) return
+    let live = true
+    loadEvents().then(r => { if (live) setEvents(r.events) })
+    return () => { live = false }
+  }, [hasAny, events])
+
+  return (
+    <section aria-label="Your entertainers" data-testid="your-entertainers">
+      <h2 className="mb-2 px-1 text-lg font-semibold">Your entertainers</h2>
+      {!hasAny ? (
+        <div className="card p-5 text-sm text-gray-400">
+          <p className="mb-3 flex items-center gap-2 text-gray-200"><StarIcon width="16" height="16" className="text-brand" /> Follow the artists, DJs and sounds you like.</p>
+          Tap a name on any event, or the Follow button, and their next event shows up here.
+          <Link to="/" className="mt-3 flex min-h-[44px] items-center justify-center rounded-full bg-brand font-semibold text-brand-fg">Find events</Link>
+        </div>
+      ) : (
+        <ul className="card overflow-hidden">
+          {[...follows.items].sort((a, b) => a.name.localeCompare(b.name)).map(f => {
+            const hit = events ? nextEventFor(f.key, events, eventStatus) : null
+            const ev = hit?.event
+            return (
+              <li key={f.key} className="flex items-center gap-3 border-t border-white/10 px-4 py-3 first:border-t-0">
+                <Link to={ev ? `/?focus=${encodeURIComponent(ev.id)}` : '/'} className="min-h-[44px] min-w-0 flex-1 py-0.5">
+                  <p className="truncate font-medium">{f.name}</p>
+                  <p className="line-clamp-2 text-sm text-gray-400">
+                    {!events ? 'Looking for their next event…'
+                      : !ev ? 'No events listed yet'
+                      : hit.past ? `Last seen ${formatDay(ev.event_date)} · ${calmTitle(ev.title)}`
+                      : `${eventStatus(ev) === 'live' ? 'On now' : `Next: ${formatDay(ev.event_date)}`} · ${ev.venue || calmTitle(ev.title)}`}
+                  </p>
+                </Link>
+                <button type="button" onClick={() => follows.unfollow(f.key)} className="touch shrink-0 rounded-full bg-brand/15 px-4 text-sm font-medium text-brand ring-1 ring-brand/40" aria-label={`Unfollow ${f.name}`}>Following</button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
 }
 
 export default function Profile() {
@@ -19,7 +71,7 @@ export default function Profile() {
 
   return (
     <div className="mx-auto max-w-xl space-y-4">
-      <h1 className="text-2xl sm:text-3xl font-bold">Profile</h1>
+      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Profile</h1>
 
       <section className="card p-5 flex items-center gap-4">
         <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-raised text-brand"><UserIcon width="28" height="28" /></span>
@@ -31,6 +83,8 @@ export default function Profile() {
       <a href="https://highenergy.app/login" target="_blank" rel="noopener noreferrer" className="flex min-h-[48px] items-center justify-center rounded-control bg-brand font-bold text-brand-fg">
         Sign in on highenergy.app
       </a>
+
+      <Entertainers />
 
       <section className="card overflow-hidden" aria-label="App">
         <Row>
