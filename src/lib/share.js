@@ -1,0 +1,33 @@
+// Share a link: native share sheet where available, otherwise copy to the clipboard.
+// Resolves to 'shared' | 'copied' | 'cancelled' | 'failed'.
+export async function shareLink({ title, text, url }) {
+  if (navigator.share && (!navigator.canShare || navigator.canShare({ url }))) {
+    try {
+      await navigator.share({ title, text, url })
+      return 'shared'
+    } catch (e) {
+      if (e?.name === 'AbortError') return 'cancelled'
+      // fall through to copy
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url)
+    return 'copied'
+  } catch {
+    // Last resort for insecure contexts / old WebViews.
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = url
+      ta.setAttribute('readonly', '')
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      return ok ? 'copied' : 'failed'
+    } catch {
+      return 'failed'
+    }
+  }
+}

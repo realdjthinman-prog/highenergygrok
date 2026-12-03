@@ -1,22 +1,23 @@
 import { useState } from 'react'
+import { shareLink } from '../lib/share'
 import {
   eventStatus, relativeLabel, formatDay, formatTimeRange, formatPrice, mapsUrl, dateKey, todayKey, dayDiff,
 } from '../lib/eventTime'
 
 const STATUS = {
-  past: { text: 'Past', chip: 'bg-zinc-700 text-gray-200' },
+  past: { text: 'Past', chip: 'bg-raised text-gray-200' },
   live: { text: 'Happening now', chip: 'bg-red-500 text-white animate-pulse' },
   upcoming: { text: 'Upcoming', chip: 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40' },
 }
 
-// Date colour mirrors the original's "proximity" glow: tonight orange, tomorrow amber, otherwise brand pink.
+// Date colour mirrors the original's "proximity" glow: tonight orange, tomorrow amber, otherwise brand gold.
 function dateColor(ev, status, now) {
   if (status === 'past') return 'text-gray-400'
   if (status === 'live') return 'text-red-400'
   const diff = dayDiff(todayKey(ev.event_tz || 'America/Detroit', now), dateKey(ev.event_date))
   if (diff === 0) return 'text-orange-400'
-  if (diff === 1) return 'text-amber-300'
-  return 'text-pink-400'
+  if (diff === 1) return 'text-orange-300'
+  return 'text-brand'
 }
 
 function people(list) {
@@ -24,7 +25,7 @@ function people(list) {
 }
 
 function Label({ children }) {
-  return <p className="text-[11px] uppercase tracking-wider text-gray-500 font-semibold mb-1">{children}</p>
+  return <p className="text-[11px] uppercase tracking-wider text-gray-400 font-semibold mb-1">{children}</p>
 }
 
 export default function EventSlide({ ev, now, index, total, onOpenFlyer }) {
@@ -40,31 +41,27 @@ export default function EventSlide({ ev, now, index, total, onOpenFlyer }) {
 
   async function share() {
     const url = `${window.location.origin}/?focus=${encodeURIComponent(ev.id)}`
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: ev.title, url })
-        return
-      }
-      await navigator.clipboard.writeText(url)
-      setShared('Link copied')
+    const r = await shareLink({ title: ev.title, text: `${ev.title}${ev.venue ? ' at ' + ev.venue : ''}`, url })
+    if (r === 'copied' || r === 'failed') {
+      setShared(r === 'copied' ? 'Link copied' : 'Couldn’t copy')
       setTimeout(() => setShared(''), 1800)
-    } catch { /* user cancelled share sheet */ }
+    }
   }
 
   return (
     <article
-      className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3 sm:p-5"
+      className="card p-3 sm:p-5"
       aria-label={`${ev.title}, ${st.text}`}
       data-status={status}
       data-testid="event-slide"
     >
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className={`text-xs font-bold uppercase tracking-wide px-2.5 py-1 rounded-full ${st.chip}`} data-testid="status-chip">{st.text}</span>
+          <span className={`text-xs font-bold uppercase tracking-wide px-2.5 py-1 rounded-full whitespace-nowrap ${st.chip}`} data-testid="status-chip">{st.text}</span>
           {rel && status !== 'live' && <span className="text-xs text-gray-400">{rel}</span>}
           {cancelled && <span className="text-xs font-bold uppercase px-2 py-1 rounded-full bg-amber-500 text-black">{ev.status}</span>}
         </div>
-        <button type="button" onClick={share} className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-zinc-800 text-gray-200 active:bg-zinc-700" aria-label={`Share ${ev.title}`}>
+        <button type="button" onClick={share} className="touch shrink-0 text-xs px-4 rounded-control bg-raised text-gray-200" aria-label={`Share ${ev.title}`}>
           {shared || 'Share'}
         </button>
       </div>
@@ -76,13 +73,13 @@ export default function EventSlide({ ev, now, index, total, onOpenFlyer }) {
         <button
           type="button"
           onClick={() => ev.flyer_url && onOpenFlyer(ev)}
-          className="block self-start rounded-xl overflow-hidden bg-zinc-950 aspect-[4/5] cursor-zoom-in"
+          className="block self-start rounded-control overflow-hidden bg-ink aspect-[4/5] cursor-zoom-in"
           aria-label={`View flyer for ${ev.title}`}
         >
           {ev.flyer_url ? (
             <img src={ev.flyer_url} alt="" loading="lazy" draggable="false" className={`w-full h-full object-contain ${status === 'past' ? 'opacity-80' : ''}`} />
           ) : (
-            <span className="flex w-full h-full items-center justify-center text-gray-600 text-xs">No flyer</span>
+            <span className="flex w-full h-full items-center justify-center text-gray-500 text-xs">No flyer</span>
           )}
         </button>
 
@@ -102,7 +99,7 @@ export default function EventSlide({ ev, now, index, total, onOpenFlyer }) {
                 href={mapsUrl(ev.venue, ev.venue_address, ev.city, ev.state)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-xs sm:text-sm text-gray-400 underline decoration-zinc-600 underline-offset-2 break-words"
+                className="inline-flex items-center min-h-[44px] -my-2.5 text-xs sm:text-sm text-gray-400 underline decoration-white/20 underline-offset-2 break-words"
               >
                 {[ev.venue_address, place].filter(Boolean).join(', ') || 'Open map'}
               </a>
@@ -114,7 +111,7 @@ export default function EventSlide({ ev, now, index, total, onOpenFlyer }) {
               <Label>Entertainers</Label>
               <div className="flex flex-wrap gap-1.5">
                 {performers.map((n, i) => (
-                  <span key={i} className="px-2 py-1 rounded-md bg-zinc-800 text-xs sm:text-sm font-medium">{n}</span>
+                  <span key={i} className="px-2 py-1 rounded-md bg-raised text-xs sm:text-sm font-medium">{n}</span>
                 ))}
               </div>
             </div>
@@ -131,7 +128,7 @@ export default function EventSlide({ ev, now, index, total, onOpenFlyer }) {
                 </ul>
               )}
               {ev.ticket_url && (
-                <a href={ev.ticket_url} target="_blank" rel="noopener noreferrer" className="inline-block mt-1.5 px-3 py-1.5 rounded-lg bg-pink-600 text-sm font-semibold">
+                <a href={ev.ticket_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center mt-1.5 px-4 min-h-[44px] rounded-control bg-brand text-brand-fg text-sm font-bold">
                   Get tickets
                 </a>
               )}
