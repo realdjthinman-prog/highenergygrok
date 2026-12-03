@@ -1,6 +1,37 @@
 import { useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useNavigate } from 'react-router-dom'
+import { formInstants } from '../lib/tz'
+
+// Small badge shown next to the date when the analysis inferred the year or wants a second look
+function DateBadge({ meta }) {
+  if (!meta || (!meta.needs_review && !meta.year_inferred)) return null
+  const check = meta.needs_review
+  return (
+    <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-zinc-700 text-gray-300'}`}>
+      {check ? 'Check date' : 'Year inferred'}
+    </span>
+  )
+}
+
+// Reasons the date/time/price block should be double-checked by a human (drives the amber highlights)
+export function reviewFlags(meta, tiers) {
+  const flags = []
+  if (!meta) return flags
+  if (meta.year_inferred) flags.push('Year was not printed on the flyer; it was inferred. Confirm the year.')
+  if (!meta.tz) flags.push('No time zone could be determined from the address. Set the venue address or confirm the time zone.')
+  else if (meta.tz_source && !['geocoded', 'provided'].includes(meta.tz_source)) flags.push(`Time zone ${meta.tz} is an estimate (${meta.tz_source}). Confirm it.`)
+  if (meta.is_range) flags.push('Flyer lists a date range; only the first day is filled in.')
+  else if (meta.date_count > 1) flags.push(`Flyer lists ${meta.date_count} dates; only the first is filled in.`)
+  if (meta.recurring) flags.push(`Recurring event ("${meta.recurring}"); confirm the date.`)
+  if (meta.needs_review) flags.push('Date analysis asked for review.')
+  if (tiers.some(t => !String(t.name || '').trim())) flags.push('A ticket tier has no label; type the exact label from the flyer.')
+  for (const w of meta.warnings || []) if (!flags.includes(w)) flags.push(w)
+  return flags
+}
+
+// Model confidence below this (per field) is highlighted for review
+const LOW_CONF = 0.7
 
 export default function CreateEvent() {
   const nav = useNavigate()
@@ -24,6 +55,7 @@ export default function CreateEvent() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [partial, setPartial] = useState(false)
+  const [dateMeta, setDateMeta] = useState(null)
 
   async function onFile(e) {
     const f = e.target.files?.[0]
@@ -38,6 +70,7 @@ export default function CreateEvent() {
     setAnalyzing(true)
     setError('')
     setPartial(false)
+    setDateMeta(null)
     try {
       const base64 = await new Promise((resolve, reject) => {
         const reader = new FileReader()
@@ -87,6 +120,20 @@ export default function CreateEvent() {
       if (Array.isArray(data.ig_tags)) setIgTags(data.ig_tags)
       if (Array.isArray(data.genre_tags)) setGenreTags(data.genre_tags)
 
+      setDateMeta({
+        raw_date_text: data.raw_date_text || '',
+        tz: data.tz || null,
+        tz_source: data.tz_source || null,
+        needs_review: !!data.needs_review,
+        year_inferred: !!data.year_inferred,
+        is_range: !!data.date_info?.is_range,
+        date_count: Array.isArray(data.date_info?.dates) ? data.date_info.dates.length : 0,
+        recurring: data.date_info?.recurring || null,
+        ticket_price_raw: data.ticket_price_raw || '',
+        confidence: data.confidence && typeof data.confidence === 'object' ? data.confidence : {},
+        table_reservation_info: data.table_reservation_info || null,
+        warnings: Array.isArray(data.warnings) ? data.warnings : []
+      })
       setPartial(!!data._partial)
       setStep(3)
     } catch (err) {
@@ -96,6 +143,12 @@ export default function CreateEvent() {
       setAnalyzing(false)
     }
   }
+
+  const flags = reviewFlags(dateMeta, tiers)
+  const lowConf = (key) => typeof dateMeta?.confidence?.[key] === 'number' && dateMeta.confidence[key] < LOW_CONF
+  const hl = (on) => (on ? 'ring-2 ring-amber-400' : '')
+  const lowKeys = Object.keys(dateMeta?.confidence || {}).filter(lowConf)
+  const dateNeedsCheck = !!dateMeta && (dateMeta.year_inferred || dateMeta.needs_review || lowConf('date_info') || dateMeta.is_range || dateMeta.date_count > 1 || !!dateMeta.recurring)
 
   function updateField(key, value) { setForm(prev => ({ ...prev, [key]: value })) }
 
@@ -116,6 +169,8 @@ export default function CreateEvent() {
       if (upErr) throw upErr
       const { data: urlData } = supabase.storage.from('flyers').getPublicUrl(path)
 
+      const { startsAt, endsAt } = formInstants(form.event_date, form.start_time, form.end_time, dateMeta?.tz)
+
       const event = {
         title: form.title,
         description: form.description || null,
@@ -125,6 +180,11 @@ export default function CreateEvent() {
         event_date: form.event_date,
         start_time: form.start_time || null,
         end_time: form.end_time || null,
+        raw_date_text: dateMeta?.raw_date_text || null,
+        event_tz: dateMeta?.tz || null,
+        starts_at: startsAt,
+        ends_at: endsAt,
+        needs_review: !!dateMeta?.needs_review,
         ticket_url: form.ticket_url || null,
         ticket_pricing_tiers: tiers,
         ticketing_mode: tiers.some(t => t.price > 0) ? 'in_app' : 'display',
@@ -182,20 +242,35 @@ export default function CreateEvent() {
           {partial && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
           {preview && <img src={preview} className="w-full max-h-80 object-contain rounded-xl bg-zinc-900" />}
 
-          <input value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title *" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
+          <input value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title *" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('title'))}`} />
           <div className="grid grid-cols-2 gap-4">
-            <input type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className="bg-zinc-800 rounded-xl px-4 py-3" />
+            <input type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className={`bg-zinc-800 rounded-xl px-4 py-3 ${dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
             <input type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className="bg-zinc-800 rounded-xl px-4 py-3" />
           </div>
-          <input value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue *" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
-          <input value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
+          {dateMeta && (dateMeta.raw_date_text || dateMeta.tz || dateNeedsCheck) && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 -mt-3">
+              {dateMeta.raw_date_text && <span>Flyer says: <span className="text-gray-200">{dateMeta.raw_date_text}</span></span>}
+              <DateBadge meta={dateMeta} />
+              {dateMeta.tz && <span className={dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? 'text-amber-400' : ''}>Time zone: {dateMeta.tz}{dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? ' (estimated)' : ''}</span>}
+              {!dateMeta.tz && <span className="text-amber-400">Time zone: unknown</span>}
+              {dateMeta.year_inferred && <span className="text-amber-400">Year: inferred</span>}
+            </div>
+          )}
+          {(flags.length > 0 || lowKeys.length > 0) && (
+            <div className="border border-amber-500/50 bg-amber-500/10 rounded-xl p-3 text-xs text-amber-300 space-y-1" data-testid="review-flags">
+              <p className="font-medium">Please check before publishing</p>
+              <ul className="list-disc pl-4">{flags.map((f, i) => <li key={i}>{f}</li>)}{lowKeys.length > 0 && <li>Low confidence: {lowKeys.map(k => k.replace(/_/g, ' ')).join(', ')}</li>}</ul>
+            </div>
+          )}
+          <input value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue *" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('venue'))}`} />
+          <input value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('address'))}`} />
           <div className="grid grid-cols-2 gap-4">
             <input value={form.city} onChange={e => updateField('city', e.target.value)} placeholder="City" className="bg-zinc-800 rounded-xl px-4 py-3" />
             <input value={form.state} onChange={e => updateField('state', e.target.value)} placeholder="State" className="bg-zinc-800 rounded-xl px-4 py-3" />
           </div>
           <textarea value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
 
-          <input value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="Ticket URL" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
+          <input value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="Ticket URL" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('ticket_url'))}`} />
           <input value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
           <div className="grid grid-cols-2 gap-4">
             <input value={form.age_restriction} onChange={e => updateField('age_restriction', e.target.value)} placeholder="Age (21+)" className="bg-zinc-800 rounded-xl px-4 py-3" />
@@ -215,15 +290,25 @@ export default function CreateEvent() {
               <span className="font-medium">Ticket Tiers</span>
               <button type="button" onClick={() => setTiers([...tiers, { name: 'Tier', price: 0, quantity: 50 }])} className="text-sm text-pink-400">+ Add</button>
             </div>
+            {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
             {tiers.map((t, i) => (
               <div key={i} className="grid grid-cols-12 gap-2 mb-2 text-sm">
-                <input value={t.name} onChange={e => updateTier(i, 'name', e.target.value)} className="col-span-5 bg-zinc-800 rounded-lg px-3 py-2" />
+                <input value={t.name} onChange={e => updateTier(i, 'name', e.target.value)} placeholder="Tier label (exact, from flyer)" className={`col-span-5 bg-zinc-800 rounded-lg px-3 py-2 ${String(t.name || '').trim() && !lowConf('ticket_pricing_tiers') ? '' : 'ring-2 ring-amber-400'}`} />
                 <input type="number" value={t.price} onChange={e => updateTier(i, 'price', e.target.value)} className="col-span-3 bg-zinc-800 rounded-lg px-3 py-2" />
                 <input type="number" value={t.quantity} onChange={e => updateTier(i, 'quantity', e.target.value)} className="col-span-3 bg-zinc-800 rounded-lg px-3 py-2" />
                 <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="text-red-400">✕</button>
               </div>
             ))}
           </div>
+
+          {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
+            <div className="border border-zinc-700 rounded-2xl p-4 text-sm">
+              <p className="font-medium mb-1">Table reservations</p>
+              {dateMeta.table_reservation_info.text && <p className="text-gray-300">{dateMeta.table_reservation_info.text}</p>}
+              {dateMeta.table_reservation_info.contact && <p className="text-gray-400">Contact: {dateMeta.table_reservation_info.contact}</p>}
+              {dateMeta.table_reservation_info.url && <p className="text-gray-400">{dateMeta.table_reservation_info.url}</p>}
+            </div>
+          )}
 
           <div className="flex gap-3">
             <button onClick={() => setStep(1)} className="px-6 py-3 bg-zinc-700 rounded-xl">Back</button>
@@ -237,7 +322,11 @@ export default function CreateEvent() {
           {preview && <img src={preview} className="w-full max-h-64 object-contain rounded-xl" />}
           <div className="bg-zinc-900 rounded-2xl p-5 space-y-2 text-sm">
             <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
-            <p><span className="text-gray-400">Date:</span> {form.event_date || '—'}</p>
+            <p>
+              <span className="text-gray-400">Date:</span> {form.event_date || '—'}{form.start_time ? ` ${form.start_time}` : ''}{dateMeta?.tz ? ` (${dateMeta.tz})` : ''} <DateBadge meta={dateMeta} />
+              {dateMeta?.raw_date_text && <span className="block text-xs text-gray-500">Flyer says: {dateMeta.raw_date_text}</span>}
+            </p>
+            {(flags.length > 0 || lowKeys.length > 0 || partial) && <p className="text-xs text-amber-300 border border-amber-500/50 bg-amber-500/10 rounded-lg p-2">⚠ Please check: {flags.length + lowKeys.length + (partial ? 1 : 0)} item(s) flagged for review. Use Edit to review them before publishing.</p>}
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
             <p><span className="text-gray-400">Tiers:</span> {tiers.map(t => `${t.name} ($${t.price})`).join(', ')}</p>
