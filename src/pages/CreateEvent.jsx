@@ -41,15 +41,29 @@ export default function CreateEvent() {
         reader.readAsDataURL(imageFile)
       })
 
-      const { data, error } = await supabase.functions.invoke('analyze-flyer', {
-        body: {
+      const url = 'https://amcigukirevotwxzjlxq.supabase.co/functions/v1/analyze-flyer'
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA',
+          'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
+        },
+        body: JSON.stringify({
           imageBase64: base64,
           mimeType: imageFile.type || 'image/jpeg'
-        }
+        })
       })
 
-      if (error) throw error
-      if (data?.error) throw new Error(data.error)
+      const text = await res.text()
+      console.log('Edge Function status:', res.status, text)
+
+      if (!res.ok) {
+        throw new Error(`Function returned ${res.status}: ${text}`)
+      }
+
+      const data = JSON.parse(text)
+      if (data.error) throw new Error(data.error)
 
       setForm(prev => ({
         ...prev,
@@ -70,6 +84,7 @@ export default function CreateEvent() {
 
       setStep(3)
     } catch (err) {
+      console.error(err)
       setError(err.message || 'Analysis failed')
       setStep(3)
     } finally {
@@ -129,20 +144,11 @@ export default function CreateEvent() {
 
       {step === 1 && (
         <div className="space-y-4">
-          <div
-            className="border-2 border-dashed border-pink-500/50 rounded-2xl p-12 text-center cursor-pointer bg-zinc-900/40"
-            onClick={() => document.getElementById('flyer').click()}
-          >
+          <div className="border-2 border-dashed border-pink-500/50 rounded-2xl p-12 text-center cursor-pointer bg-zinc-900/40" onClick={() => document.getElementById('flyer').click()}>
             <p className="text-xl">Click here to upload flyer</p>
             <p className="text-gray-400 mt-2 text-sm">or drag & drop</p>
           </div>
-          <input
-            id="flyer"
-            type="file"
-            accept="image/*"
-            className="block w-full text-sm text-gray-400"
-            onChange={onFile}
-          />
+          <input id="flyer" type="file" accept="image/*" className="block w-full text-sm text-gray-400" onChange={onFile} />
         </div>
       )}
 
@@ -167,7 +173,6 @@ export default function CreateEvent() {
           <input value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue *" className="w-full bg-zinc-800 rounded-xl px-4 py-3" required />
           <input value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Address" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
           <textarea value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
-
           <div className="border border-zinc-700 rounded-2xl p-4">
             <div className="flex justify-between mb-3">
               <span className="font-medium">Ticket Tiers</span>
@@ -182,7 +187,6 @@ export default function CreateEvent() {
               </div>
             ))}
           </div>
-
           <div className="flex gap-3">
             <button onClick={() => setStep(1)} className="px-6 py-3 bg-zinc-700 rounded-xl">Back</button>
             <button onClick={() => setStep(4)} className="flex-1 bg-pink-600 py-3 rounded-xl font-semibold">Review & Confirm</button>
