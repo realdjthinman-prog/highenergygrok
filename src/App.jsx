@@ -12,7 +12,7 @@ export default function App() {
         <Link to="/create" className="text-gray-300 hover:text-white">Create Event</Link>
         <Link to="/tickets" className="text-gray-300 hover:text-white">My Tickets</Link>
       </nav>
-      <main className="p-6">
+      <main className="p-4 sm:p-6">
         <Routes>
           <Route path="/" element={<Events />} />
           <Route path="/create" element={<CreateEvent />} />
