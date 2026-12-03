@@ -30,6 +30,9 @@ export function reviewFlags(meta, tiers) {
   return flags
 }
 
+// Model confidence below this (per field) is highlighted for review
+const LOW_CONF = 0.7
+
 export default function CreateEvent() {
   const nav = useNavigate()
   const [step, setStep] = useState(1)
@@ -127,6 +130,7 @@ export default function CreateEvent() {
         date_count: Array.isArray(data.date_info?.dates) ? data.date_info.dates.length : 0,
         recurring: data.date_info?.recurring || null,
         ticket_price_raw: data.ticket_price_raw || '',
+        confidence: data.confidence && typeof data.confidence === 'object' ? data.confidence : {},
         table_reservation_info: data.table_reservation_info || null,
         warnings: Array.isArray(data.warnings) ? data.warnings : []
       })
@@ -141,7 +145,10 @@ export default function CreateEvent() {
   }
 
   const flags = reviewFlags(dateMeta, tiers)
-  const dateNeedsCheck = !!dateMeta && (dateMeta.year_inferred || dateMeta.needs_review || dateMeta.is_range || dateMeta.date_count > 1 || !!dateMeta.recurring)
+  const lowConf = (key) => typeof dateMeta?.confidence?.[key] === 'number' && dateMeta.confidence[key] < LOW_CONF
+  const hl = (on) => (on ? 'ring-2 ring-amber-400' : '')
+  const lowKeys = Object.keys(dateMeta?.confidence || {}).filter(lowConf)
+  const dateNeedsCheck = !!dateMeta && (dateMeta.year_inferred || dateMeta.needs_review || lowConf('date_info') || dateMeta.is_range || dateMeta.date_count > 1 || !!dateMeta.recurring)
 
   function updateField(key, value) { setForm(prev => ({ ...prev, [key]: value })) }
 
@@ -235,7 +242,7 @@ export default function CreateEvent() {
           {partial && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
           {preview && <img src={preview} className="w-full max-h-80 object-contain rounded-xl bg-zinc-900" />}
 
-          <input value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title *" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
+          <input value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title *" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('title'))}`} />
           <div className="grid grid-cols-2 gap-4">
             <input type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className={`bg-zinc-800 rounded-xl px-4 py-3 ${dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
             <input type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className="bg-zinc-800 rounded-xl px-4 py-3" />
@@ -249,21 +256,21 @@ export default function CreateEvent() {
               {dateMeta.year_inferred && <span className="text-amber-400">Year: inferred</span>}
             </div>
           )}
-          {flags.length > 0 && (
+          {(flags.length > 0 || lowKeys.length > 0) && (
             <div className="border border-amber-500/50 bg-amber-500/10 rounded-xl p-3 text-xs text-amber-300 space-y-1" data-testid="review-flags">
-              <p className="font-medium">Needs review</p>
-              <ul className="list-disc pl-4">{flags.map((f, i) => <li key={i}>{f}</li>)}</ul>
+              <p className="font-medium">Please check before publishing</p>
+              <ul className="list-disc pl-4">{flags.map((f, i) => <li key={i}>{f}</li>)}{lowKeys.length > 0 && <li>Low confidence: {lowKeys.map(k => k.replace(/_/g, ' ')).join(', ')}</li>}</ul>
             </div>
           )}
-          <input value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue *" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
-          <input value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
+          <input value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue *" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('venue'))}`} />
+          <input value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('address'))}`} />
           <div className="grid grid-cols-2 gap-4">
             <input value={form.city} onChange={e => updateField('city', e.target.value)} placeholder="City" className="bg-zinc-800 rounded-xl px-4 py-3" />
             <input value={form.state} onChange={e => updateField('state', e.target.value)} placeholder="State" className="bg-zinc-800 rounded-xl px-4 py-3" />
           </div>
           <textarea value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
 
-          <input value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="Ticket URL" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
+          <input value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="Ticket URL" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('ticket_url'))}`} />
           <input value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
           <div className="grid grid-cols-2 gap-4">
             <input value={form.age_restriction} onChange={e => updateField('age_restriction', e.target.value)} placeholder="Age (21+)" className="bg-zinc-800 rounded-xl px-4 py-3" />
@@ -286,7 +293,7 @@ export default function CreateEvent() {
             {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
             {tiers.map((t, i) => (
               <div key={i} className="grid grid-cols-12 gap-2 mb-2 text-sm">
-                <input value={t.name} onChange={e => updateTier(i, 'name', e.target.value)} placeholder="Tier label (exact, from flyer)" className={`col-span-5 bg-zinc-800 rounded-lg px-3 py-2 ${String(t.name || '').trim() ? '' : 'ring-2 ring-amber-400'}`} />
+                <input value={t.name} onChange={e => updateTier(i, 'name', e.target.value)} placeholder="Tier label (exact, from flyer)" className={`col-span-5 bg-zinc-800 rounded-lg px-3 py-2 ${String(t.name || '').trim() && !lowConf('ticket_pricing_tiers') ? '' : 'ring-2 ring-amber-400'}`} />
                 <input type="number" value={t.price} onChange={e => updateTier(i, 'price', e.target.value)} className="col-span-3 bg-zinc-800 rounded-lg px-3 py-2" />
                 <input type="number" value={t.quantity} onChange={e => updateTier(i, 'quantity', e.target.value)} className="col-span-3 bg-zinc-800 rounded-lg px-3 py-2" />
                 <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="text-red-400">✕</button>
@@ -319,7 +326,7 @@ export default function CreateEvent() {
               <span className="text-gray-400">Date:</span> {form.event_date || '—'}{form.start_time ? ` ${form.start_time}` : ''}{dateMeta?.tz ? ` (${dateMeta.tz})` : ''} <DateBadge meta={dateMeta} />
               {dateMeta?.raw_date_text && <span className="block text-xs text-gray-500">Flyer says: {dateMeta.raw_date_text}</span>}
             </p>
-            {flags.length > 0 && <p className="text-xs text-amber-400">⚠ {flags.length} item{flags.length > 1 ? 's' : ''} flagged for review (see previous step)</p>}
+            {(flags.length > 0 || lowKeys.length > 0 || partial) && <p className="text-xs text-amber-300 border border-amber-500/50 bg-amber-500/10 rounded-lg p-2">⚠ Please check: {flags.length + lowKeys.length + (partial ? 1 : 0)} item(s) flagged for review. Use Edit to review them before publishing.</p>}
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
             <p><span className="text-gray-400">Tiers:</span> {tiers.map(t => `${t.name} ($${t.price})`).join(', ')}</p>
