@@ -14,6 +14,22 @@ function DateBadge({ meta }) {
   )
 }
 
+// Reasons the date/time/price block should be double-checked by a human (drives the amber highlights)
+export function reviewFlags(meta, tiers) {
+  const flags = []
+  if (!meta) return flags
+  if (meta.year_inferred) flags.push('Year was not printed on the flyer; it was inferred. Confirm the year.')
+  if (!meta.tz) flags.push('No time zone could be determined from the address. Set the venue address or confirm the time zone.')
+  else if (meta.tz_source && !['geocoded', 'provided'].includes(meta.tz_source)) flags.push(`Time zone ${meta.tz} is an estimate (${meta.tz_source}). Confirm it.`)
+  if (meta.is_range) flags.push('Flyer lists a date range; only the first day is filled in.')
+  else if (meta.date_count > 1) flags.push(`Flyer lists ${meta.date_count} dates; only the first is filled in.`)
+  if (meta.recurring) flags.push(`Recurring event ("${meta.recurring}"); confirm the date.`)
+  if (meta.needs_review) flags.push('Date analysis asked for review.')
+  if (tiers.some(t => !String(t.name || '').trim())) flags.push('A ticket tier has no label; type the exact label from the flyer.')
+  for (const w of meta.warnings || []) if (!flags.includes(w)) flags.push(w)
+  return flags
+}
+
 export default function CreateEvent() {
   const nav = useNavigate()
   const [step, setStep] = useState(1)
@@ -107,6 +123,11 @@ export default function CreateEvent() {
         tz_source: data.tz_source || null,
         needs_review: !!data.needs_review,
         year_inferred: !!data.year_inferred,
+        is_range: !!data.date_info?.is_range,
+        date_count: Array.isArray(data.date_info?.dates) ? data.date_info.dates.length : 0,
+        recurring: data.date_info?.recurring || null,
+        ticket_price_raw: data.ticket_price_raw || '',
+        table_reservation_info: data.table_reservation_info || null,
         warnings: Array.isArray(data.warnings) ? data.warnings : []
       })
       setPartial(!!data._partial)
@@ -118,6 +139,9 @@ export default function CreateEvent() {
       setAnalyzing(false)
     }
   }
+
+  const flags = reviewFlags(dateMeta, tiers)
+  const dateNeedsCheck = !!dateMeta && (dateMeta.year_inferred || dateMeta.needs_review || dateMeta.is_range || dateMeta.date_count > 1 || !!dateMeta.recurring)
 
   function updateField(key, value) { setForm(prev => ({ ...prev, [key]: value })) }
 
@@ -213,14 +237,22 @@ export default function CreateEvent() {
 
           <input value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title *" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
           <div className="grid grid-cols-2 gap-4">
-            <input type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className="bg-zinc-800 rounded-xl px-4 py-3" />
+            <input type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className={`bg-zinc-800 rounded-xl px-4 py-3 ${dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
             <input type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className="bg-zinc-800 rounded-xl px-4 py-3" />
           </div>
-          {dateMeta && (dateMeta.raw_date_text || dateMeta.tz) && (
+          {dateMeta && (dateMeta.raw_date_text || dateMeta.tz || dateNeedsCheck) && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 -mt-3">
               {dateMeta.raw_date_text && <span>Flyer says: <span className="text-gray-200">{dateMeta.raw_date_text}</span></span>}
               <DateBadge meta={dateMeta} />
-              {dateMeta.tz && <span>Time zone: {dateMeta.tz}{dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? ' (estimated)' : ''}</span>}
+              {dateMeta.tz && <span className={dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? 'text-amber-400' : ''}>Time zone: {dateMeta.tz}{dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? ' (estimated)' : ''}</span>}
+              {!dateMeta.tz && <span className="text-amber-400">Time zone: unknown</span>}
+              {dateMeta.year_inferred && <span className="text-amber-400">Year: inferred</span>}
+            </div>
+          )}
+          {flags.length > 0 && (
+            <div className="border border-amber-500/50 bg-amber-500/10 rounded-xl p-3 text-xs text-amber-300 space-y-1" data-testid="review-flags">
+              <p className="font-medium">Needs review</p>
+              <ul className="list-disc pl-4">{flags.map((f, i) => <li key={i}>{f}</li>)}</ul>
             </div>
           )}
           <input value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue *" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
@@ -251,15 +283,25 @@ export default function CreateEvent() {
               <span className="font-medium">Ticket Tiers</span>
               <button type="button" onClick={() => setTiers([...tiers, { name: 'Tier', price: 0, quantity: 50 }])} className="text-sm text-pink-400">+ Add</button>
             </div>
+            {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
             {tiers.map((t, i) => (
               <div key={i} className="grid grid-cols-12 gap-2 mb-2 text-sm">
-                <input value={t.name} onChange={e => updateTier(i, 'name', e.target.value)} className="col-span-5 bg-zinc-800 rounded-lg px-3 py-2" />
+                <input value={t.name} onChange={e => updateTier(i, 'name', e.target.value)} placeholder="Tier label (exact, from flyer)" className={`col-span-5 bg-zinc-800 rounded-lg px-3 py-2 ${String(t.name || '').trim() ? '' : 'ring-2 ring-amber-400'}`} />
                 <input type="number" value={t.price} onChange={e => updateTier(i, 'price', e.target.value)} className="col-span-3 bg-zinc-800 rounded-lg px-3 py-2" />
                 <input type="number" value={t.quantity} onChange={e => updateTier(i, 'quantity', e.target.value)} className="col-span-3 bg-zinc-800 rounded-lg px-3 py-2" />
                 <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="text-red-400">✕</button>
               </div>
             ))}
           </div>
+
+          {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
+            <div className="border border-zinc-700 rounded-2xl p-4 text-sm">
+              <p className="font-medium mb-1">Table reservations</p>
+              {dateMeta.table_reservation_info.text && <p className="text-gray-300">{dateMeta.table_reservation_info.text}</p>}
+              {dateMeta.table_reservation_info.contact && <p className="text-gray-400">Contact: {dateMeta.table_reservation_info.contact}</p>}
+              {dateMeta.table_reservation_info.url && <p className="text-gray-400">{dateMeta.table_reservation_info.url}</p>}
+            </div>
+          )}
 
           <div className="flex gap-3">
             <button onClick={() => setStep(1)} className="px-6 py-3 bg-zinc-700 rounded-xl">Back</button>
@@ -277,6 +319,7 @@ export default function CreateEvent() {
               <span className="text-gray-400">Date:</span> {form.event_date || '—'}{form.start_time ? ` ${form.start_time}` : ''}{dateMeta?.tz ? ` (${dateMeta.tz})` : ''} <DateBadge meta={dateMeta} />
               {dateMeta?.raw_date_text && <span className="block text-xs text-gray-500">Flyer says: {dateMeta.raw_date_text}</span>}
             </p>
+            {flags.length > 0 && <p className="text-xs text-amber-400">⚠ {flags.length} item{flags.length > 1 ? 's' : ''} flagged for review (see previous step)</p>}
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
             <p><span className="text-gray-400">Tiers:</span> {tiers.map(t => `${t.name} ($${t.price})`).join(', ')}</p>

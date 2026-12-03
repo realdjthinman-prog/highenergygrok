@@ -5,7 +5,7 @@ const REF = new Date("2026-12-02T12:00:00Z");
 
 const flyer = {
   title: "Neon Nights", venue: "Club Nova", address: "100 Main St", city: "Austin", state: "TX", country: "US",
-  description: null, ticket_url: null,
+  description: null, ticket_url: null, ticket_price_raw: "GA $20",
   ticket_pricing_tiers: [{ name: "GA", price: 20, currency: "USD", notes: null }],
   promoters: ["Nova Crew"], hosts: [], entertainers: ["DJ A"], sponsors: [], ig_tags: ["@clubnova"],
   age_restriction: "21+", dress_code: null, category: "nightlife", genre_tags: ["house"], table_reservation_info: null,
@@ -48,6 +48,8 @@ Deno.test("analyse-flyer: legacy + new fields, venue timezone via (mock) Nominat
   assertEquals(out.venue_address, "100 Main St");
   assertEquals(out.ig_tags, ["clubnova"]);
   assertEquals(out.ticket_pricing_tiers[0].quantity, 100);
+  assertEquals(out.ticket_price_raw, "GA $20");
+  assertEquals(out.ticket_pricing_tiers[0].name, "GA"); // label passed through untouched
   assertEquals(out._partial, false);
   // new fields
   assertEquals(out.raw_date_text, "FRI DEC 11 | 10PM-3AM");
