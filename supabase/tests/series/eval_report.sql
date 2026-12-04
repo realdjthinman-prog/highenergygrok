@@ -29,14 +29,14 @@ select left(min(title), 34) title, left(truth, 8) g, count(*) n, count(distinct 
 create temp view brand as
 select l.id, coalesce(
   case
-    when v.name ilike 'The Office Ultra Lounge%' and public.he_series_compact(l.title) ~ '^afro(beats?)?dancehall' then 'brand:afro-dancehall'
-    when v.name ilike 'Club Caribbean%' and public.he_series_compact(l.title) = 'afroislandting' then 'brand:afro-island-ting'
+    when coalesce(v.name, l.venue) ilike 'The Office Ultra Lounge%' and public.he_series_compact(l.title) ~ '^afro(beats?)?dancehall' then 'brand:afro-dancehall'
+    when coalesce(v.name, l.venue) ilike 'Club Caribbean%' and public.he_series_compact(l.title) = 'afroislandting' then 'brand:afro-island-ting'
     when public.he_series_compact(l.title) = 'womenblack' then 'brand:women-in-black'
-    when v.name ilike 'Kola Lounge%' and public.he_series_compact(l.title) = 'bestbothworlds' then 'brand:best-of-both-worlds'
+    when coalesce(v.name, l.venue) ilike 'Kola Lounge%' and public.he_series_compact(l.title) = 'bestbothworlds' then 'brand:best-of-both-worlds'
     when public.he_series_compact(l.title) = 'shoesgame' then 'brand:shoes-game'
-    when v.name ilike 'Lowkey%' and public.he_series_compact(l.title) = 'bashmentparty' then 'brand:bashment-party'
-    when v.name ilike 'Kola Lounge%' and public.he_series_compact(l.title) = 'afrobeatsvsdancehall' then 'brand:afrobeats-vs-dancehall'
-    when v.name ilike 'THE EASTERN%' and public.he_series_compact(l.title) like 'jerkxjollof%' then 'brand:jerk-x-jollof-eastern'
+    when coalesce(v.name, l.venue) ilike 'Lowkey%' and public.he_series_compact(l.title) = 'bashmentparty' then 'brand:bashment-party'
+    when coalesce(v.name, l.venue) ilike 'Kola Lounge%' and public.he_series_compact(l.title) = 'afrobeatsvsdancehall' then 'brand:afrobeats-vs-dancehall'
+    when coalesce(v.name, l.venue) ilike 'THE EASTERN%' and public.he_series_compact(l.title) like 'jerkxjollof%' then 'brand:jerk-x-jollof-eastern'
     when l.venue ilike 'Club Caribbean%' and l.title ~* 'valentine' and l.title ~* 'red' and l.title ~* 'black' then 'brand:red-black-valentine'
   end, nullif(l.recurring_group_id, ''), l.id) label
   from legacy.events l left join legacy.venues v on v.id = l.venue_id;

@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const dir = join(root, 'supabase/tests/series')
-const migration = join(root, 'supabase/migrations/20261206000000_series_auto_detect.sql')
+const migration = join(root, 'supabase/migrations/20261206010000_series_auto_detect.sql')
 const db = process.env.SERIES_EVAL_DB || 'series_eval'
 const backup = process.argv[2]
 

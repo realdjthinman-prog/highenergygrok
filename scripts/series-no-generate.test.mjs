@@ -18,7 +18,7 @@ const walk = (d, out = []) => {
 }
 
 // 1. SQL: series migration + cleanup scripts never insert / copy event rows
-const sqlFiles = ['supabase/migrations/20261206000000_series_auto_detect.sql', ...walk('supabase/cleanup').filter(f => f.endsWith('.sql'))]
+const sqlFiles = ['supabase/migrations/20261206010000_series_auto_detect.sql', ...walk('supabase/cleanup').filter(f => f.endsWith('.sql'))]
 for (const f of sqlFiles) {
   const sql = stripSql(read(f))
   assert.ok(!/\binsert\s+into\s+(public\.)?events\b/i.test(sql), `${f} must not insert into events`)

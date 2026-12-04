@@ -1,5 +1,5 @@
 -- STEP 1 (read-only): review the rows that look like script-generated copies. Changes nothing.
--- Needs the series migration (20261206000000_series_auto_detect.sql). Run in the Supabase SQL editor.
+-- Needs the series migration (20261206010000_series_auto_detect.sql). Run in the Supabase SQL editor.
 
 -- A. one line per series: how many dates, how many look generated, how many of those are in the future
 select coalesce(o.name, '(untitled / junk title)') as series, o.series_id, o.occurrences as dates,

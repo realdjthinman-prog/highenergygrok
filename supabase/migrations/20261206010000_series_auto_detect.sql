@@ -293,13 +293,14 @@ $$;
 create or replace function public.he_series_band(score real, t real, v real, c real, p real, s real, exact boolean, same_junk boolean)
 returns text language sql immutable parallel safe as $$
   select case
-    when c = 0 and v >= 0.9 and (exact or t >= 0.80 or same_junk) then 'duplicate'
-    when c is null and v >= 0.9 and (exact or t >= 0.95) then 'suggest'   -- same name, same venue, over 400 days since it last ran
+  -- NB: v, c, t and score are REAL; compare with margins (a real 0.9 is below the numeric literal 0.9), never to the exact decimal.
+    when c = 0 and v >= 0.85 and (exact or t >= 0.795 or same_junk) then 'duplicate'
+    when c is null and v >= 0.85 and (exact or t >= 0.95) then 'suggest'   -- same name, same venue, over 400 days since it last ran
     when c = 0 or c is null then 'none'
-    when v >= 0.9 and exact and c >= 0.8 and score >= 0.80 then 'auto'
-    when t >= 0.45 and score >= 0.62 and (v >= 0.9 or coalesce(p, 0) >= 0.5) then 'suggest'
-    when v >= 0.9 and t is null and same_junk and c >= 0.8 then 'suggest'
-    when v >= 0.9 and t is null and c >= 0.8 and (coalesce(s, 0) = 1 or coalesce(p, 0) >= 0.5) then 'suggest'
+    when v >= 0.85 and exact and c >= 0.75 and score >= 0.795 then 'auto'
+    when t >= 0.45 and score >= 0.62 and (v >= 0.85 or coalesce(p, 0) >= 0.5) then 'suggest'
+    when v >= 0.85 and t is null and same_junk and c >= 0.75 then 'suggest'
+    when v >= 0.85 and t is null and c >= 0.75 and (coalesce(s, 0) = 1 or coalesce(p, 0) >= 0.5) then 'suggest'
     else 'none' end
 $$;
 

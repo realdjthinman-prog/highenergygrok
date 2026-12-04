@@ -112,12 +112,12 @@ Results (backup of the old site, today = 2026-12-04):
 | | B: real uploads only |
 |---|---|
 | events replayed | 260 |
-| auto-linked | 18, into 5 series (Afro Plus Dancehall 9 dates, Afro Island Ting 3, others 2) |
-| left as suggestions | 25 (themed editions, spelling variants, junk titles) |
+| auto-linked | 19, into 5 series (Afro Plus Dancehall 10 dates, Afro Island Ting 3, three others with 2) |
+| left as suggestions | 26 (themed editions, spelling variants, junk titles) |
 | duplicate flags | 8 |
-| false merges (brand-level truth, hand-labelled) | **0** (precision 1.000, recall 0.144) |
+| false merges (brand-level truth, hand-labelled) | **0** (precision 1.000, recall 0.161) |
 
-Recall is low on purpose: every date of "AFRO + DANCEHALL", "AFRO+DANCEHALL" and "AFRO + DANCE HALL" is a suggestion
+Recall is low on purpose: `AFRO + DANCEHALL` and `AFRO + DANCE HALL` each form their own two-date series, and every other date of "AFRO + DANCEHALL", "AFRO+DANCEHALL" and "AFRO + DANCE HALL" is a suggestion
 until someone confirms it.
 Pairs that the old site's group ids call "false merges" are real repeats of one party the old site had never grouped
 (more first-Thursday Afro Plus Dancehall nights, Afro Island Ting x3, and so on).

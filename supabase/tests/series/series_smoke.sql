@@ -148,4 +148,21 @@ begin
   delete from events where legacy_id like 'copy%';
   perform pg_temp.check((select status from series_overview where series_id = g) = 'quiet', 'no real date for 2x the cadence: quiet');
 end $$;
+
+-- venue known only by name / address (no venue_id on the row): same name + cadence still auto-links (guards a real-vs-numeric
+-- comparison bug where a 0.9 "same place, other record" venue score never reached the auto band)
+do $$
+declare a uuid; b uuid; c uuid; g text;
+begin
+  truncate public.event_people, public.events, public.people, public.venues, public.event_series cascade;
+  insert into public.events (title, event_date, venue, venue_address) values ('Test Night', '2026-12-10'::timestamp at time zone 'UTC', 'Club X', '1 Main St, Detroit') returning id into a;
+  set constraints all immediate; set constraints all deferred;
+  insert into public.events (title, event_date, venue, venue_address) values ('Test Night', '2026-12-17'::timestamp at time zone 'UTC', 'Club X', '1 Main St, Detroit') returning id into b;
+  set constraints all immediate; set constraints all deferred;
+  g := (select recurring_group_id from events where id = b);
+  perform pg_temp.check(g is not null and g = (select recurring_group_id from events where id = a), 'same name, venue by name only, weekly: auto-linked');
+  insert into public.events (title, event_date, venue, venue_address) values ('Test Night', '2026-12-24'::timestamp at time zone 'UTC', 'Another Club', '1 Main St, Detroit') returning id into c;
+  set constraints all immediate; set constraints all deferred;
+  perform pg_temp.check((select recurring_group_id from events where id = c) = g, 'venue matched by street address: auto-linked');
+end $$;
 \echo 'series smoke tests OK'
