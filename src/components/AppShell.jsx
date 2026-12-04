@@ -12,10 +12,14 @@ const TABS = [
 
 function TopBar() {
   return (
-    <header className="sticky top-0 z-40 glass border-b border-white/10 pt-[env(safe-area-inset-top)]">
-      <div className="mx-auto flex h-[var(--topbar)] max-w-5xl items-center gap-6 px-4">
-        <Link to="/" className="flex items-center shrink-0 -ml-1 px-1 min-h-[44px]" aria-label="High Energy Events home">
-          <img src="/logo-wordmark.png" alt="High Energy" width="193" height="48" className="h-6 w-auto md:h-8" draggable="false" />
+    <header className="sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)]">
+      {/* The original's header: 64px, profile on the left, logo on the right (phones). Desktop keeps logo left + nav. */}
+      <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4">
+        <Link to="/profile" className="-ml-2 flex h-11 w-11 items-center justify-center rounded-md text-foreground md:hidden" aria-label="Profile">
+          <UserIcon width="20" height="20" />
+        </Link>
+        <Link to="/" className="-mr-1 flex min-h-[44px] shrink-0 items-center px-1 md:order-first md:-ml-1 md:mr-0" aria-label="High Energy Events home">
+          <img src="/logo-wordmark.png" alt="High Energy" width="193" height="48" className="h-5 w-auto min-w-[60px] md:h-12" draggable="false" />
         </Link>
         {/* Desktop nav; on phones the bottom tab bar takes over. */}
         <nav className="ml-auto hidden md:flex items-center gap-1" aria-label="Main">
@@ -71,7 +75,7 @@ export default function AppShell({ children }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>
       <TopBar />
       {/* key restarts the fade/slide-in on every route change; reduced-motion users get none (see index.css). */}
-      <main id="main" key={pathname} className={`mx-auto animate-page-in ${pathname === '/' ? 'max-w-none' : 'max-w-5xl px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6'}`}>
+      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : 'animate-page-in max-w-5xl px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6'}`}>
         {children}
       </main>
       <InstallPrompt />

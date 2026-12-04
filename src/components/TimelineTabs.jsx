@@ -1,65 +1,74 @@
-import { useEffect, useRef } from 'react'
 import { StarIcon } from './Icons'
 
-// The carousel headings, as on the original highenergy.app: "Then" on the left, "Now" on the right, and the date
-// groups (Yesterday, Tonight, Tomorrow, This weekend, Dec 14–20, ...) scrolling in between. The group holding the
-// event on screen is highlighted; tapping one scrolls the carousel to its first event. Sentence case, one gold
-// accent (today/tonight stay red like the original), counts kept quiet.
-export default function TimelineTabs({ tabs, section, activeId, onTab, onThen, onNow, hasThen, followCount, onFollowing }) {
-  const strip = useRef(null)
+// The original highenergy.app tab strip (events-page.tsx 2563-2647), class for class:
+//   [Then]  [ date pills, scrolling ]  [Now]
+// Then / Now: font-extrabold uppercase with an underline only (never a chip); exactly one is underlined, following the
+// event on screen (Then for events dated before today in Detroit, Now otherwise). Then only exists when there are past
+// pills. Date pills: `active` = the one last clicked (solid), `highlighted` = the one holding the event on screen (tinted,
+// bordered), otherwise idle. Today / Tonight are red. The lone synthetic "Upcoming" tab is never drawn.
+// Deviation: a small "followed" jump button sits before Now (our follow feature; the original has none).
+export default function TimelineTabs({
+  tabs, activeSection, activeTab, highlightedTab, onTab, onThen, onNow, followCount, onFollowing, stripRef,
+}) {
+  const dateTabs = tabs.filter(t => t.id !== 'upcoming')
+  const hasPast = dateTabs.some(t => t.section === 'then')
 
-  // Keep the highlighted tab in view without scrolling the page itself.
-  useEffect(() => {
-    const el = strip.current?.querySelector('[data-active="true"]')
-    const box = strip.current
-    if (!el || !box) return
-    const target = el.offsetLeft - (box.clientWidth - el.clientWidth) / 2
-    box.scrollTo({ left: Math.max(0, target), behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-  }, [activeId])
+  const sectionBtn = (section, label, onClick, testid) => {
+    const isActive = activeSection === section
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        data-testid={testid}
+        aria-current={isActive ? 'true' : undefined}
+        className={`whitespace-nowrap border-b-2 px-2.5 py-1 text-sm font-extrabold uppercase tracking-tight transition-all duration-150 ${
+          isActive ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground/60 hover:text-foreground/80'
+        }`}
+      >
+        {label}
+      </button>
+    )
+  }
 
-  const section_ = (key, label, onClick, disabled) => (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-current={section === key ? 'true' : undefined}
-      data-testid={`section-${key}`}
-      className={`-mb-px min-h-[40px] shrink-0 border-b-2 px-2.5 text-xs font-bold uppercase tracking-[0.08em] transition-colors disabled:opacity-30 ${section === key ? 'border-brand text-white' : 'border-transparent text-gray-400'}`}
-    >
-      {label}
-    </button>
-  )
+  const renderTab = (tab) => {
+    const isActive = activeTab === tab.id
+    const isHighlighted = !isActive && highlightedTab === tab.id
+    const isUrgent = tab.id === 'tonight' || tab.id === 'today'
+    return (
+      <button
+        key={tab.id}
+        type="button"
+        data-tab-id={tab.id}
+        data-testid={`tab-${tab.id}`}
+        onClick={() => onTab(tab)}
+        className={`whitespace-nowrap rounded px-3 py-1 text-[11px] font-medium tracking-tight transition-all duration-150 ${
+          isActive
+            ? isUrgent ? 'bg-red-500 text-white shadow-sm' : 'bg-primary text-primary-foreground shadow-sm'
+            : isHighlighted
+              ? isUrgent ? 'border border-red-500/40 bg-red-500/15 text-red-400' : 'border border-primary/30 bg-primary/10 text-primary'
+              : isUrgent ? 'border border-red-500/20 text-red-500 hover:bg-red-500/10' : 'border border-border/40 text-muted-foreground hover:bg-muted/80'
+        }`}
+      >
+        {tab.label}
+        <span className={`ml-1 text-[9px] ${isActive ? 'opacity-70' : 'opacity-50'}`}>{tab.count}</span>
+      </button>
+    )
+  }
 
   return (
-    <nav aria-label="Jump to a date" className="flex shrink-0 items-center border-b border-white/[0.08] px-1" data-testid="timeline-tabs">
-      {hasThen && section_('then', 'Then', onThen)}
-      <div ref={strip} className="relative flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {tabs.map(t => {
-          const active = t.id === activeId
-          const hot = t.id === 'today' || t.id === 'tonight'
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => onTab(t)}
-              data-active={active}
-              data-testid={`tab-${t.id}`}
-              aria-pressed={active}
-              className={`min-h-[32px] shrink-0 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold transition-colors ${
-                active ? (hot ? 'bg-red-500 text-white' : 'bg-brand text-brand-fg') : `bg-white/[0.07] ${hot ? 'text-red-300' : 'text-gray-200'}`
-              }`}
-            >
-              {t.label}<span className="ml-1 text-[11px] font-medium opacity-60">{t.count}</span>
-            </button>
-          )
-        })}
+    <nav aria-label="Jump to a date" className="mx-auto w-full max-w-xl px-4 pb-1 pt-3" data-testid="timeline-tabs">
+      <div ref={stripRef} className="flex items-center">
+        {hasPast && <div className="flex-shrink-0">{sectionBtn('recent', 'Then', onThen, 'section-then')}</div>}
+        <div className="scrollbar-hide mx-1.5 min-w-0 flex-1 scroll-smooth overflow-x-auto">
+          <div className="flex min-w-max items-center gap-1.5">{dateTabs.map(renderTab)}</div>
+        </div>
+        {followCount > 0 && (
+          <button type="button" onClick={onFollowing} data-testid="jump-following" aria-label={`Jump to the next of ${followCount} upcoming events with entertainers you follow`} className="mr-1 inline-flex flex-shrink-0 items-center gap-0.5 px-1 py-1 text-[11px] font-medium text-primary">
+            <StarIcon width="11" height="11" />{followCount}
+          </button>
+        )}
+        <div className="flex-shrink-0">{sectionBtn('upcoming', 'Now', onNow, 'section-now')}</div>
       </div>
-      {followCount > 0 && (
-        <button type="button" onClick={onFollowing} data-testid="jump-following" aria-label={`Jump to the next of ${followCount} upcoming events with entertainers you follow`} className="inline-flex min-h-[40px] shrink-0 items-center gap-1 px-2 text-xs font-medium text-brand">
-          <StarIcon width="12" height="12" />{followCount}
-        </button>
-      )}
-      {section_('now', 'Now', onNow)}
     </nav>
   )
 }

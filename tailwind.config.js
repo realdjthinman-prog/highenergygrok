@@ -11,6 +11,14 @@ export default {
         raised: 'hsl(var(--raised) / <alpha-value>)',    // inputs, chips, buttons on cards
         line: 'hsl(var(--line) / <alpha-value>)',        // hairlines
         brand: 'hsl(var(--brand) / <alpha-value>)',
+        // The original highenergy.app dark tokens (semantic names as in its Tailwind config), used by the Events page.
+        primary: 'hsl(var(--brand) / <alpha-value>)',
+        'primary-foreground': 'hsl(var(--brand-fg) / <alpha-value>)',
+        foreground: 'hsl(var(--foreground) / <alpha-value>)',
+        muted: 'hsl(var(--muted) / <alpha-value>)',
+        'muted-foreground': 'hsl(var(--muted-foreground) / <alpha-value>)',
+        border: 'hsl(var(--border) / <alpha-value>)',
+        input: 'hsl(var(--input) / <alpha-value>)',
         'brand-fg': 'hsl(var(--brand-fg) / <alpha-value>)',
       },
       fontFamily: {

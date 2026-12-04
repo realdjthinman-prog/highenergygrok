@@ -35,8 +35,9 @@ assert.equal(tabForIndex(tabs, ev.findIndex(e => e.id === 'f')), 'past-yesterday
 // every event but none duplicated within a section; old months cap
 const many = sortChronological(Array.from({ length: 12 }, (_, i) => E('x' + i, `2025-${String(i + 1).padStart(2, '0')}-10`)))
 const mt = buildTabs(many, now)
-assert.equal(mt.filter(t => t.id.startsWith('past-month')).length, 6)
-assert.equal(mt[0].id, 'past-older'); assert.equal(mt[0].count, 6)
+assert.equal(mt.filter(t => t.id.startsWith('past-month')).length, 12, 'every past month, like the original')
+assert.equal(mt.find(t => t.id === 'past-older'), undefined)
+assert.equal(buildTabs(many, now, { maxPastMonths: 6 })[0].id, 'past-older')
 // no tonight/today -> lone "Upcoming" tab, not used for highlighting
 const quiet = sortChronological([E('p1', '2026-12-02'), E('u1', '2026-12-20')])
 assert.equal(buildTabs(quiet, now).find(t => t.id === 'upcoming').count, 1)
@@ -45,4 +46,109 @@ assert.equal(formatTabDateRange(['2026-12-14', '2026-12-20']), 'Dec 14–20')
 assert.equal(formatTabDateRange(['2026-12-14']), 'Dec 14')
 // same-day events sort by start time
 assert.deepEqual(sortChronological([E('late', '2026-12-04', '23:00'), E('early', '2026-12-04', '18:00')]).map(e => e.id), ['early', 'late'])
-console.log('timelineTabs ok')
+
+
+// ---- Equivalence with the original: a literal port of dynamicTabs (events-page.tsx 1921-2223) over local Dates ----
+function refTabs(allEvents, todayStr) {
+  const parse = (str) => { const [y, m, d] = String(str).split('T')[0].split('-').map(Number); return new Date(y, m - 1, d) }
+  const [ty, tm, td] = todayStr.split('-').map(Number)
+  const detroitToday = new Date(ty, tm - 1, td); const detroitNow = detroitToday
+  const detroitTomorrow = new Date(detroitToday); detroitTomorrow.setDate(detroitTomorrow.getDate() + 1)
+  const pastEvents = allEvents.filter(e => parse(e.event_date) < detroitToday)
+  const upcomingEvents = allEvents.filter(e => parse(e.event_date) >= detroitToday)
+  const cut = (t) => { if (!t || t === 'TBD') return false; const m = /^(\d{1,2}):(\d{2})$/.exec(t); return m ? Number(m[1]) < 20 : false }
+  const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+  const sh = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  const range = (evs) => { const ds = evs.map(e => parse(e.event_date)); const a = new Date(Math.min(...ds)), b = new Date(Math.max(...ds)); if (a.getTime() === b.getTime()) return `${sh[a.getMonth()]} ${a.getDate()}`; if (a.getMonth() === b.getMonth()) return `${sh[a.getMonth()]} ${a.getDate()}–${b.getDate()}`; return `${sh[a.getMonth()]} ${a.getDate()} – ${sh[b.getMonth()]} ${b.getDate()}` }
+  const tabs = []
+  const same = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+  const dow = detroitNow.getDay()
+  const back = (n) => { const d = new Date(detroitToday); d.setDate(d.getDate() - n); d.setHours(0, 0, 0, 0); return d }
+  const yDate = back(1)
+  const yest = pastEvents.filter(e => same(parse(e.event_date), yDate))
+  let lf, ls
+  if (dow === 0) { lf = back(2); ls = back(0) } else if (dow === 6) { lf = back(1); ls = back(0) } else { lf = back(dow + 2); ls = back(dow) }
+  ls.setHours(23, 59, 59, 999)
+  const lwe = pastEvents.filter(e => { const d = parse(e.event_date); return d >= lf && d <= ls && !same(d, yDate) })
+  const lm = back(dow + 6); const lt = new Date(lm); lt.setDate(lm.getDate() + 3); lt.setHours(23, 59, 59, 999)
+  const lw = pastEvents.filter(e => { const d = parse(e.event_date); return d >= lm && d <= lt })
+  const claimed = new Set([...yest, ...lwe, ...lw].map(e => e.id))
+  const cms = new Date(detroitToday.getFullYear(), detroitToday.getMonth(), 1)
+  const earlier = pastEvents.filter(e => !claimed.has(e.id) && parse(e.event_date) >= cms)
+  earlier.forEach(e => claimed.add(e.id))
+  const older = pastEvents.filter(e => !claimed.has(e.id))
+  const pm = new Map(); older.forEach(e => { const d = parse(e.event_date); const k = `${d.getFullYear()}-${d.getMonth()}`; if (!pm.has(k)) pm.set(k, []); pm.get(k).push(e) })
+  ;[...pm.keys()].sort((a, b) => { const [ay, am] = a.split('-').map(Number), [by, bm] = b.split('-').map(Number); return ay !== by ? ay - by : am - bm })
+    .forEach(k => { const [y, m] = k.split('-').map(Number); tabs.push({ id: `past-month-${y}-${String(m + 1).padStart(2, '0')}`, label: y === detroitNow.getFullYear() ? names[m] : `${names[m]} ${y}`, events: pm.get(k) }) })
+  if (earlier.length) tabs.push({ id: 'past-earlier', label: 'Earlier', events: earlier })
+  if (lw.length) tabs.push({ id: 'past-last-week', label: 'Last Week', events: lw })
+  if (lwe.length) tabs.push({ id: 'past-last-weekend', label: 'Last Weekend', events: lwe })
+  if (yest.length) tabs.push({ id: 'past-yesterday', label: 'Yesterday', events: yest })
+  const todayE = upcomingEvents.filter(e => same(parse(e.event_date), detroitToday) && cut(e.start_time))
+  if (todayE.length) tabs.push({ id: 'today', label: 'Today', events: todayE })
+  const tonightE = upcomingEvents.filter(e => same(parse(e.event_date), detroitToday) && !cut(e.start_time))
+  if (tonightE.length) tabs.push({ id: 'tonight', label: 'Tonight', events: tonightE })
+  if (!todayE.length && !tonightE.length && upcomingEvents.length) tabs.push({ id: 'upcoming', label: 'Upcoming', events: upcomingEvents.slice(0, 1) })
+  const tomE = upcomingEvents.filter(e => same(parse(e.event_date), detroitTomorrow))
+  if (tomE.length) tabs.push({ id: 'tomorrow', label: 'Tomorrow', events: tomE })
+  const ahead = (n) => { const d = new Date(detroitToday); d.setDate(d.getDate() + n); d.setHours(0, 0, 0, 0); return d }
+  const shown = (d) => same(d, detroitToday) || same(d, detroitTomorrow)
+  if (dow === 4 || dow === 5) {
+    const sat = ahead(6 - dow), sun = ahead(7 - dow)
+    const se = upcomingEvents.filter(e => same(parse(e.event_date), sat)); if (se.length && !shown(sat)) tabs.push({ id: 'saturday', label: 'Saturday', events: se })
+    const ue = upcomingEvents.filter(e => same(parse(e.event_date), sun)); if (ue.length && !shown(sun)) tabs.push({ id: 'sunday', label: 'Sunday', events: ue })
+  } else if (dow >= 1 && dow <= 3) {
+    let fo = 5 - dow; if (fo <= 0) fo += 7
+    const fs = ahead(fo); const se = new Date(fs); se.setDate(fs.getDate() + 2); se.setHours(23, 59, 59, 999)
+    const we = upcomingEvents.filter(e => { const d = parse(e.event_date); return d >= fs && d <= se }); if (we.length) tabs.push({ id: 'weekend', label: 'This Weekend', events: we })
+  }
+  if (dow === 6) { const sun = ahead(1); const ue = upcomingEvents.filter(e => same(parse(e.event_date), sun)); if (ue.length && !shown(sun)) tabs.push({ id: 'sunday', label: 'Sunday', events: ue }) }
+  const nmo = dow === 0 ? 1 : 8 - dow
+  const nm = ahead(nmo); const nth = new Date(nm); nth.setDate(nm.getDate() + 3); nth.setHours(23, 59, 59, 999)
+  const nwe = upcomingEvents.filter(e => { const d = parse(e.event_date); return d >= nm && d <= nth }); if (nwe.length) tabs.push({ id: 'next-week', label: 'Next Week', events: nwe })
+  const nf = ahead(nmo + 4); const ns = new Date(nf); ns.setDate(nf.getDate() + 2); ns.setHours(23, 59, 59, 999)
+  const nwk = upcomingEvents.filter(e => { const d = parse(e.event_date); return d >= nf && d <= ns }); if (nwk.length) tabs.push({ id: 'next-weekend', label: 'Next Weekend', events: nwk })
+  const cl = new Set([...todayE, ...tonightE, ...tomE].map(e => e.id))
+  if (dow === 4 || dow === 5) { const sat = ahead(6 - dow), sun = ahead(7 - dow); upcomingEvents.filter(e => same(parse(e.event_date), sat) || same(parse(e.event_date), sun)).forEach(e => cl.add(e.id)) }
+  else if (dow >= 1 && dow <= 3) { let fo = 5 - dow; if (fo <= 0) fo += 7; const fs = ahead(fo); const se = new Date(fs); se.setDate(fs.getDate() + 2); se.setHours(23, 59, 59, 999); upcomingEvents.filter(e => { const d = parse(e.event_date); return d >= fs && d <= se }).forEach(e => cl.add(e.id)) }
+  if (dow === 6) { const sun = ahead(1); upcomingEvents.filter(e => same(parse(e.event_date), sun)).forEach(e => cl.add(e.id)) }
+  nwe.forEach(e => cl.add(e.id)); nwk.forEach(e => cl.add(e.id))
+  const remaining = upcomingEvents.filter(e => !cl.has(e.id))
+  const wan = new Date(ns); wan.setDate(wan.getDate() + 1); wan.setHours(0, 0, 0, 0)
+  const four = new Date(wan); four.setDate(four.getDate() + 28)
+  const near = remaining.filter(e => { const d = parse(e.event_date); return d >= wan && d < four })
+  const far = remaining.filter(e => parse(e.event_date) >= four)
+  const wb = new Map(); near.forEach(e => { const w = Math.floor(Math.round((parse(e.event_date) - wan) / 86400000) / 7); const k = `week-${w}`; if (!wb.has(k)) wb.set(k, []); wb.get(k).push(e) })
+  ;[...wb.keys()].sort((a, b) => parseInt(a.split('-')[1]) - parseInt(b.split('-')[1])).forEach(k => tabs.push({ id: k, label: range(wb.get(k)), events: wb.get(k) }))
+  const fm = new Map(); far.forEach(e => { const d = parse(e.event_date); const k = `${d.getFullYear()}-${d.getMonth()}`; if (!fm.has(k)) fm.set(k, []); fm.get(k).push(e) })
+  const later = []; let mc = 0
+  ;[...fm.keys()].sort((a, b) => { const [ay, am] = a.split('-').map(Number), [by, bm] = b.split('-').map(Number); return ay !== by ? ay - by : am - bm })
+    .forEach(k => { const [y, m] = k.split('-').map(Number); if (mc < 2) { tabs.push({ id: `month-${y}-${String(m + 1).padStart(2, '0')}`, label: y === detroitNow.getFullYear() ? names[m] : `${names[m]} ${y}`, events: fm.get(k) }); mc++ } else later.push(...fm.get(k)) })
+  if (later.length) tabs.push({ id: 'more', label: 'More', events: later })
+  return tabs.map(t => [t.id, t.label, t.events.map(e => e.id).join(',')])
+}
+// 2026-11-30 (Mon) .. 2026-12-06 (Sun): every day of the week is "today" once. Clock is 00:30 Detroit, so nothing has ended or started yet.
+let checked = 0
+for (let dayN = 0; dayN < 7; dayN++) {
+  const d = new Date(Date.UTC(2026, 10, 30 + dayN))
+  const todayStr = d.toISOString().slice(0, 10)
+  const nowAt = new Date(`${todayStr}T05:30:00Z`)
+  const times = ['22:00', '10:00', null, 'TBD', '19:59', '20:00']
+  const list = []
+  for (let off = -420; off <= 330; off += (off % 5 === 0 ? 1 : 2)) {
+    const dd = new Date(Date.UTC(2026, 10, 30 + dayN + off)).toISOString().slice(0, 10)
+    const n = off % 11 === 0 ? 2 : 1
+    for (let j = 0; j < n; j++) list.push({ id: `${dd}#${j}`, event_date: dd, start_time: times[(off + j + 600) % times.length] === null ? null : times[(off + j + 600) % times.length], end_time: '23:30', event_tz: 'America/Detroit' })
+  }
+  const sorted = sortChronological(list)
+  const got = buildTabs(sorted, nowAt).map(t => [t.id, t.label, t.items.map(i => sorted[i].id).join(',')])
+  // same-day events may differ in order only through our start-time sort; compare each tab's members as sets
+  const norm = (rows) => rows.map(([id, label, ids]) => [id, label, ids.split(',').sort().join(',')])
+  const want = refTabs(sorted, todayStr)
+  const sum = (rows) => norm(rows).map(([id, label, ids]) => `${id}|${label}|${ids.split(',').length}`)
+  assert.deepEqual(sum(got), sum(want), `tab ids/labels/counts differ from the original on ${todayStr}`)
+  assert.deepEqual(norm(got), norm(want), `tab members differ from the original on ${todayStr}`)
+  checked++
+}
+assert.equal(checked, 7)
+console.log('timelineTabs ok (matches the original dynamicTabs on all 7 days of the week)')

@@ -1,9 +1,9 @@
 // Carousel headings: the original highenergy.app puts a strip above the swiper: "Then" | date tabs | "Now".
 // Tapping a tab scrolls the carousel to that group's first event; the highlighted tab follows the event on screen.
 // Ported from events-page.tsx (dynamicTabs, formatTabDateRange, isBeforeEveningCutoff) onto our day-key helpers,
-// so it is Detroit-calendar based and has no UTC off-by-one. Differences from the original, on purpose:
-//   - "past" is time-aware (an event that ended earlier today is "then"), matching where the swiper opens;
-//   - past months are capped (most recent 6, older ones fold into "Older") so the strip stays short.
+// so it is Detroit-calendar based and has no UTC off-by-one. "Past" is date-only (an event stays current until
+// midnight Detroit), matching the original and eventStatus. Labels and buckets match the original exactly
+// (Last Week, Last Weekend, This Weekend, Next Week, Next Weekend, every past month); `maxPastMonths` is an opt-in cap only.
 import { addDays, dateKey, eventStatus, todayKey } from './eventTime.js'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -22,11 +22,25 @@ export function formatTabDateRange(keys) {
   return m1 === m2 ? `${SHORT[m1 - 1]} ${d1}–${d2}` : `${SHORT[m1 - 1]} ${d1} – ${SHORT[m2 - 1]} ${d2}`
 }
 
-// Tonight starts at 8 PM; no start time counts as tonight (as in the original).
-const beforeEvening = (t) => { const m = /^(\d{1,2}):/.exec(String(t || '')); return m ? Number(m[1]) < 20 : false }
+// Tonight starts at 8 PM; no start time (or "TBD") counts as tonight, as in the original (isBeforeEveningCutoff).
+// Accepts 24h "19:30[:00]" and 12h "7:30 PM".
+const beforeEvening = (t) => {
+  const s = String(t || '').trim()
+  if (!s || s === 'TBD') return false
+  const m24 = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(s)
+  if (m24) return Number(m24[1]) < 20
+  const m12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(s)
+  if (m12) {
+    let h = Number(m12[1]); const pm = m12[3].toUpperCase() === 'PM'
+    if (pm && h !== 12) h += 12
+    if (!pm && h === 12) h = 0
+    return h < 20
+  }
+  return false
+}
 
 // events: chronological. Returns [{ id, label, section: 'then'|'now', count, first, items:[index] }] left to right.
-export function buildTabs(events, now = new Date(), { tz = 'America/Detroit', maxPastMonths = 6 } = {}) {
+export function buildTabs(events, now = new Date(), { tz = 'America/Detroit', maxPastMonths = Infinity } = {}) {
   const today = todayKey(tz, now)
   const tomorrow = addDays(today, 1)
   const dow = dowOf(today)
@@ -53,13 +67,13 @@ export function buildTabs(events, now = new Date(), { tz = 'America/Detroit', ma
   const buckets = new Map()
   older.forEach(r => { const ym = r.k.slice(0, 7); if (!buckets.has(ym)) buckets.set(ym, []); buckets.get(ym).push(r) })
   const months = [...buckets.keys()].sort()
-  const keep = months.slice(-maxPastMonths)
-  const olderRows = months.slice(0, -maxPastMonths || undefined).flatMap(ym => buckets.get(ym))
-  if (months.length > maxPastMonths) add('past-older', 'Older', 'then', olderRows)
+  const keep = Number.isFinite(maxPastMonths) ? months.slice(-maxPastMonths) : months
+  const olderRows = Number.isFinite(maxPastMonths) ? months.slice(0, -maxPastMonths || undefined).flatMap(ym => buckets.get(ym)) : []
+  if (olderRows.length) add('past-older', 'Older', 'then', olderRows)
   keep.forEach(ym => add(`past-month-${ym}`, monthLabel(ym, thisYear), 'then', buckets.get(ym)))
   add('past-earlier', 'Earlier', 'then', earlierEv)
-  add('past-last-week', 'Last week', 'then', lastWeekEv)
-  add('past-last-weekend', 'Last weekend', 'then', lastWeekendEv)
+  add('past-last-week', 'Last Week', 'then', lastWeekEv)
+  add('past-last-weekend', 'Last Weekend', 'then', lastWeekendEv)
   add('past-yesterday', 'Yesterday', 'then', yesterdayEv)
 
   // ---- now ----
@@ -83,7 +97,7 @@ export function buildTabs(events, now = new Date(), { tz = 'America/Detroit', ma
   } else if (dow >= 1 && dow <= 3) {
     let fo = 5 - dow; if (fo <= 0) fo += 7
     const wk = up.filter(r => inRange(r, off(fo), off(fo + 2)))
-    add('weekend', 'This weekend', 'now', wk); claim(wk)
+    add('weekend', 'This Weekend', 'now', wk); claim(wk)
   } else if (dow === 6) {
     const sun = off(1)
     if (!shown(sun)) add('sunday', 'Sunday', 'now', day(1))
@@ -91,9 +105,9 @@ export function buildTabs(events, now = new Date(), { tz = 'America/Detroit', ma
   }
   const nextMon = dow === 0 ? 1 : 8 - dow
   const nextWeek = up.filter(r => inRange(r, off(nextMon), off(nextMon + 3)))
-  add('next-week', 'Next week', 'now', nextWeek); claim(nextWeek)
+  add('next-week', 'Next Week', 'now', nextWeek); claim(nextWeek)
   const nextWeekend = up.filter(r => inRange(r, off(nextMon + 4), off(nextMon + 6)))
-  add('next-weekend', 'Next weekend', 'now', nextWeekend); claim(nextWeekend)
+  add('next-weekend', 'Next Weekend', 'now', nextWeekend); claim(nextWeekend)
 
   const remaining = up.filter(r => !claimedUp.has(r.i))
   const base = off(nextMon + 7)           // the Monday after next weekend

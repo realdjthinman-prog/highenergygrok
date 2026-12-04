@@ -7,6 +7,7 @@ const { default: middleware, isCrawler, describeEvent, renderPreviewHtml, fetchE
 // flyer URLs: legacy highenergy.app paths go through our same-origin proxy, full URLs are untouched
 assert.equal(flyerSrc('/storage/flyers/a.jpeg'), '/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg')
 assert.equal(flyerSrc('https://highenergy.app/objects/uploads/x-1.png', { w: 1600 }), '/api/flyer?u=%2Fobjects%2Fuploads%2Fx-1.png&w=1600')
+assert.equal(flyerSrc('https://amcigukirevotwxzjlxq.supabase.co/storage/v1/object/public/flyers/me/a.png', { w: 640 }), '/api/flyer?s=me%2Fa.png&w=640')
 assert.equal(flyerSrc('https://x.supabase.co/storage/v1/object/public/flyers/a.png'), 'https://x.supabase.co/storage/v1/object/public/flyers/a.png')
 assert.equal(flyerSrc('//cdn.example/a.png'), 'https://cdn.example/a.png')
 assert.equal(flyerSrc(''), ''); assert.equal(flyerSrc(null), '')
@@ -14,8 +15,13 @@ assert.equal(flyerAbsolute('/storage/flyers/a.jpeg'), 'https://highenergy.app/st
 assert.equal(flyerAbsolute('https://x.supabase.co/a.png'), 'https://x.supabase.co/a.png')
 // proxy only fetches known legacy paths
 const { parseRequest } = await import('../../api/flyer.js')
-assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { path: '/storage/flyers/a.jpeg', w: 900 })
-assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=99999').w, 2000)
+assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { url: 'https://highenergy.app/storage/flyers/a.jpeg', key: '/storage/flyers/a.jpeg', w: 960 })
+assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=99999').w, 1920)
+// widths snap up to 320/480/640/960/1280/1920; the source is always the original, never a thumbnail
+for (const [ask, got] of [[1, 320], [400, 480], [480, 480], [481, 640], [900, 960], [1000, 1280], [1600, 1920]]) assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=' + ask).w, got, String(ask))
+assert.equal(parseRequest('/api/flyer?u=%2Fobjects%2Fuploads%2Fa.jpeg-thumb.webp'), null)
+assert.equal(parseRequest('/api/flyer?s=me%2Fa.png&w=640').url, 'https://amcigukirevotwxzjlxq.supabase.co/storage/v1/object/public/flyers/me/a.png')
+for (const bad of ['../x', 'a/../../b', 'a b', 'https://evil.example/x', 'a.png-thumb.webp']) assert.equal(parseRequest('/api/flyer?s=' + encodeURIComponent(bad)), null, bad)
 for (const bad of ['', 'https://evil.example/a.png', '/etc/passwd', '/storage/flyers/../../admin', '/storage/flyers//x', '//evil.example/storage/flyers/a', '/storage/flyers/a b']) assert.equal(parseRequest('/api/flyer?u=' + encodeURIComponent(bad)), null, bad)
 
 // crawler detection

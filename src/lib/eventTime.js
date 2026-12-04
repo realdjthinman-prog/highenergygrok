@@ -208,3 +208,42 @@ export function glanceWhen(ev, now = new Date()) {
   const lead = soon ? 'Starting soon' : status === 'live' ? 'Happening now' : (near ? rel : date)
   return { status, lead, start, soon, near }
 }
+
+// ---- The original card's date line: "FRI, DEC 5 · 10PM–2AM" (uppercase in CSS), coloured by how close it is ----
+// '10PM', '10:30PM' (no space, no :00), as in the original's formatTime12Hour.
+export function formatTimeShort(t) {
+  const v = hm(t)
+  if (v === null) return ''
+  const h = Math.floor(v / 60), m = v % 60
+  return `${h % 12 === 0 ? 12 : h % 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'AM' : 'PM'}`
+}
+
+export function formatTimeRangeShort(start, end) {
+  const s = formatTimeShort(start)
+  if (!s) return ''
+  const e = formatTimeShort(end)
+  return e ? `${s}–${e}` : s
+}
+
+// 'Fri, Dec 5' (never relative, never a year): the original's formatShortDate.
+export function formatShortDate(eventDate) {
+  const key = dateKey(eventDate)
+  if (!key) return ''
+  const { y, m, d } = parts(key)
+  return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d))).replace(/^(\w+) /, '$1, ')
+}
+
+// Proximity tone of the date (original getProximityColor): past muted, today orange, tomorrow amber, within a week yellow, later plain.
+export function proximityTone(ev, now = new Date()) {
+  const tz = ev?.event_tz || DEFAULT_TZ
+  const diff = dayDiff(todayKey(tz, now), dateKey(ev?.event_date))
+  if (eventStatus(ev, now) === 'past' || diff < 0) return 'past'
+  if (diff === 0) return 'today'
+  if (diff === 1) return 'tomorrow'
+  if (diff <= 7) return 'week'
+  return 'later'
+}
+
+export function cardDateLine(ev, now = new Date()) {
+  return [formatShortDate(ev?.event_date), formatTimeRangeShort(ev?.start_time, ev?.end_time)].filter(Boolean).join(' · ')
+}

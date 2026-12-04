@@ -3,34 +3,14 @@ import { createPortal } from 'react-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
 import { downloadIcs } from '../lib/calendar'
-import { initialIndex, eventStatus } from '../lib/eventTime'
+import { initialIndex, eventStatus, dateKey, todayKey } from '../lib/eventTime'
 import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { eventTitle } from '../lib/text'
-import { flyerSrc } from '../lib/flyer'
+import { flyerSrc, FLYER_FULLSCREEN_W } from '../lib/flyer'
 import TimelineTabs from './TimelineTabs'
 import { buildTabs, tabForIndex } from '../lib/timelineTabs'
-
-// A soft glow tinted with the current flyer's colours, behind everything. It is a heavily blurred copy of the
-// flyer, so no text is ever drawn on art. Cross-fades when the event changes (instant for reduced motion).
-function Bloom({ ev, status }) {
-  if (typeof document === 'undefined') return null
-  return createPortal(
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" data-testid="bloom">
-      {ev?.flyer_url && (
-        <img
-          key={ev.id}
-          src={flyerSrc(ev.flyer_url, { w: 480 })}
-          alt=""
-          className={`absolute left-1/2 top-[-12%] h-[75vh] w-[150vw] max-w-none -translate-x-1/2 animate-bloom object-cover opacity-35 blur-[90px] saturate-125 ${status === 'past' ? 'opacity-20' : ''}`}
-        />
-      )}
-      <div className="absolute inset-0 bg-gradient-to-b from-ink/40 via-ink/80 to-ink" />
-    </div>,
-    document.body,
-  )
-}
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, duration 20, one
@@ -47,6 +27,10 @@ export default function EventSwiper({ events, focusId }) {
     loop: false, align: 'start', containScroll: 'trimSnaps', slidesToScroll: 1, duration: reduced ? 4 : 20, startIndex: home,
   })
   const [selected, setSelected] = useState(home)
+  const scrollRef = useRef(null)
+  const stripRef = useRef(null)
+  const slideEls = useRef([])
+  const [vpHeight, setVpHeight] = useState(undefined)
   const [flyer, setFlyer] = useState(null)
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
@@ -100,11 +84,44 @@ export default function EventSwiper({ events, focusId }) {
   const curStatus = cur ? eventStatus(cur, now) : 'upcoming'
   const nowIdx = initialIndex(events, now)
   const tabs = useMemo(() => buildTabs(events, now), [events, now])
-  const activeTab = tabForIndex(tabs, selected)
-  // Which half of the strip the visible event belongs to: Then (ended) or Now (live / upcoming).
-  const section = curStatus === 'past' ? 'then' : 'now'
-  const arrow = 'h-11 w-11 rounded-full bg-white/[0.07] text-xl flex items-center justify-center disabled:opacity-30'
 
+  // Header state, as in the original: `activeTab` is the pill last clicked (starts on Today/Tonight, else the first
+  // upcoming pill) and does NOT move on swipe; `highlightedTab` follows the event on screen; the Then / Now underline
+  // follows it too (Then = dated before today in Detroit).
+  const defaultTab = useMemo(() => {
+    const t = tabs.find(x => x.id === 'today' || x.id === 'tonight') || tabs.find(x => x.id === 'upcoming') || tabs.find(x => x.section === 'now') || tabs[0]
+    return t?.id || ''
+  }, [tabs])
+  const [clickedTab, setClickedTab] = useState(null)
+  const activeTabId = clickedTab !== null ? clickedTab : (focusId && tabForIndex(tabs, home)) || defaultTab
+  const highlightedTab = tabForIndex(tabs, selected)
+  const curTz = cur?.event_tz || 'America/Detroit'
+  const activeSection = cur && dateKey(cur.event_date) < todayKey(curTz, now) ? 'recent' : 'upcoming'
+
+  // Scroll the highlighted pill into view when the visible event changes (original: 50ms later, smooth, centred).
+  useEffect(() => {
+    if (!highlightedTab) return
+    const t = setTimeout(() => {
+      stripRef.current?.querySelector(`[data-tab-id="${highlightedTab}"]`)?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', inline: 'center', block: 'nearest' })
+    }, 50)
+    return () => clearTimeout(t)
+  }, [highlightedTab, reduced])
+
+  // The page scrolls inside the card area (as in the original), so each new event starts at its top, and the viewport
+  // is as tall as the event on screen (an event with a short description does not leave blank scroll below it).
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0 }, [selected])
+  useEffect(() => {
+    const el = slideEls.current[selected]
+    if (!el) return
+    const measure = () => setVpHeight(el.offsetHeight)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [selected, events])
+
+  const arrow = 'h-9 w-9 rounded-md border border-border/60 text-base flex items-center justify-center hover:bg-muted/80 disabled:opacity-30'
   const aheadCount = events.filter(ev => eventStatus(ev, now) !== 'past' && followedOn(ev, follows.keys).length > 0).length
 
   const toggleOne = useCallback((e) => {
@@ -142,39 +159,47 @@ export default function EventSwiper({ events, focusId }) {
   }, [events, follows.keys, selected, embla])
 
   return (
-    <section aria-roledescription="carousel" aria-label="Events in date order" className="relative flex h-full flex-col">
-      <Bloom ev={cur} status={curStatus} />
-
+    <section aria-roledescription="carousel" aria-label="Events in date order" className="flex h-full min-h-0 flex-col">
+      {/* Pinned above the scrolling card (the original scrolls it away with the page): more of the card stays on screen. */}
       <TimelineTabs
         tabs={tabs}
-        section={section}
-        activeId={activeTab}
-        hasThen={nowIdx > 0}
-        onThen={() => embla?.scrollTo(Math.max(0, nowIdx - 1))}
-        onNow={() => embla?.scrollTo(nowIdx)}
-        onTab={(t) => embla?.scrollTo(t.first)}
+        stripRef={stripRef}
+        activeSection={activeSection}
+        activeTab={activeTabId}
+        highlightedTab={highlightedTab}
+        onThen={() => { setClickedTab(''); embla?.scrollTo(Math.max(0, nowIdx - 1)) }}
+        onNow={() => { setClickedTab(''); embla?.scrollTo(nowIdx) }}
+        onTab={(t) => { setClickedTab(t.id); embla?.scrollTo(t.first) }}
         followCount={aheadCount}
         onFollowing={jumpFollowed}
       />
       <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
-      {/* Desktop only: arrows sit outside the card column so they never cover a flyer. */}
-      <button type="button" className={`${arrow} absolute -left-16 top-1/2 hidden -translate-y-1/2 lg:flex`} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
-      <button type="button" className={`${arrow} absolute -right-16 top-1/2 hidden -translate-y-1/2 lg:flex`} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
 
-      {/* One event per screen, like the original: no peeking neighbours, just a small gutter. */}
-      <div className="min-h-0 flex-1 overflow-hidden" ref={emblaRef}>
-        <div className="flex h-full [touch-action:pan-y_pinch-zoom]">
-          {events.map((ev, i) => (
-            <div
-              key={ev.id}
-              className="min-w-0 shrink-0 grow-0 basis-full px-3 pt-3"
-              role="group"
-              aria-roledescription="slide"
-              aria-label={`${i + 1} of ${events.length}`}
-            >
-              <EventSlide ev={ev} now={now} index={i} total={events.length} selected={i === selected} selectedIndex={selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
+        <div className="border-t border-border pb-6 sm:pb-12" style={{ scrollSnapAlign: 'start' }}>
+          <div className="mx-auto w-full max-w-xl px-4">
+            {/* The original's (empty-titled) header row: it is where the desktop chevrons live. */}
+            <div className="mb-4 flex items-center justify-end gap-2 sm:mb-6">
+              <button type="button" className={`${arrow} hidden sm:flex`} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
+              <button type="button" className={`${arrow} hidden sm:flex`} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
             </div>
-          ))}
+            <div className="overflow-hidden" ref={emblaRef} style={vpHeight ? { height: vpHeight } : undefined}>
+              <div className="flex items-start [touch-action:pan-y_pinch-zoom]">
+                {events.map((ev, i) => (
+                  <div
+                    key={ev.id}
+                    ref={(el) => { slideEls.current[i] = el }}
+                    className="min-w-0 shrink-0 grow-0 basis-full px-1 sm:px-2"
+                    role="group"
+                    aria-roledescription="slide"
+                    aria-label={`${i + 1} of ${events.length}`}
+                  >
+                    <EventSlide ev={ev} now={now} index={i} total={events.length} selected={i === selected} selectedIndex={selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -187,7 +212,7 @@ export default function EventSwiper({ events, focusId }) {
 
       {flyer && (
         <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${eventTitle(flyer)} flyer`}>
-          <img src={flyerSrc(flyer.flyer_url, { w: 1600 })} alt={flyer.title} className="max-h-full max-w-full rounded-2xl object-contain" />
+          <img src={flyerSrc(flyer.flyer_url, { w: FLYER_FULLSCREEN_W })} alt={flyer.title} className="max-h-full max-w-full rounded-2xl object-contain" />
           <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={() => setFlyer(null)} aria-label="Close flyer">✕</button>
         </div>
       )}

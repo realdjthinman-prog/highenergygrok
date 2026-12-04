@@ -10,10 +10,15 @@
   --raised: 0 0% 12%;
   --line: 0 0% 100% / 0.1;
   --brand: 43 85% 50%;
+  --foreground: 0 0% 98%;
+  --muted: 40 8% 12%;
+  --muted-foreground: 40 10% 60%;
+  --border: 40 8% 14%;
+  --input: 40 6% 22%;
   --brand-fg: 0 0% 5%;
   /* Space the fixed bottom tab bar takes (0 on desktop); sticky CTAs and page padding use it. */
   --tabbar: 0px;
-  --topbar: 2.75rem;
+  --topbar: 4rem;
 }
 @media (max-width: 767px) {
   :root { --tabbar: calc(3.5rem + env(safe-area-inset-bottom)); }
@@ -45,6 +50,8 @@
 }
 
 @layer components {
+  .scrollbar-hide { scrollbar-width: none; -ms-overflow-style: none; }
+  .scrollbar-hide::-webkit-scrollbar { display: none; }
   /* Tap feedback on anything pressable. */
   .press { @apply transition-transform duration-100 ease-out; }
   .press:active:not(:disabled) { transform: scale(0.96); }
