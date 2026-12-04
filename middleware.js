@@ -1,7 +1,7 @@
 // Per-event link previews (Open Graph / Twitter cards).
 //
 // The app is a client-rendered SPA, so a shared link would show the generic site card in iMessage, WhatsApp,
-// Slack, etc. This Vercel Routing Middleware runs only for share URLs  (/e/<id>  and  /?focus=<id>)  and,
+// Slack, etc. This Vercel Routing Middleware runs only for share URLs (/e/<id>) and,
 // when the requester is a link-preview crawler, answers with a tiny HTML page whose <meta> tags describe that
 // event. Everyone else (real browsers, unknown user agents) gets the normal SPA, untouched and instant.
 //
@@ -13,9 +13,9 @@ import { calmTitle } from './src/lib/text.js'
 import { entertainersOf } from './src/lib/entertainers.js'
 import { flyerSrc } from './src/lib/flyer.js'
 
-export const config = {
-  matcher: ['/e/:id', { source: '/', has: [{ type: 'query', key: 'focus' }] }],
-}
+// Path-only matcher (Vercel matchers don't take query conditions). Scoped to /e/* so normal page loads never
+// invoke it.
+export const config = { matcher: ['/e/:id'], runtime: 'nodejs' }
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://amcigukirevotwxzjlxq.supabase.co'
 // Public anon key (same value as src/lib/supabase.js; it is meant to be public and is protected by RLS).
@@ -101,7 +101,8 @@ export default async function middleware(request) {
   if (url.searchParams.has('app') || !isCrawler(request.headers.get('user-agent'))) return next()
 
   const m = url.pathname.match(/^\/e\/([^/]+)\/?$/)
-  const id = decodeURIComponent(m ? m[1] : url.searchParams.get('focus') || '')
+  let id = ''
+  try { id = m ? decodeURIComponent(m[1]) : '' } catch { /* malformed escape -> generic card */ }
   const origin = url.origin
   const ev = ID.test(id) ? await fetchEvent(id) : null
   const html = renderPreviewHtml({ ev, id, origin })

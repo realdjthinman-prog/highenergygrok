@@ -50,10 +50,11 @@ assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/
 assert.ok((await r.text()).includes('og:url" content="https://hes.example/e/abc-1"'))
 assert.ok(calls[0].url.includes('/rest/v1/events?id=eq.abc-1'), 'queries the public REST API')
 assert.ok(calls[0].init.headers.apikey.includes('"anon"') === false && JSON.parse(Buffer.from(calls[0].init.headers.apikey.split('.')[1], 'base64url')).role === 'anon', 'only the anon key is ever sent')
-r = await middleware(req('/?focus=abc-1', 'Twitterbot/1.0'))
-assert.ok((await r.text()).includes('og:title" content="Afro Plus Dancehall'), '?focus= links get previews too')
+r = await middleware(req('/e/abc-1/', 'Twitterbot/1.0'))
+assert.ok((await r.text()).includes('og:title" content="Afro Plus Dancehall'), 'trailing slash ok')
+r = await middleware(req('/e/%E0%A4%A', FB)); assert.equal(r.status, 200, 'malformed escape -> generic card')
 // humans and the app hop pass through (next() -> x-middleware-next)
-for (const rq of [req('/e/abc-1', 'Mozilla/5.0 Safari'), req('/e/abc-1'), req('/?focus=abc-1&app=1', FB)]) {
+for (const rq of [req('/e/abc-1', 'Mozilla/5.0 Safari'), req('/e/abc-1'), req('/e/abc-1?app=1', FB)]) {
   const res = await middleware(rq)
   assert.equal(res.headers.get('x-middleware-next'), '1')
 }
@@ -64,5 +65,5 @@ r = await middleware(req('/e/boom', FB)); assert.equal(r.status, 200); assert.ok
 assert.equal(await fetchEvent('boom'), null)
 globalThis.fetch = real
 
-assert.deepEqual(config.matcher[0], '/e/:id')
+assert.deepEqual(config.matcher, ['/e/:id'])
 console.log('og tests OK')
