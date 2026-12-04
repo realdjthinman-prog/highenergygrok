@@ -6,6 +6,7 @@ import { externalUrl } from '../lib/url'
 import { entertainersOf } from '../lib/follow'
 import { useFlyerAccent } from '../lib/useAccent'
 import EntertainerChip from './EntertainerChip'
+import FlyerMotion from './FlyerMotion'
 import ActionRail from './ActionRail'
 import { MapPinIcon, TicketIcon, CalendarIcon } from './Icons'
 
@@ -130,6 +131,7 @@ function EventSlide({
                     className={`h-full w-full rounded-xl object-cover transition-opacity duration-300 ${loaded || !ev.blur_data_url ? 'opacity-100' : 'opacity-0'} ${status === 'past' ? 'brightness-90' : ''}`}
                   />
                 )}
+                {withImage && <FlyerMotion ev={ev} active={!!selected} />}
               </>
             )}
             {cancelled && (

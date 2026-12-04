@@ -13,6 +13,8 @@
 // the requested width with sharp. The width snaps up to one of WIDTHS and is never larger than the source (no
 // upscaling), so small originals just come back at their own size. Only a fixed set of paths on highenergy.app and
 // our own Supabase flyers bucket is fetchable (no open proxy / SSRF).
+import { posterKeyForVideo } from '../src/lib/flyerMedia.js'
+
 const ORIGIN = 'https://highenergy.app'
 const SUPABASE_FLYERS = 'https://amcigukirevotwxzjlxq.supabase.co/storage/v1/object/public/flyers/'
 const ALLOWED = /^\/(storage\/flyers|objects\/(uploads|instagram))\/[A-Za-z0-9._~%@+\-\/]{1,200}$/
@@ -42,7 +44,10 @@ export function parseRequest(reqUrl) {
   const s = q.get('s')
   if (s != null) {
     if (!SB_FILE.test(s) || s.includes('..') || THUMB.test(s)) return null
-    return { url: SUPABASE_FLYERS + s, key: s, w }
+    // A video flyer is stored as <stem>.mp4 plus <stem>-poster.jpg; asking the proxy for the video gives the poster.
+    // (An animated GIF / WebP is resized by sharp as its first frame, i.e. also a still poster.)
+    const key = posterKeyForVideo(s)
+    return { url: SUPABASE_FLYERS + key, key, w }
   }
   return null
 }

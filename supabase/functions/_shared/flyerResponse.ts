@@ -15,7 +15,29 @@ export const DEFAULT_TIER_QUANTITY = 100;
 
 const timePart = (local: string | null | undefined) => (local ? local.slice(11, 16) : "");
 
-export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo) {
+/** True when nothing identifies an event: no title, no venue, no date. (A pure promo clip, or not a flyer at all.) */
+export function hasNoEventInfo(flyer: Flyer, dates: ProcessedDateInfo): boolean {
+  const blank = (v: unknown) => v == null || String(v).trim() === "";
+  return blank(flyer.title) && blank(flyer.venue) && blank(flyer.address) && dates.occurrences.length === 0;
+}
+
+/** Cap every confidence score (used for a clip with no event info, so the form shows everything as "check this"). */
+export function capConfidence(conf: unknown, max: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries((conf && typeof conf === "object" ? conf : {}) as Record<string, unknown>)) {
+    out[k] = typeof v === "number" ? Math.min(v, max) : max;
+  }
+  return out;
+}
+
+export interface MediaInfo {
+  frames: number;
+  mediaKind: string;
+}
+
+export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo, media?: MediaInfo) {
+  const noEventInfo = hasNoEventInfo(flyer, dates);
+  const multi = (media?.frames ?? 1) > 1;
   const first = dates.occurrences[0] ?? null;
   const tiers = Array.isArray(flyer.ticket_pricing_tiers) ? flyer.ticket_pricing_tiers : [];
 
@@ -56,6 +78,11 @@ export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo) {
     year_inferred: dates.occurrences.some((o) => o.yearInferred),
     needs_review: dates.needsReview,
     warnings: [...dates.warnings, ...dates.occurrences.flatMap((o) => o.warnings)],
-    confidence: flyer.confidence ?? null,
+    confidence: multi && noEventInfo ? capConfidence(flyer.confidence, 0.2) : (flyer.confidence ?? null),
+
+    // ---- video / animated flyers (additive) ----
+    frames_analysed: media?.frames ?? 1,
+    media_kind: media?.mediaKind ?? "image",
+    no_event_info: noEventInfo,
   };
 }
