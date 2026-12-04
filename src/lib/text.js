@@ -18,3 +18,12 @@ export function calmTitle(title) {
     return lower[0].toUpperCase() + lower.slice(1)
   })
 }
+
+// Some imported events were titled with their upload file name ("img 1845", "2e9ab6c4 f768 4ccd ...").
+// Show something human instead of a hash.
+const JUNK_TITLE = /^(img|image|photo|pxl|dsc|screenshot|whatsapp image)[\s_-]*[\d\s_-]*(copy)?$|^[0-9a-f]{8}[\s-][0-9a-f]{4}[\s-][0-9a-f]{4}[\s-][0-9a-f]{4}[\s-][0-9a-f]{6,12}$|^\d{8,}$/i
+export function eventTitle(ev) {
+  const t = String(ev?.title ?? '').trim()
+  if (t && !JUNK_TITLE.test(t)) return calmTitle(t)
+  return ev?.venue ? `Event at ${ev.venue}` : 'Untitled event'
+}

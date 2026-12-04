@@ -9,9 +9,9 @@
 // security applies). No service key is used or needed.
 import { next } from '@vercel/functions'
 import { formatDay, formatTimeRange } from './src/lib/eventTime.js'
-import { calmTitle } from './src/lib/text.js'
+import { eventTitle } from './src/lib/text.js'
 import { entertainersOf } from './src/lib/entertainers.js'
-import { flyerSrc } from './src/lib/flyer.js'
+import { flyerAbsolute } from './src/lib/flyer.js'
 
 // Path-only matcher (Vercel matchers don't take query conditions). Scoped to /e/* so normal page loads never
 // invoke it.
@@ -54,10 +54,10 @@ export function describeEvent(ev, now = new Date()) {
 
 export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
   const found = !!ev
-  const title = found ? calmTitle(ev.title) || SITE : SITE
+  const title = found ? eventTitle(ev) || SITE : SITE
   const description = found ? describeEvent(ev, now) || TAGLINE : TAGLINE
-  // Legacy rows hold a site-relative path that lives on highenergy.app; flyerSrc makes it absolute.
-  const flyer = found ? flyerSrc(ev.flyer_url) : ''
+  // Legacy rows hold a site-relative path that lives on highenergy.app; flyerAbsolute makes it absolute.
+  const flyer = found ? flyerAbsolute(ev.flyer_url) : ''
   const image = flyer || `${origin}/og-default.png`
   const url = found ? `${origin}/e/${encodeURIComponent(id)}` : origin + '/'
   const imageAlt = flyer ? `Flyer for ${title}` : SITE

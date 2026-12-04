@@ -49,8 +49,9 @@ export default defineConfig({
             options: { cacheName: 'events-api', networkTimeoutSeconds: 4, expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 3 }, cacheableResponse: { statuses: [200] } },
           },
           {
-            // Flyers are immutable once uploaded (random file names): cache them as you browse.
-            urlPattern: ({ url }) => (url.hostname.endsWith('.supabase.co') && url.pathname.startsWith('/storage/v1/object/public/flyers/')) || (url.hostname === 'highenergy.app' && url.pathname.startsWith('/storage/flyers/')),
+            // Flyers are immutable once uploaded (random file names): cache them as you browse (Supabase uploads, and legacy
+            // flyers served by our same-origin /api/flyer proxy).
+            urlPattern: ({ url }) => (url.hostname.endsWith('.supabase.co') && url.pathname.startsWith('/storage/v1/object/public/flyers/')) || (url.origin === self.location.origin && url.pathname === '/api/flyer'),
             handler: 'CacheFirst',
             options: { cacheName: 'flyers', expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 }, cacheableResponse: { statuses: [0, 200] } },
           },

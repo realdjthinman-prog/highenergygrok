@@ -1,14 +1,22 @@
 // Tests for the per-event link-preview middleware (middleware.js). Run: node src/lib/og.test.mjs
 import assert from 'node:assert/strict'
-import { flyerSrc } from './flyer.js'
+import { flyerSrc, flyerAbsolute } from './flyer.js'
 const mod = await import('../../middleware.js')
 const { default: middleware, isCrawler, describeEvent, renderPreviewHtml, fetchEvent, config } = mod
 
-// flyer URLs: legacy relative paths live on highenergy.app, full URLs are untouched
-assert.equal(flyerSrc('/storage/flyers/a.jpeg'), 'https://highenergy.app/storage/flyers/a.jpeg')
+// flyer URLs: legacy highenergy.app paths go through our same-origin proxy, full URLs are untouched
+assert.equal(flyerSrc('/storage/flyers/a.jpeg'), '/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg')
+assert.equal(flyerSrc('https://highenergy.app/objects/uploads/x-1.png', { w: 1600 }), '/api/flyer?u=%2Fobjects%2Fuploads%2Fx-1.png&w=1600')
 assert.equal(flyerSrc('https://x.supabase.co/storage/v1/object/public/flyers/a.png'), 'https://x.supabase.co/storage/v1/object/public/flyers/a.png')
 assert.equal(flyerSrc('//cdn.example/a.png'), 'https://cdn.example/a.png')
 assert.equal(flyerSrc(''), ''); assert.equal(flyerSrc(null), '')
+assert.equal(flyerAbsolute('/storage/flyers/a.jpeg'), 'https://highenergy.app/storage/flyers/a.jpeg')
+assert.equal(flyerAbsolute('https://x.supabase.co/a.png'), 'https://x.supabase.co/a.png')
+// proxy only fetches known legacy paths
+const { parseRequest } = await import('../../api/flyer.js')
+assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { path: '/storage/flyers/a.jpeg', w: 900 })
+assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=99999').w, 2000)
+for (const bad of ['', 'https://evil.example/a.png', '/etc/passwd', '/storage/flyers/../../admin', '/storage/flyers//x', '//evil.example/storage/flyers/a', '/storage/flyers/a b']) assert.equal(parseRequest('/api/flyer?u=' + encodeURIComponent(bad)), null, bad)
 
 // crawler detection
 for (const ua of ['facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)', 'Twitterbot/1.0', 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) facebookexternalhit/1.1 Facebot Twitterbot/1.0', 'WhatsApp/2.23.20.0', 'Slackbot-LinkExpanding 1.0', 'Mozilla/5.0 (compatible; Discordbot/2.0)', 'TelegramBot (like TwitterBot)', 'LinkedInBot/1.0']) assert.ok(isCrawler(ua), ua)
