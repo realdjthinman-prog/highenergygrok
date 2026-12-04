@@ -29,7 +29,6 @@ export default function EventSwiper({ events, focusId }) {
   const [selected, setSelected] = useState(home)
   const scrollRef = useRef(null)
   const stripRef = useRef(null)
-  const [vpHeight, setVpHeight] = useState(undefined)
   const [flyer, setFlyer] = useState(null)
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
@@ -102,28 +101,13 @@ export default function EventSwiper({ events, focusId }) {
   useEffect(() => {
     if (!highlightedTab) return
     const t = setTimeout(() => {
-      stripRef.current?.querySelector(`[data-tab-id="${highlightedTab}"]`)?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', inline: 'center', block: 'nearest' })
+      stripRef.current?.querySelector(`[data-tab-id="${highlightedTab}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
     }, 50)
     return () => clearTimeout(t)
-  }, [highlightedTab, reduced])
+  }, [highlightedTab])
 
-  // The page scrolls inside the card area (as in the original), so each new event starts at its top, and the viewport
-  // is as tall as the event on screen (an event with a short description does not leave blank scroll below it).
+  // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0 }, [selected])
-  // The viewport is as tall as the tallest of the slides that can be on screen mid-swipe (this one and its two
-  // neighbours), so a neighbour is never clipped while you drag, and the card area does not scroll into blank space.
-  useEffect(() => {
-    if (!embla) return undefined
-    const nodes = embla.slideNodes()
-    const els = [selected - 1, selected, selected + 1].map(i => nodes[i]).filter(Boolean)
-    if (!els.length) return undefined
-    const measure = () => setVpHeight(Math.max(...els.map(el => el.offsetHeight)))
-    measure()
-    if (typeof ResizeObserver === 'undefined') return undefined
-    const ro = new ResizeObserver(measure)
-    els.forEach(el => ro.observe(el))
-    return () => ro.disconnect()
-  }, [embla, selected, events])
 
   const arrow = 'h-9 w-9 rounded-md border border-border/60 text-base flex items-center justify-center hover:bg-muted/80 disabled:opacity-30'
   const aheadCount = useMemo(() => events.filter(ev => eventStatus(ev, now) !== 'past' && followedOn(ev, follows.keys).length > 0).length, [events, now, follows.keys])
@@ -164,22 +148,22 @@ export default function EventSwiper({ events, focusId }) {
 
   return (
     <section aria-roledescription="carousel" aria-label="Events in date order" className="flex h-full min-h-0 flex-col">
-      {/* Pinned above the scrolling card (the original scrolls it away with the page): more of the card stays on screen. */}
-      <TimelineTabs
-        tabs={tabs}
-        stripRef={stripRef}
-        activeSection={activeSection}
-        activeTab={activeTabId}
-        highlightedTab={highlightedTab}
-        onThen={() => { setClickedTab(''); embla?.scrollTo(Math.max(0, nowIdx - 1)) }}
-        onNow={() => { setClickedTab(''); embla?.scrollTo(nowIdx) }}
-        onTab={(t) => { setClickedTab(t.id); embla?.scrollTo(t.first) }}
-        followCount={aheadCount}
-        onFollowing={jumpFollowed}
-      />
-      <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
-
+      {/* Vertical scroll is this page scroller (the original's PullToRefresh wrapper), not each slide. The tab strip
+          scrolls away with the page, as in the original. The Embla viewport is overflow-hidden only; the track is flex. */}
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
+        <TimelineTabs
+          tabs={tabs}
+          stripRef={stripRef}
+          activeSection={activeSection}
+          activeTab={activeTabId}
+          highlightedTab={highlightedTab}
+          onThen={() => { setClickedTab(''); embla?.scrollTo(Math.max(0, nowIdx - 1)) }}
+          onNow={() => { setClickedTab(''); embla?.scrollTo(nowIdx) }}
+          onTab={(t) => { setClickedTab(t.id); embla?.scrollTo(t.first) }}
+          followCount={aheadCount}
+          onFollowing={jumpFollowed}
+        />
+        <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="border-t border-border pb-6 sm:pb-12" style={{ scrollSnapAlign: 'start' }}>
           <div className="mx-auto w-full max-w-xl px-4">
             {/* The original's (empty-titled) header row: it is where the desktop chevrons live. */}
@@ -187,12 +171,12 @@ export default function EventSwiper({ events, focusId }) {
               <button type="button" className={`${arrow} hidden sm:flex`} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
               <button type="button" className={`${arrow} hidden sm:flex`} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
             </div>
-            <div className="overflow-hidden" ref={emblaRef} style={vpHeight ? { height: vpHeight } : undefined}>
-              <div className="flex items-start [touch-action:pan-y_pinch-zoom]">
+            <div className="overflow-hidden" ref={emblaRef}>
+              <div className="flex">
                 {events.map((ev, i) => (
                   <div
                     key={ev.id}
-                    className="min-w-0 shrink-0 grow-0 basis-full px-1 sm:px-2"
+                    className="min-w-0 w-full flex-shrink-0 px-1 sm:px-2"
                     role="group"
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}

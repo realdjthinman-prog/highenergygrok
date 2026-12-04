@@ -36,7 +36,7 @@
   /* Pull-to-refresh fights the vertical-pan swiper, so it is only switched off on the Events page (see Events.jsx). */
   html.no-ptr { overscroll-behavior-y: contain; }
   body {
-    @apply text-white font-sans antialiased; /* page colour comes from <html> so the Events bloom (z-index:-10) shows through */
+    @apply text-white font-sans antialiased; /* page colour comes from <html> */
     -webkit-font-smoothing: antialiased;
     touch-action: manipulation; /* no 300ms delay / double-tap zoom */
   }

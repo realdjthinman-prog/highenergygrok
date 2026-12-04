@@ -71,7 +71,7 @@ function TabBar() {
 export default function AppShell({ children }) {
   const { pathname } = useLocation()
   return (
-    <div className="min-h-[100dvh]">
+    <div className={pathname === '/' ? '' : 'min-h-[100dvh]'}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>
       <TopBar />
       {/* key restarts the fade/slide-in on every route change; reduced-motion users get none (see index.css). */}
