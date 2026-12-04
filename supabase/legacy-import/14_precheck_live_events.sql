@@ -1,4 +1,4 @@
--- Read-only preview of how 15_load_legacy_events.sql will treat each staged dump event. Writes nothing.
+-- Preview of how 15_load_legacy_events.sql will treat each staged dump event. Creates legacy.skipped_events if missing; otherwise writes nothing.
 -- Run AFTER 00_legacy_schema.sql + the staging parts, BEFORE 15. Works in the Supabase SQL editor: one query, one result set.
 -- The FIRST COLUMN (summary) is one line with every count, so it is enough to copy that one cell. Rows come out
 -- will_insert first, then the fuzzy / near-date matches, then the rest.
@@ -6,7 +6,12 @@
 -- plan: already_imported | adopt_by_slug | adopt_by_title_date | adopt_by_title_date_flyer | adopt_by_title_date_tied
 --       | adopt_by_near_date | adopt_by_fuzzy | will_insert
 -- Good result: will_insert = 0 and will_adopt_total = 370. Anything under adopt_by_fuzzy deserves a glance (see detail).
--- If will_insert is not 0, run 14b_unmatched_preview.sql and send what it shows.
+-- If will_insert is not 0, run 27_diagnose_unloaded.sql (and 27b_load_unloaded_events.sql to finish the load), then re-run this file.
+-- Rows already on legacy.skipped_events (13b collisions, or 27b skips) are not counted as will_insert.
+-- The skip table is created by 13; this is a no-op if it already exists, so 14 still runs on its own.
+create table if not exists legacy.skipped_events (
+  id bigserial primary key, skipped_at timestamptz not null default now(), batch_id text,
+  legacy_id text, title text, event_date text, reason text, detail text);
 -- BEGIN GENERATED adoption_plan_cte (edit build_adoption_sql.py, then run it)
 with recursive dump as (
   select r.row_no,
@@ -21,6 +26,7 @@ with recursive dump as (
          nullif(lower(regexp_replace(regexp_replace(coalesce(coalesce(legacy.normalize_flyer_url(legacy.pick(r.data, array['flyer_url'])), legacy.pick(r.data, array['flyer_url'])), ''), '[?#].*$', ''), '^.*/', '')), '') as fkey
     from legacy.raw r
    where r.tbl = 'events' and legacy.pick(r.data, array['id']) is not null
+         and not exists (select 1 from legacy.skipped_events k where k.legacy_id = legacy.pick(r.data, array['id']))
 ),
 live as (
   select e.id::text as live_id, e.legacy_id, e.title,

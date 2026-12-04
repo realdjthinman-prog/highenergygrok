@@ -371,6 +371,9 @@ begin
   for r in select row_no, data from legacy.raw where tbl = 'events' order by row_no loop
     d := r.data; eid := legacy.pick(d, array['id']);
     continue when eid is null;
+    if exists (select 1 from legacy.skipped_events k where k.legacy_id = eid) then
+      n_skip := n_skip + 1; continue;
+    end if;
     if exists (select 1 from public.events e where e.legacy_id = eid) then
       if eid = any(adopted_ids) then continue; end if;  -- adopted earlier in this run; already counted in n_adopt_*
       n_skip := n_skip + 1; continue;
