@@ -1,76 +1,136 @@
 # Automatic series detection
 
-Each date of a recurring party stays its own `events` row, with its own flyer, lineup and details. The series is the
-shared `recurring_group_id` (a uuid stored as text). The `events_feed` view on `fix/series-collapse-visibility`
-already shows one card per series. This branch fills `recurring_group_id` in automatically when a flyer is published.
+Each date of a recurring party stays its own `events` row. The series is the shared `recurring_group_id` (a uuid
+stored as text). The `events_feed` view on `fix/series-collapse-visibility` shows one card per series; this branch
+fills `recurring_group_id` in when a flyer is published, and adds the rules that keep a series honest.
+
+## Hard rules
+
+1. **Nothing ever generates occurrences.** No migration, function, trigger, RPC or screen creates an event row. A
+   series only groups events a person really uploaded. Linking and the umbrella never copy anything between dates.
+   `scripts/series-no-generate.test.mjs` (part of `npm test`) fails if the series SQL or the app inserts, copies,
+   upserts or deletes event rows, or if linking writes a flyer, lineup, description, ticket or time column.
+2. **Every date has its own footprint.** Each occurrence keeps its own flyer, entertainers, hosts, ticket tiers,
+   description and times. The umbrella shares only the name and brand. "Afro Plus Dancehall" is the first Thursday
+   every month with a different lineup each time, so the card for a date shows that date's lineup, and the
+   previous / next buttons show the neighbouring dates' own lineups. An empty lineup stays empty ("Lineup not
+   announced for this date"), never filled from another date.
+3. **Hide, never delete.** Anything that takes a date off the site sets `is_hidden` with a `hidden_reason`,
+   `hidden_at` and a `hidden_batch` id, and can be reversed.
+
+## The umbrella: `event_series`
+One row per `recurring_group_id`, holding only: name, venue, cadence (frequency, weekday, nth), status (`active` or
+`ended`), and when and why it ended. It is rebuilt from the occurrences by `he_series_upsert`, so the name follows
+the real uploads. `series_overview` (a view) adds the computed fields below. Nothing in it is a date.
+
+### Status
+Computed from **real** uploads only (not generated copies, see below). Hidden past dates still count as having
+happened.
+- **active**: a real date is coming up, or the last real date is within 2x the cadence (weekly 14 days, every other
+  week 28, monthly 62, yearly 732, anything else 180).
+- **quiet**: no real date for 2x the cadence. Automatic, not stored. The card says "No new dates announced · last
+  was Nov 6".
+- **ended**: set by hand with `end_series`.
+
+`last_real_date` and `next_real_date` are in `series_overview` and returned by `event_series_info(event_id)`.
+
+### Ending a series
+- `end_series(series_id, after_date default today, reason default null)` marks the series ended and hides every
+  not-yet-hidden occurrence dated after `after_date`, recording the reason and a batch id (`end:<series>:<time>`).
+  It never deletes. It returns the number of rows hidden. An ended series cannot auto-take a new date. Only signed-in
+  admins and service callers can run it (the anon key cannot), so the admin button waits for logins.
+- `reopen_series(series_id)` undoes it. `unhide_series_batch(batch)` undoes any hide batch.
+- **Finding every future date of a series**, hidden or not, real or generated: `select * from series_future_occurrences
+  where series_id = '...'`. This is the lookup that was missing when a series stopped.
+
+## Generated copies (the old "create the next event" feature)
+`series_generated_copies` is a read-only view that finds rows that look cloned from another date. Evidence (`signals`):
+`parent_set` (cloned from a seed event), `same_flyer`, `same_description`, `same_lineup` (copied from an earlier date
+of the same series), `batch_future` (created in one batch, 14+ days ahead), `created_far_ahead` (45+ days ahead, weak).
+Confidence: **certain** = cloned from a parent and kept its flyer or description; **likely** = copied flyer plus a copied
+description, lineup or batch; **review** = only a reused flyer, or cloned but given its own flyer and description (a
+person worked on it). Only certain and likely rows are treated as copies. The matcher ignores them, so a copy on a
+date never blocks or attracts a real upload, and they don't count toward status.
+
+### Cleanup (you run it, after reviewing)
+Files in `supabase/cleanup/`, run in the Supabase SQL editor after the series migration:
+1. `20261207_review_generated_copies.sql`: read-only. Counts per series, the exact rows the cleanup would hide, the
+   `review` rows it never touches, and the past copies it leaves alone.
+2. `20261207_hide_generated_copies.sql`: does nothing until `CONFIRMED` is changed to `true`. It hides certain/likely
+   copies dated **after today** (change `CUTOFF` for a different day, or set `ALSO_PAST_COPIES` for past ones), each
+   with `hidden_reason = 'generated copy (signals)'` and a batch id it prints.
+3. `20261207_undo_hide_generated_copies.sql`: lists the batches and un-hides one with `unhide_series_batch('<batch>')`.
 
 ## How a new event is matched
-
-1. **Candidates.** Rows within ±800 days that share the venue (same `venue_id`, or the same normalized venue name or
-   street address), or that have a near-identical name anywhere (pg_trgm `%` on the compact title). The matcher then
-   loads the whole series of every candidate.
-2. **Signals (each 0..1, or unknown).**
-   - **title** (weight .40): the title is normalized (lowercase; punctuation and emoji removed; `&`/`+`/`plus`/`and`
-     dropped; years, ordinals like "22nd", dates and month names removed; filler such as "presents", "the",
-     "annual", "official", "edition" removed). Spaces are removed and the two titles are compared with trigram
-     similarity, or with token containment ("Jerk x Jollof" inside "Jerk x Jollof Detroit"). Junk titles
-     (`img 1845`, uuid-like strings, long digit runs) count as *unknown*.
-   - **venue** (.25): 1 for the same `venue_id`, 0.9 for the same name or address under a different venue record
-     (Club Caribbean and "15331 Fenkell Ave" are the same place), 0 otherwise.
-   - **cadence** (.15): 1 when the date continues the series' own pattern, 0.8 when it fits a common cadence,
-     0.6 for the same weekday, 0.3 for no fit, 0 when the series already has an event that day, and unknown when
-     the series hasn't run in over 400 days. The pattern is inferred from the series' dates: weekly, biweekly,
-     monthly nth weekday ("first Thursday"), last weekday, same day of the month, or annual.
-   - **promoter/host overlap** (.12): normalized names from `events.promoter` and `event_people`
-     (promoter/host). The trigger runs at the end of the publish transaction, so it sees the people.
-   - **start time** (.08): 1 within 30 min, 0.5 within 90 min.
-   - **score** = weighted mean of the known signals.
-3. **Bands** (`he_series_band`, all thresholds in one place):
-   - **auto**: score ≥ 0.80, same venue, title ≥ 0.80, cadence ≥ 0.6. Linked automatically
-     (`series_match_method = 'auto'`, `series_match_score` stored). Exception for junk titles: the *identical* junk
-     name at the same venue with a cadence fit is also auto (script copies of one upload).
-   - **suggest**: score ≥ 0.62 and title ≥ 0.45 (same venue, or a promoter in common). Also: a junk title at the same
-     venue with a cadence fit where the time or a promoter matches, or the same name at the same venue after more
-     than 400 days. **Not linked.** The suggestion is saved in `series_match_details`, and the create form offers
-     "Link it".
-   - **duplicate**: the series already has an event that day, at the same venue, with the same name. Not linked,
-     and flagged (`duplicate_of`).
-   - **none**: everything else.
-4. **Linking.** Joining a standalone event creates a new group for both. After every link the series'
-   `recurring_frequency` (weekly | biweekly | monthly | annual), `recurring_day_of_week` (0 = Sunday) and
-   `recurring_monthly_ordinal` (1–5 = nth weekday, -1 = last weekday, NULL = same day of the month) are recomputed.
-   `is_recurring` is set on every member.
+1. **Candidates.** Rows within +/-800 days at the same venue (same `venue_id`, or the same normalized venue name or street
+   address), or with a near-identical name anywhere. Hidden rows and generated copies are not candidates.
+2. **Signals.**
+   - **title** (.40): normalized (lowercase, punctuation/emoji removed, `&`/`+`/`plus`/`and` dropped; years, ordinals,
+     dates, months and filler like "presents", "the", "annual", "edition" removed), then trigram similarity.
+     Junk titles (`img 1845`, uuid-like) count as unknown.
+   - **venue** (.25): 1 same `venue_id`, 0.9 same name or address under a different record, 0 otherwise.
+   - **cadence** (.15): 1 continues the series' own pattern; 0.8 fits weekly, every other week or monthly (nth or last
+     weekday, same day of month); 0.7 fits only "once a year"; 0.6 only the same weekday; 0.3 no fit; 0 the series
+     already has a date that day; unknown after 400 days of silence.
+   - **promoter/host overlap** (.12) and **start time** (.08).
+3. **Bands** (`he_series_band`):
+   - **auto** (linked, `series_match_method = 'auto'`) needs ALL of: the name matches exactly after normalizing
+     (`he_series_strict_eq`: case, punctuation, `+`/`and`/`plus`, years and ordinals are ignored, nothing else), the
+     same venue, cadence 0.8 or better, and score 0.80 or better. Nothing is "close enough".
+   - **suggest** (not linked, saved in `series_match_details`, the create form offers "Link it"): score 0.62 or more,
+     title 0.45 or more, same venue or a shared promoter. This is where themed editions ("Tropical Friday Mardi Gras
+     Edition"), spelling variants (`AFRO + DANCE HALL` vs `Afro Plus Dancehall`), junk titles, annual-only and
+     same-weekday-only fits, and the same name after 400 days of silence land. A person confirms them.
+   - **duplicate**: the same venue and name already has a date that day. Flagged, not linked.
+   - **none**.
+4. **Linking** creates a group for both events, recomputes the series' cadence columns and the umbrella row, and sets
+   `is_recurring`. An **ended** series is skipped by the auto band.
 
 ## Overrides and audit
-- `series_opt_out = true` means the matcher never touches the row. The create form sets it when the user taps
-  "Not part of a series?". `publish_event` passes the column straight through.
-- `link_event_series(event_id, group_key)` links an event into a series (`manual`). `unlink_event_series(event_id)`
-  takes it out and opts it out. Anonymous callers may only change events created in the last 2 hours, meaning the
-  one they just published. Signed-in and service callers can change any event.
-- `series_match_method`: auto | manual | legacy. Rows the legacy backfill grouped are tagged `legacy` when the
-  migration runs.
-- Turn the trigger off for bulk imports with `select set_config('he.series_auto', 'off', true)`.
+- `series_opt_out = true` keeps the matcher away from a row ("Not part of a series?" in the create form).
+- `link_event_series(event, group_key)` links by hand (`manual`); `unlink_event_series(event)` removes it and opts it
+  out. Anonymous callers may only change an event created in the last 2 hours; signed-in and service callers any.
+- `series_match_method` is auto, manual or legacy. Rows the legacy import grouped are tagged `legacy`.
+- Turn the trigger off for bulk imports: `select set_config('he.series_auto', 'off', true)`.
 
-## RPCs used by the app
-- `match_event_series_fields(title, date, start_time, venue_id, venue, venue_address, promoters[], exclude_id, limit)`:
-  a preview before the row exists. CreateEvent calls it after analyse-flyer.
-- `match_event_series(event_id)`: the same check for an existing row.
-- `event_series_occurrences(event_id)`: the occurrences, used for previous / next on the event card.
+## RPCs and views
+`match_event_series_fields(...)` (preview before the row exists), `match_event_series(event_id)`,
+`event_series_occurrences(event_id)` (each visible date with its own flyer and lineup),
+`event_series_info(event_id)` (name, cadence, status, last and next real date), `link_event_series`,
+`unlink_event_series`, `end_series`, `reopen_series`, `unhide_series_batch`. Views: `series_overview`,
+`series_future_occurrences`, `series_generated_copies` (the last two are for signed-in / service callers only).
 
 ## Evaluation (`npm run test:series-db -- /path/to/backup.sql`)
-The script replays the old site's 370 events through the trigger in upload order with `recurringGroupId` hidden, on
-a scratch database. Without a backup path it runs only the synthetic smoke tests.
+Runs on a scratch database: the synthetic smoke tests, then three runs on the old site's 370 events.
+- **A. every event replayed in upload order** (group ids hidden). Not meaningful on its own: 110 of the 370 are
+  script-generated copies, which the matcher now ignores.
+- **B. real uploads only** (the 110 copies removed). This is what the system will see from now on.
+- **C. generated-copy report** on the old data as it was.
 
-| truth | precision | recall |
-|---|---|---|
-| old site's `recurringGroupId` (pairs) | 0.750 | 0.955 |
-| brand-level (old groups + same-named events at the same venue, hand-labelled) | **1.000** | 0.761 |
+Results (backup of the old site, today = 2026-12-04):
 
-The old site's group ids only cover script copies of a single upload. Every pair counted as a "false merge" against
-them falls into one of two cases: the same party uploaded again under its own flyer (11 more "Afro Plus Dancehall"
-first-Thursday nights, "Afro Island Ting" ×3, "Women in Black" every April, and so on), or "AFRO + DANCE HALL" vs
-"Afro Plus Dancehall" at The Office Ultra Lounge. No link joins two differently named events. The two junk-titled
-Office series on the 19th (`img 1845`, `9d2d78e0…`) stay apart. Misses: the Monday "Tropical Friday" (2026-01-12,
-probably a wrong date), a 2-year gap in Afro Plus Dancehall (2023 → 2025, offered as a suggestion now), and themed
-editions ("Mardi Gras Edition", "New Year Edition", "Mother's Day Edition"). Those are suggestions by design.
-Result: 370 rows → 239 series cards (the old groups alone give 259). 24 suggestions and 9 duplicate flags.
+| | B: real uploads only |
+|---|---|
+| events replayed | 260 |
+| auto-linked | 18, into 5 series (Afro Plus Dancehall 9 dates, Afro Island Ting 3, others 2) |
+| left as suggestions | 25 (themed editions, spelling variants, junk titles) |
+| duplicate flags | 8 |
+| false merges (brand-level truth, hand-labelled) | **0** (precision 1.000, recall 0.144) |
+
+Recall is low on purpose: every date of "AFRO + DANCEHALL", "AFRO+DANCEHALL" and "AFRO + DANCE HALL" is a suggestion
+until someone confirms it.
+Pairs that the old site's group ids call "false merges" are real repeats of one party the old site had never grouped
+(more first-Thursday Afro Plus Dancehall nights, Afro Island Ting x3, and so on).
+
+### Generated copies in the backup (certain + likely)
+| series | dates | copies | future-dated copies | last copy date | real dates |
+|---|---|---|---|---|---|
+| Tropical Friday | 33 | 31 | 7 | 2027-01-22 | 2 (last 2026-01-12) |
+| junk title `2e9ab6c4 f768...` | 32 | 31 | 7 | 2027-01-21 | 1 |
+| Afro Plus Dancehall | 15 | 14 | 8 | 2027-08-02 | 1 (2023-02-02) |
+| junk title `img 1845` | 14 | 13 | 8 | 2027-07-19 | 1 |
+| junk title `9d2d78e0 6564...` | 14 | 13 | 8 | 2027-07-19 | 1 |
+| AFRO + DANCE HALL | 9 | 8 | 0 | | 1 (2022-09-01) |
+
+111 copies in all (110 in the six series above, 1 more with the same flyer and no series); **38 are dated after today** and are what the default cleanup hides. Every one of them was created
+months ahead (some 8 months), with the seed's flyer, description and lineup.

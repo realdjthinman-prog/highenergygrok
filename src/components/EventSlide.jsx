@@ -167,7 +167,7 @@ export default function EventSlide({
             </p>
           )}
         </div>
-        {series.isSeries && <SeriesNav ev={ev} list={series.list} prev={series.prev} next={series.next} go={series.go} now={now} />}
+        {series.isSeries && <SeriesNav ev={ev} list={series.list} prev={series.prev} next={series.next} go={series.go} info={series.info} now={now} />}
         {placeLabel && (
           <p className="text-[15px] leading-snug text-white">
             <a

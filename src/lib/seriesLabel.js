@@ -40,3 +40,25 @@ export function cadenceLabel({ frequency, day_of_week, monthly_ordinal, date } =
   }
 }
 
+
+// "DJ A, DJ B +2" for a date's own lineup (text or array); '' when nothing is announced for that date.
+export function lineupPreview(performers, max = 2) {
+  let raw = performers
+  if (typeof raw === 'string') raw = raw.split(/[,;\n|]+/)
+  const names = []
+  for (const p of Array.isArray(raw) ? raw : []) {
+    const n = String(typeof p === 'string' ? p : p?.name ?? '').trim()
+    if (n && !names.some(x => x.toLowerCase() === n.toLowerCase())) names.push(n)
+  }
+  if (!names.length) return ''
+  return names.slice(0, max).join(', ') + (names.length > max ? ` +${names.length - max}` : '')
+}
+
+// What the umbrella says about the series itself: ended / quiet. Active series add nothing to the card.
+export function seriesStatusNote(info, formatDay = d => d) {
+  if (!info) return ''
+  const last = info.last_real_date ? formatDay(info.last_real_date) : ''
+  if (info.status === 'ended') return last ? `Series ended · last date ${last}` : 'Series ended'
+  if (info.status === 'quiet') return last ? `No new dates announced · last was ${last}` : 'No new dates announced'
+  return ''
+}

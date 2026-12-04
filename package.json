@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node src/lib/eventTime.test.mjs && node src/lib/follow.test.mjs && node src/lib/og.test.mjs && node src/lib/timelineTabs.test.mjs && node src/lib/text.test.mjs && node src/lib/matching.test.mjs && node src/lib/seriesLabel.test.mjs",
+    "test": "node src/lib/eventTime.test.mjs && node src/lib/follow.test.mjs && node src/lib/og.test.mjs && node src/lib/timelineTabs.test.mjs && node src/lib/text.test.mjs && node src/lib/matching.test.mjs && node src/lib/seriesLabel.test.mjs && node scripts/series-no-generate.test.mjs",
     "test:series-db": "node scripts/series-eval.mjs"
   },
   "dependencies": {

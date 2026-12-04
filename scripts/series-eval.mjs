@@ -40,10 +40,26 @@ if (backup) {
   const tmp = mkdtempSync(join(tmpdir(), 'series-eval-'))
   const legacy = join(tmp, 'legacy.sql')
   writeFileSync(legacy, run('python3', [join(dir, 'legacy_extract.py'), backup]))
-  psql(['-f', legacy])
-  const t0 = Date.now()
-  psql(['-f', join(dir, 'eval_run.sql')])
-  console.log(`replayed old-site events through the matcher in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
-  console.log('strict truth = the old site\'s recurringGroupId:')
-  process.stdout.write(psql(['-f', join(dir, 'eval_report.sql')]))
+  const fresh = (name) => {
+    psql(['-c', `drop database if exists ${name}`, '-c', `create database ${name}`], 'postgres')
+    psql(['-f', join(dir, 'eval_schema.sql')], name)
+    psql(['-f', migration], name)
+    psql(['-f', legacy], name)
+  }
+  const opts = (skip) => ({ env: { ...process.env, PGOPTIONS: `-c client_min_messages=warning -c he.skip_copies=${skip}` } })
+  const replay = (name, skip) => {
+    fresh(name)
+    const t0 = Date.now()
+    run('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', name, '-f', join(dir, 'eval_run.sql')], opts(skip))
+    console.log(`replayed in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+    process.stdout.write(psql(['-f', join(dir, 'eval_report.sql')], name))
+  }
+  console.log('\n=== A. every old-site event replayed (includes the script-generated copies), group ids hidden ===')
+  replay(db, 0)
+  console.log('\n=== B. only REAL uploads replayed (script-generated copies removed): what the new system will actually see ===')
+  replay(`${db}_real`, 1)
+  console.log('\n=== C. generated-copy report on the old data as it was ===')
+  fresh(`${db}_legacy`)
+  psql(['-f', join(dir, 'eval_load_legacy.sql')], `${db}_legacy`)
+  process.stdout.write(psql(['-f', join(dir, 'generated_copies_report.sql')], `${db}_legacy`))
 }

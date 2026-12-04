@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { cadenceLabel } from './seriesLabel.js'
+import { cadenceLabel, lineupPreview, seriesStatusNote } from './seriesLabel.js'
 assert.equal(cadenceLabel({ frequency: 'weekly', day_of_week: 5 }), 'Every Friday')
 assert.equal(cadenceLabel({ frequency: 'weekly', date: '2026-12-04' }), 'Every Friday')
 assert.equal(cadenceLabel({ frequency: 'biweekly', day_of_week: 6 }), 'Every other Saturday')
@@ -12,4 +12,13 @@ assert.equal(cadenceLabel({ frequency: 'monthly', date: '2026-07-11' }), 'Monthl
 assert.equal(cadenceLabel({ frequency: 'annual', date: '2026-07-04' }), 'Every year in July')
 assert.equal(cadenceLabel({ frequency: null }), 'Recurring')
 assert.equal(cadenceLabel({ frequency: 'irregular' }), 'Recurring')
+// each date shows its own lineup; nothing announced means empty, never a neighbour's lineup
+assert.equal(lineupPreview('Yung D, High Energy Sound, Chike'), 'Yung D, High Energy Sound +1')
+assert.equal(lineupPreview(['A', { name: 'B' }, 'a']), 'A, B')
+assert.equal(lineupPreview(''), '')
+assert.equal(lineupPreview(null), '')
+assert.equal(seriesStatusNote({ status: 'active', last_real_date: '2026-11-06' }), '')
+assert.equal(seriesStatusNote({ status: 'ended', last_real_date: '2026-11-06' }, d => `D(${d})`), 'Series ended · last date D(2026-11-06)')
+assert.equal(seriesStatusNote({ status: 'quiet' }), 'No new dates announced')
+assert.equal(seriesStatusNote(null), '')
 console.log('seriesLabel tests OK')

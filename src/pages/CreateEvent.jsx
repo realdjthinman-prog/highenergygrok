@@ -42,6 +42,7 @@ export function SeriesControl({ match, choice, onChoice, eventDate, venue }) {
           <button type="button" className={btn} onClick={() => onChoice(match.band === 'auto' ? 'none' : 'auto')}>
             {match.band === 'auto' ? 'Not part of a series?' : 'Undo'}
           </button>
+          <span className="basis-full text-gray-500">This date keeps its own flyer, lineup, hosts, tickets and times.</span>
         </>
       ) : match.band === 'suggest' ? (
         <>
