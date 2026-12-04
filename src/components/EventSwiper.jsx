@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
@@ -29,7 +29,6 @@ export default function EventSwiper({ events, focusId }) {
   const [selected, setSelected] = useState(home)
   const scrollRef = useRef(null)
   const stripRef = useRef(null)
-  const slideEls = useRef([])
   const [vpHeight, setVpHeight] = useState(undefined)
   const [flyer, setFlyer] = useState(null)
   const [notice, setNotice] = useState('')
@@ -59,7 +58,8 @@ export default function EventSwiper({ events, focusId }) {
 
   useEffect(() => {
     if (!embla) return
-    const onSelect = () => setSelected(embla.selectedScrollSnap())
+    // A transition: React may yield to the slide animation instead of blocking it while it updates the header and slides.
+    const onSelect = () => startTransition(() => setSelected(embla.selectedScrollSnap()))
     embla.on('select', onSelect)
     onSelect()
     return () => embla.off('select', onSelect)
@@ -82,7 +82,7 @@ export default function EventSwiper({ events, focusId }) {
 
   const cur = events[selected]
   const curStatus = cur ? eventStatus(cur, now) : 'upcoming'
-  const nowIdx = initialIndex(events, now)
+  const nowIdx = useMemo(() => initialIndex(events, now), [events, now])
   const tabs = useMemo(() => buildTabs(events, now), [events, now])
 
   // Header state, as in the original: `activeTab` is the pill last clicked (starts on Today/Tonight, else the first
@@ -110,19 +110,23 @@ export default function EventSwiper({ events, focusId }) {
   // The page scrolls inside the card area (as in the original), so each new event starts at its top, and the viewport
   // is as tall as the event on screen (an event with a short description does not leave blank scroll below it).
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0 }, [selected])
+  // The viewport is as tall as the tallest of the slides that can be on screen mid-swipe (this one and its two
+  // neighbours), so a neighbour is never clipped while you drag, and the card area does not scroll into blank space.
   useEffect(() => {
-    const el = slideEls.current[selected]
-    if (!el) return
-    const measure = () => setVpHeight(el.offsetHeight)
+    if (!embla) return undefined
+    const nodes = embla.slideNodes()
+    const els = [selected - 1, selected, selected + 1].map(i => nodes[i]).filter(Boolean)
+    if (!els.length) return undefined
+    const measure = () => setVpHeight(Math.max(...els.map(el => el.offsetHeight)))
     measure()
-    if (typeof ResizeObserver === 'undefined') return
+    if (typeof ResizeObserver === 'undefined') return undefined
     const ro = new ResizeObserver(measure)
-    ro.observe(el)
+    els.forEach(el => ro.observe(el))
     return () => ro.disconnect()
-  }, [selected, events])
+  }, [embla, selected, events])
 
   const arrow = 'h-9 w-9 rounded-md border border-border/60 text-base flex items-center justify-center hover:bg-muted/80 disabled:opacity-30'
-  const aheadCount = events.filter(ev => eventStatus(ev, now) !== 'past' && followedOn(ev, follows.keys).length > 0).length
+  const aheadCount = useMemo(() => events.filter(ev => eventStatus(ev, now) !== 'past' && followedOn(ev, follows.keys).length > 0).length, [events, now, follows.keys])
 
   const toggleOne = useCallback((e) => {
     if (follows.has(e.key)) { follows.unfollow(e.key); say(`Unfollowed ${e.name}`) }
@@ -188,13 +192,12 @@ export default function EventSwiper({ events, focusId }) {
                 {events.map((ev, i) => (
                   <div
                     key={ev.id}
-                    ref={(el) => { slideEls.current[i] = el }}
                     className="min-w-0 shrink-0 grow-0 basis-full px-1 sm:px-2"
                     role="group"
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} now={now} index={i} total={events.length} selected={i === selected} selectedIndex={selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
+                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
                   </div>
                 ))}
               </div>
