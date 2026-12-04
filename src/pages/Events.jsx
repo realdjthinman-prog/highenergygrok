@@ -79,8 +79,8 @@ export default function Events() {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [load])
 
-  // The swiper pans vertically-friendly but a pull-down at the top of the page would reload the browser tab
-  // mid-swipe, so pull-to-refresh is switched off here only (other pages keep it). Returning to the app reloads the list instead.
+  // Browser pull-to-refresh would fight the page scroller and the horizontal swipe, so it is switched off on this
+  // route only (other pages keep it). Returning to the app reloads the list instead.
   useEffect(() => {
     document.documentElement.classList.add('no-ptr')
     return () => document.documentElement.classList.remove('no-ptr')
