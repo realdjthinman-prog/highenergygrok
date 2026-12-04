@@ -9,3 +9,7 @@ values ('00000000-0000-4000-8000-0000000000e2', 'Already on the new site', 'brun
 -- Same date+title as dump event 5, different slug, already has a legacy_id: 15 should log a unique error and still import the others.
 insert into public.events (id, title, slug, event_date, status, legacy_id)
 values ('00000000-0000-4000-8000-0000000000e5', 'Signed', 'poison-pill-signed', date '2026-02-02', 'active', 'other-signed');
+
+-- Event 3's title+date, a different slug, no legacy_id: 15 should adopt this row by title+date (not insert a duplicate).
+insert into public.events (id, title, slug, event_date, status, flyer_url)
+values ('00000000-0000-4000-8000-0000000000e3', 'Gala', 'gala-LIVE-DIFFERENT', date '2001-08-23', 'active', 'https://example.com/gala-kept.jpg');

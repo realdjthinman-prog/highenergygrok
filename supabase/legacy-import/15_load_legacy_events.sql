@@ -3,11 +3,14 @@
 -- Prereq: migrations/20261203000000_events_legacy_columns.sql (adds events.legacy_id etc. and the event_media table).
 --
 -- Live-site collisions (a unique events.slug, or any other unique constraint):
---   * If a live row already has this slug and legacy_id IS NULL: adopt that row. Set legacy_id, fill flyer_original_url
---     if it is null, and append import_notes 'matched_existing_by_slug'. The live title, flyer, dates, etc. are left alone.
---   * If the slug is taken by a row with a different legacy_id: rename this event's slug (suffix -<legacy id prefix>, then -2, -3, …) and insert.
+--   * If a live row already has this slug and legacy_id IS NULL: adopt that row (1:1, slug matches first).
+--   * Else if a remaining live row (legacy_id still null) has the same normalized title + event_date: adopt it.
+--     If that is ambiguous, also use the flyer filename / normalized URL. One live row is never adopted twice.
+--     Append import_notes matched_existing_by_slug / _title_date / _title_date_flyer / _title_date_tied. Live title/flyer/dates stay as they are.
+--   * Only insert a new row when no remaining live event matches. If the incoming slug is taken by a row with a
+--     different legacy_id: rename it (suffix -<legacy id prefix>, then -2, -3, …).
 --   * Any other unique / integrity failure on a single row is recorded in legacy.import_errors and the rest of the import continues.
---     The whole 370-event load is no longer aborted by one collision. A run_report row is written at the end.
+--     Fallback adoptions are logged (stage adopt_fallback) with their reason. A run_report row is written at the end.
 -- Source rows: legacy.raw tbl 'events' (+ 'venues', 'event_media', 'extra_event_genres'). Real legacy column names are used.
 --
 -- Mapping (legacy events -> new events):
@@ -55,13 +58,199 @@ begin
   return cand;
 end $$;
 
+create or replace function legacy.norm_title(t text) returns text language sql immutable as $$
+  select nullif(btrim(regexp_replace(lower(coalesce(t, '')), '[^[:alnum:]]+', ' ', 'g')), '');
+$$;
+create or replace function legacy.flyer_key(u text) returns text language sql immutable as $$
+  select nullif(lower(regexp_replace(regexp_replace(coalesce(u, ''), '[?#].*$', ''), '^.*/', '')), '');
+$$;
+create or replace function legacy.plan_event_adoptions()
+returns table (
+  dump_id text, row_no int, dump_title text, dump_date date, dump_slug text, dump_flyer text,
+  live_id text, live_slug text, live_title text, live_flyer text, plan text, reason text
+) language sql stable as $$
+  with 
+dump as (
+  select r.row_no,
+         legacy.pick(r.data, array['id']) as dump_id,
+         legacy.pick(r.data, array['title']) as title,
+         legacy.norm_title(legacy.pick(r.data, array['title'])) as ntitle,
+         case when left(legacy.pick(r.data, array['date','event_date']), 10) ~ '^\d{4}-\d{2}-\d{2}'
+              then left(legacy.pick(r.data, array['date','event_date']), 10)::date end as dt,
+         legacy.pick(r.data, array['slug']) as slug,
+         legacy.pick(r.data, array['flyer_url']) as flyer_raw,
+         legacy.normalize_flyer_url(legacy.pick(r.data, array['flyer_url'])) as flyer_norm,
+         legacy.flyer_key(coalesce(legacy.normalize_flyer_url(legacy.pick(r.data, array['flyer_url'])), legacy.pick(r.data, array['flyer_url']))) as fkey
+    from legacy.raw r
+   where r.tbl = 'events' and legacy.pick(r.data, array['id']) is not null
+),
+live as (
+  select e.id::text as live_id, e.legacy_id, e.title,
+         legacy.norm_title(e.title) as ntitle,
+         e.event_date as dt, e.slug, e.flyer_url,
+         legacy.normalize_flyer_url(e.flyer_url) as flyer_norm,
+         legacy.flyer_key(coalesce(legacy.normalize_flyer_url(e.flyer_url), e.flyer_url)) as fkey
+    from public.events e
+),
+already as (
+  select d.dump_id, d.row_no, d.title as dump_title, d.dt as dump_date, d.slug as dump_slug, d.flyer_raw as dump_flyer,
+         e.live_id, e.slug as live_slug, e.title as live_title, e.flyer_url as live_flyer,
+         'already_imported'::text as plan, 'legacy_id already set'::text as reason
+    from dump d
+    join live e on e.legacy_id = d.dump_id
+),
+slug_cand as (
+  select d.dump_id, e.live_id, d.row_no,
+         row_number() over (partition by e.live_id order by d.row_no, d.dump_id) as rn_live,
+         row_number() over (partition by d.dump_id order by e.live_id) as rn_dump
+    from dump d
+    join live e on e.slug is not null and d.slug is not null and e.slug = d.slug and e.legacy_id is null
+   where not exists (select 1 from already a where a.dump_id = d.dump_id)
+),
+slug_hit as (
+  select d.dump_id, d.row_no, d.title as dump_title, d.dt as dump_date, d.slug as dump_slug, d.flyer_raw as dump_flyer,
+         e.live_id, e.slug as live_slug, e.title as live_title, e.flyer_url as live_flyer,
+         'adopt_by_slug'::text as plan, 'matched_existing_by_slug'::text as reason
+    from slug_cand s
+    join dump d on d.dump_id = s.dump_id
+    join live e on e.live_id = s.live_id
+   where s.rn_live = 1 and s.rn_dump = 1
+),
+taken as (
+  select dump_id, live_id from already
+  union all
+  select dump_id, live_id from slug_hit
+),
+td_cand as (
+  select d.dump_id, l.live_id, d.row_no,
+         count(*) over (partition by d.dump_id) as n_l,
+         count(*) over (partition by l.live_id) as n_d
+    from dump d
+    join live l on l.legacy_id is null
+     and d.ntitle is not null and d.dt is not null
+     and l.ntitle = d.ntitle and l.dt = d.dt
+   where not exists (select 1 from taken t where t.dump_id = d.dump_id)
+     and not exists (select 1 from taken t where t.live_id = l.live_id)
+),
+td_hit as (
+  select d.dump_id, d.row_no, d.title as dump_title, d.dt as dump_date, d.slug as dump_slug, d.flyer_raw as dump_flyer,
+         e.live_id, e.slug as live_slug, e.title as live_title, e.flyer_url as live_flyer,
+         'adopt_by_title_date'::text as plan, 'matched_existing_by_title_date'::text as reason
+    from td_cand c
+    join dump d on d.dump_id = c.dump_id
+    join live e on e.live_id = c.live_id
+   where c.n_l = 1 and c.n_d = 1
+),
+taken2 as (
+  select dump_id, live_id from taken
+  union all
+  select dump_id, live_id from td_hit
+),
+fly_cand as (
+  select d.dump_id, l.live_id, d.row_no,
+         count(*) over (partition by d.dump_id) as n_l,
+         count(*) over (partition by l.live_id) as n_d
+    from dump d
+    join live l on l.legacy_id is null
+     and d.ntitle is not null and d.dt is not null
+     and l.ntitle = d.ntitle and l.dt = d.dt
+     and (
+          (d.fkey is not null and d.fkey = l.fkey)
+       or (d.flyer_norm is not null and l.flyer_norm is not null and d.flyer_norm = l.flyer_norm)
+     )
+   where not exists (select 1 from taken2 t where t.dump_id = d.dump_id)
+     and not exists (select 1 from taken2 t where t.live_id = l.live_id)
+),
+fly_hit as (
+  select d.dump_id, d.row_no, d.title as dump_title, d.dt as dump_date, d.slug as dump_slug, d.flyer_raw as dump_flyer,
+         e.live_id, e.slug as live_slug, e.title as live_title, e.flyer_url as live_flyer,
+         'adopt_by_title_date_flyer'::text as plan, 'matched_existing_by_title_date_flyer'::text as reason
+    from fly_cand c
+    join dump d on d.dump_id = c.dump_id
+    join live e on e.live_id = c.live_id
+   where c.n_l = 1 and c.n_d = 1
+),
+taken3 as (
+  select dump_id, live_id from taken2
+  union all
+  select dump_id, live_id from fly_hit
+),
+tied_keys as (
+  select d.dump_id, l.live_id, d.row_no,
+         row_number() over (partition by d.ntitle, d.dt, coalesce(d.fkey, '') order by d.row_no, d.dump_id) as rd,
+         row_number() over (partition by l.ntitle, l.dt, coalesce(l.fkey, '') order by l.live_id) as rl
+    from dump d
+    join live l on l.legacy_id is null
+     and d.ntitle is not null and d.dt is not null
+     and l.ntitle = d.ntitle and l.dt = d.dt
+     and d.fkey is not null and d.fkey = l.fkey
+   where not exists (select 1 from taken3 t where t.dump_id = d.dump_id)
+     and not exists (select 1 from taken3 t where t.live_id = l.live_id)
+),
+tied_hit as (
+  select d.dump_id, d.row_no, d.title as dump_title, d.dt as dump_date, d.slug as dump_slug, d.flyer_raw as dump_flyer,
+         e.live_id, e.slug as live_slug, e.title as live_title, e.flyer_url as live_flyer,
+         'adopt_by_title_date_tied'::text as plan, 'matched_existing_by_title_date_tied'::text as reason
+    from tied_keys c
+    join dump d on d.dump_id = c.dump_id
+    join live e on e.live_id = c.live_id
+   where c.rd = c.rl
+),
+taken4 as (
+  select dump_id, live_id from taken3
+  union all
+  select dump_id, live_id from tied_hit
+),
+tied_td as (
+  select d.dump_id, l.live_id, d.row_no,
+         row_number() over (partition by d.ntitle, d.dt order by d.row_no, d.dump_id) as rd,
+         row_number() over (partition by l.ntitle, l.dt order by l.live_id) as rl
+    from dump d
+    join live l on l.legacy_id is null
+     and d.ntitle is not null and d.dt is not null
+     and l.ntitle = d.ntitle and l.dt = d.dt
+     and d.fkey is null and l.fkey is null
+   where not exists (select 1 from taken4 t where t.dump_id = d.dump_id)
+     and not exists (select 1 from taken4 t where t.live_id = l.live_id)
+),
+tied_td_hit as (
+  select d.dump_id, d.row_no, d.title as dump_title, d.dt as dump_date, d.slug as dump_slug, d.flyer_raw as dump_flyer,
+         e.live_id, e.slug as live_slug, e.title as live_title, e.flyer_url as live_flyer,
+         'adopt_by_title_date_tied'::text as plan, 'matched_existing_by_title_date_tied'::text as reason
+    from tied_td c
+    join dump d on d.dump_id = c.dump_id
+    join live e on e.live_id = c.live_id
+   where c.rd = c.rl
+),
+plan as (
+  select * from already
+  union all select * from slug_hit
+  union all select * from td_hit
+  union all select * from fly_hit
+  union all select * from tied_hit
+  union all select * from tied_td_hit
+  union all
+  select d.dump_id, d.row_no, d.title, d.dt, d.slug, d.flyer_raw,
+         null::text, null::text, null::text, null::text,
+         'will_insert'::text, 'no_live_row_remains'::text
+    from dump d
+   where not exists (select 1 from taken4 t where t.dump_id = d.dump_id)
+     and not exists (select 1 from tied_td_hit h where h.dump_id = d.dump_id)
+)
+
+  select p.dump_id, p.row_no, p.dump_title, p.dump_date, p.dump_slug, p.dump_flyer,
+         p.live_id, p.live_slug, p.live_title, p.live_flyer, p.plan, p.reason
+    from plan p;
+$$;
+
 do $$
 declare
-  r record; d jsonb; cols text; n_new int := 0; n_skip int := 0; n_adopt int := 0; n_reslug int := 0; n_err int := 0;
+  r record; d jsonb; cols text; n_new int := 0; n_skip int := 0; n_adopt int := 0; n_adopt_slug int := 0; n_adopt_td int := 0; n_adopt_fly int := 0; n_adopt_tied int := 0; n_reslug int := 0; n_err int := 0;
   xid text; xleg text; v jsonb; tz text; ed date; st text; et text; sts timestamp; ets timestamp;
   notes text[]; flags text[]; raw_flyer text; nflyer text; genres text[]; names text[]; keep_in_app boolean;
   vstate text; vcity text; mode_old text; mode_new text; is_up boolean; perf text; promo text; parent text; eid text;
   has_slug boolean; cand text; n_ins int; err_msg text; err_detail text; err_const text; err_state text;
+  pl record; note text; fallbacks jsonb := '[]'::jsonb; adopted_ids text[] := '{}';
 begin
   create table if not exists legacy.import_errors (
     id bigserial primary key, occurred_at timestamptz not null default now(),
@@ -69,10 +258,45 @@ begin
     constraint_name text, sqlstate_code text, message text, detail text, data jsonb);
   select exists (select 1 from information_schema.columns where table_schema='public' and table_name='events' and column_name='slug') into has_slug;
   select coalesce((select value = 'true' from legacy.settings where key = 'keep_in_app_ticketing'), false) into keep_in_app;
+
+  -- 1:1 adoptions first (slug, then title+date, then flyer, then a stable tie-break). One live row is never taken twice.
+  for pl in select * from legacy.plan_event_adoptions() where plan like 'adopt_by%' order by row_no loop
+    note := pl.reason;
+    begin
+      update public.events e set legacy_id = pl.dump_id,
+             flyer_original_url = coalesce(e.flyer_original_url, pl.dump_flyer),
+             import_notes = array_append(coalesce(e.import_notes, '{}'::text[]), note)
+       where e.id::text = pl.live_id and e.legacy_id is null;
+      if found then
+        adopted_ids := adopted_ids || pl.dump_id;
+        n_adopt := n_adopt + 1;
+        if pl.plan = 'adopt_by_slug' then n_adopt_slug := n_adopt_slug + 1;
+        elsif pl.plan = 'adopt_by_title_date' then n_adopt_td := n_adopt_td + 1;
+        elsif pl.plan = 'adopt_by_title_date_flyer' then n_adopt_fly := n_adopt_fly + 1;
+        else n_adopt_tied := n_adopt_tied + 1;
+        end if;
+        if pl.plan is distinct from 'adopt_by_slug' then
+          insert into legacy.import_errors (tbl, stage, legacy_id, slug, message, data)
+            values ('events', 'adopt_fallback', pl.dump_id, pl.dump_slug, note,
+                    jsonb_build_object('live_id', pl.live_id, 'plan', pl.plan, 'dump_title', pl.dump_title, 'dump_date', pl.dump_date, 'live_title', pl.live_title, 'live_slug', pl.live_slug));
+          fallbacks := fallbacks || jsonb_build_object('legacy_id', pl.dump_id, 'live_id', pl.live_id, 'reason', note, 'plan', pl.plan, 'title', pl.dump_title, 'date', pl.dump_date);
+        end if;
+      end if;
+    exception when integrity_constraint_violation then
+      get stacked diagnostics err_msg = MESSAGE_TEXT, err_detail = PG_EXCEPTION_DETAIL, err_const = CONSTRAINT_NAME, err_state = RETURNED_SQLSTATE;
+      insert into legacy.import_errors (tbl, stage, legacy_id, slug, constraint_name, sqlstate_code, message, detail, data)
+        values ('events', 'adopt', pl.dump_id, pl.dump_slug, err_const, err_state, err_msg, err_detail, jsonb_build_object('live_id', pl.live_id, 'plan', pl.plan));
+      n_err := n_err + 1;
+    end;
+  end loop;
+
   for r in select row_no, data from legacy.raw where tbl = 'events' order by row_no loop
     d := r.data; eid := legacy.pick(d, array['id']);
     continue when eid is null;
-    if exists (select 1 from public.events e where e.legacy_id = eid) then n_skip := n_skip + 1; continue; end if;
+    if exists (select 1 from public.events e where e.legacy_id = eid) then
+      if eid = any(adopted_ids) then continue; end if;  -- adopted earlier in this run; already counted in n_adopt_*
+      n_skip := n_skip + 1; continue;
+    end if;
     notes := '{}';
 
     -- venue (legacy row) for city/state/timezone
@@ -220,9 +444,14 @@ begin
   end loop;
   insert into legacy.import_errors (tbl, stage, message, data)
     values ('events', 'run_report',
-            format('inserted %s, already imported (skipped) %s, matched existing site events by slug %s, slug renamed %s, errors %s', n_new, n_skip, n_adopt, n_reslug, n_err),
-            jsonb_build_object('inserted', n_new, 'skipped', n_skip, 'adopted', n_adopt, 'reslug', n_reslug, 'errors', n_err));
-  raise notice 'events: inserted %, already imported (skipped) %, matched existing site events by slug %, slug renamed %, errors %', n_new, n_skip, n_adopt, n_reslug, n_err;
+            format('inserted %s, already imported (skipped) %s, matched existing site events by slug %s, by title+date %s, by title+date+flyer %s, by title+date (tied) %s, slug renamed %s, errors %s',
+                   n_new, n_skip, n_adopt_slug, n_adopt_td, n_adopt_fly, n_adopt_tied, n_reslug, n_err),
+            jsonb_build_object('inserted', n_new, 'skipped', n_skip, 'adopted', n_adopt,
+                               'adopted_by_slug', n_adopt_slug, 'adopted_by_title_date', n_adopt_td,
+                               'adopted_by_title_date_flyer', n_adopt_fly, 'adopted_by_title_date_tied', n_adopt_tied,
+                               'reslug', n_reslug, 'errors', n_err, 'fallbacks', fallbacks));
+  raise notice 'events: inserted %, already imported (skipped) %, matched existing site events by slug %, by title+date %, by title+date+flyer %, by title+date (tied) %, slug renamed %, errors %',
+    n_new, n_skip, n_adopt_slug, n_adopt_td, n_adopt_fly, n_adopt_tied, n_reslug, n_err;
 end $$;
 
 -- ═══ event_media (live videos / audio / promo). Per-row errors are logged; they must not roll back the events just imported. ═══
@@ -271,7 +500,9 @@ union all select 'events hidden (is_hidden)', count(*) from public.events where 
 union all select 'event_media rows', count(*) from public.event_media where legacy_id is not null
 union all select 'staged events not imported', count(*) from legacy.raw r where r.tbl = 'events' and not exists (select 1 from public.events e where e.legacy_id = legacy.pick(r.data, array['id']))
 union all select 'adopted existing site events (matched_existing_by_slug)', count(*) from public.events where 'matched_existing_by_slug' = any(import_notes)
-union all select 'import_errors this session (excluding run_report)', count(*) from legacy.import_errors where stage is distinct from 'run_report';
+union all select 'adopted by title+date (any fallback)', count(*) from public.events where import_notes && array['matched_existing_by_title_date','matched_existing_by_title_date_flyer','matched_existing_by_title_date_tied']
+union all select 'import_errors this session (excluding run_report and adopt_fallback)', count(*) from legacy.import_errors where stage is distinct from 'run_report' and stage is distinct from 'adopt_fallback';
+select stage, legacy_id, slug, message, data from legacy.import_errors where stage = 'adopt_fallback' order by id;
 select n as import_note, count(*) as events from public.events e, unnest(e.import_notes) n where e.legacy_id is not null group by n order by 2 desc;
 select occurred_at, stage, legacy_id, slug, constraint_name, message, detail
   from legacy.import_errors where stage is distinct from 'run_report' order by id;

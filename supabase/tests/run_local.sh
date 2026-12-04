@@ -47,7 +47,8 @@ q -c "create unique index if not exists events_event_date_title_key on public.ev
 q -f $L/fixtures/he_fixture.sql -f $L/00_legacy_schema.sql -f "$tmp/legacy_staging.sql"
 q -f $L/fixtures/adopt_setup.sql
 q -f $L/14_precheck_live_events.sql >"$tmp/precheck.out"
-grep -q "will_adopt" "$tmp/precheck.out" && grep -q "will_rename_incoming_slug" "$tmp/precheck.out" && echo "precheck lists adopt + reslug overlaps"
+# one-row-per-dump preview; first data row should include adopt_by_slug / will_insert counts
+grep -q "adopt_by_slug" "$tmp/precheck.out" && echo "precheck lists adoption plans"
 # first run, then 16, asserts; second run must be idempotent (same event/people/media counts; still one adopt note)
 for i in 1 2; do
   q -f $L/15_load_legacy_events.sql -f $L/16_link_legacy_events.sql >"$tmp/adopt$i.out" 2>&1 || { cat "$tmp/adopt$i.out"; echo "FAIL: adopt 15/16 run $i"; exit 1; }

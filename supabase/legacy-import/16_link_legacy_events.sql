@@ -43,6 +43,24 @@ begin
        where e.venue_id is null and e.legacy_extra->>'legacy_venue_id' is not null and v.legacy_ids @> array[e.legacy_extra->>'legacy_venue_id'];
       get diagnostics n = row_count; rep := rep || format('A venue_id via venues.legacy_ids: %s; ', n);
     end if;
+    -- adopted live rows have no legacy_extra; take the dump's venue_id from staging
+    if to_regclass('legacy.raw') is not null and to_regclass('public.venue_id_map') is not null then
+      update public.events e set venue_id = m.venue_id
+        from legacy.raw r
+        join public.venue_id_map m on m.legacy_venue_id = legacy.pick(r.data, array['venue_id','venueid'])
+       where e.venue_id is null and e.legacy_id is not null
+         and r.tbl = 'events' and legacy.pick(r.data, array['id']) = e.legacy_id;
+      get diagnostics n = row_count; rep := rep || format('A venue_id via dump+venue_id_map: %s; ', n);
+    end if;
+    if to_regclass('legacy.raw') is not null and pg_temp.has_col('venues', 'legacy_ids') then
+      update public.events e set venue_id = v.id
+        from legacy.raw r
+        join public.venues v on v.legacy_ids @> array[legacy.pick(r.data, array['venue_id','venueid'])]
+       where e.venue_id is null and e.legacy_id is not null
+         and r.tbl = 'events' and legacy.pick(r.data, array['id']) = e.legacy_id
+         and legacy.pick(r.data, array['venue_id','venueid']) is not null;
+      get diagnostics n = row_count; rep := rep || format('A venue_id via dump+venues.legacy_ids: %s; ', n);
+    end if;
   end if;
 
   -- ── B. he-migration relink ──
