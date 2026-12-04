@@ -144,6 +144,10 @@ begin
 end $$;
 
 -- ───────────── 4. submit_flyer (Phase A: create only; 20261209020000 replaces it with attach-or-create) ─────────────
+-- (skipped when the dedup engine 20261209020000 is installed, so re-running this file never downgrades it)
+do $x$ begin
+  if to_regprocedure('public.he_find_candidate(jsonb,jsonb,jsonb,jsonb)') is null then
+    execute $fn$
 create or replace function public.submit_flyer(
   p_event jsonb, p_venue jsonb default null, p_people jsonb default '[]'::jsonb, p_corrections jsonb default '[]'::jsonb,
   p_fp jsonb default null, p_extracted jsonb default null, p_choice jsonb default null)
@@ -156,7 +160,10 @@ begin
   update public.events set owner_id = uid where id = eid and owner_id is null;
   perform public.he_apply_flyer_media(eid, p_fp);
   return v || jsonb_build_object('action', 'created');
-end $$;
+end $$
+    $fn$;
+  end if;
+end $x$;
 
 -- Sets flyer_media_type / flyer_media_url from p_fp {flyer_media_type, flyer_media_url}; internal (called by submit_flyer).
 create or replace function public.he_apply_flyer_media(p_event_id uuid, p_fp jsonb) returns void
@@ -333,6 +340,9 @@ language sql immutable set search_path = public, pg_temp as $$
   select coalesce(p_media_type, '') in ('video', 'audio') and coalesce(p_category, '') not in ('promo', 'flyer')
 $$;
 
+do $x$ begin
+  if to_regprocedure('public.he_find_candidate(jsonb,jsonb,jsonb,jsonb)') is null then
+    execute $fn$
 create or replace function public.list_event_media(p_event_id uuid)
 returns table (id uuid, media_type text, category text, url text, thumbnail_url text, caption text, title text,
                sort_order integer, duration integer, gated boolean, created_at timestamptz)
@@ -349,6 +359,9 @@ begin
       from public.event_media m
      where m.event_id = p_event_id and m.status = 'approved'
      order by m.sort_order, m.created_at;
-end $$;
+end $$
+    $fn$;
+  end if;
+end $x$;
 revoke all on function public.list_event_media(uuid) from public;
 grant execute on function public.list_event_media(uuid), public.he_media_gated(text, text) to anon, authenticated, service_role;

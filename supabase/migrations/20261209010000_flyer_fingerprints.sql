@@ -281,6 +281,10 @@ end $$;
 revoke all on function public.he_store_primary_fp(uuid, jsonb) from public, anon, authenticated;
 
 -- submit_flyer, Phase B: create + owner + media + fingerprint. (20261209020000 replaces it with attach-or-create.)
+-- (skipped when the dedup engine 20261209020000 is installed, so re-running this file never downgrades it)
+do $x$ begin
+  if to_regprocedure('public.he_find_candidate(jsonb,jsonb,jsonb,jsonb)') is null then
+    execute $fn$
 create or replace function public.submit_flyer(
   p_event jsonb, p_venue jsonb default null, p_people jsonb default '[]'::jsonb, p_corrections jsonb default '[]'::jsonb,
   p_fp jsonb default null, p_extracted jsonb default null, p_choice jsonb default null)
@@ -294,6 +298,9 @@ begin
   perform public.he_apply_flyer_media(eid, p_fp);
   perform public.he_store_primary_fp(eid, p_fp);
   return v || jsonb_build_object('action', 'created');
-end $$;
+end $$
+    $fn$;
+  end if;
+end $x$;
 revoke all on function public.submit_flyer(jsonb, jsonb, jsonb, jsonb, jsonb, jsonb, jsonb) from public, anon;
 grant execute on function public.submit_flyer(jsonb, jsonb, jsonb, jsonb, jsonb, jsonb, jsonb) to authenticated, service_role;

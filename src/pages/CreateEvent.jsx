@@ -8,6 +8,9 @@ import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MA
 import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
 import { useAuth } from '../lib/auth'
 import { friendlyAuthError } from '../lib/authCore'
+import SubmitResult from '../components/SubmitResult'
+import { describeResult, discardsUpload } from '../lib/submitResult'
+import { showToast } from '../lib/toast'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 
 // Public anon key (same one as src/lib/supabase.js); not a secret.
@@ -133,6 +136,8 @@ export default function CreateEvent() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [dupHits, setDupHits] = useState([])
+  const [result, setResult] = useState(null) // submit_flyer answer that needs the user (duplicate / ask / pending)
+  const submitRef = useRef(null) // { args, media } of the last upload, reused for the follow-up choice (no re-upload)
   const shaRef = useRef(null) // { file, sha } browser SHA-256 of the picked file (warning only)
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
@@ -423,19 +428,57 @@ export default function CreateEvent() {
       // One transaction: venue (linked or new), event, people + event_people, and the AI-vs-form corrections.
       const people = flyerPeople({ entertainers, hosts, promoters })
       const args = publishPayload({ event, form, tz: dateMeta?.tz, selections, people, original })
-      // submit_flyer (signed-in only): publishes, sets you as the owner and attaches the video / animated original.
-      const { data: published, error: pubErr } = await supabase.rpc('submit_flyer', {
-        ...args,
-        p_fp: fpForSubmit(media, serverFp, browserSha),
-        p_extracted: original || null,
-      })
-      if (pubErr) throw pubErr
-      nav(published?.event_id ? `/?focus=${encodeURIComponent(published.event_id)}` : '/')
+      // submit_flyer (signed-in only) decides: new event, already posted, promo flyer for an existing event, or a
+      // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
+      submitRef.current = {
+        media,
+        args: { ...args, p_fp: fpForSubmit(media, serverFp, browserSha),
+                p_extracted: { event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null } },
+      }
+      await sendSubmit(null)
     } catch (err) {
       setError(/sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
     } finally {
       setLoading(false)
     }
+  }
+
+  async function sendSubmit(choice) {
+    const cur = submitRef.current
+    if (!cur) return
+    const { data: res, error: err } = await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
+    if (err) throw err
+    const d = describeResult(res)
+    if (discardsUpload(res)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    if (d.navigate) {
+      submitRef.current = null
+      setResult(null)
+      if (d.toast) {
+        showToast({
+          text: d.title + (d.body ? `. ${d.body}` : ''),
+          ...(d.undo && res.media_id ? { actionLabel: 'Undo', onAction: () => supabase.rpc('remove_event_media', { p_media_id: res.media_id })
+            .then(({ error: e }) => showToast({ text: e ? `Couldn’t undo: ${e.message}` : 'Removed that flyer and what it added.' })) } : {}),
+        })
+      }
+      nav(res?.event_id ? `/?focus=${encodeURIComponent(res.event_id)}` : '/')
+      return
+    }
+    setResult(res)
+  }
+
+  async function chooseResult(choice) {
+    setLoading(true); setError('')
+    try { await sendSubmit({ action: choice, event_id: result?.event_id, media_id: result?.flyer?.media_id || null }) }
+    catch (err) { setError(err.message || 'Could not save') }
+    finally { setLoading(false) }
+  }
+
+  function closeResult() {
+    // cancelled / done without saving: give the uploaded files back (the sweep removes them if nothing uses them)
+    const cur = submitRef.current
+    if (cur && result && !['pending'].includes(result.action)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    submitRef.current = null
+    setResult(null)
   }
 
   function ReviewFlagsBanner({ compact }) {
@@ -686,6 +729,12 @@ export default function CreateEvent() {
             </p>
             <ReviewFlagsBanner compact />
             <DupNotice hits={dupHits} date={form.event_date} />
+            {result && (
+              <SubmitResult key={JSON.stringify([result.action, result.kind, result.event_id])} result={result} busy={loading}
+                onChoose={chooseResult} onCancel={closeResult}
+                onOpen={(id) => { closeResult(); nav(`/?focus=${encodeURIComponent(id)}`) }}
+                onReread={(id) => { closeResult(); nav(`/me/events?reread=${encodeURIComponent(id)}`) }} />
+            )}
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
             {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}

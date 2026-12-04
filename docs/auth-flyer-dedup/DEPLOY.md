@@ -134,6 +134,15 @@ plus `docs/auth-flyer-dedup/backfill-report.md`. The report lists:
 - near-identical pictures.
 - calibration distances.
 
+### Phase C: dedup engine (paste after 2.6)
+
+| # | File | What it does |
+|---|------|--------------|
+| 2.7 | `supabase/migrations/20261209020000_flyer_dedup_engine.sql` | Replaces `submit_flyer` with attach-or-create (duplicate / higher quality / additive / material / nothing new / new event), adds the owner tools (`remove_event_media`, `review_event_media`, `reorder_event_media`, `set_event_media_category`, `list_pending_media`, `reread_flyer`, `discard_uploads`), the promo-flyer `list_event_media`, and the sweep functions (service role only) |
+
+Re-running an earlier 20261209 file after 2.7 never downgrades the engine: those files skip `submit_flyer` /
+`list_event_media` once the engine is installed.
+
 ---
 
 ## 3. Make yourself admin (SQL editor, after you have signed in once)
@@ -162,6 +171,11 @@ Push or merge the branch the way you normally deploy.
 - Env: `FINGERPRINT_HMAC_KEY` (step 2.5).
 - `vercel.json` gives `api/fingerprint.js` 1 GB of memory and 30 s.
 - `sharp` is pinned to exactly 0.35.6, because a different version could hash the same image differently.
+- **Storage sweep (Phase C):** set `SUPABASE_SERVICE_ROLE_KEY` (Supabase → Settings → API → service_role; server-only,
+  never in client code) and `CRON_SECRET` (any long random string) in Vercel. `vercel.json` schedules
+  `/api/storage-sweep` daily at 09:00 UTC (4 AM Detroit in winter). It deletes only files that were queued at least
+  24 h earlier (replaced or removed flyers, unused uploads) and that nothing references any more. Until both variables
+  are set, the sweep answers 401/500 and deletes nothing; queued files just wait.
 
 ## 6. Smoke test (about 2 minutes)
 1. Signed out: open `/create`. You should see the sign-in panel, not the upload form.
