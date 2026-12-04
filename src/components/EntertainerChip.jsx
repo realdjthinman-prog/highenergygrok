@@ -1,7 +1,6 @@
-import { CheckIcon, PlusIcon } from './Icons'
-
-// A tappable entertainer. Tapping toggles Follow; the icon + colour show the state (not colour alone).
-// The button is 44px tall for touch; the visible pill is smaller.
+// An entertainer chip, in the original's styling (px-1.5 py-0.5 rounded bg-muted text-[10px] font-medium).
+// Deviation: tapping it follows / unfollows the entertainer (the original chip links to their profile page, which
+// this app does not have yet); a followed chip takes the primary tint and a check so state is not colour alone.
 export default function EntertainerChip({ name, following, onToggle }) {
   return (
     <button
@@ -9,16 +8,11 @@ export default function EntertainerChip({ name, following, onToggle }) {
       onClick={onToggle}
       aria-pressed={following}
       aria-label={following ? `Following ${name}. Tap to unfollow` : `Follow ${name}`}
-      className="press inline-flex min-h-[44px] max-w-full items-center -my-1.5"
+      className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+        following ? 'bg-primary/20 text-primary' : 'bg-muted text-foreground hover:bg-muted-foreground/20'
+      }`}
     >
-      <span
-        className={`inline-flex max-w-full items-center gap-1.5 rounded-full py-1.5 pl-2.5 pr-3 text-sm font-medium transition-colors ${
-          following ? 'bg-[hsl(var(--accent)/0.2)] text-[hsl(var(--accent-text))]' : 'bg-white/[0.06] text-gray-200'
-        }`}
-      >
-        {following ? <CheckIcon width="14" height="14" /> : <PlusIcon width="14" height="14" className="text-gray-400" />}
-        <span className="truncate">{name}</span>
-      </span>
+      {following && <span aria-hidden="true">✓ </span>}{name}
     </button>
   )
 }

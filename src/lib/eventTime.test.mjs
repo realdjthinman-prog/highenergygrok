@@ -49,3 +49,12 @@ const gFar = T.glanceWhen({ event_date: '2026-12-12', start_time: '21:00', event
 assert.equal(gFar.lead, 'Sat, Dec 12'); assert.equal(gFar.start, '9 PM')
 assert.equal(T.minutesUntilStart({ event_date: '2026-12-03', start_time: '13:00', event_tz: 'America/Detroit' }, now), 60)
 console.log('eventTime glance/price OK')
+
+// original-style date line + proximity
+assert.equal(T.formatTimeShort('22:00'), '10PM'); assert.equal(T.formatTimeShort('21:30'), '9:30PM'); assert.equal(T.formatTimeShort('00:00'), '12AM')
+assert.equal(T.formatTimeRangeShort('22:00', '02:00'), '10PM–2AM')
+assert.equal(T.cardDateLine({ event_date: '2026-12-12T00:00:00+00:00', start_time: '21:00', end_time: null }), 'Sat, Dec 12 · 9PM')
+assert.equal(T.cardDateLine({ event_date: '2026-12-12' }), 'Sat, Dec 12')
+const tz = (d, t) => T.proximityTone({ event_date: d, start_time: t, event_tz: 'America/Detroit' }, now)
+assert.equal(tz('2026-12-03', '22:00'), 'today'); assert.equal(tz('2026-12-04', '22:00'), 'tomorrow'); assert.equal(tz('2026-12-08', '22:00'), 'week'); assert.equal(tz('2026-12-20', '22:00'), 'later'); assert.equal(tz('2026-12-01', '22:00'), 'past')
+console.log('eventTime card date OK')

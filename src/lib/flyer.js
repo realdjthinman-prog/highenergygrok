@@ -17,23 +17,32 @@ function legacyPath(u) {
   return u.startsWith('/') ? u : '/' + u
 }
 
-// URL to put in an <img>. `w` = display width hint for the proxy's resize.
+// Flyers made in this app live in our public Supabase `flyers` bucket. They are served through the same resizing
+// proxy (?s=<file>) so a phone never downloads the full-size upload.
+export const SUPABASE_FLYERS = 'https://amcigukirevotwxzjlxq.supabase.co/storage/v1/object/public/flyers/'
+
+// The widths the proxy will produce (it snaps any request up to one of these and never upscales past the source).
+export const FLYER_WIDTHS = [320, 480, 640, 960, 1280]
+export const FLYER_FULLSCREEN_W = 1920
+
+// URL to put in an <img>. `w` = display width hint for the proxy's resize. Always an original-sourced, resized WebP,
+// never a stored thumbnail.
 export function flyerSrc(url, { w } = {}) {
   const u = String(url ?? '').trim()
   if (!u) return ''
+  if (u.startsWith(SUPABASE_FLYERS)) {
+    return `/api/flyer?s=${encodeURIComponent(u.slice(SUPABASE_FLYERS.length))}${w ? `&w=${w}` : ''}`
+  }
   const path = legacyPath(u)
   if (path === null) return u.startsWith('//') ? 'https:' + u : u
   return `/api/flyer?u=${encodeURIComponent(path)}${w ? `&w=${w}` : ''}`
 }
 
-// srcset for the proxied flyers so each phone downloads a width that matches its pixels (1x/2x/3x). `sizes` must
-// describe the slot the <img> really occupies. Flyers stored at a full public URL (made in this app) have no resized
-// variants, so they get no srcset and are used as-is.
-export const FLYER_WIDTHS = [480, 720, 960, 1280]
+// srcset for proxied flyers: 320/480/640/960/1280 wide WebP built from the full-size original. A 3x phone picks ~960,
+// a 1x desktop ~400-480. Anything not proxied (other hosts) gets no srcset and is used as-is.
 export function flyerSrcSet(url, widths = FLYER_WIDTHS) {
-  const u = String(url ?? '').trim()
-  if (!u || legacyPath(u) === null) return ''
-  return widths.map(w => `${flyerSrc(u, { w })} ${w}w`).join(', ')
+  if (!flyerSrc(url).startsWith('/api/flyer')) return ''
+  return widths.map(w => `${flyerSrc(url, { w })} ${w}w`).join(', ')
 }
 
 // Absolute, directly fetchable URL (for link-preview crawlers, which ignore CORP).

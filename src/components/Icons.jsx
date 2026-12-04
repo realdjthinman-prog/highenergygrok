@@ -14,3 +14,5 @@ export const StarOutlineIcon = (p) => (<svg {...base} {...p}><path d="M12 3.6l2.
 export const ZapIcon = (p) => (<svg {...base} {...p}><path d="M13 2.5 5 13.5h6l-1 8 8-11h-6l1-8Z" /></svg>)
 export const CalendarPlusIcon = (p) => (<svg {...base} {...p}><rect x="3.5" y="5" width="17" height="15" rx="3" /><path d="M8 3v4M16 3v4M3.5 10h17M12 12.5v5M9.5 15h5" /></svg>)
 export const MapPinIcon = (p) => (<svg {...base} {...p}><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z" /><circle cx="12" cy="10" r="2.3" /></svg>)
+export const SearchIcon = (p) => (<svg {...base} {...p}><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>)
+export const CalendarIcon = (p) => (<svg {...base} {...p}><rect x="3.5" y="5" width="17" height="15" rx="3" /><path d="M8 3v4M16 3v4M3.5 10h17" /></svg>)

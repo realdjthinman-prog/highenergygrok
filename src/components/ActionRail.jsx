@@ -1,10 +1,12 @@
-import { CalendarPlusIcon, CheckIcon, ShareIcon, StarIcon, StarOutlineIcon, TicketIcon } from './Icons'
+import { CalendarPlusIcon, CheckIcon, ShareIcon, StarIcon, StarOutlineIcon, TicketIcon, ZapIcon } from './Icons'
 
-// A minimal rail of icon buttons (44px targets): Share, Follow, Tickets (or the price when there is no link),
-// and Add to calendar. Idle buttons stay plain; the flyer's colour only shows once a button is active.
+// The original's 48px icon rail (h-9 w-9 rounded-md buttons, 16px icons, no visible labels), top to bottom:
+// Info, Share, Follow, Tickets (only with a ticket link), Calendar (upcoming only). Idle buttons are muted; an active
+// one (open panel, followed, saved) takes the flyer's colour with a slight scale-up, exactly like the original.
+// Deviation: the original's Media and Comments slots do not exist in this app; Follow and Tickets take their place.
 const btn = (pressed) =>
-  `group relative flex h-11 w-11 items-center justify-center rounded-xl transition-[transform,background-color,color,box-shadow] duration-200 active:scale-90 disabled:opacity-40 ${
-    pressed ? 'bg-[hsl(var(--accent))] text-[var(--accent-fg)]' : 'bg-white/[0.08] text-white hover:bg-white/[0.12]'
+  `group relative flex h-9 w-9 items-center justify-center rounded-md transition-all duration-150 active:scale-90 disabled:opacity-40 ${
+    pressed ? 'scale-105 bg-[hsl(var(--accent))] text-white shadow-md' : 'bg-muted/30 text-foreground/60 hover:bg-muted/50'
   }`
 
 function RailButton({ label, onClick, href, pressed, burst, pop, cue, disabled, children, testid }) {
@@ -36,32 +38,36 @@ function RailButton({ label, onClick, href, pressed, burst, pop, cue, disabled, 
 }
 
 export default function ActionRail({
-  title, canFollow, followAll, followSome, followLabel, shareDone, shareBurst, cue, calDone, calBurst, followBurst, upcoming,
+  title, infoOpen, onInfo, canFollow, followAll, followSome, followLabel, shareDone, shareBurst, cue, calDone, calBurst, followBurst, upcoming,
   ticketUrl, ticketPrice, onShare, onFollow, onCalendar,
 }) {
-  const ticketLabel = ticketUrl
-    ? (ticketPrice ? `Tickets, ${ticketPrice}` : 'Tickets')
-    : ticketPrice
+  const ticketLabel = ticketPrice ? `Tickets, ${ticketPrice}` : 'Tickets'
+  const i = { width: 16, height: 16 }
   return (
-    <div className="flex w-11 shrink-0 flex-col items-center justify-center gap-2.5" role="group" aria-label={`Actions for ${title}`}>
-      <RailButton label={shareDone ? 'Shared' : `Share ${title}`} onClick={onShare} pressed={shareDone} burst={shareBurst} cue={cue} testid="rail-share">
-        {shareDone ? <CheckIcon width="20" height="20" /> : <ShareIcon width="20" height="20" />}
-      </RailButton>
-      {canFollow && (
-        <RailButton label={followLabel} onClick={onFollow} pressed={followAll} burst={followBurst} pop={followBurst > 0 && followAll} testid="rail-follow">
-          {followAll ? <StarIcon width="20" height="20" /> : followSome ? <StarIcon width="20" height="20" className="opacity-50" /> : <StarOutlineIcon width="20" height="20" />}
+    <div className="flex w-12 flex-shrink-0 flex-col items-center justify-center" role="group" aria-label={`Actions for ${title}`}>
+      <div className="flex flex-col items-center gap-1.5 py-1">
+        <RailButton label={infoOpen ? 'Hide details' : 'Show details'} onClick={onInfo} pressed={infoOpen} testid="rail-info">
+          <ZapIcon {...i} />
         </RailButton>
-      )}
-      {ticketUrl && (
-        <RailButton label={ticketLabel} href={ticketUrl} testid="rail-tickets">
-          <TicketIcon width="20" height="20" />
+        <RailButton label={shareDone ? 'Shared' : `Share ${title}`} onClick={onShare} pressed={shareDone} burst={shareBurst} cue={cue} testid="rail-share">
+          {shareDone ? <CheckIcon {...i} /> : <ShareIcon {...i} />}
         </RailButton>
-      )}
-      {upcoming && (
-        <RailButton label={calDone ? 'Calendar file ready' : 'Add to calendar'} onClick={onCalendar} pressed={calDone} burst={calBurst} testid="rail-calendar">
-          {calDone ? <CheckIcon width="20" height="20" /> : <CalendarPlusIcon width="20" height="20" />}
-        </RailButton>
-      )}
+        {canFollow && (
+          <RailButton label={followLabel} onClick={onFollow} pressed={followAll} burst={followBurst} pop={followBurst > 0 && followAll} testid="rail-follow">
+            {followAll ? <StarIcon {...i} /> : followSome ? <StarIcon {...i} className="opacity-50" /> : <StarOutlineIcon {...i} />}
+          </RailButton>
+        )}
+        {ticketUrl && upcoming && (
+          <RailButton label={ticketLabel} href={ticketUrl} testid="rail-tickets">
+            <TicketIcon {...i} />
+          </RailButton>
+        )}
+        {upcoming && (
+          <RailButton label={calDone ? 'Calendar file ready' : 'Add to calendar'} onClick={onCalendar} pressed={calDone} burst={calBurst} testid="rail-calendar">
+            {calDone ? <CheckIcon {...i} /> : <CalendarPlusIcon {...i} />}
+          </RailButton>
+        )}
+      </div>
     </div>
   )
 }
