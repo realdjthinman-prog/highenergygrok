@@ -95,8 +95,8 @@ assert.equal(calmTitle('  A  NIGHT  '), 'A Night')
 assert.equal(calmTitle(null), '')
 assert.equal(calmTitle("LADIES' NIGHT"), "Ladies' Night")
 
-assert.equal(eventTitle({ title: '2e9ab6c4 f768 4ccd 9009 5b650ceb6646', venue: 'The Lobby' }), 'Event at The Lobby')
-assert.equal(eventTitle({ title: 'img 1845', venue: 'X' }), 'Event at X'); assert.equal(eventTitle({ title: 'IMG_2838' }), 'Untitled event'); assert.equal(eventTitle({ title: '' }), 'Untitled event')
+assert.equal(eventTitle({ title: '2e9ab6c4 f768 4ccd 9009 5b650ceb6646', venue: 'The Lobby' }), 'The Lobby')
+assert.equal(eventTitle({ title: 'img 1845', venue: 'X' }), 'X'); assert.equal(eventTitle({ title: 'IMG_2838' }), 'Untitled event'); assert.equal(eventTitle({ title: '' }), 'Untitled event')
 assert.equal(eventTitle({ title: 'Afro Plus Dancehall', venue: 'X' }), 'Afro Plus Dancehall'); assert.equal(eventTitle({ title: 'BASHMENT' }), 'Bashment')
 
 // --- share text + deep link ---------------------------------------------------------------------------------

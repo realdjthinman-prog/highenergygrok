@@ -13,10 +13,10 @@ export default function EntertainerChip({ name, following, onToggle }) {
     >
       <span
         className={`inline-flex max-w-full items-center gap-1.5 rounded-full py-1.5 pl-2.5 pr-3 text-sm font-medium transition-colors ${
-          following ? 'bg-[hsl(var(--accent)/0.2)] text-[hsl(var(--accent-text))] ring-1 ring-[hsl(var(--accent)/0.55)]' : 'bg-white/[0.07] text-gray-100 ring-1 ring-white/10'
+          following ? 'bg-[hsl(var(--accent)/0.2)] text-[hsl(var(--accent-text))]' : 'bg-white/[0.06] text-gray-200'
         }`}
       >
-        {following ? <CheckIcon width="14" height="14" /> : <PlusIcon width="14" height="14" className="text-[hsl(var(--accent-text))]" />}
+        {following ? <CheckIcon width="14" height="14" /> : <PlusIcon width="14" height="14" className="text-gray-400" />}
         <span className="truncate">{name}</span>
       </span>
     </button>

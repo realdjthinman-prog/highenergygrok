@@ -26,3 +26,26 @@ assert.equal(evs[T.initialIndex(evs, now)].id, 'x')
 assert.equal(evs[T.initialIndex(evs, new Date('2026-12-03T21:00:00Z'))].id, 'b') // 4 PM Detroit: x (10 AM + 5h default) is over
 assert.equal(T.addDays('2026-03-01', -1), '2026-02-28')
 console.log('eventTime tests OK')
+
+// glance + ticket price
+assert.equal(T.ticketPriceLabel({ ticket_price: 10 }), '$10')
+assert.equal(T.ticketPriceLabel({ ticket_price: 0 }), 'Free')
+assert.equal(T.ticketPriceLabel({ ticket_pricing_tiers: [{ price: 20 }, { price: 40 }] }), '$20–40')
+assert.equal(T.ticketPriceLabel({ ticket_pricing_tiers: [{ price: 0 }, { price: 25 }] }), 'Free–$25')
+assert.equal(T.ticketPriceLabel({}), '')
+const g = T.glanceWhen({ event_date: '2026-12-04', start_time: '22:00', event_tz: 'America/Detroit' }, now) // now is Thu noon Dec 3 Detroit in this file? check
+
+const gTomorrow = T.glanceWhen({ event_date: '2026-12-04', start_time: '22:00', event_tz: 'America/Detroit' }, now)
+assert.equal(gTomorrow.lead, 'Tomorrow'); assert.equal(gTomorrow.start, '10 PM')
+const gToday = T.glanceWhen({ event_date: '2026-12-03', start_time: '22:00', event_tz: 'America/Detroit' }, now)
+assert.equal(gToday.lead, 'Tonight'); assert.equal(gToday.start, '10 PM')
+const gMorning = T.glanceWhen({ event_date: '2026-12-03', start_time: '14:00', event_tz: 'America/Detroit' }, now)
+assert.equal(gMorning.lead, 'Today')
+const gTonight = T.glanceWhen({ event_date: '2026-12-03', start_time: '22:00', event_tz: 'America/Detroit' }, new Date('2026-12-04T01:00:00Z'))
+assert.equal(gTonight.lead, 'Tonight')
+const gSoon = T.glanceWhen({ event_date: '2026-12-03', start_time: '12:30', event_tz: 'America/Detroit' }, now)
+assert.equal(gSoon.lead, 'Starting soon'); assert.ok(gSoon.soon)
+const gFar = T.glanceWhen({ event_date: '2026-12-12', start_time: '21:00', event_tz: 'America/Detroit' }, now)
+assert.equal(gFar.lead, 'Sat, Dec 12'); assert.equal(gFar.start, '9 PM')
+assert.equal(T.minutesUntilStart({ event_date: '2026-12-03', start_time: '13:00', event_tz: 'America/Detroit' }, now), 60)
+console.log('eventTime glance/price OK')

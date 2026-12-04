@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
@@ -9,7 +9,8 @@ import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
-import { StarIcon } from './Icons'
+import TimelineTabs from './TimelineTabs'
+import { buildTabs, tabForIndex } from '../lib/timelineTabs'
 
 // A soft glow tinted with the current flyer's colours, behind everything. It is a heavily blurred copy of the
 // flyer, so no text is ever drawn on art. Cross-fades when the event changes (instant for reduced motion).
@@ -22,18 +23,18 @@ function Bloom({ ev, status }) {
           key={ev.id}
           src={flyerSrc(ev.flyer_url, { w: 300 })}
           alt=""
-          className={`absolute left-1/2 top-[-12%] h-[75vh] w-[150vw] max-w-none -translate-x-1/2 animate-bloom object-cover blur-[90px] saturate-150 ${status === 'past' ? 'opacity-60' : ''}`}
+          className={`absolute left-1/2 top-[-12%] h-[75vh] w-[150vw] max-w-none -translate-x-1/2 animate-bloom object-cover opacity-50 blur-[90px] saturate-125 ${status === 'past' ? 'opacity-30' : ''}`}
         />
       )}
-      <div className="absolute inset-0 bg-gradient-to-b from-ink/10 via-ink/70 to-ink" />
+      <div className="absolute inset-0 bg-gradient-to-b from-ink/40 via-ink/80 to-ink" />
     </div>,
     document.body,
   )
 }
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
-// Same engine as the original highenergy.app carousel (Embla, no loop, duration 20) but the slides are a little
-// narrower and centred so the neighbouring events peek in at the edges.
+// Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, duration 20, one
+// full-width slide at a time) under a Then / date tabs / Now strip.
 export default function EventSwiper({ events, focusId }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
@@ -43,7 +44,7 @@ export default function EventSwiper({ events, focusId }) {
   // Reduced-motion users get a near-instant snap instead of the slide animation.
   const [reduced] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   const [emblaRef, embla] = useEmblaCarousel({
-    loop: false, align: 'center', containScroll: false, slidesToScroll: 1, duration: reduced ? 4 : 20, startIndex: home,
+    loop: false, align: 'start', containScroll: 'trimSnaps', slidesToScroll: 1, duration: reduced ? 4 : 20, startIndex: home,
   })
   const [selected, setSelected] = useState(home)
   const [flyer, setFlyer] = useState(null)
@@ -80,19 +81,8 @@ export default function EventSwiper({ events, focusId }) {
     return () => embla.off('select', onSelect)
   }, [embla])
 
-  // Keep the address bar pointing at the event on screen, so copying the URL (or the browser's own Share) opens
-  // the same event. replaceState keeps the router's history entry intact.
-  useEffect(() => {
-    const id = events[selected]?.id
-    if (!id) return
-    const url = new URL(window.location.href)
-    url.searchParams.set('focus', id)
-    window.history.replaceState(window.history.state, '', url)
-  }, [selected, events])
-
   const prev = useCallback(() => embla?.scrollPrev(), [embla])
   const next = useCallback(() => embla?.scrollNext(), [embla])
-  const goNow = useCallback(() => embla?.scrollTo(initialIndex(events, new Date())), [embla, events])
 
   useEffect(() => {
     function onKey(e) {
@@ -109,7 +99,10 @@ export default function EventSwiper({ events, focusId }) {
   const cur = events[selected]
   const curStatus = cur ? eventStatus(cur, now) : 'upcoming'
   const nowIdx = initialIndex(events, now)
-  const atNow = selected === nowIdx
+  const tabs = useMemo(() => buildTabs(events, now), [events, now])
+  const activeTab = tabForIndex(tabs, selected)
+  // Which half of the strip the visible event belongs to: Then (ended) or Now (live / upcoming).
+  const section = curStatus === 'past' ? 'then' : 'now'
   const arrow = 'h-11 w-11 rounded-full bg-white/[0.07] text-xl flex items-center justify-center disabled:opacity-30'
 
   const aheadCount = events.filter(ev => eventStatus(ev, now) !== 'past' && followedOn(ev, follows.keys).length > 0).length
@@ -134,7 +127,7 @@ export default function EventSwiper({ events, focusId }) {
     markCueSeen()
     const r = await shareLink(buildEventShare(ev, new Date()))
     if (r === 'copied') say('Link copied. Paste it anywhere')
-    else if (r === 'failed') say('Couldn’t share. Copy the address bar instead')
+    else if (r === 'failed') say('Couldn’t share this event')
     return r
   }, [markCueSeen, say])
 
@@ -152,52 +145,33 @@ export default function EventSwiper({ events, focusId }) {
     <section aria-roledescription="carousel" aria-label="Events in date order" className="pb-4">
       <Bloom ev={cur} status={curStatus} />
 
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <TimelineTabs
+        tabs={tabs}
+        section={section}
+        activeId={activeTab}
+        hasThen={nowIdx > 0}
+        onThen={() => embla?.scrollTo(Math.max(0, nowIdx - 1))}
+        onNow={() => embla?.scrollTo(nowIdx)}
+        onTab={(t) => embla?.scrollTo(t.first)}
+        followCount={aheadCount}
+        onFollowing={jumpFollowed}
+      />
+      <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
+      <div className="mb-2 hidden items-center justify-between sm:flex">
         <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
-        <div className="min-w-0 text-center">
-          <p className="text-xs text-gray-400" aria-live="polite">
-            {curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Now' : 'Coming up'} · {selected + 1} of {events.length}
-          </p>
-          <div className="flex items-center justify-center whitespace-nowrap">
-            <button
-              type="button"
-              onClick={goNow}
-              disabled={atNow}
-              className="-my-1.5 min-h-[44px] px-3 text-xs font-medium text-brand disabled:text-gray-500"
-            >
-              {atNow ? 'At next event' : 'Jump to now'}
-            </button>
-            {follows.items.length > 0 && (
-              <button
-                type="button"
-                onClick={jumpFollowed}
-                disabled={aheadCount === 0}
-                className="-my-1.5 inline-flex min-h-[44px] items-center gap-1 px-3 text-xs font-medium text-brand disabled:text-gray-500"
-                aria-label={aheadCount > 0 ? `Jump to the next of ${aheadCount} upcoming events with entertainers you follow` : 'None of your entertainers have upcoming events'}
-                data-testid="jump-following"
-              >
-                <StarIcon width="12" height="12" /> {aheadCount > 0 ? `Following · ${aheadCount}` : 'None ahead'}
-              </button>
-            )}
-          </div>
-        </div>
         <button type="button" className={arrow} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
       </div>
 
-      {/* Full-bleed on phones so the neighbouring events can peek in past the page padding. */}
-      <div className="-mx-4 overflow-hidden sm:-mx-6" ref={emblaRef}>
+      {/* One event per screen, like the original: no peeking neighbours, just a small gutter. */}
+      <div className="overflow-hidden" ref={emblaRef}>
         <div className="flex [touch-action:pan-y_pinch-zoom]">
           {events.map((ev, i) => (
             <div
               key={ev.id}
-              className={`min-w-0 shrink-0 grow-0 basis-[84%] px-2 transition-[opacity,transform] duration-300 sm:basis-[80%] ${i === selected ? '' : 'scale-[0.96] opacity-40'}`}
+              className="min-w-0 shrink-0 grow-0 basis-full px-1 sm:px-2"
               role="group"
               aria-roledescription="slide"
               aria-label={`${i + 1} of ${events.length}`}
-              onClickCapture={(e) => {
-                // Tapping a peeking neighbour brings it to the front instead of triggering its buttons.
-                if (i !== selected) { e.preventDefault(); e.stopPropagation(); embla?.scrollTo(i) }
-              }}
             >
               <EventSlide ev={ev} now={now} index={i} total={events.length} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
             </div>

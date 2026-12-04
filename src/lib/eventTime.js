@@ -157,3 +157,55 @@ export function mapsUrl(venue, address, city, state) {
   const q = [venue, address, city, state].filter(Boolean).join(', ')
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`
 }
+
+
+// Minutes until start (negative if it has already started). Null when there is no start time.
+export function minutesUntilStart(ev, now = new Date()) {
+  if (ev?.starts_at) {
+    const s = Date.parse(ev.starts_at)
+    if (!Number.isNaN(s)) return Math.round((s - now.getTime()) / 60000)
+  }
+  const key = dateKey(ev?.event_date)
+  const start = hm(ev?.start_time)
+  if (!key || start === null) return null
+  const tz = ev.event_tz || DEFAULT_TZ
+  return dayDiff(todayKey(tz, now), key) * 1440 + start - minutesNow(tz, now)
+}
+
+// A compact price for a glance: "Free", "$10", or a tier range "$20–40".
+export function ticketPriceLabel(ev) {
+  const tiers = Array.isArray(ev?.ticket_pricing_tiers)
+    ? ev.ticket_pricing_tiers.map(t => Number(t?.price)).filter(n => Number.isFinite(n))
+    : []
+  if (tiers.length) {
+    const lo = Math.min(...tiers), hi = Math.max(...tiers)
+    if (lo === 0 && hi === 0) return 'Free'
+    if (lo === hi) return formatPrice(lo)
+    const top = formatPrice(hi)
+    if (lo === 0) return `Free–${top}`
+    return `${formatPrice(lo)}–${top.replace(/^\$/, '')}`
+  }
+  if (ev?.ticket_price != null && ev.ticket_price !== '') return formatPrice(ev.ticket_price)
+  return ''
+}
+
+// The date line on a card: prefer Tonight/Tomorrow/Today/Yesterday (or Happening now / Starting soon)
+// over the weekday date when that is more useful at a glance. Start time only, if we have one.
+const SOON_MINUTES = 90
+export function glanceWhen(ev, now = new Date()) {
+  const status = eventStatus(ev, now)
+  const start = formatTime(ev?.start_time)
+  const until = minutesUntilStart(ev, now)
+  const soon = status === 'upcoming' && until != null && until >= 0 && until <= SOON_MINUTES
+  let rel = soon ? 'Starting soon' : relativeLabel(ev, status, now)
+  // Same 8 PM cutoff as the date tabs: a 10 PM event reads as Tonight all day, not "Today" in the morning.
+  const startMin = hm(ev?.start_time)
+  const tz = ev?.event_tz || DEFAULT_TZ
+  if (!soon && status !== 'past' && dateKey(ev?.event_date) === todayKey(tz, now) && startMin != null && startMin >= 20 * 60) {
+    rel = 'Tonight'
+  }
+  const near = rel === 'Happening now' || rel === 'Starting soon' || rel === 'Tonight' || rel === 'Tomorrow' || rel === 'Today' || rel === 'Yesterday'
+  const date = near ? '' : formatDay(ev?.event_date, now)
+  const lead = soon ? 'Starting soon' : status === 'live' ? 'Happening now' : (near ? rel : date)
+  return { status, lead, start, soon, near }
+}
