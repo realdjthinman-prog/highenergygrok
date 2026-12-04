@@ -67,6 +67,21 @@ begin
       created_at    timestamptz not null default now()
     )$f$, idtype);
 end $$;
+-- If an older event_media table already existed, make sure it has every column this import uses.
+alter table public.event_media
+  add column if not exists legacy_id     text,
+  add column if not exists media_type    text,
+  add column if not exists url           text,
+  add column if not exists original_url  text,
+  add column if not exists thumbnail_url text,
+  add column if not exists caption       text,
+  add column if not exists title         text,
+  add column if not exists category      text,
+  add column if not exists status        text not null default 'pending',
+  add column if not exists sort_order    integer not null default 0,
+  add column if not exists duration      integer,
+  add column if not exists url_flags     text[] not null default '{}',
+  add column if not exists created_at    timestamptz not null default now();
 create unique index if not exists event_media_legacy_id_key on public.event_media (legacy_id);
 create index if not exists event_media_event_idx on public.event_media (event_id, sort_order);
 alter table public.event_media enable row level security;
