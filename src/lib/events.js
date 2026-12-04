@@ -1,26 +1,27 @@
 import { supabase } from './supabase'
-import { sortChronological, todayKey, addDays } from './eventTime'
+import { sortChronological } from './eventTime'
 
-const PAST_LIMIT = 60
-const UPCOMING_LIMIT = 150
 // Legacy events carry is_hidden (migration 20261203000000); hidden ones stay out of the feed. A shared link still opens.
 const VISIBLE = 'is_hidden.is.null,is_hidden.eq.false'
+// Load the whole visible catalog. A tight "60 past + 150 upcoming" window hid most of the ~370 legacy events,
+// because nearly all of them are in the past and the swiper opens on "now". 370 rows is a small payload.
+const FEED_LIMIT = 2000
 
-// Past + upcoming events in one chronological list. If `focusId` (a shared link) is older than the window we
-// load, fetch that one event too so the link always lands on the right slide.
+// Past + upcoming events in one chronological list. If `focusId` (a shared link) is a hidden event, fetch that
+// one too so the link always lands on the right slide.
 export async function loadEvents({ focusId } = {}) {
-  // Pivot one day back so an event that started last night and runs past midnight is still fetched.
-  const pivot = addDays(todayKey('America/Detroit'), -1)
-  const [recent, past] = await Promise.all([
-    supabase.from('events').select('*').or(VISIBLE).gte('event_date', pivot).order('event_date', { ascending: true }).limit(UPCOMING_LIMIT),
-    supabase.from('events').select('*').or(VISIBLE).lt('event_date', pivot).order('event_date', { ascending: false }).limit(PAST_LIMIT),
-  ])
-  const err = recent.error || past.error
-  if (err) return { events: [], error: err.message || 'Could not load events' }
-  let rows = [...(past.data || []), ...(recent.data || [])]
+  const { data, error } = await supabase
+    .from('events')
+    .select('*')
+    .or(VISIBLE)
+    .order('event_date', { ascending: true })
+    .limit(FEED_LIMIT)
+  if (error) return { events: [], error: error.message || 'Could not load events' }
+  let rows = data || []
   if (focusId && !rows.some(e => e.id === focusId)) {
-    const { data } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
-    if (data) rows = [...rows, data]
+    const { data: one } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
+    if (one) rows = [...rows, one]
   }
   return { events: sortChronological(rows), error: '' }
 }
+
