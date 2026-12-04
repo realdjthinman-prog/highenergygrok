@@ -19,6 +19,7 @@ Web Dev's work, branch `feat/series-auto-detect`. Does not create events_feed an
 7. [the series-detection migration](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/migrations/20261207100000_series_auto_detect.sql) -> "Success. No rows returned". (Do **not** run `20261204120000_series_visibility.sql`.)
 8. [the series-detection check](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/deploy/check_series_auto_detect.sql) (read only) -> `result=ok`, `publish_event_armed=t` (or true), `no_events_feed_function=t` (or true). The other two columns (`events_already_in_a_series`, `umbrella_rows`) are informational counts.
    If `publish_event_armed` is not true, re-run step 7 (this happens if `20261206000000_restrict_anon_publish.sql` was run after the series migration; the wrapper has to be put back).
+   Optional: [check_anon_restricted.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/deploy/check_anon_restricted.sql) should still read `restricted: guard installed, core hidden from anon, anon can still call publish_event`.
 
 ## B. Import the new PRODUCTION backup on top (incremental, never touches rows already live)
 The import does **not** require section C. It is safe before or after C. When C is already applied, 15/16/17 set `he.importing=on` (and `he.series_auto=off`) in the same transaction as the insert, set `legacy_id`, and stamp `inserted_via='legacy'` if that column exists, so auto-link does not attach imported rows.
