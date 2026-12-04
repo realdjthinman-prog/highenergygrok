@@ -96,4 +96,11 @@ q -f $M/20261203090000_he_people_venues_schema.sql -f $M/20261203000000_events_l
 q -c "insert into people (name, roles, verified) values ('P One', array['entertainer'], true)" >/dev/null
 q -At -f remove_generated_copies_test.sql >"$tmp/removal.out" 2>&1 || { cat "$tmp/removal.out"; echo "FAIL: removal"; exit 1; }
 grep -v NOTICE "$tmp/removal.out"; grep -q REMOVE_TEST_OK "$tmp/removal.out" && echo "removal tests: PASSED"
+echo "── uuid: series/visibility backfill (protect 2022 original, skip archived, fill adopted row, twice)"
+db=hee_test_backfill
+psql -v ON_ERROR_STOP=1 -q -d postgres -c "drop database if exists $db" -c "create database $db"
+sed "s/:ID_TYPE/uuid/; s/:ID_DEFAULT/default gen_random_uuid()/" stub_events.sql | q
+q -f $M/20261203000000_events_legacy_columns.sql -f $M/20261207000000_original_feed_rules.sql
+q -At -f backfill_series_flags_test.sql >"$tmp/backfill.out" 2>&1 || { cat "$tmp/backfill.out"; echo "FAIL: backfill"; exit 1; }
+grep -v NOTICE "$tmp/backfill.out"; grep -q BACKFILL_TEST_OK "$tmp/backfill.out" && echo "backfill tests: PASSED"
 echo "ALL OK"

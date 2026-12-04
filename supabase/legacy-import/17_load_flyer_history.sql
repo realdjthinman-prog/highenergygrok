@@ -7,6 +7,7 @@
 -- 17 of 24 point at event ids that are not in this backup (orphans); those are stored with event_id null
 -- and import_notes = {event_not_in_dump}. The 7 that match an imported event get event_id filled.
 begin;
+select set_config('he.importing', 'on', true), set_config('he.series_auto', 'off', true);
 set local search_path = public, extensions;
 
 do $$

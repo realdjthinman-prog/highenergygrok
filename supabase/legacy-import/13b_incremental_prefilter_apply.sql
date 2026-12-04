@@ -2,6 +2,8 @@
 -- Removes from legacy.raw the events that must NOT be loaded (previously_removed, worker_copy, seed_parent_junk, collision) together
 -- with their staged genres/media, and writes each one to legacy.skipped_events with the reason. Rows 'already_imported' stay (15 skips them).
 -- After this, 14 / 15 / 16 / 17 run unchanged and only ever see real new events.
+-- 13b itself inserts no public.events rows. 15 (and 16/17) set he.importing=on in their own transactions
+-- so they stay compatible with series auto-detect (B) if that migration has already been applied; B is not required.
 do $$
 declare v_batch text := 'incr-' || to_char(now() at time zone 'America/Detroit', 'YYYYMMDD"T"HH24MISS'); n int;
 begin
