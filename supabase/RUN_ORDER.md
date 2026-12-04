@@ -21,30 +21,36 @@ Web Dev's work, branch `feat/series-auto-detect`. Does not create events_feed an
    If `publish_event_armed` is not true, re-run step 7 (this happens if `20261206000000_restrict_anon_publish.sql` was run after the series migration; the wrapper has to be put back).
    Optional: [check_anon_restricted.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/deploy/check_anon_restricted.sql) should still read `restricted: guard installed, core hidden from anon, anon can still call publish_event`.
 
-## B. Import the new PRODUCTION backup on top (incremental, never touches rows already live)
+## B. Import the PRODUCTION data on top (incremental, never touches rows already live)
+Source: a read-only export of the Replit PRODUCTION database taken 4 Dec 2026 (248 events). The 4 Dec file you uploaded earlier was the development database (370 events, includes the worker copies), not production. Production has all 48 missing July-Dec 2026 events.
 The import does **not** require section C. It is safe before or after C. When C is already applied, 15/16/17 set `he.importing=on` (and `he.series_auto=off`) in the same transaction as the insert, set `legacy_id`, and stamp `inserted_via='legacy'` if that column exists, so auto-link does not attach imported rows.
-9. Send the PRODUCTION export (the 4 Dec upload is the same data as the first backup.sql: same 370 events, newest created 2026-12-02, 0 of the 48 live events).
-   I convert it (`extract_legacy.py`) and send the exact staging file links for your dump.
-10. [00_legacy_schema.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/00_legacy_schema.sql) -> "Success. No rows returned" (safe to re-run).
-11. `legacy_staging_part01.sql` ... `partNN.sql`, in order, each one alone (each is under 400 KB; part01 first because it clears the old staging rows) -> "Success. No rows returned" each.
-12. [13_incremental_plan_preview.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/13_incremental_plan_preview.sql) (read only; creates one helper function) -> text like
-    `staged events: N / already_imported: ... / previously_removed: ... / load: ... ` then lists TO LOAD, FLAGGED, COLLISIONS.
-    Good: every `worker_copy` and `seed_parent_junk` is auto-generated; TO LOAD lists the real new events (incl. Tropical Friday 07-31, 08-28, 09-25); Tracey's Birthday 2026-07-18 appears under COLLISIONS (skipped, the row already live stays).
-13. [13b_incremental_prefilter_apply.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/13b_incremental_prefilter_apply.sql) -> `staged events left: ... to load now: <the same load + flagged count as step 12>`. Running it twice changes nothing.
-14. [14_precheck_live_events.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/14_precheck_live_events.sql) -> first cell: `will_insert` equals the "to load now" number from step 13; everything else already_imported.
-15. [15_load_legacy_events.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/15_load_legacy_events.sql) -> "Success".
-16. [16_link_legacy_events.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/16_link_legacy_events.sql) -> "Success".
-17. [17_load_flyer_history.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/17_load_flyer_history.sql) -> "Success".
-18. [14_precheck_live_events.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/14_precheck_live_events.sql) again -> `will_insert 0`.
-19. People / venues for the new events: see the notes at the bottom (built when the production dump arrives).
-20. [check_feed_original_rules.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/deploy/check_feed_original_rules.sql) -> upcoming cards > 0 (the new July-Dec events, one card per series), no Tropical Friday copies, Afro Plus Dancehall only on its real first Thursdays.
+Do section A first (step 4 removes the old copies; the import relies on that so the real Tropical Friday nights 07-31, 08-28, 09-25 are not mistaken for copies).
+9. [00_legacy_schema.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/00_legacy_schema.sql) -> "Success. No rows returned" (safe to re-run).
+10. The five staging files, in order, one at a time (each under 400 KB; part 1 first because it clears the previous staging rows) -> "Success. No rows returned" each:
+    [part01](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/staging-prod-2026-12-04/legacy_staging_part01.sql),
+    [part02](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/staging-prod-2026-12-04/legacy_staging_part02.sql),
+    [part03](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/staging-prod-2026-12-04/legacy_staging_part03.sql),
+    [part04](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/staging-prod-2026-12-04/legacy_staging_part04.sql),
+    [part05](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/staging-prod-2026-12-04/legacy_staging_part05.sql).
+11. [13_incremental_plan_preview.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/13_incremental_plan_preview.sql) (read only; creates one helper function) -> `staged events: 248 / already_imported: 197 / collision: 1 / load: 47 / worker_copy: 3`, then the TO LOAD list (47 events from 2026-06-28 to 2026-12-12, including TROPICAL FRIDAY 07-31, 08-28 and 09-25 and AFRO Plus Dancehall CHRISTMAS BASH 12-03) and one COLLISION: TRACEY'S Birthday 2026-07-18 (skipped, the row already live stays).
+    The 3 worker_copy rows are the 07-26, 08-23 and 09-27 copies of A DUB SUPREME; its real first night (06-28) loads.
+    If your numbers differ (for example `previously_removed` is not 0 or `load` is not 47) run step 4 of section A first, or tell me the line.
+12. [13b_incremental_prefilter_apply.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/13b_incremental_prefilter_apply.sql) -> `staged events left: 244. to load now: 47. already live: 197.` Running it twice changes nothing.
+13. [14_precheck_live_events.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/14_precheck_live_events.sql) -> first cell starts `adopt 0 / insert 47`.
+14. [15_load_legacy_events.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/15_load_legacy_events.sql) -> "Success".
+15. [16_link_legacy_events.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/16_link_legacy_events.sql) -> "Success".
+16. [17_load_flyer_history.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/17_load_flyer_history.sql) -> "Success".
+17. [14_precheck_live_events.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/14_precheck_live_events.sql) again -> first cell starts `adopt 0 / insert 0`.
+18. [check_feed_original_rules.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/deploy/check_feed_original_rules.sql) (read only) -> about `total 301 | hidden 8 | discontinued 1 | not approved 5 | shown by original rules 287 | cards: 1 upcoming + 286 past | upcoming series: BEST OF THE BEST 2026 2026-12-12 (Sat)`. One upcoming card is right: production's last event is 12-12 and today is 4 Dec. Afro Plus Dancehall now shows its real nights through 12-03; no Tropical Friday copies.
+19. Optional review (read only): [26_review_events_not_in_prod.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/main/supabase/legacy-import/26_review_events_not_in_prod.sql) -> `live events not in production: about 46` (mostly UUID or "img" titled test rows from the development database, plus the 2022-09-01 AFRO + DANCE HALL row you asked to keep). Nothing is changed; decide later whether to hide any.
+20. People / venues for the new events: see the notes at the bottom.
 
 ## How the incremental import decides (13 / 13b)
 - Already live (same legacy id): untouched. Previously removed by step 4: never comes back.
 - Auto-generated: `parent_event_id` set and the same flyer file as its parent (or the parent is gone) = skipped; a HIDDEN row that other rows name as parent = the series seed, skipped. A visible parent (like the 2022-09-01 night) is a real event and loads. A series member with its own flyer loads and is listed as FLAGGED.
 - Collision guard: another live row on the same date with the same first 12 letters/digits of the title or the same flyer file = skipped and logged (`legacy.skipped_events`).
-- Test (synthetic new rows on top of the real dump): `supabase/tests/run_incremental_sim.sh` (after `run_live_adopt_sim.sh`).
+- Tests: `supabase/tests/run_incremental_sim.sh` (synthetic rows) and `supabase/tests/run_prod_import_sim.sh` (the real production staging on top of the live state: 197 already live, 47 load, 3 worker copies, 1 collision; ends at 301 events; second run changes nothing).
 
 ## People / venues (incremental)
-- Venues: new venues in the dump are only linked when they match a live venue (address first); unmatched ones leave `events.venue_id` empty, as for the 22 events today. Review list after the load.
-- People: new users/participants need the same seed logic that produced the 2017 event_people; run after the production dump is in, so the list of new people is real.
+- Venues: production has 49 venues, all already live (same ids as the development dump; the development dump had one extra, Big Pink). The 47 new events link through the existing venue map (33 get a venue; the rest have none, as before). No new venue rows are needed.
+- People: the 47 new events have 0 event_people links yet. Production has 544 users / 2450 event_participants (the dump had 528 / 2732); a COPY-format export of users (secrets removed), user_roles, event_participants, venue_managers and user_merge_history is saved outside the repo at /workspace/he-migration/prod-export-2026-12-04/prod-subset.sql. The incremental people pass (new users -> people, new participants -> event_people for the 47 events, never changing the 451 existing people) is the next piece; it is not part of this list yet.
