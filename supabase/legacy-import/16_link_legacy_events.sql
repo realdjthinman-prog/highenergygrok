@@ -6,6 +6,7 @@
 --   C. generic design: old event_artists rows -> event_people (empty in the real backup)
 --   D. last resort for events still without a venue: the address-first matcher match_venue() when it exists (auto-link only)
 begin;
+select set_config('he.importing', 'on', true), set_config('he.series_auto', 'off', true);
 set local search_path = public, extensions;
 
 create or replace function pg_temp.has_col(t text, c text) returns boolean language sql as $$

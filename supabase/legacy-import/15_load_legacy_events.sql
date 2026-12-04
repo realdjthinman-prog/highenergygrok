@@ -15,6 +15,9 @@
 --     different legacy_id: rename it (suffix -<legacy id prefix>, then -2, -3, …).
 --   * Any other unique / integrity failure on a single row is recorded in legacy.import_errors and the rest of the import continues.
 --     Fallback adoptions are logged (stage adopt_fallback) with their reason. A run_report row is written at the end.
+-- Compatible with series auto-detect (migration 20261207100000) but does not require it.
+--   Inside this transaction: set_config('he.importing','on') and set_config('he.series_auto','off') so a B trigger
+--   never auto-links imported rows. Every inserted row has legacy_id set. If events.inserted_via exists, it is 'legacy'.
 -- Source rows: legacy.raw tbl 'events' (+ 'venues', 'event_media', 'extra_event_genres'). Real legacy column names are used.
 --
 -- Mapping (legacy events -> new events):
@@ -31,6 +34,7 @@
 -- needs_review = true when: start/end time not parseable (e.g. 'TBD'), date outside 2020-2028, no venue text, flyer URL problem.
 begin;
 set local search_path = public, extensions;
+select set_config('he.importing', 'on', true), set_config('he.series_auto', 'off', true);
 insert into legacy.settings (key, value) values ('keep_in_app_ticketing', 'false') on conflict (key) do nothing;
 
 -- list column helper: jsonb column -> array of {name:..} (or plain strings); text[] column -> array of strings
@@ -415,7 +419,7 @@ begin
     mode_new := case when mode_old = 'in_app' and keep_in_app and is_up then 'in_app' else 'display' end;
 
     v := jsonb_strip_nulls(jsonb_build_object(
-      'legacy_id', eid, 'legacy_created_by', legacy.pick(d, array['created_by_id']),
+      'legacy_id', eid, 'inserted_via', 'legacy', 'legacy_created_by', legacy.pick(d, array['created_by_id']),
       'legacy_created_at', legacy.to_ts(legacy.pick(d, array['created_at'])),
       'created_at', legacy.to_ts(legacy.pick(d, array['created_at'])),
       'title', legacy.pick(d, array['title']), 'description', legacy.pick(d, array['description']),

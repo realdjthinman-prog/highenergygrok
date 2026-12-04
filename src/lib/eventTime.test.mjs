@@ -14,16 +14,22 @@ assert.equal(T.eventStatus(mk('2026-12-03',null,null), now), 'upcoming')
 assert.equal(T.eventStatus(mk('2026-12-03','21:00','02:00'), now), 'upcoming')
 assert.equal(T.eventStatus(mk('2026-12-03','10:00','14:00'), now), 'live')
 assert.equal(T.eventStatus(mk('2026-12-04','10:00','14:00'), now), 'upcoming')
-// instants: live, and spill past midnight stays live
+// DATE ONLY (the original site): the end time is ignored, and an event is 'past' only from midnight Detroit
 const n2 = new Date('2026-12-04T06:00:00Z') // 1 AM Dec 4 Detroit
 const spill = mk('2026-12-03','22:00','04:00',{ starts_at:'2026-12-04T03:00:00Z', ends_at:'2026-12-04T09:00:00Z', event_tz:'America/Detroit' })
-assert.equal(T.eventStatus(spill, n2), 'live')
+assert.equal(T.eventStatus(spill, n2), 'past')
+assert.equal(T.eventStatus(mk('2026-12-03','10:00','14:00'), new Date('2026-12-04T04:30:00Z')), 'live') // 11:30 PM Dec 3 Detroit: still tonight, even though it 'ended' at 2 PM
+assert.equal(T.eventStatus(mk('2026-12-03','10:00','14:00'), new Date('2026-12-04T05:30:00Z')), 'past') // 12:30 AM Dec 4
+// 12-hour times parse with AM/PM (rows like '9:00 PM' used to read as 9 AM); from Web Dev's fix/series-collapse-visibility
+assert.equal(T.hm('9:00 PM'), 21 * 60); assert.equal(T.hm('10pm'), 22 * 60); assert.equal(T.hm('12 am'), 0)
+assert.equal(T.hm('TBD'), null); assert.equal(T.hm('9'), null); assert.equal(T.hm('22:00'), 22 * 60)
+assert.equal(T.eventStatus(mk('2026-12-03','9:00 PM',null), now), 'upcoming') // noon: 9 PM has not started (was 'live' when read as 9 AM)
 // ordering + initial index
 const evs = T.sortChronological([mk('2026-12-12','21:00',null,{id:'c'}), mk('2026-11-05','21:00',null,{id:'a'}), mk('2026-12-03','21:00',null,{id:'b'}), mk('2026-12-03','10:00',null,{id:'x'})])
 assert.deepEqual(evs.map(e=>e.id), ['a','x','b','c'])
 assert.equal(evs[T.initialIndex(evs, new Date('2026-12-03T15:00:00Z'))].id, 'x') // 10 AM-3 PM live at 10:00 Detroit
 assert.equal(evs[T.initialIndex(evs, now)].id, 'x')
-assert.equal(evs[T.initialIndex(evs, new Date('2026-12-03T21:00:00Z'))].id, 'b') // 4 PM Detroit: x (10 AM + 5h default) is over
+assert.equal(evs[T.initialIndex(evs, new Date('2026-12-03T21:00:00Z'))].id, 'x') // 4 PM Detroit: x started at 10 AM and tonight is still today (date only)
 assert.equal(T.addDays('2026-03-01', -1), '2026-02-28')
 console.log('eventTime tests OK')
 

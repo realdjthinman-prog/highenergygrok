@@ -41,3 +41,10 @@ Deno.test("request body + prompt pieces", () => {
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("ticket_price_raw"));
   assertEquals([...s.required].sort(), Object.keys(s.properties).sort());
 });
+
+Deno.test("prompt never hard-codes today's date or a year to default to", () => {
+  for (const text of [ANALYSE_FLYER_SYSTEM_PROMPT, buildUserPrompt()]) {
+    assert(!/(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+20\d\d/i.test(text), "month + year found");
+    assert(!/today\s+is|default\s+to\s+20\d\d/i.test(text), "hard-coded 'today'");
+  }
+});
