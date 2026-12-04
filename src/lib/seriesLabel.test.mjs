@@ -1,0 +1,15 @@
+import assert from 'node:assert'
+import { cadenceLabel } from './seriesLabel.js'
+assert.equal(cadenceLabel({ frequency: 'weekly', day_of_week: 5 }), 'Every Friday')
+assert.equal(cadenceLabel({ frequency: 'weekly', date: '2026-12-04' }), 'Every Friday')
+assert.equal(cadenceLabel({ frequency: 'biweekly', day_of_week: 6 }), 'Every other Saturday')
+assert.equal(cadenceLabel({ frequency: 'monthly', day_of_week: 4, monthly_ordinal: 1 }), 'First Thursday of the month')
+assert.equal(cadenceLabel({ frequency: 'monthly_nth', day_of_week: 4, monthly_ordinal: 1 }), 'First Thursday of the month')
+assert.equal(cadenceLabel({ frequency: 'monthly', day_of_week: 5, monthly_ordinal: -1 }), 'Last Friday of the month')
+assert.equal(cadenceLabel({ frequency: 'monthly', date: '2027-03-02T00:00:00+00:00' }), 'Monthly on the 2nd')
+assert.equal(cadenceLabel({ frequency: 'monthly_dom', monthly_ordinal: 19, date: '2026-07-19' }), 'Monthly on the 19th')
+assert.equal(cadenceLabel({ frequency: 'monthly', date: '2026-07-11' }), 'Monthly on the 11th')
+assert.equal(cadenceLabel({ frequency: 'annual', date: '2026-07-04' }), 'Every year in July')
+assert.equal(cadenceLabel({ frequency: null }), 'Recurring')
+assert.equal(cadenceLabel({ frequency: 'irregular' }), 'Recurring')
+console.log('seriesLabel tests OK')

@@ -7,6 +7,7 @@ import { entertainersOf } from '../lib/follow'
 import { useFlyerAccent } from '../lib/useAccent'
 import EntertainerChip from './EntertainerChip'
 import ActionRail from './ActionRail'
+import SeriesNav, { useSeriesOccurrence } from './SeriesNav'
 import { MapPinIcon } from './Icons'
 
 // One accent colour on the when-line: live/starting-soon in red, tonight/tomorrow in amber, else gold. Past is grey.
@@ -31,8 +32,11 @@ const MAX_CHIPS = 3
 
 // ID card hierarchy, at a glance: title, when, venue, entertainers, price, then a clamped description.
 export default function EventSlide({
-  ev, now, index, total, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
+  ev: baseEv, now, index, total, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
 }) {
+  // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
+  const series = useSeriesOccurrence(baseEv, selected)
+  const ev = series.ev
   const status = eventStatus(ev, now)
   const when = glanceWhen(ev, now)
   const title = eventTitle(ev)
@@ -123,6 +127,7 @@ export default function EventSlide({
           )}
           {whenText}
         </p>
+        {series.isSeries && <SeriesNav ev={ev} list={series.list} prev={series.prev} next={series.next} go={series.go} now={now} />}
         {placeLabel && (
           <p className="text-[15px] leading-snug text-gray-200">
             <a

@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
+import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, seriesName } from '../lib/series'
 
 // Small badge shown next to the date when the analysis inferred the year or wants a second look
 function DateBadge({ meta }) {
@@ -13,6 +14,47 @@ function DateBadge({ meta }) {
     <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-raised text-gray-300'}`}>
       {check ? 'Check date' : 'Year inferred'}
     </span>
+  )
+}
+
+// Series detection result for the event being created. Non-blocking: 'auto' matches are linked unless the user says
+// otherwise, 'suggest' matches are linked only if the user taps "Link it", 'duplicate' is a heads-up.
+export function SeriesControl({ match, choice, onChoice, eventDate, venue }) {
+  if (!match) return null
+  const name = seriesName(match, venue)
+  const cadence = cadenceLabel({ frequency: match.frequency, day_of_week: match.day_of_week, monthly_ordinal: match.monthly_ordinal, date: eventDate })
+  const facts = [match.occurrences > 1 ? cadence : null, `${match.occurrences} ${match.occurrences === 1 ? 'date' : 'dates'}`].filter(Boolean).join(' · ')
+  const linked = choice === 'link' || (match.band === 'auto' && choice !== 'none')
+  const btn = 'underline decoration-white/30 underline-offset-2 text-gray-300 hover:text-white'
+  if (match.band === 'duplicate') {
+    return (
+      <p className="text-xs text-amber-300" data-testid="series-duplicate">
+        {name} already has an event on this date. Is this the same flyer uploaded twice?
+      </p>
+    )
+  }
+  return (
+    <div className="text-xs rounded-control bg-raised/60 px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="series-control" data-linked={linked}>
+      {linked ? (
+        <>
+          <span className="text-gray-200">🔁 Part of series: <span className="font-medium text-white">{name}</span></span>
+          <span className="text-gray-400">{facts}</span>
+          <button type="button" className={btn} onClick={() => onChoice(match.band === 'auto' ? 'none' : 'auto')}>
+            {match.band === 'auto' ? 'Not part of a series?' : 'Undo'}
+          </button>
+        </>
+      ) : match.band === 'suggest' ? (
+        <>
+          <span className="text-gray-300">Looks like part of <span className="font-medium text-white">{name}</span> ({facts})</span>
+          <button type="button" className={btn} onClick={() => onChoice('link')}>Link it</button>
+        </>
+      ) : (
+        <>
+          <span className="text-gray-400">Not linked to {name}.</span>
+          <button type="button" className={btn} onClick={() => onChoice('auto')}>Undo</button>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -107,6 +149,9 @@ export default function CreateEvent() {
   const [error, setError] = useState('')
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
+  const [seriesMatch, setSeriesMatch] = useState(null)
+  const [seriesChoice, setSeriesChoice] = useState('auto') // 'auto' = follow the matcher, 'none' = not a series, 'link' = accepted suggestion
+  const seriesKeyRef = useRef(null)
   // Venue / people matching (match_entities): selections the user can override, the AI values (for flyer_corrections),
   // and the venue fields the current venue match was made for (re-checked when the user edits them).
   const [matchStatus, setMatchStatus] = useState('idle') // idle | loading | ready | unavailable
@@ -287,6 +332,25 @@ export default function CreateEvent() {
     <MatchPanel status={matchStatus} selections={selections} venueLabel={form.venue || form.venue_address} onVenue={setVenueSel} onPerson={setPersonSel} />
   )
 
+  // Ask the series matcher whenever the fields it uses change (debounced). Never blocks publishing.
+  const matchedVenueId = /^[0-9a-f-]{36}$/i.test(String(selections.venue?.choice || '')) ? selections.venue.choice : null
+  useEffect(() => {
+    if (step < 3 || !form.title || !form.event_date) { setSeriesMatch(null); return }
+    let cancelled = false
+    const t = setTimeout(async () => {
+      const m = await previewSeriesMatch({
+        title: form.title, event_date: form.event_date, start_time: form.start_time,
+        venue_id: matchedVenueId, venue: form.venue, venue_address: form.venue_address,
+        promoters: [form.promoter, ...promoters, ...hosts],
+      }).catch(() => null)
+      if (cancelled) return
+      if ((seriesKeyRef.current || null) !== (m?.group_key || null)) setSeriesChoice('auto') // a different series: reset the choice
+      seriesKeyRef.current = m?.group_key || null
+      setSeriesMatch(m)
+    }, 400)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [step, form.title, form.event_date, form.start_time, form.venue, form.venue_address, form.promoter, promoters, hosts, matchedVenueId])
+
   const flags = reviewFlags(dateMeta, tiers)
   const lowConf = (key) => typeof dateMeta?.confidence?.[key] === 'number' && dateMeta.confidence[key] < LOW_CONF
   const hl = (on) => (on ? 'ring-2 ring-amber-400' : '')
@@ -350,10 +414,19 @@ export default function CreateEvent() {
       }
 
       // One transaction: venue (linked or new), event, people + event_people, and the AI-vs-form corrections.
+      // Series: the database links 'auto' matches itself when the event is saved. "Not part of a series" opts this
+      // event out (publish_event passes the column through once the series migration is applied); an accepted
+      // suggestion is linked right after publishing.
+      if (seriesMatch?.band === 'auto' && seriesChoice === 'none') event.series_opt_out = true
+      const linkTo = seriesMatch?.band === 'suggest' && seriesChoice === 'link' ? seriesMatch.group_key : null
+
       const people = flyerPeople({ entertainers, hosts, promoters })
       const args = publishPayload({ event, form, tz: dateMeta?.tz, selections, people, original })
       const { data: published, error: pubErr } = await supabase.rpc('publish_event', args)
       if (pubErr) throw pubErr
+      const newId = published?.event_id
+      if (newId && linkTo) await linkEventSeries(newId, linkTo).catch(() => {}) // the event is saved either way
+      if (newId && seriesMatch?.band === 'auto' && seriesChoice === 'none') await unlinkEventSeries(newId).catch(() => {}) // belt and braces
       nav(published?.event_id ? `/?focus=${encodeURIComponent(published.event_id)}` : '/')
     } catch (err) {
       setError(err.message || 'Failed to create event')
@@ -609,6 +682,7 @@ export default function CreateEvent() {
             <ReviewFlagsBanner compact />
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
+            <SeriesControl match={seriesMatch} choice={seriesChoice} onChoice={setSeriesChoice} eventDate={form.event_date} venue={form.venue} />
             {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}
             <p><span className="text-gray-400">Tiers:</span> {tiers.map(t => `${t.name} ($${t.price})`).join(', ')}</p>
             {form.ticket_url && <p><span className="text-gray-400">Tickets:</span> {form.ticket_url}</p>}
