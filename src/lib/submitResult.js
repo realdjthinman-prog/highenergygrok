@@ -65,3 +65,15 @@ export function describeResult(res) {
 
 // files to give back (discard_uploads) when the answer means nothing was saved
 export const discardsUpload = (res) => ['duplicate', 'nothing_new'].includes(res?.action)
+
+// /create?event=<id>: what to do with the new flyer for that event. 'auto' lets submit_flyer decide (it still finds
+// exact duplicates and asks about changes); the others go straight to that action.
+export const TARGET_CHOICES = [
+  { value: 'auto', label: 'Let the app decide (recommended)' },
+  { value: 'add_promo', label: 'Add to the promo flyers' },
+  { value: 'replace_primary', label: 'Replace the main flyer' },
+]
+export function targetChoice(mode, eventId) {
+  if (!eventId || !mode || mode === 'auto') return null
+  return TARGET_CHOICES.some(c => c.value === mode) ? { action: mode, event_id: eventId } : null
+}

@@ -16,3 +16,13 @@ assert.ok(describeResult({ action: 'created' }).navigate)
 assert.match(describeResult({ action: 'pending', event: { title: 'X' } }).body, /someone else/)
 assert.ok(discardsUpload({ action: 'duplicate' }) && discardsUpload({ action: 'nothing_new' }) && !discardsUpload({ action: 'ask' }))
 console.log('submitResult tests passed')
+
+{
+  const { targetChoice } = await import('./submitResult.js')
+  assert.equal(targetChoice('auto', 'e1'), null)
+  assert.equal(targetChoice('add_promo', null), null)
+  assert.deepEqual(targetChoice('add_promo', 'e1'), { action: 'add_promo', event_id: 'e1' })
+  assert.deepEqual(targetChoice('replace_primary', 'e1'), { action: 'replace_primary', event_id: 'e1' })
+  assert.equal(targetChoice('new_event', 'e1'), null, 'only the listed choices')
+  console.log('targetChoice tests passed')
+}

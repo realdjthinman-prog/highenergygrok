@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
@@ -11,6 +11,7 @@ import { friendlyAuthError } from '../lib/authCore'
 import SubmitResult from '../components/SubmitResult'
 import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
+import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 
 // Public anon key (same one as src/lib/supabase.js); not a secret.
@@ -112,6 +113,17 @@ const LOW_CONF = 0.7
 export default function CreateEvent() {
   const nav = useNavigate()
   const auth = useAuth()
+  // /create?event=<id> (from My events, "Add or replace flyer"): this flyer is for that event.
+  const [params] = useSearchParams()
+  const targetId = params.get('event')
+  const [target, setTarget] = useState(null)
+  const [targetMode, setTargetMode] = useState('auto')
+  useEffect(() => {
+    if (!targetId) return
+    let live = true
+    supabase.from('events').select('id, title, event_date, owner_id').eq('id', targetId).maybeSingle().then(({ data }) => { if (live) setTarget(data || null) }, () => {})
+    return () => { live = false }
+  }, [targetId])
   const [step, setStep] = useState(1)
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
@@ -435,7 +447,7 @@ export default function CreateEvent() {
         args: { ...args, p_fp: fpForSubmit(media, serverFp, browserSha),
                 p_extracted: { event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null } },
       }
-      await sendSubmit(null)
+      await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {
       setError(/sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
     } finally {
@@ -512,6 +524,17 @@ export default function CreateEvent() {
     <div className="max-w-2xl mx-auto pb-8">
       <h1 className="text-2xl sm:text-3xl font-bold text-brand mb-1">Create Event</h1>
       <p className="text-gray-400 mb-4 text-sm">Upload a flyer and we&apos;ll extract the event details.</p>
+      {target && (
+        <fieldset className="card mb-4 space-y-2 p-3 text-sm" data-testid="target-event">
+          <legend className="px-1 font-semibold">Flyer for “{target.title}”</legend>
+          {TARGET_CHOICES.filter(c => c.value !== 'replace_primary' || target.owner_id === auth.user?.id || auth.isAdmin).map(c => (
+            <label key={c.value} className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-control px-3 ${targetMode === c.value ? 'bg-brand/15 ring-1 ring-brand' : 'bg-raised'}`}>
+              <input type="radio" name="target-mode" value={c.value} checked={targetMode === c.value} onChange={() => setTargetMode(c.value)} />
+              <span>{c.label}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <Stepper current={step} />
 
       <input

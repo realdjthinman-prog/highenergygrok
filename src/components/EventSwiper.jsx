@@ -1,3 +1,4 @@
+import PromoRollout from './PromoRollout'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import useEmblaCarousel from 'embla-carousel-react'
@@ -8,7 +9,6 @@ import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { eventTitle } from '../lib/text'
-import { FlyerLightboxMedia } from './FlyerMotion'
 import TimelineTabs from './TimelineTabs'
 import { buildTabs, tabForIndex } from '../lib/timelineTabs'
 
@@ -199,7 +199,7 @@ export default function EventSwiper({ events, focusId }) {
 
       {flyer && (
         <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${eventTitle(flyer)} flyer`}>
-          <FlyerLightboxMedia ev={flyer} />
+          <PromoRollout ev={flyer} />
           <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={() => setFlyer(null)} aria-label="Close flyer">✕</button>
         </div>
       )}

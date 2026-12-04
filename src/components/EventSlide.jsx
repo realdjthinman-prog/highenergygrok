@@ -101,6 +101,11 @@ function EventSlide({
             className="relative h-[375px] w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted sm:h-[460px] md:h-[505px]"
             aria-label={`View flyer for ${title}`}
           >
+            {ev.media_count > 0 && (
+              <span className="absolute right-2 top-2 z-10 rounded-full bg-black/70 px-2.5 py-1 text-xs font-semibold text-white" data-testid="media-count">
+                +{ev.media_count} more
+              </span>
+            )}
             {!src || broken ? (
               <span className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-primary/20 to-primary/5">
                 <CalendarIcon className="h-12 w-12 text-primary/30" width="48" height="48" />
