@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { eventStatus, mapsUrl, ticketPriceLabel, cardDateLine, proximityTone } from '../lib/eventTime'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
-import { flyerSrc, flyerSrcSet } from '../lib/flyer'
+import { flyerSrc, flyerSrcSet, prefetchFlyer, viewerWidth } from '../lib/flyer'
 import { externalUrl } from '../lib/url'
 import { entertainersOf } from '../lib/follow'
 import { useFlyerAccent } from '../lib/useAccent'
@@ -96,7 +96,8 @@ function EventSlide({
         <div className="min-w-0 flex-1 sm:flex sm:justify-center">
           <button
             type="button"
-            onClick={() => ev.flyer_url && onOpenFlyer(ev)}
+            onClick={(e) => ev.flyer_url && onOpenFlyer(ev, e.currentTarget.querySelector('img')?.currentSrc || '')}
+            onPointerDown={() => ev.flyer_url && prefetchFlyer(flyerSrc(ev.flyer_url, { w: viewerWidth() }))}
             className="relative h-[375px] w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted sm:h-[460px] md:h-[505px]"
             aria-label={`View flyer for ${title}`}
           >

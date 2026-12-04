@@ -15,7 +15,7 @@ assert.equal(flyerAbsolute('/storage/flyers/a.jpeg'), 'https://highenergy.app/st
 assert.equal(flyerAbsolute('https://x.supabase.co/a.png'), 'https://x.supabase.co/a.png')
 // proxy only fetches known legacy paths
 const { parseRequest } = await import('../../api/flyer.js')
-assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { url: 'https://highenergy.app/storage/flyers/a.jpeg', key: '/storage/flyers/a.jpeg', w: 960 })
+assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { url: 'https://highenergy.app/storage/flyers/a.jpeg', key: '/storage/flyers/a.jpeg', w: 960, download: false, name: 'flyer' })
 assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=99999').w, 1920)
 // widths snap up to 320/480/640/960/1280/1920; the source is always the original, never a thumbnail
 for (const [ask, got] of [[1, 320], [400, 480], [480, 480], [481, 640], [900, 960], [1000, 1280], [1600, 1920]]) assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=' + ask).w, got, String(ask))
@@ -81,3 +81,19 @@ globalThis.fetch = real
 
 assert.deepEqual(config.matcher, ['/e/:id'])
 console.log('og tests OK')
+
+// viewer + download helpers
+{
+  const { flyerDownloadUrl, viewerWidth } = await import('./flyer.js')
+  const { parseRequest, CACHE } = await import('../../api/flyer.js')
+  assert.equal(flyerDownloadUrl('/storage/flyers/a.jpeg', 'best-of-2026-12-12'), '/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&download=1&name=best-of-2026-12-12')
+  assert.equal(flyerDownloadUrl('https://cdn.example/a.png', 'x'), '')
+  assert.equal(viewerWidth({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3 }), 1920)
+  assert.equal(viewerWidth({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 1 }), 640)
+  const d = parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpg&download=1&name=Best%20Of%20%22x%22%2F..%2F')
+  assert.equal(d.download, true); assert.equal(d.name, 'best-of-x')
+  assert.equal(parseRequest('/api/flyer?u=%2Fetc%2Fpasswd&download=1'), null)
+  assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa-thumb.webp&download=1'), null)
+  assert.match(CACHE, /immutable/)
+  console.log('flyer viewer/download OK')
+}

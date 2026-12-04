@@ -25,6 +25,35 @@ export const SUPABASE_FLYERS = 'https://amcigukirevotwxzjlxq.supabase.co/storage
 export const FLYER_WIDTHS = [320, 480, 640, 960, 1280]
 export const FLYER_FULLSCREEN_W = 1920
 
+// Width for the full-screen viewer: the screen's longer device-pixel side, snapped to a proxy width (390pt @3x -> 1280).
+// Never more than 1920; the proxy also caps it at the source width.
+export function viewerWidth(win = typeof window !== 'undefined' ? window : null) {
+  if (!win) return 1280
+  const px = Math.max(win.innerWidth || 0, Math.min(win.innerHeight || 0, (win.innerWidth || 0) * 1.6)) * (win.devicePixelRatio || 1)
+  return [640, 960, 1280, 1920].find(w => w >= px) || 1920
+}
+
+// Same-origin download link (original quality, attachment). '' for flyers we cannot proxy.
+export function flyerDownloadUrl(url, name) {
+  const base = flyerSrc(url)
+  if (!base.startsWith('/api/flyer')) return ''
+  return `${base}&download=1&name=${encodeURIComponent(name || 'flyer')}`
+}
+
+// Warm the browser cache for the viewer image (low priority; skipped on Data Saver / 2G).
+export function prefetchFlyer(src) {
+  if (!src || typeof window === 'undefined') return
+  const c = navigator.connection
+  if (c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))) return
+  if (prefetched.has(src)) return
+  prefetched.add(src)
+  const img = new Image()
+  img.decoding = 'async'
+  try { img.fetchPriority = 'low' } catch { /* older browsers */ }
+  img.src = src
+}
+const prefetched = new Set()
+
 // URL to put in an <img>. `w` = display width hint for the proxy's resize. Always an original-sourced, resized WebP,
 // never a stored thumbnail.
 export function flyerSrc(url, { w } = {}) {

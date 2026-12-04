@@ -7,8 +7,8 @@ import { initialIndex, eventStatus, dateKey, todayKey } from '../lib/eventTime'
 import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
-import { eventTitle } from '../lib/text'
-import { flyerSrc, FLYER_FULLSCREEN_W } from '../lib/flyer'
+import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
+import FlyerViewer from './FlyerViewer'
 import TimelineTabs from './TimelineTabs'
 import { buildTabs, tabForIndex } from '../lib/timelineTabs'
 
@@ -69,7 +69,7 @@ export default function EventSwiper({ events, focusId }) {
 
   useEffect(() => {
     function onKey(e) {
-      if (flyer) { if (e.key === 'Escape') setFlyer(null); return }
+      if (flyer) return // the viewer handles Esc
       const tag = (e.target?.tagName || '').toLowerCase()
       if (['input', 'textarea', 'select'].includes(tag) || e.target?.isContentEditable) return
       if (e.key === 'ArrowLeft') { e.preventDefault(); prev() }
@@ -108,6 +108,20 @@ export default function EventSwiper({ events, focusId }) {
 
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0 }, [selected])
+
+  // Warm the viewer's high-res copy for the event on screen once the swipe has settled (idle, low priority).
+  useEffect(() => {
+    const ev = events[selected]
+    if (!ev?.flyer_url) return undefined
+    const src = flyerSrc(ev.flyer_url, { w: viewerWidth() })
+    const ric = window.requestIdleCallback || ((fn) => setTimeout(fn, 1))
+    const cic = window.cancelIdleCallback || clearTimeout
+    let id = 0
+    const t = setTimeout(() => { id = ric(() => prefetchFlyer(src), { timeout: 3000 }) }, 900)
+    return () => { clearTimeout(t); cic(id) }
+  }, [events, selected])
+  const openFlyer = useCallback((ev, placeholder) => setFlyer({ ev, placeholder }), [])
+  const closeFlyer = useCallback(() => setFlyer(null), [])
 
   const arrow = 'h-9 w-9 rounded-md border border-border/60 text-base flex items-center justify-center hover:bg-muted/80 disabled:opacity-30'
   const aheadCount = useMemo(() => events.filter(ev => eventStatus(ev, now) !== 'past' && followedOn(ev, follows.keys).length > 0).length, [events, now, follows.keys])
@@ -181,7 +195,7 @@ export default function EventSwiper({ events, focusId }) {
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
+                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={openFlyer} />
                   </div>
                 ))}
               </div>
@@ -197,12 +211,7 @@ export default function EventSwiper({ events, focusId }) {
         document.body,
       )}
 
-      {flyer && (
-        <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${eventTitle(flyer)} flyer`}>
-          <img src={flyerSrc(flyer.flyer_url, { w: FLYER_FULLSCREEN_W })} alt={flyer.title} className="max-h-full max-w-full rounded-2xl object-contain" />
-          <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={() => setFlyer(null)} aria-label="Close flyer">✕</button>
-        </div>
-      )}
+      {flyer && <FlyerViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} onNotice={say} />}
     </section>
   )
 }
