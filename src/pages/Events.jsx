@@ -3,6 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { loadEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
 
+// The events screen is exactly one phone screen: viewport minus the slim header and the bottom bar (dvh follows the
+// browser chrome as it collapses). The card inside scales its flyer to the space that is left.
+const FIT = 'mx-auto h-[calc(100dvh-var(--topbar)-env(safe-area-inset-top)-var(--tabbar))] max-w-xl'
+
 export default function Events() {
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
@@ -45,7 +49,7 @@ export default function Events() {
 
   if (loading) {
     return (
-      <div className="max-w-3xl mx-auto" aria-busy="true" aria-label="Loading events">
+      <div className={`${FIT} px-3 pt-3`} aria-busy="true" aria-label="Loading events">
         <div className="skeleton mb-3 h-10 w-full" />
         <div className="px-1">
           <div className="skeleton h-6 w-28 rounded-full mb-3" />
@@ -64,7 +68,7 @@ export default function Events() {
 
   if (error) {
     return (
-      <div className="max-w-3xl mx-auto text-center py-16">
+      <div className="mx-auto max-w-3xl px-4 py-16 text-center">
         <p className="text-red-400 mb-4">{error}</p>
         <button type="button" onClick={refresh} className="px-5 min-h-[44px] rounded-control bg-brand text-brand-fg font-semibold">Try again</button>
       </div>
@@ -73,7 +77,7 @@ export default function Events() {
 
   if (events.length === 0) {
     return (
-      <div className="max-w-3xl mx-auto text-center py-16">
+      <div className="mx-auto max-w-3xl px-4 py-16 text-center">
         <p className="text-xl mb-2">No events yet</p>
         <Link to="/create" className="text-brand underline inline-flex min-h-[44px] items-center">Upload a flyer to add the first one</Link>
       </div>
@@ -81,7 +85,7 @@ export default function Events() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto">
+    <div className={FIT}>
       <h1 className="sr-only">Events</h1>
       <EventSwiper key={epoch} events={events} focusId={focusId} />
     </div>

@@ -21,9 +21,9 @@ function Bloom({ ev, status }) {
       {ev?.flyer_url && (
         <img
           key={ev.id}
-          src={flyerSrc(ev.flyer_url, { w: 300 })}
+          src={flyerSrc(ev.flyer_url, { w: 480 })}
           alt=""
-          className={`absolute left-1/2 top-[-12%] h-[75vh] w-[150vw] max-w-none -translate-x-1/2 animate-bloom object-cover opacity-50 blur-[90px] saturate-125 ${status === 'past' ? 'opacity-30' : ''}`}
+          className={`absolute left-1/2 top-[-12%] h-[75vh] w-[150vw] max-w-none -translate-x-1/2 animate-bloom object-cover opacity-35 blur-[90px] saturate-125 ${status === 'past' ? 'opacity-20' : ''}`}
         />
       )}
       <div className="absolute inset-0 bg-gradient-to-b from-ink/40 via-ink/80 to-ink" />
@@ -142,7 +142,7 @@ export default function EventSwiper({ events, focusId }) {
   }, [events, follows.keys, selected, embla])
 
   return (
-    <section aria-roledescription="carousel" aria-label="Events in date order" className="pb-4">
+    <section aria-roledescription="carousel" aria-label="Events in date order" className="relative flex h-full flex-col">
       <Bloom ev={cur} status={curStatus} />
 
       <TimelineTabs
@@ -157,29 +157,26 @@ export default function EventSwiper({ events, focusId }) {
         onFollowing={jumpFollowed}
       />
       <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
-      <div className="mb-2 hidden items-center justify-between sm:flex">
-        <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
-        <button type="button" className={arrow} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
-      </div>
+      {/* Desktop only: arrows sit outside the card column so they never cover a flyer. */}
+      <button type="button" className={`${arrow} absolute -left-16 top-1/2 hidden -translate-y-1/2 lg:flex`} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
+      <button type="button" className={`${arrow} absolute -right-16 top-1/2 hidden -translate-y-1/2 lg:flex`} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
 
       {/* One event per screen, like the original: no peeking neighbours, just a small gutter. */}
-      <div className="overflow-hidden" ref={emblaRef}>
-        <div className="flex [touch-action:pan-y_pinch-zoom]">
+      <div className="min-h-0 flex-1 overflow-hidden" ref={emblaRef}>
+        <div className="flex h-full [touch-action:pan-y_pinch-zoom]">
           {events.map((ev, i) => (
             <div
               key={ev.id}
-              className="min-w-0 shrink-0 grow-0 basis-full px-1 sm:px-2"
+              className="min-w-0 shrink-0 grow-0 basis-full px-3 pt-3"
               role="group"
               aria-roledescription="slide"
               aria-label={`${i + 1} of ${events.length}`}
             >
-              <EventSlide ev={ev} now={now} index={i} total={events.length} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
+              <EventSlide ev={ev} now={now} index={i} total={events.length} selected={i === selected} selectedIndex={selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
             </div>
           ))}
         </div>
       </div>
-
-      <p className="mt-3 hidden text-center text-xs text-gray-500 sm:block">Use ← → keys or swipe</p>
 
       {notice && createPortal(
         <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar)+1rem)] z-40 flex justify-center px-4" role="status" data-testid="notice">

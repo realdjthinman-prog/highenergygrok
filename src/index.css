@@ -13,10 +13,10 @@
   --brand-fg: 0 0% 5%;
   /* Space the fixed bottom tab bar takes (0 on desktop); sticky CTAs and page padding use it. */
   --tabbar: 0px;
-  --topbar: 3.5rem;
+  --topbar: 2.75rem;
 }
 @media (max-width: 767px) {
-  :root { --tabbar: calc(4rem + env(safe-area-inset-bottom)); }
+  :root { --tabbar: calc(3.5rem + env(safe-area-inset-bottom)); }
 }
 
 @layer base {

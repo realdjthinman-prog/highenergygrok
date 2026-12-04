@@ -37,7 +37,7 @@ export default async function handler(req, res) {
     let outType = type
     try {
       const sharp = (await import('sharp')).default
-      body = await sharp(body, { failOn: 'none' }).rotate().resize({ width: parsed.w, withoutEnlargement: true }).webp({ quality: 82 }).toBuffer()
+      body = await sharp(body, { failOn: 'none' }).rotate().resize({ width: parsed.w, withoutEnlargement: true, kernel: 'lanczos3' }).sharpen({ sigma: 0.5, m1: 0.6, m2: 1.2 }).webp({ quality: parsed.w >= 900 ? 84 : 88, smartSubsample: true, effort: 4 }).toBuffer()
       outType = 'image/webp'
     } catch (e) {
       if (body.length > FN_LIMIT) return send(413, 'Flyer too large to proxy', { 'content-type': 'text/plain', 'cache-control': 'public, s-maxage=300' })

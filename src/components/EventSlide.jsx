@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { eventStatus, mapsUrl, glanceWhen, ticketPriceLabel } from '../lib/eventTime'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
-import { flyerSrc } from '../lib/flyer'
+import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { externalUrl } from '../lib/url'
 import { entertainersOf } from '../lib/follow'
 import { useFlyerAccent } from '../lib/useAccent'
@@ -31,14 +31,16 @@ const MAX_CHIPS = 3
 
 // ID card hierarchy, at a glance: title, when, venue, entertainers, price, then a clamped description.
 export default function EventSlide({
-  ev, now, index, total, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
+  ev, now, index, total, selected, selectedIndex, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
 }) {
   const status = eventStatus(ev, now)
   const when = glanceWhen(ev, now)
   const title = eventTitle(ev)
   const entertainers = entertainersOf(ev)
   const followedN = entertainers.filter(e => follows.has(e.key)).length
-  const accent = useFlyerAccent(flyerSrc(ev.flyer_url, { w: 400 }))
+  // Only the slides near the one on screen load their image / sample its colour (there can be 100+ events).
+  const near = Math.abs(index - selectedIndex) <= 2
+  const accent = useFlyerAccent(near ? flyerSrc(ev.flyer_url, { w: 480 }) : '')
   const price = ticketPriceLabel(ev)
   const ticketUrl = externalUrl(ev.ticket_url)
   const venueName = ev.venue ? calmTitle(ev.venue) : ''
@@ -49,9 +51,11 @@ export default function EventSlide({
   const mutedPlace = city || (!venueIsAddress && street && norm(street) !== norm(venueName) && !norm(street).startsWith(norm(venueName)) ? street : '')
   const placeLabel = venueName || street
   const cancelled = ev.status === 'cancelled' || ev.status === 'postponed'
-  const src = flyerSrc(ev.flyer_url, { w: 700 })
+  const src = flyerSrc(ev.flyer_url, { w: 960 })
+  const srcSet = flyerSrcSet(ev.flyer_url)
   const fine = [ev.age_restriction, ev.dress_code].filter(Boolean).join(' · ')
 
+  const [loaded, setLoaded] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [allChips, setAllChips] = useState(false)
   const [shareDone, shareBurst, flashShare] = useFlash()
@@ -70,28 +74,52 @@ export default function EventSlide({
   const hiddenChips = entertainers.length - chips.length
   const whenText = [when.lead, when.start].filter(Boolean).join(' · ')
 
+  const titleSize = title.length > 40 ? 'text-lg' : 'text-[1.4rem]'
+
   return (
     <article
       aria-label={`${title}${when.lead ? `, ${when.lead}` : ''}`}
       data-status={status}
       data-testid="event-slide"
       style={{ '--accent': `${accent.h} ${accent.s}% ${accent.l}%`, '--accent-text': `${accent.h} ${Math.min(accent.s, 80)}% 74%`, '--accent-fg': accent.fg }}
-      className="relative mx-auto max-w-[34rem] overflow-hidden rounded-[1.75rem] bg-surface p-3 ring-1 ring-white/[0.08] shadow-[0_22px_44px_-20px_rgba(0,0,0,0.9)] sm:p-4"
+      className="flex h-full flex-col gap-3 overflow-y-auto overscroll-contain pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
-      <div className="flex items-stretch gap-2">
+      {/* Flyer + rail take whatever height the screen has left after the info below; the flyer scales to fit. */}
+      <div className="flex min-h-[15rem] flex-1 items-stretch gap-1.5">
         <button
           type="button"
           onClick={() => ev.flyer_url && onOpenFlyer(ev)}
-          className="relative flex min-w-0 flex-1 cursor-zoom-in items-center justify-center overflow-hidden rounded-2xl bg-black/30"
+          className="relative min-w-0 flex-1 cursor-zoom-in"
           aria-label={`View flyer for ${title}`}
         >
-          {src ? (
-            <img src={src} alt="" loading="lazy" draggable="false" className={`block h-auto max-h-[21rem] w-full object-contain ${status === 'past' ? 'opacity-85' : ''}`} />
-          ) : (
-            <span className="flex aspect-[4/5] w-full items-center justify-center text-xs text-gray-500">No flyer</span>
+          {/* While the sharp flyer downloads, a blurred copy of the small one (already fetched for the accent) fills in. */}
+          {src && near && (
+            <img
+              src={flyerSrc(ev.flyer_url, { w: 480 })}
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+              className={`pointer-events-none absolute inset-0 h-full w-full scale-110 rounded-xl object-cover opacity-50 blur-2xl transition-opacity duration-500 ${loaded ? '!opacity-0' : ''}`}
+            />
           )}
+          {src && near ? (
+            <img
+              onLoad={() => setLoaded(true)}
+              ref={(el) => { if (el?.complete && el.naturalWidth) setLoaded(true) }}
+              src={src}
+              srcSet={srcSet || undefined}
+              sizes="(min-width: 640px) 30rem, calc(100vw - 5rem)"
+              alt=""
+              decoding="async"
+              fetchpriority={selected ? 'high' : 'auto'}
+              draggable="false"
+              className={`absolute left-1/2 top-1/2 h-auto max-h-full w-auto max-w-full -translate-x-1/2 -translate-y-1/2 rounded-xl transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'} shadow-[0_0_0_1px_rgba(255,255,255,0.1),0_18px_36px_-16px_rgba(0,0,0,0.95)] ${status === 'past' ? 'brightness-90' : ''}`}
+            />
+          ) : !src ? (
+            <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-white/[0.04] text-xs text-gray-400">No flyer</span>
+          ) : null}
           {cancelled && (
-            <span className={`absolute inset-x-3 top-3 rounded-md px-3 py-1.5 text-center text-sm font-semibold capitalize ${ev.status === 'cancelled' ? 'bg-red-600 text-white' : 'bg-amber-500 text-black'}`}>{ev.status}</span>
+            <span className={`absolute inset-x-2 top-2 rounded-md px-3 py-1.5 text-center text-sm font-semibold capitalize ${ev.status === 'cancelled' ? 'bg-red-600 text-white' : 'bg-amber-500 text-black'}`}>{ev.status}</span>
           )}
         </button>
         <ActionRail
@@ -115,58 +143,60 @@ export default function EventSlide({
         />
       </div>
 
-      <div className="mt-4 space-y-1.5 px-1">
-        <h2 className="text-[1.45rem] font-semibold leading-snug tracking-tight text-balance break-words line-clamp-2" data-testid="slide-title">{title}</h2>
-        <p className={`text-sm font-semibold tabular-nums ${whenColor(when, status)}`} data-testid="slide-date">
-          {(status === 'live' || when.soon) && (
-            <span className={`mr-1.5 inline-block h-1.5 w-1.5 translate-y-[-1px] rounded-full bg-current ${status === 'live' ? 'animate-pulse' : ''}`} aria-hidden="true" />
+      <div className="shrink-0 space-y-1 px-1">
+        <h2 className={`font-display font-bold uppercase leading-[1.12] tracking-wide text-white text-balance break-words line-clamp-2 ${titleSize}`} data-testid="slide-title">{title}</h2>
+        <div className="flex items-center justify-between gap-3">
+          <p className={`min-w-0 truncate text-[13px] font-bold uppercase tabular-nums tracking-[0.07em] ${whenColor(when, status)}`} data-testid="slide-date">
+            {(status === 'live' || when.soon) && (
+              <span className={`mr-1.5 inline-block h-1.5 w-1.5 translate-y-[-1px] rounded-full bg-current ${status === 'live' ? 'animate-pulse' : ''}`} aria-hidden="true" />
+            )}
+            {whenText}
+          </p>
+          {(price || ticketUrl) && (
+            <p className="shrink-0 text-sm font-semibold text-white" data-testid="slide-price">
+              {ticketUrl ? (
+                <a href={ticketUrl} target="_blank" rel="noopener noreferrer" className="-my-1.5 inline-flex min-h-[36px] items-center gap-1 rounded-full bg-white/[0.09] px-3 hover:bg-white/[0.14]" data-testid="tickets-link">
+                  {price || 'Tickets'}
+                  <span className="text-xs font-medium text-gray-400">↗</span>
+                </a>
+              ) : <span className="inline-flex min-h-[36px] -my-1.5 items-center rounded-full bg-white/[0.09] px-3">{price}</span>}
+            </p>
           )}
-          {whenText}
-        </p>
+        </div>
         {placeLabel && (
-          <p className="text-[15px] leading-snug text-gray-200">
+          <p className="text-[15px] leading-snug text-white">
             <a
               href={mapsUrl(ev.venue, ev.venue_address, ev.city, ev.state)}
               target="_blank"
               rel="noopener noreferrer"
-              className="-my-2.5 inline-flex min-h-[44px] max-w-full items-center gap-1.5 overflow-hidden"
+              className="-my-1 inline-flex min-h-[32px] max-w-full items-center gap-1.5 overflow-hidden"
               aria-label={`${placeLabel}${mutedPlace ? `, ${mutedPlace}` : ''}. Open map`}
             >
-              <MapPinIcon width="14" height="14" className="shrink-0 text-gray-500" />
+              <MapPinIcon width="15" height="15" className="shrink-0 text-gray-400" />
               <span className="min-w-0 truncate">
-                <span className="font-medium">{placeLabel}</span>
-                {mutedPlace && <span className="text-gray-500"> · {mutedPlace}</span>}
+                <span className="font-semibold">{placeLabel}</span>
+                {mutedPlace && <span className="text-gray-400"> · {mutedPlace}</span>}
               </span>
             </a>
           </p>
         )}
         {entertainers.length > 0 && (
-          <div className="flex flex-wrap gap-x-1.5" data-testid="entertainers">
+          <div className="flex flex-wrap gap-x-1.5 pt-0.5" data-testid="entertainers">
             {chips.map(e => (
               <EntertainerChip key={e.key} name={e.name} following={follows.has(e.key)} onToggle={() => { onToggleFollow(e) }} />
             ))}
             {hiddenChips > 0 && (
-              <button type="button" onClick={() => setAllChips(true)} className="-my-1.5 min-h-[44px] px-2 text-sm text-gray-400">+{hiddenChips} more</button>
+              <button type="button" onClick={() => setAllChips(true)} className="-my-1 min-h-[36px] px-2 text-sm text-gray-300">+{hiddenChips} more</button>
             )}
           </div>
         )}
-        {(price || ticketUrl) && (
-          <p className="text-base font-semibold tracking-tight text-gray-100" data-testid="slide-price">
-            {ticketUrl ? (
-              <a href={ticketUrl} target="_blank" rel="noopener noreferrer" className="-my-2.5 inline-flex min-h-[44px] items-center gap-1" data-testid="tickets-link">
-                {price || 'Tickets'}
-                <span className="text-xs font-medium text-gray-500">↗</span>
-              </a>
-            ) : price}
-          </p>
-        )}
-        {fine && <p className="text-xs text-gray-500">{fine}</p>}
+        {fine && <p className="text-xs text-gray-400">{fine}</p>}
         {ev.description && (
-          <button type="button" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} className="block w-full pt-0.5 text-left">
-            <span className={`text-sm leading-relaxed text-gray-500 ${expanded ? 'block' : 'line-clamp-2'}`}>{ev.description}</span>
+          <button type="button" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} className="block w-full text-left">
+            <span className={`text-[13px] leading-snug text-gray-400 ${expanded ? 'block' : 'line-clamp-2'}`}>{ev.description}</span>
           </button>
         )}
-        {expanded && ev.special_details && <p className="text-sm leading-relaxed text-gray-500">{ev.special_details}</p>}
+        {expanded && ev.special_details && <p className="text-[13px] leading-snug text-gray-400">{ev.special_details}</p>}
       </div>
       <p className="sr-only">Event {index + 1} of {total}</p>
     </article>

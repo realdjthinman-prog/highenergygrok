@@ -26,6 +26,16 @@ export function flyerSrc(url, { w } = {}) {
   return `/api/flyer?u=${encodeURIComponent(path)}${w ? `&w=${w}` : ''}`
 }
 
+// srcset for the proxied flyers so each phone downloads a width that matches its pixels (1x/2x/3x). `sizes` must
+// describe the slot the <img> really occupies. Flyers stored at a full public URL (made in this app) have no resized
+// variants, so they get no srcset and are used as-is.
+export const FLYER_WIDTHS = [480, 720, 960, 1280]
+export function flyerSrcSet(url, widths = FLYER_WIDTHS) {
+  const u = String(url ?? '').trim()
+  if (!u || legacyPath(u) === null) return ''
+  return widths.map(w => `${flyerSrc(u, { w })} ${w}w`).join(', ')
+}
+
 // Absolute, directly fetchable URL (for link-preview crawlers, which ignore CORP).
 export function flyerAbsolute(url) {
   const u = String(url ?? '').trim()
