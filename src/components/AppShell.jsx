@@ -1,0 +1,82 @@
+import { NavLink, Link, useLocation } from 'react-router-dom'
+import { EventsIcon, PlusIcon, TicketIcon, UserIcon } from './Icons'
+import InstallPrompt from './InstallPrompt'
+import UpdateToast from './UpdateToast'
+
+const TABS = [
+  { to: '/', label: 'Events', Icon: EventsIcon, end: true },
+  { to: '/create', label: 'Create', Icon: PlusIcon, accent: true },
+  { to: '/tickets', label: 'My Tickets', Icon: TicketIcon },
+  { to: '/profile', label: 'Profile', Icon: UserIcon },
+]
+
+function TopBar() {
+  return (
+    <header className="sticky top-0 z-40 glass border-b border-white/10 pt-[env(safe-area-inset-top)]">
+      <div className="mx-auto flex h-14 max-w-5xl items-center gap-6 px-4">
+        <Link to="/" className="flex items-center shrink-0 -ml-1 px-1 min-h-[44px]" aria-label="High Energy Events home">
+          <img src="/logo-wordmark.png" alt="High Energy" width="193" height="48" className="h-8 w-auto" draggable="false" />
+        </Link>
+        {/* Desktop nav; on phones the bottom tab bar takes over. */}
+        <nav className="ml-auto hidden md:flex items-center gap-1" aria-label="Main">
+          {TABS.filter(t => !t.accent).map(({ to, label, end }) => (
+            <NavLink key={to} to={to} end={end} className={({ isActive }) => `px-4 min-h-[44px] inline-flex items-center rounded-control text-sm font-medium ${isActive ? 'text-brand bg-brand/10' : 'text-gray-300 hover:text-white hover:bg-white/5'}`}>
+              {label}
+            </NavLink>
+          ))}
+          <NavLink to="/create" className="ml-2 px-5 min-h-[44px] inline-flex items-center gap-1.5 rounded-control bg-brand text-brand-fg text-sm font-bold">
+            <PlusIcon width="18" height="18" /> Create Event
+          </NavLink>
+        </nav>
+      </div>
+    </header>
+  )
+}
+
+function TabBar() {
+  return (
+    <nav
+      className="md:hidden fixed inset-x-0 bottom-0 z-40 glass border-t border-white/10 pb-[env(safe-area-inset-bottom)]"
+      aria-label="Main"
+    >
+      <ul className="mx-auto grid h-16 max-w-md grid-cols-4 items-stretch">
+        {TABS.map(({ to, label, Icon, end, accent }) => (
+          <li key={to} className="flex">
+            <NavLink to={to} end={end} className="flex flex-1 flex-col items-center justify-center gap-0.5 min-h-[44px] press" aria-label={label}>
+              {({ isActive }) => accent ? (
+                <>
+                  <span className={`flex h-11 w-11 -mt-3 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_6px_18px_hsl(var(--brand)/0.35)] ring-4 ring-ink`}>
+                    <Icon width="24" height="24" />
+                  </span>
+                  <span className={`text-[10px] font-semibold ${isActive ? 'text-brand' : 'text-gray-400'}`}>{label}</span>
+                </>
+              ) : (
+                <>
+                  <Icon className={isActive ? 'text-brand' : 'text-gray-400'} />
+                  <span className={`text-[10px] font-semibold ${isActive ? 'text-brand' : 'text-gray-400'}`}>{label}</span>
+                </>
+              )}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  )
+}
+
+export default function AppShell({ children }) {
+  const { pathname } = useLocation()
+  return (
+    <div className="min-h-[100dvh]">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>
+      <TopBar />
+      {/* key restarts the fade/slide-in on every route change; reduced-motion users get none (see index.css). */}
+      <main id="main" key={pathname} className="mx-auto max-w-5xl animate-page-in px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6">
+        {children}
+      </main>
+      <InstallPrompt />
+      <UpdateToast />
+      <TabBar />
+    </div>
+  )
+}

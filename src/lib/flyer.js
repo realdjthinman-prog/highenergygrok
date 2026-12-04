@@ -1,8 +1,42 @@
-// Flyer URL helpers. Legacy events keep flyers as links to the OLD site (https://highenergy.app/storage/flyers/<file>,
-// https://highenergy.app/objects/uploads/<id>). The old site answers those with a redirect to a short-lived signed
-// Google Cloud Storage link, so the stored value must be the old-site URL, never a signed GCS link.
-// Run 15_load_legacy_events.sql already normalizes URLs in the database; this is the same logic for anything that slipped through.
-export const FLYER_ORIGIN = import.meta.env.VITE_FLYER_ORIGIN || 'https://highenergy.app'
+// Events imported from the original highenergy.app store flyers as site-relative paths
+// ("/storage/flyers/img_2838.jpeg") on highenergy.app, which refuses to be embedded by other sites
+// (Cross-Origin-Resource-Policy: same-origin). In the app those go through our same-origin proxy
+// (api/flyer.js: resized, cached, and readable for colour sampling). Events created in this app store a full
+// public Supabase URL, which is used as-is.
+export const LEGACY_ORIGIN = 'https://highenergy.app'
+
+function legacyPath(u) {
+  if (u.startsWith('//')) u = 'https:' + u
+  if (/^https?:\/\//i.test(u)) {
+    try {
+      const x = new URL(u)
+      return x.hostname === 'highenergy.app' || x.hostname === 'www.highenergy.app' ? x.pathname : null
+    } catch { return null }
+  }
+  if (u.startsWith('data:') || u.startsWith('blob:')) return null
+  return u.startsWith('/') ? u : '/' + u
+}
+
+// URL to put in an <img>. `w` = display width hint for the proxy's resize.
+export function flyerSrc(url, { w } = {}) {
+  const u = String(url ?? '').trim()
+  if (!u) return ''
+  const path = legacyPath(u)
+  if (path === null) return u.startsWith('//') ? 'https:' + u : u
+  return `/api/flyer?u=${encodeURIComponent(path)}${w ? `&w=${w}` : ''}`
+}
+
+// Absolute, directly fetchable URL (for link-preview crawlers, which ignore CORP).
+export function flyerAbsolute(url) {
+  const u = String(url ?? '').trim()
+  if (!u) return ''
+  const path = legacyPath(u)
+  if (path === null) return u.startsWith('//') ? 'https:' + u : u
+  return LEGACY_ORIGIN + path
+}
+
+// ---- from the legacy import (people-venues-matching) ----
+export const FLYER_ORIGIN = import.meta.env.VITE_FLYER_ORIGIN || LEGACY_ORIGIN
 
 export function normalizeFlyerUrl(raw) {
   if (!raw || typeof raw !== 'string') return null

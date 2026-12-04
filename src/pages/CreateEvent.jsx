@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useNavigate } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
@@ -8,11 +8,59 @@ function DateBadge({ meta }) {
   if (!meta || (!meta.needs_review && !meta.year_inferred)) return null
   const check = meta.needs_review
   return (
-    <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-zinc-700 text-gray-300'}`}>
+    <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-raised text-gray-300'}`}>
       {check ? 'Check date' : 'Year inferred'}
     </span>
   )
 }
+
+function Stepper({ current }) {
+  // Visual steps: 1 Upload, 2 Analyze, 3 Review. Internal form edit is a sub-view of Review.
+  const visual = current === 3 ? 3 : current === 4 ? 3 : current
+  const items = [
+    { n: 1, label: 'Upload' },
+    { n: 2, label: 'Analyze' },
+    { n: 3, label: 'Review' },
+  ]
+  return (
+    <ol className="flex items-center gap-2 mb-6" aria-label="Create event steps">
+      {items.map((s, i) => {
+        const done = visual > s.n
+        const active = visual === s.n
+        return (
+          <li key={s.n} className="flex items-center gap-2 flex-1">
+            <span
+              className={`flex items-center justify-center w-7 h-7 rounded-full text-xs font-semibold shrink-0 ${
+                active ? 'bg-brand text-brand-fg' : done ? 'bg-brand/25 text-brand' : 'bg-raised text-gray-400'
+              }`}
+              aria-current={active ? 'step' : undefined}
+            >
+              {done ? '✓' : s.n}
+            </span>
+            <span className={`text-xs sm:text-sm ${active ? 'text-white font-medium' : 'text-gray-400'}`}>{s.label}</span>
+            {i < items.length - 1 && <span className={`flex-1 h-px ${done ? 'bg-brand/40' : 'bg-raised'}`} />}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function Field({ id, label, children }) {
+  return (
+    <div>
+      <label htmlFor={id} className="block text-xs font-medium text-gray-400 mb-1.5">{label}</label>
+      {children}
+    </div>
+  )
+}
+
+function isImageFile(f) {
+  if (f.type && f.type.startsWith('image/')) return true
+  return /\.(jpe?g|png|gif|webp|heic|heif|avif)$/i.test(f.name || '')
+}
+
+const inputClass = 'w-full bg-raised rounded-control px-4 py-3 text-white placeholder:text-gray-500 [color-scheme:dark]'
 
 // Reasons the date/time/price block should be double-checked by a human (drives the amber highlights)
 export function reviewFlags(meta, tiers) {
@@ -39,6 +87,7 @@ export default function CreateEvent() {
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
   const [analyzing, setAnalyzing] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
   const [form, setForm] = useState({
     title: '', event_date: '', start_time: '', end_time: '',
     venue: '', venue_address: '', city: '', state: '',
@@ -56,14 +105,46 @@ export default function CreateEvent() {
   const [error, setError] = useState('')
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
+  const previewRef = useRef(null)
+  const libraryRef = useRef(null)
+  const cameraRef = useRef(null)
 
-  async function onFile(e) {
-    const f = e.target.files?.[0]
+  useEffect(() => {
+    previewRef.current = preview
+  }, [preview])
+
+  useEffect(() => {
+    return () => {
+      if (previewRef.current) URL.revokeObjectURL(previewRef.current)
+    }
+  }, [])
+
+  async function handleFile(f) {
     if (!f) return
+    if (!isImageFile(f)) {
+      setError('Please choose an image file (photo or flyer).')
+      return
+    }
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current)
+    const url = URL.createObjectURL(f)
+    previewRef.current = url
     setFile(f)
-    setPreview(URL.createObjectURL(f))
+    setPreview(url)
     setStep(2)
     await analyzeFlyer(f)
+  }
+
+  function onFile(e) {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (f) handleFile(f)
+  }
+
+  function onDrop(e) {
+    e.preventDefault()
+    setDragOver(false)
+    const f = e.dataTransfer.files?.[0]
+    if (f) handleFile(f)
   }
 
   async function analyzeFlyer(imageFile) {
@@ -135,10 +216,11 @@ export default function CreateEvent() {
         warnings: Array.isArray(data.warnings) ? data.warnings : []
       })
       setPartial(!!data._partial)
-      setStep(3)
+      // Review-first: skip the long form so the user can confirm and publish immediately
+      setStep(4)
     } catch (err) {
       setError(err.message || 'Analysis failed')
-      setStep(3)
+      // Stay on the analyze step with retry — do not dump an empty form
     } finally {
       setAnalyzing(false)
     }
@@ -149,6 +231,7 @@ export default function CreateEvent() {
   const hl = (on) => (on ? 'ring-2 ring-amber-400' : '')
   const lowKeys = Object.keys(dateMeta?.confidence || {}).filter(lowConf)
   const dateNeedsCheck = !!dateMeta && (dateMeta.year_inferred || dateMeta.needs_review || lowConf('date_info') || dateMeta.is_range || dateMeta.date_count > 1 || !!dateMeta.recurring)
+  const reviewCount = flags.length + lowKeys.length + (partial ? 1 : 0)
 
   function updateField(key, value) { setForm(prev => ({ ...prev, [key]: value })) }
 
@@ -212,40 +295,144 @@ export default function CreateEvent() {
     }
   }
 
+  function ReviewFlagsBanner({ compact }) {
+    if (flags.length === 0 && lowKeys.length === 0 && !partial) return null
+    return (
+      <div className="border border-amber-500/50 bg-amber-500/10 rounded-control p-3 text-xs text-amber-300 space-y-1" data-testid="review-flags">
+        <p className="font-medium">Please check before publishing</p>
+        {compact ? (
+          <p>⚠ {reviewCount} item(s) flagged for review. Use Edit to review them before publishing.</p>
+        ) : (
+          <ul className="list-disc pl-4">
+            {partial && <li>Some fields may be incomplete — please review.</li>}
+            {flags.map((f, i) => <li key={i}>{f}</li>)}
+            {lowKeys.length > 0 && <li>Low confidence: {lowKeys.map(k => k.replace(/_/g, ' ')).join(', ')}</li>}
+          </ul>
+        )}
+      </div>
+    )
+  }
+
+  const peopleLines = (
+    <>
+      {entertainers.length > 0 && <div className="text-sm"><span className="text-gray-400">Entertainers: </span>{entertainers.map(e => e.name || e).join(', ')}</div>}
+      {promoters.length > 0 && <div className="text-sm"><span className="text-gray-400">Promoters: </span>{promoters.join(', ')}</div>}
+      {hosts.length > 0 && <div className="text-sm"><span className="text-gray-400">Hosts: </span>{hosts.join(', ')}</div>}
+      {sponsors.length > 0 && <div className="text-sm"><span className="text-gray-400">Sponsors: </span>{sponsors.join(', ')}</div>}
+      {igTags.length > 0 && <div className="text-sm"><span className="text-gray-400">IG: </span>{igTags.map(t => '@' + t).join(' ')}</div>}
+      {genreTags.length > 0 && <div className="text-sm"><span className="text-gray-400">Genres: </span>{genreTags.join(', ')}</div>}
+    </>
+  )
+
   return (
-    <div className="max-w-2xl mx-auto">
-      <h1 className="text-3xl font-bold text-pink-500 mb-2">Create Event</h1>
-      <p className="text-gray-400 mb-6 text-sm">Step {step} of 4</p>
+    <div className="max-w-2xl mx-auto pb-8">
+      <h1 className="text-2xl sm:text-3xl font-bold text-brand mb-1">Create Event</h1>
+      <p className="text-gray-400 mb-4 text-sm">Upload a flyer and we&apos;ll extract the event details.</p>
+      <Stepper current={step} />
+
+      <input
+        ref={libraryRef}
+        id="flyer-library"
+        type="file"
+        accept="image/*,.heic,.heif"
+        className="sr-only"
+        onChange={onFile}
+      />
+      <input
+        ref={cameraRef}
+        id="flyer-camera"
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="sr-only"
+        onChange={onFile}
+      />
 
       {step === 1 && (
         <div className="space-y-4">
-          <div className="border-2 border-dashed border-pink-500/50 rounded-2xl p-12 text-center cursor-pointer bg-zinc-900/40" onClick={() => document.getElementById('flyer').click()}>
-            <p className="text-xl">Click here to upload flyer</p>
-            <p className="text-gray-400 mt-2 text-sm">or drag & drop</p>
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => libraryRef.current?.click()}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); libraryRef.current?.click() } }}
+            onDragOver={e => { e.preventDefault(); setDragOver(true) }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={onDrop}
+            className={`border-2 border-dashed rounded-card p-10 sm:p-12 text-center cursor-pointer transition-colors ${
+              dragOver ? 'border-brand bg-brand/10' : 'border-brand/50 bg-surface'
+            }`}
+          >
+            <p className="text-xl">Drop a flyer here, or tap to choose one</p>
+            <p className="text-gray-400 mt-2 text-sm">JPG, PNG, WEBP, or HEIC. Portrait 4:5 looks best.</p>
           </div>
-          <input id="flyer" type="file" accept="image/*" className="block w-full text-sm text-gray-400" onChange={onFile} />
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => cameraRef.current?.click()}
+              className="px-4 min-h-[48px] bg-raised rounded-control text-sm font-medium"
+            >
+              Take photo
+            </button>
+            <button
+              type="button"
+              onClick={() => libraryRef.current?.click()}
+              className="px-4 min-h-[48px] bg-brand text-brand-fg rounded-control text-sm font-bold"
+            >
+              Choose photo
+            </button>
+          </div>
+          {error && <p className="text-red-400 text-sm">{error}</p>}
         </div>
       )}
 
       {step === 2 && (
-        <div className="text-center py-16">
-          <div className="text-4xl mb-4">✨</div>
-          <p className="text-xl">Reading your flyer…</p>
-          <p className="text-gray-400 mt-2 text-sm">Extracting title, tiers, people, venue and details</p>
-          {analyzing && <p className="mt-4 text-pink-400 animate-pulse">Analyzing with Grok…</p>}
-          {error && <p className="mt-4 text-red-400 text-sm max-w-md mx-auto">{error}</p>}
+        <div className="text-center py-12">
+          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-control bg-surface mb-6" />}
+          {analyzing ? (
+            <>
+              <div className="mx-auto mb-4 w-10 h-10 rounded-full border-2 border-brand border-t-transparent animate-spin" aria-hidden="true" />
+              <p className="text-xl">Reading your flyer…</p>
+              <p className="text-gray-400 mt-2 text-sm">Extracting title, tiers, people, venue and details</p>
+              <p className="mt-4 text-brand animate-pulse">Analyzing with Grok…</p>
+            </>
+          ) : (
+            <>
+              <p className="text-xl text-red-300">Couldn&apos;t read that flyer</p>
+              {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{error}</p>}
+              <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
+                <button type="button" onClick={() => file && analyzeFlyer(file)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">
+                  Try again
+                </button>
+                <button type="button" onClick={() => { setError(''); setStep(3) }} className="px-6 py-3 bg-raised rounded-control">
+                  Enter details manually
+                </button>
+                <button type="button" onClick={() => { setError(''); setStep(1) }} className="px-6 py-3 bg-raised rounded-control">
+                  Choose another flyer
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
       {step === 3 && (
         <div className="space-y-5">
           {partial && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
-          {preview && <img src={preview} className="w-full max-h-80 object-contain rounded-xl bg-zinc-900" />}
+          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-80 object-contain rounded-control bg-surface" />}
 
-          <input value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title *" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('title'))}`} />
-          <div className="grid grid-cols-2 gap-4">
-            <input type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className={`bg-zinc-800 rounded-xl px-4 py-3 ${dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
-            <input type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className="bg-zinc-800 rounded-xl px-4 py-3" />
+          <Field id="title" label="Event title *">
+            <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" className={`${inputClass} ${hl(lowConf('title'))}`} />
+          </Field>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Field id="event_date" label="Date">
+              <input id="event_date" type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className={`${inputClass} ${dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
+            </Field>
+            <Field id="start_time" label="Start time">
+              <input id="start_time" type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className={inputClass} />
+            </Field>
+            <Field id="end_time" label="End time">
+              <input id="end_time" type="time" value={form.end_time} onChange={e => updateField('end_time', e.target.value)} className={inputClass} />
+            </Field>
           </div>
           {dateMeta && (dateMeta.raw_date_text || dateMeta.tz || dateNeedsCheck) && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 -mt-3">
@@ -256,53 +443,74 @@ export default function CreateEvent() {
               {dateMeta.year_inferred && <span className="text-amber-400">Year: inferred</span>}
             </div>
           )}
-          {(flags.length > 0 || lowKeys.length > 0) && (
-            <div className="border border-amber-500/50 bg-amber-500/10 rounded-xl p-3 text-xs text-amber-300 space-y-1" data-testid="review-flags">
-              <p className="font-medium">Please check before publishing</p>
-              <ul className="list-disc pl-4">{flags.map((f, i) => <li key={i}>{f}</li>)}{lowKeys.length > 0 && <li>Low confidence: {lowKeys.map(k => k.replace(/_/g, ' ')).join(', ')}</li>}</ul>
-            </div>
-          )}
-          <input value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue *" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('venue'))}`} />
-          <input value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('address'))}`} />
+          <ReviewFlagsBanner />
+          <Field id="venue" label="Venue *">
+            <input id="venue" value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue name" className={`${inputClass} ${hl(lowConf('venue'))}`} />
+          </Field>
+          <Field id="venue_address" label="Street address">
+            <input id="venue_address" value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className={`${inputClass} ${hl(lowConf('address'))}`} />
+          </Field>
           <div className="grid grid-cols-2 gap-4">
-            <input value={form.city} onChange={e => updateField('city', e.target.value)} placeholder="City" className="bg-zinc-800 rounded-xl px-4 py-3" />
-            <input value={form.state} onChange={e => updateField('state', e.target.value)} placeholder="State" className="bg-zinc-800 rounded-xl px-4 py-3" />
+            <Field id="city" label="City">
+              <input id="city" value={form.city} onChange={e => updateField('city', e.target.value)} placeholder="City" className={inputClass} />
+            </Field>
+            <Field id="state" label="State">
+              <input id="state" value={form.state} onChange={e => updateField('state', e.target.value)} placeholder="State" className={inputClass} />
+            </Field>
           </div>
-          <textarea value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
+          <Field id="description" label="Description">
+            <textarea id="description" value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className={inputClass} />
+          </Field>
 
-          <input value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="Ticket URL" className={`w-full bg-zinc-800 rounded-xl px-4 py-3 ${hl(lowConf('ticket_url'))}`} />
-          <input value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
+          <Field id="ticket_url" label="Ticket URL">
+            <input id="ticket_url" value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="https://" className={`${inputClass} ${hl(lowConf('ticket_url'))}`} />
+          </Field>
+          <Field id="promoter" label="Main promoter">
+            <input id="promoter" value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className={inputClass} />
+          </Field>
           <div className="grid grid-cols-2 gap-4">
-            <input value={form.age_restriction} onChange={e => updateField('age_restriction', e.target.value)} placeholder="Age (21+)" className="bg-zinc-800 rounded-xl px-4 py-3" />
-            <input value={form.dress_code} onChange={e => updateField('dress_code', e.target.value)} placeholder="Dress code" className="bg-zinc-800 rounded-xl px-4 py-3" />
+            <Field id="age_restriction" label="Age restriction">
+              <input id="age_restriction" value={form.age_restriction} onChange={e => updateField('age_restriction', e.target.value)} placeholder="21+" className={inputClass} />
+            </Field>
+            <Field id="dress_code" label="Dress code">
+              <input id="dress_code" value={form.dress_code} onChange={e => updateField('dress_code', e.target.value)} placeholder="Dress code" className={inputClass} />
+            </Field>
           </div>
-          <input value={form.category} onChange={e => updateField('category', e.target.value)} placeholder="Category" className="w-full bg-zinc-800 rounded-xl px-4 py-3" />
+          <Field id="category" label="Category">
+            <input id="category" value={form.category} onChange={e => updateField('category', e.target.value)} placeholder="Category" className={inputClass} />
+          </Field>
 
-          {entertainers.length > 0 && <div className="text-sm"><span className="text-gray-500">Entertainers: </span>{entertainers.map(e => e.name || e).join(', ')}</div>}
-          {promoters.length > 0 && <div className="text-sm"><span className="text-gray-500">Promoters: </span>{promoters.join(', ')}</div>}
-          {hosts.length > 0 && <div className="text-sm"><span className="text-gray-500">Hosts: </span>{hosts.join(', ')}</div>}
-          {sponsors.length > 0 && <div className="text-sm"><span className="text-gray-500">Sponsors: </span>{sponsors.join(', ')}</div>}
-          {igTags.length > 0 && <div className="text-sm"><span className="text-gray-500">IG: </span>{igTags.map(t => '@' + t).join(' ')}</div>}
-          {genreTags.length > 0 && <div className="text-sm"><span className="text-gray-500">Genres: </span>{genreTags.join(', ')}</div>}
+          {peopleLines}
 
-          <div className="border border-zinc-700 rounded-2xl p-4">
+          <div className="border border-white/10 rounded-card p-4">
             <div className="flex justify-between mb-3">
               <span className="font-medium">Ticket Tiers</span>
-              <button type="button" onClick={() => setTiers([...tiers, { name: 'Tier', price: 0, quantity: 50 }])} className="text-sm text-pink-400">+ Add</button>
+              <button type="button" onClick={() => setTiers([...tiers, { name: 'Tier', price: 0, quantity: 50 }])} className="touch -my-2 -mr-2 px-3 text-sm font-semibold text-brand">+ Add</button>
             </div>
             {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
+            <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs text-gray-400 px-1">
+              <span className="col-span-5">Label</span>
+              <span className="col-span-3">Price</span>
+              <span className="col-span-3">Quantity</span>
+            </div>
             {tiers.map((t, i) => (
-              <div key={i} className="grid grid-cols-12 gap-2 mb-2 text-sm">
-                <input value={t.name} onChange={e => updateTier(i, 'name', e.target.value)} placeholder="Tier label (exact, from flyer)" className={`col-span-5 bg-zinc-800 rounded-lg px-3 py-2 ${String(t.name || '').trim() && !lowConf('ticket_pricing_tiers') ? '' : 'ring-2 ring-amber-400'}`} />
-                <input type="number" value={t.price} onChange={e => updateTier(i, 'price', e.target.value)} className="col-span-3 bg-zinc-800 rounded-lg px-3 py-2" />
-                <input type="number" value={t.quantity} onChange={e => updateTier(i, 'quantity', e.target.value)} className="col-span-3 bg-zinc-800 rounded-lg px-3 py-2" />
-                <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="text-red-400">✕</button>
+              <div key={i} className="grid grid-cols-2 sm:grid-cols-12 gap-2 mb-2 text-sm">
+                <input
+                  aria-label={`Tier ${i + 1} label`}
+                  value={t.name}
+                  onChange={e => updateTier(i, 'name', e.target.value)}
+                  placeholder="Tier label (exact, from flyer)"
+                  className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${String(t.name || '').trim() && !lowConf('ticket_pricing_tiers') ? '' : 'ring-2 ring-amber-400'}`}
+                />
+                <input aria-label={`Tier ${i + 1} price`} type="number" value={t.price} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                <input aria-label={`Tier ${i + 1} quantity`} type="number" value={t.quantity} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="touch text-red-400 sm:col-span-1 justify-self-start sm:justify-self-center" aria-label={`Remove tier ${i + 1}`}>✕</button>
               </div>
             ))}
           </div>
 
           {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
-            <div className="border border-zinc-700 rounded-2xl p-4 text-sm">
+            <div className="border border-white/10 rounded-card p-4 text-sm">
               <p className="font-medium mb-1">Table reservations</p>
               {dateMeta.table_reservation_info.text && <p className="text-gray-300">{dateMeta.table_reservation_info.text}</p>}
               {dateMeta.table_reservation_info.contact && <p className="text-gray-400">Contact: {dateMeta.table_reservation_info.contact}</p>}
@@ -310,33 +518,41 @@ export default function CreateEvent() {
             </div>
           )}
 
-          <div className="flex gap-3">
-            <button onClick={() => setStep(1)} className="px-6 py-3 bg-zinc-700 rounded-xl">Back</button>
-            <button onClick={() => setStep(4)} className="flex-1 bg-pink-600 py-3 rounded-xl font-semibold">Review & Confirm</button>
+          <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
+            <button type="button" onClick={() => setStep(file ? 4 : 1)} className="px-6 py-3 bg-raised rounded-control">
+              {file ? 'Back to review' : 'Back'}
+            </button>
+            <button type="button" onClick={() => setStep(4)} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold">
+              Review &amp; Confirm
+            </button>
           </div>
         </div>
       )}
 
       {step === 4 && (
         <div className="space-y-6">
-          {preview && <img src={preview} className="w-full max-h-64 object-contain rounded-xl" />}
-          <div className="bg-zinc-900 rounded-2xl p-5 space-y-2 text-sm">
+          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-control" />}
+          <div className="bg-surface rounded-card p-5 space-y-2 text-sm">
             <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
             <p>
-              <span className="text-gray-400">Date:</span> {form.event_date || '—'}{form.start_time ? ` ${form.start_time}` : ''}{dateMeta?.tz ? ` (${dateMeta.tz})` : ''} <DateBadge meta={dateMeta} />
-              {dateMeta?.raw_date_text && <span className="block text-xs text-gray-500">Flyer says: {dateMeta.raw_date_text}</span>}
+              <span className="text-gray-400">Date:</span> {form.event_date || '—'}
+              {form.start_time ? ` ${form.start_time}` : ''}
+              {form.end_time ? `–${form.end_time}` : ''}
+              {dateMeta?.tz ? ` (${dateMeta.tz})` : ''} <DateBadge meta={dateMeta} />
+              {dateMeta?.raw_date_text && <span className="block text-xs text-gray-400">Flyer says: {dateMeta.raw_date_text}</span>}
             </p>
-            {(flags.length > 0 || lowKeys.length > 0 || partial) && <p className="text-xs text-amber-300 border border-amber-500/50 bg-amber-500/10 rounded-lg p-2">⚠ Please check: {flags.length + lowKeys.length + (partial ? 1 : 0)} item(s) flagged for review. Use Edit to review them before publishing.</p>}
+            <ReviewFlagsBanner compact />
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
+            {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}
             <p><span className="text-gray-400">Tiers:</span> {tiers.map(t => `${t.name} ($${t.price})`).join(', ')}</p>
-            {entertainers.length > 0 && <p><span className="text-gray-400">Entertainers:</span> {entertainers.map(e => e.name || e).join(', ')}</p>}
-            {promoters.length > 0 && <p><span className="text-gray-400">Promoters:</span> {promoters.join(', ')}</p>}
+            {form.ticket_url && <p><span className="text-gray-400">Tickets:</span> {form.ticket_url}</p>}
+            {peopleLines}
           </div>
           {error && <p className="text-red-400 text-sm">{error}</p>}
-          <div className="flex gap-3">
-            <button onClick={() => setStep(3)} className="px-6 py-3 bg-zinc-700 rounded-xl">Edit</button>
-            <button onClick={publish} disabled={loading} className="flex-1 bg-pink-600 py-3 rounded-xl font-semibold">
+          <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
+            <button type="button" onClick={() => setStep(3)} className="px-6 py-3 bg-raised rounded-control">Edit</button>
+            <button type="button" onClick={publish} disabled={loading} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold disabled:opacity-60">
               {loading ? 'Publishing…' : 'Confirm & Publish'}
             </button>
           </div>

@@ -1,7 +1,87 @@
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/outfit/wght.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-body {
-  @apply bg-zinc-950 text-white;
+:root {
+  --ink: 0 0% 3%;
+  --surface: 0 0% 7%;
+  --raised: 0 0% 12%;
+  --line: 0 0% 100% / 0.1;
+  --brand: 43 85% 50%;
+  --brand-fg: 0 0% 5%;
+  /* Space the fixed bottom tab bar takes (0 on desktop); sticky CTAs and page padding use it. */
+  --tabbar: 0px;
+  --topbar: 3.5rem;
 }
+@media (max-width: 767px) {
+  :root { --tabbar: calc(4rem + env(safe-area-inset-bottom)); }
+}
+
+@layer base {
+  html {
+    background: hsl(var(--ink));
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    /* No sideways overscroll: keeps the horizontal event swipe from triggering browser back/forward. */
+    overscroll-behavior-x: none;
+  }
+  /* Pull-to-refresh fights the vertical-pan swiper, so it is only switched off on the Events page (see Events.jsx). */
+  html.no-ptr { overscroll-behavior-y: contain; }
+  body {
+    @apply text-white font-sans antialiased; /* page colour comes from <html> so the Events bloom (z-index:-10) shows through */
+    -webkit-font-smoothing: antialiased;
+    touch-action: manipulation; /* no 300ms delay / double-tap zoom */
+  }
+  h1, h2, h3 { @apply font-display; }
+  button, [role='button'], a { -webkit-touch-callout: none; }
+  button, [role='button'] { touch-action: manipulation; }
+  img { -webkit-user-drag: none; }
+  /* Never let a focused input zoom iOS Safari (needs >= 16px). */
+  input, select, textarea { font-size: max(16px, 1em); }
+  :focus-visible { outline: 2px solid hsl(var(--brand)); outline-offset: 2px; }
+}
+
+@layer components {
+  /* Tap feedback on anything pressable. */
+  .press { @apply transition-transform duration-100 ease-out; }
+  .press:active:not(:disabled) { transform: scale(0.96); }
+  button:not(:disabled):not(.no-press):active, [role='button']:not(.no-press):active { transform: scale(0.97); }
+  button, [role='button'] { transition: transform 100ms ease-out, background-color 150ms, opacity 150ms; }
+  .touch { @apply inline-flex items-center justify-center min-h-[44px] min-w-[44px]; }
+  .glass { @apply bg-ink/80 backdrop-blur-xl backdrop-saturate-150; }
+  .card { @apply bg-surface border border-white/10 rounded-card; }
+  .skeleton { @apply relative overflow-hidden bg-raised rounded-card; }
+  .skeleton::after {
+    content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+    animation: shimmer 1.4s infinite;
+  }
+}
+
+/* Respect the OS "reduce motion" setting everywhere. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  button:active, [role='button']:active, .press:active { transform: none !important; }
+}
+
+/* Fallback accent (brand gold) when a chip/button is rendered outside an event card */
+:root { --accent: 43 85% 50%; --accent-text: 43 85% 74%; --accent-fg: #17120a }
+
+/* ---- Event ID card: rail button feedback ------------------------------------------------------------------ */
+/* Everything here is decoration; the global prefers-reduced-motion rule above shortens it to nothing. */
+@keyframes burst-ring { from { transform: scale(0.7); opacity: 0.9 } to { transform: scale(1.9); opacity: 0 } }
+@keyframes burst-dot { from { transform: rotate(var(--a)) translateY(-10px); opacity: 1 } to { transform: rotate(var(--a)) translateY(-30px) scale(0.3); opacity: 0 } }
+@keyframes pop { 0% { transform: scale(1) } 40% { transform: scale(1.28) } 100% { transform: scale(1.05) } }
+@keyframes share-cue { 0% { box-shadow: 0 0 0 0 hsl(var(--accent) / 0.65) } 100% { box-shadow: 0 0 0 14px hsl(var(--accent) / 0) } }
+.burst-ring { position: absolute; inset: 0; border-radius: 0.75rem; border: 2px solid hsl(var(--accent)); animation: burst-ring 0.6s ease-out forwards; pointer-events: none }
+.burst-dot { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 9999px; background: hsl(var(--accent)); animation: burst-dot 0.6s ease-out forwards; pointer-events: none }
+.anim-pop { animation: pop 0.35s cubic-bezier(.2,.9,.3,1.4) both }
+.anim-share-cue { animation: share-cue 1.4s ease-out 1s 3 }
