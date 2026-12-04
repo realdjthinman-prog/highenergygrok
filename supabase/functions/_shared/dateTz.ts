@@ -229,11 +229,17 @@ export function normalizeTime(input: string | null | undefined): string | null {
  * Feb 29 only considers leap years (searching y-4..y+4 if needed).
  * Throws RangeError if month/day can never exist (e.g. Feb 30, month 13).
  */
+/** Today's calendar date in America/Detroit, as a UTC-midnight Date (what inferYear reads). Never a hard-coded date, never the UTC day. */
+export function detroitTodayRef(now: Date = new Date()): Date {
+  const p = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Detroit", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  return new Date(`${p}T00:00:00Z`);
+}
+
 export function inferYear(
   month: number,
   day: number,
   weekday: string | null,
-  refDate: Date = new Date(),
+  refDate: Date = detroitTodayRef(),
   graceDays = 30,
 ): YearInference {
   const refY = refDate.getUTCFullYear();
@@ -684,7 +690,7 @@ const toInt = (v: unknown): number | null => {
  * Never throws on bad model data: problems become warnings and `needsReview`.
  */
 export async function processDateInfo(modelOutput: FlyerModelOutput, opts: ProcessOptions = {}): Promise<ProcessedDateInfo> {
-  const ref = opts.refDate ?? new Date();
+  const ref = opts.refDate ?? detroitTodayRef();
   const grace = opts.graceDays ?? 30;
   const di = modelOutput?.date_info ?? null;
   const globalWarnings: string[] = [];

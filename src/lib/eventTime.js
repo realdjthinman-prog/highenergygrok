@@ -5,7 +5,6 @@
 // (the off-by-one bug). Everything here reads the Y-M-D parts straight off the string instead.
 
 const DEFAULT_TZ = 'America/Detroit'
-const LIVE_FALLBACK_HOURS = 5 // same default as the original site when there is no end time
 
 export function dateKey(eventDate) {
   return eventDate ? String(eventDate).slice(0, 10) : ''
@@ -49,40 +48,40 @@ function minutesNow(tz, now) {
   }
 }
 
-const hm = (t) => {
-  if (!t || !String(t).includes(':')) return null
-  const [h, m] = String(t).split(':').map(Number)
-  return Number.isNaN(h) ? null : h * 60 + (m || 0)
+// Minutes after midnight from '22:00', '9:00 PM', '10pm', '12 am', 'noon'. null for 'TBD' or a bare '9'.
+// Same rules as public.he_parse_time() in supabase/migrations/20261204120000_series_visibility.sql.
+export function hm(t) {
+  if (t == null) return null
+  const s = String(t).trim().toLowerCase()
+  if (s === 'noon') return 12 * 60
+  if (s === 'midnight') return 0
+  const m = s.match(/^(\d{1,2})(?:[:.](\d{2}))?(?::\d{2})?\s*([ap])?\.?\s*m?\.?$/)
+  if (!m) return null
+  let h = Number(m[1])
+  const min = m[2] ? Number(m[2]) : 0
+  if (min > 59) return null
+  if (m[3]) {
+    if (h < 1 || h > 12) return null
+    h = m[3] === 'a' ? (h === 12 ? 0 : h) : (h === 12 ? 12 : h + 12)
+  } else {
+    if (!m[2]) return null
+    if (h === 24 && min === 0) h = 0
+    if (h > 23) return null
+  }
+  return h * 60 + min
 }
 
-// 'past' | 'live' | 'upcoming'.
-//  - Uses the real instants (starts_at / ends_at) when the row has them.
-//  - Otherwise falls back to the venue-local wall clock using start_time/end_time.
-//  - An event with no start time stays 'upcoming' for its whole day and turns 'past' the next day (as the original does).
-//  - With times, it turns 'past' once it has ended (the original keeps it 'upcoming' until midnight).
+// 'past' | 'live' | 'upcoming'. DATE ONLY, as in the original site (isEventPastInDetroit): the calendar date is compared with
+// today's date in America/Detroit, so tonight's event stays current until midnight Detroit time. The end time is NOT used.
+// 'live' is only a label for "today and the start time has passed"; it never turns an event into 'past' early.
 export function eventStatus(ev, now = new Date()) {
-  const tz = ev.event_tz || DEFAULT_TZ
-  if (ev.starts_at) {
-    const s = Date.parse(ev.starts_at)
-    if (!Number.isNaN(s)) {
-      const e = ev.ends_at ? Date.parse(ev.ends_at) : s + LIVE_FALLBACK_HOURS * 3600000
-      const t = now.getTime()
-      if (t >= s && t <= e) return 'live'
-      return t < s ? 'upcoming' : 'past'
-    }
-  }
   const key = dateKey(ev.event_date)
-  const today = todayKey(tz, now)
+  const today = todayKey(DEFAULT_TZ, now)
   if (key > today) return 'upcoming'
   if (key < today) return 'past'
   const start = hm(ev.start_time)
   if (start === null) return 'upcoming'
-  let end = hm(ev.end_time)
-  end = end === null ? start + LIVE_FALLBACK_HOURS * 60 : end
-  if (end < start) end += 1440
-  const cur = minutesNow(tz, now)
-  if (cur < start) return 'upcoming'
-  return cur <= end ? 'live' : 'past'
+  return minutesNow(DEFAULT_TZ, now) >= start ? 'live' : 'upcoming'
 }
 
 // Oldest -> newest, so swiping right goes back in time. Same-day events order by start time.

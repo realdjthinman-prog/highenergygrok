@@ -1,26 +1,30 @@
 import { supabase } from './supabase'
-import { sortChronological, todayKey, addDays } from './eventTime'
+import { sortChronological, todayKey } from './eventTime'
+import { collapseSeries, visibilityFilters } from './feed'
 
-const PAST_LIMIT = 60
-const UPCOMING_LIMIT = 150
-// Legacy events carry is_hidden (migration 20261203000000); hidden ones stay out of the feed. A shared link still opens.
-const VISIBLE = 'is_hidden.is.null,is_hidden.eq.false'
+// Feed = the original site's rules (see src/lib/feed.js): visible events only, each recurring series collapsed to one
+// card (next upcoming date, else its latest past date), upcoming = date >= today in America/Detroit.
+// ~370 rows in all, so one query is plenty; the cap is only a safety net.
+const FEED_LIMIT = 5000
 
-// Past + upcoming events in one chronological list. If `focusId` (a shared link) is older than the window we
-// load, fetch that one event too so the link always lands on the right slide.
 export async function loadEvents({ focusId } = {}) {
-  // Pivot one day back so an event that started last night and runs past midnight is still fetched.
-  const pivot = addDays(todayKey('America/Detroit'), -1)
-  const [recent, past] = await Promise.all([
-    supabase.from('events').select('*').or(VISIBLE).gte('event_date', pivot).order('event_date', { ascending: true }).limit(UPCOMING_LIMIT),
-    supabase.from('events').select('*').or(VISIBLE).lt('event_date', pivot).order('event_date', { ascending: false }).limit(PAST_LIMIT),
-  ])
-  const err = recent.error || past.error
-  if (err) return { events: [], error: err.message || 'Could not load events' }
-  let rows = [...(past.data || []), ...(recent.data || [])]
+  const f = visibilityFilters()
+  const { data, error } = await supabase
+    .from('events')
+    .select('*')
+    .or(f.hidden)
+    .or(f.discontinued)
+    .or(f.status)
+    .or(f.mainPage)
+    .order('event_date', { ascending: true })
+    .limit(FEED_LIMIT)
+  if (error) return { events: [], error: error.message || 'Could not load events' }
+  const { upcoming, past } = collapseSeries(data || [], todayKey('America/Detroit'))
+  let rows = [...past, ...upcoming]
+  // A shared link always lands on its event, even if that row was collapsed away or hidden.
   if (focusId && !rows.some(e => e.id === focusId)) {
-    const { data } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
-    if (data) rows = [...rows, data]
+    const { data: one } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
+    if (one) rows = [...rows, one]
   }
   return { events: sortChronological(rows), error: '' }
 }
