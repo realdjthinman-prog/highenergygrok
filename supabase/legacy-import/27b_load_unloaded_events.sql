@@ -5,12 +5,117 @@
 --   * a row archived in removed_event_copies is skipped (worker copies stay gone)
 --   * already on legacy.skipped_events: skipped
 --   * otherwise insert, renaming the slug if the live unique slug is taken
+--   * if the staged venue name is empty, fill it (same rules as 15) so a NOT NULL venue column does not reject the row
 -- After a successful run, 14_precheck_live_events.sql should say insert 0.
 -- Safe to re-run. One text result.
 create table if not exists legacy.skipped_events (
   id bigserial primary key, skipped_at timestamptz not null default now(), batch_id text,
   legacy_id text, title text, event_date text, reason text, detail text);
 alter table legacy.skipped_events add column if not exists flyer text;
+
+-- When events.venue is NOT NULL (live) but the staged row has no venue name, fill it:
+-- live venues row (or live event) with the same normalized address, else the staged
+-- venue name via venue_id, else the first segment of the address, else 'TBA'.
+create or replace function legacy.event_venue_text(p_venue text, p_address text, p_venue_id text)
+returns text
+language plpgsql
+stable
+as $$
+declare
+  v text;
+  naddr text;
+  street text;
+  has_fn boolean;
+  has_col boolean;
+begin
+  v := nullif(btrim(p_venue), '');
+  if v is not null then
+    return v;
+  end if;
+
+  street := nullif(btrim(split_part(coalesce(p_address, ''), ',', 1)), '');
+  has_fn := to_regprocedure('public.normalize_address(text)') is not null;
+  has_col := exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'venues' and column_name = 'normalized_address');
+
+  if has_fn then
+    naddr := public.normalize_address(p_address);
+  else
+    naddr := nullif(btrim(lower(regexp_replace(coalesce(street, ''), '[^a-z0-9]+', ' ', 'g'))), '');
+  end if;
+
+  if to_regclass('public.venues') is not null and naddr is not null then
+    if has_col then
+      select nullif(btrim(nv.name), '') into v
+        from public.venues nv
+       where nullif(btrim(nv.name), '') is not null
+         and nv.normalized_address is not distinct from naddr
+       limit 1;
+    elsif has_fn then
+      select nullif(btrim(nv.name), '') into v
+        from public.venues nv
+       where nullif(btrim(nv.name), '') is not null
+         and public.normalize_address(nv.address) is not distinct from naddr
+       limit 1;
+    else
+      select nullif(btrim(nv.name), '') into v
+        from public.venues nv
+       where nullif(btrim(nv.name), '') is not null
+         and (
+           lower(btrim(nv.address)) = lower(btrim(p_address))
+           or (street is not null and lower(btrim(split_part(coalesce(nv.address, ''), ',', 1))) = lower(street))
+         )
+       limit 1;
+    end if;
+    if v is not null then
+      return v;
+    end if;
+  end if;
+
+  if exists (
+       select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'events' and column_name = 'venue_address')
+     and naddr is not null then
+    if has_fn then
+      select nullif(btrim(e.venue), '') into v
+        from public.events e
+       where nullif(btrim(e.venue), '') is not null
+         and public.normalize_address(e.venue_address) is not distinct from naddr
+       limit 1;
+    else
+      select nullif(btrim(e.venue), '') into v
+        from public.events e
+       where nullif(btrim(e.venue), '') is not null
+         and (
+           lower(btrim(e.venue_address)) = lower(btrim(p_address))
+           or (street is not null and lower(btrim(split_part(coalesce(e.venue_address, ''), ',', 1))) = lower(street))
+         )
+       limit 1;
+    end if;
+    if v is not null then
+      return v;
+    end if;
+  end if;
+
+  if p_venue_id is not null and btrim(p_venue_id) <> '' then
+    select nullif(btrim(legacy.pick(x.data, array['name', 'venue', 'title'])), '') into v
+      from legacy.raw x
+     where x.tbl = 'venues'
+       and legacy.pick(x.data, array['id']) = p_venue_id
+     limit 1;
+    if v is not null then
+      return v;
+    end if;
+  end if;
+
+  if street is not null then
+    return street;
+  end if;
+  return 'TBA';
+end;
+$$;
+
 do $$
 declare
   r record; d jsonb; v jsonb; cols text; eid text; cand text; xid text; xleg text;
@@ -90,7 +195,7 @@ begin
       'title', legacy.pick(d, array['title']), 'description', legacy.pick(d, array['description']),
       'slug', legacy.pick(d, array['slug']), 'category', legacy.pick(d, array['category']),
       'flyer_url', nflyer, 'flyer_original_url', raw_flyer, 'video_url', legacy.pick(d, array['video_url']),
-      'venue', legacy.pick(d, array['venue']), 'venue_address', legacy.pick(d, array['venue_address']),
+      'venue', legacy.event_venue_text(legacy.pick(d, array['venue']), legacy.pick(d, array['venue_address']), legacy.pick(d, array['venue_id','venueid'])), 'venue_address', legacy.pick(d, array['venue_address']),
       'city', vcity, 'state', vstate,
       'event_date', ed, 'start_time', st, 'end_time', et,
       'event_tz', tz,
