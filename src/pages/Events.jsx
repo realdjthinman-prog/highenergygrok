@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { RefreshIcon } from '../components/Icons'
 import { loadEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
 
@@ -12,20 +11,33 @@ export default function Events() {
 
   // A shared link (?focus=<id>) only applies to the first load; Refresh goes back to "now".
   const [focusId, setFocusId] = useState(() => params.get('focus'))
-  const load = useCallback(async (focus = null) => {
-    setLoading(true)
-    setError('')
+  // `quiet` refreshes in place (no skeleton) when the app comes back to the foreground; the swiper remounts and
+  // opens on the next upcoming event again.
+  const [epoch, setEpoch] = useState(0)
+  const loadedAt = useRef(Date.now())
+  const load = useCallback(async (focus = null, quiet = false) => {
+    if (!quiet) { setLoading(true); setError('') }
     const r = await loadEvents({ focusId: focus })
-    if (r.error) setError(r.error)
-    else setEvents(r.events)
-    setLoading(false)
+    if (r.error) { if (!quiet) setError(r.error) }
+    else { setEvents(r.events); if (quiet) setEpoch(n => n + 1) }
+    loadedAt.current = Date.now()
+    if (!quiet) setLoading(false)
   }, [])
 
   useEffect(() => { load(focusId) }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = () => { setFocusId(null); load() }
 
+  // No manual refresh button: coming back to the app after 10+ minutes reloads the list.
+  useEffect(() => {
+    function onVisible() {
+      if (document.visibilityState === 'visible' && Date.now() - loadedAt.current > 10 * 60 * 1000) { setFocusId(null); load(null, true) }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [load])
+
   // The swiper pans vertically-friendly but a pull-down at the top of the page would reload the browser tab
-  // mid-swipe, so pull-to-refresh is switched off here only (other pages keep it). Refresh button replaces it.
+  // mid-swipe, so pull-to-refresh is switched off here only (other pages keep it). Returning to the app reloads the list instead.
   useEffect(() => {
     document.documentElement.classList.add('no-ptr')
     return () => document.documentElement.classList.remove('no-ptr')
@@ -34,13 +46,7 @@ export default function Events() {
   if (loading) {
     return (
       <div className="max-w-3xl mx-auto" aria-busy="true" aria-label="Loading events">
-        <div className="skeleton h-8 w-32 mb-2" />
-        <div className="skeleton h-4 w-3/4 mb-5" />
-        <div className="flex items-center justify-between mb-3">
-          <div className="skeleton h-11 w-11 rounded-full" />
-          <div className="skeleton h-8 w-28" />
-          <div className="skeleton h-11 w-11 rounded-full" />
-        </div>
+        <div className="skeleton mb-3 h-10 w-full" />
         <div className="px-1">
           <div className="skeleton h-6 w-28 rounded-full mb-3" />
           <div className="skeleton h-8 w-4/5 mb-5" />
@@ -76,13 +82,8 @@ export default function Events() {
 
   return (
     <div className="max-w-3xl mx-auto">
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold tracking-tight sm:text-3xl">Events</h1>
-        <button type="button" onClick={refresh} className="touch shrink-0 rounded-full bg-white/[0.07] text-gray-300" aria-label="Refresh events">
-          <RefreshIcon width="20" height="20" />
-        </button>
-      </div>
-      <EventSwiper events={events} focusId={focusId} />
+      <h1 className="sr-only">Events</h1>
+      <EventSwiper key={epoch} events={events} focusId={focusId} />
     </div>
   )
 }

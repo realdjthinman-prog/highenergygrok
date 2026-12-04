@@ -1,8 +1,8 @@
-import { CalendarPlusIcon, CheckIcon, ShareIcon, StarIcon, StarOutlineIcon, ZapIcon } from './Icons'
+import { CalendarPlusIcon, CheckIcon, ShareIcon, StarIcon, StarOutlineIcon } from './Icons'
 
-// 48px rail of icon buttons (44px targets), like the original card's rail, but alive: tinted with the flyer's
-// colour (CSS vars --accent / --accent-fg set on the card), press-scale, a filled state, and a short burst + check
-// when a share/copy/calendar action succeeds. Every button has an aria-label and a tooltip.
+// A minimal rail of icon buttons (44px targets): Share, Follow (when there is a lineup) and Add to calendar.
+// Idle buttons are plain and neutral; the flyer's colour (CSS vars --accent / --accent-fg set on the card) only
+// shows once a button is active, with a press-scale and a short burst + check when an action succeeds. Every button has an aria-label and a tooltip.
 function RailButton({ label, onClick, pressed, burst, pop, cue, disabled, children, testid }) {
   return (
     <button
@@ -13,10 +13,10 @@ function RailButton({ label, onClick, pressed, burst, pop, cue, disabled, childr
       aria-pressed={pressed}
       disabled={disabled}
       data-testid={testid}
-      className={`group relative flex h-11 w-11 items-center justify-center rounded-xl ring-1 transition-[transform,background-color,color,box-shadow] duration-200 active:scale-90 disabled:opacity-40 ${
+      className={`group relative flex h-11 w-11 items-center justify-center rounded-xl transition-[transform,background-color,color,box-shadow] duration-200 active:scale-90 disabled:opacity-40 ${
         pressed
-          ? 'scale-105 bg-[hsl(var(--accent))] text-[var(--accent-fg)] ring-transparent shadow-[0_6px_18px_-4px_hsl(var(--accent)/0.75)]'
-          : 'bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent-text))] ring-[hsl(var(--accent)/0.35)] hover:bg-[hsl(var(--accent)/0.24)]'
+          ? 'bg-[hsl(var(--accent))] text-[var(--accent-fg)]'
+          : 'bg-white/[0.06] text-gray-200 hover:bg-white/[0.1]'
       } ${pop ? 'anim-pop' : ''} ${cue ? 'anim-share-cue' : ''}`}
     >
       {children}
@@ -32,12 +32,11 @@ function RailButton({ label, onClick, pressed, burst, pop, cue, disabled, childr
 }
 
 export default function ActionRail({
-  title, canFollow, followAll, followSome, followLabel, shareDone, shareBurst, cue, calDone, calBurst, followBurst, expanded, upcoming,
-  onShare, onFollow, onCalendar, onInfo,
+  title, canFollow, followAll, followSome, followLabel, shareDone, shareBurst, cue, calDone, calBurst, followBurst, upcoming,
+  onShare, onFollow, onCalendar,
 }) {
   return (
     <div className="flex w-12 shrink-0 flex-col items-center justify-center gap-2" role="group" aria-label={`Actions for ${title}`}>
-      <RailButton label="More details" onClick={onInfo} pressed={expanded} testid="rail-info"><ZapIcon width="20" height="20" /></RailButton>
       <RailButton label={shareDone ? 'Shared' : `Share ${title}`} onClick={onShare} pressed={shareDone} burst={shareBurst} cue={cue} testid="rail-share">
         {shareDone ? <CheckIcon width="20" height="20" /> : <ShareIcon width="20" height="20" />}
       </RailButton>
