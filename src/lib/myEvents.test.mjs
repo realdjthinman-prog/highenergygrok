@@ -16,6 +16,11 @@ p = editPatch(ev, { ...f, status: 'cancelled' }); assert.deepEqual(p, { status: 
 assert.equal(ownerState({ status: 'removed' }), 'removed'); assert.equal(ownerState({ status: 'postponed' }), 'postponed'); assert.equal(ownerState({}), 'live')
 assert.ok(EDIT_FIELDS.every(x => !['owner_id', 'flyer_url', 'id'].includes(x.key)))
 
+// live rows: event_date is '2026-12-12T00:00:00+00:00'
+const live = { ...ev, event_date: '2026-12-12T00:00:00+00:00' }
+assert.equal(formFromEvent(live).event_date, '2026-12-12'); assert.deepEqual(editPatch(live, formFromEvent(live)), {}, 'no spurious date change')
+assert.equal(editPatch(live, { ...formFromEvent(live), end_time: '03:00' }).ends_at, '2026-12-13T08:00:00.000Z')
+
 // sign-in helpers
 assert.equal(safeNext('/create'), '/create'); assert.equal(safeNext('//evil.com'), '/'); assert.equal(safeNext('https://evil.com'), '/'); assert.equal(safeNext('/\\evil'), '/')
 assert.equal(authRedirectUrl('https://highenergygrok.vercel.app/', '/create?x=1'), 'https://highenergygrok.vercel.app/signin?next=%2Fcreate%3Fx%3D1')

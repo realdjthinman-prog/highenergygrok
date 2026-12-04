@@ -91,6 +91,11 @@ export function storedMediaType(kind, animated) {
 }
 
 // ---- validation (messages are shown to the user as they are) ----
+// HEIC / HEIF (iPhone): converted to JPEG in the browser before upload (the server can't read HEIC).
+export const isHeicFile = (file) => /^image\/hei[cf]/i.test(file?.type || '') || /\.(heic|heif)$/i.test(file?.name || '')
+export const heicJpegName = (name) => String(name || 'flyer').replace(/\.(heic|heif)$/i, '') + '.jpg'
+export const HEIC_UNREADABLE = 'This HEIC photo can’t be read in this browser. On iPhone, choose “Most Compatible” in Settings › Camera › Formats, or save it as JPG, then upload that.'
+
 export function validateFlyerFile(file, { maxBytes = FLYER_MEDIA_MAX_BYTES } = {}) {
   if (!file) return { ok: false, code: 'none', message: 'Choose a flyer first.' }
   const kind = mediaKind(file)

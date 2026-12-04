@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth'
 import { EDIT_FIELDS, STATUS_CHOICES, editPatch, formFromEvent, ownerState } from '../lib/myEvents'
 import { formatDay } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
-import { flyerAbsolute } from '../lib/flyer'
+import { flyerSrc } from '../lib/flyer'
 
 const BADGE = { removed: 'bg-red-500/15 text-red-300', cancelled: 'bg-amber-500/15 text-amber-300', postponed: 'bg-amber-500/15 text-amber-300', live: 'bg-brand/15 text-brand' }
 const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Postponed', live: 'Live' }
@@ -69,7 +69,7 @@ function EventRow({ ev, onChange }) {
   return (
     <li className="card overflow-hidden" data-testid="my-event">
       <div className="flex gap-3 p-3">
-        {ev.flyer_url && <img src={flyerAbsolute(ev.flyer_url)} alt="" className="h-20 w-16 shrink-0 rounded-md object-cover" loading="lazy" />}
+        {ev.flyer_url && <img src={flyerSrc(ev.flyer_url, { w: 320 })} alt="" className="h-20 w-16 shrink-0 rounded-md object-cover" loading="lazy" />}
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{eventTitle(ev)}</p>
           <p className="truncate text-sm text-gray-400">{[formatDay(ev.event_date), ev.venue].filter(Boolean).join(' · ')}</p>

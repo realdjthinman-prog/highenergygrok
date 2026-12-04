@@ -8,6 +8,7 @@ import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MA
 import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
 import { useAuth } from '../lib/auth'
 import { friendlyAuthError } from '../lib/authCore'
+import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 
 // Public anon key (same one as src/lib/supabase.js); not a secret.
 const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
@@ -20,6 +21,17 @@ function DateBadge({ meta }) {
     <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-raised text-gray-300'}`}>
       {check ? 'Check date' : 'Year inferred'}
     </span>
+  )
+}
+
+// Early warning from the browser's SHA-256: never blocks; submit_flyer makes the real decision.
+function DupNotice({ hits, date }) {
+  const m = precheckMessage(hits, date)
+  if (!m) return null
+  return (
+    <div data-testid="dup-notice" role="status" className={`rounded-control border p-3 text-xs ${m.level === 'dup' ? 'border-amber-500/50 bg-amber-500/10 text-amber-200' : 'border-white/10 bg-raised text-gray-300'}`}>
+      {m.text} <a href={`/?focus=${encodeURIComponent(m.eventId)}`} className="underline">Open it</a>
+    </div>
   )
 }
 
@@ -120,6 +132,8 @@ export default function CreateEvent() {
   const [genreTags, setGenreTags] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [dupHits, setDupHits] = useState([])
+  const shaRef = useRef(null) // { file, sha } browser SHA-256 of the picked file (warning only)
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
   // Venue / people matching (match_entities): selections the user can override, the AI values (for flyer_corrections),
@@ -159,8 +173,24 @@ export default function CreateEvent() {
     setPreview(url)
     setPreviewIsVideo(check.kind === 'video')
     setStep(2)
+    setDupHits([])
+    shaRef.current = null
+    sha256OfBlob(f).then(sha => {
+      if (!sha) return
+      shaRef.current = { file: f, sha }
+      return precheckDuplicate(supabase, sha).then(h => { if (shaRef.current?.file === f) setDupHits(h) })
+    }).catch(() => {})
     await analyzeFlyer(f)
   }
+
+  // once the date is known, re-check: the same file on the same date is "already posted"; on another date it's fine
+  useEffect(() => {
+    const cur = shaRef.current
+    if (!cur?.sha || !form.event_date) return
+    let live = true
+    precheckDuplicate(supabase, cur.sha, form.event_date).then(h => { if (live && shaRef.current === cur) setDupHits(h) })
+    return () => { live = false }
+  }, [form.event_date])
 
   function onFile(e) {
     const f = e.target.files?.[0]
@@ -347,7 +377,15 @@ export default function CreateEvent() {
         preparedRef.current = { file, prepared }
       }
       if (!auth.user) throw new Error('Sign in to post')
-      const media = await uploadFlyerMedia(supabase, file, prepared, { userId: auth.user.id })
+      const uploadFile = prepared.uploadFile || file // HEIC is uploaded as the browser-made JPEG
+      const media = await uploadFlyerMedia(supabase, uploadFile, prepared, { userId: auth.user.id })
+      // fingerprint of the bytes as stored (signed by the server); if the function is unavailable, the browser SHA is
+      // sent unverified and the event is still created
+      const animated = media.flyer_media_type && media.flyer_media_type !== 'image'
+      const serverFp = await serverFingerprint({
+        url: animated ? media.flyer_media_url : media.flyer_url, posterUrl: animated ? media.flyer_url : null, token: auth.accessToken,
+      }).catch(() => null)
+      const browserSha = shaRef.current?.file === file && uploadFile === file ? shaRef.current.sha : null
 
       const { startsAt, endsAt } = formInstants(form.event_date, form.start_time, form.end_time, dateMeta?.tz)
 
@@ -388,7 +426,8 @@ export default function CreateEvent() {
       // submit_flyer (signed-in only): publishes, sets you as the owner and attaches the video / animated original.
       const { data: published, error: pubErr } = await supabase.rpc('submit_flyer', {
         ...args,
-        p_fp: { flyer_media_type: media.flyer_media_type, flyer_media_url: media.flyer_media_url, storage_paths: media.storage_paths },
+        p_fp: fpForSubmit(media, serverFp, browserSha),
+        p_extracted: original || null,
       })
       if (pubErr) throw pubErr
       nav(published?.event_id ? `/?focus=${encodeURIComponent(published.event_id)}` : '/')
@@ -646,6 +685,7 @@ export default function CreateEvent() {
               {dateMeta?.raw_date_text && <span className="block text-xs text-gray-400">Flyer says: {dateMeta.raw_date_text}</span>}
             </p>
             <ReviewFlagsBanner compact />
+            <DupNotice hits={dupHits} date={form.event_date} />
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
             {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}

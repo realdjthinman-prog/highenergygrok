@@ -24,11 +24,12 @@ export const STATUS_CHOICES = [
 ]
 
 const norm = (v) => (v === undefined || v === null || String(v).trim() === '' ? null : String(v).trim())
+const dayOf = (v) => (norm(v) ? String(v).slice(0, 10) : null) // live event_date is a midnight-UTC timestamptz
 const timeOf = (v) => (norm(v) ? String(v).slice(0, 5) : null) // db 'HH:MM:SS' vs input 'HH:MM'
 
 export function formFromEvent(ev) {
   const f = {}
-  for (const { key, type } of EDIT_FIELDS) f[key] = type === 'time' ? timeOf(ev?.[key]) || '' : ev?.[key] ?? ''
+  for (const { key, type } of EDIT_FIELDS) f[key] = type === 'time' ? timeOf(ev?.[key]) || '' : type === 'date' ? dayOf(ev?.[key]) || '' : ev?.[key] ?? ''
   f.status = ['active', 'postponed', 'cancelled'].includes(ev?.status) ? ev.status : 'active'
   return f
 }
@@ -37,14 +38,14 @@ export function formFromEvent(ev) {
 export function editPatch(ev, form) {
   const patch = {}
   for (const { key, type } of EDIT_FIELDS) {
-    const before = type === 'time' ? timeOf(ev?.[key]) : norm(ev?.[key])
-    const after = type === 'time' ? timeOf(form[key]) : norm(form[key])
+    const conv = type === 'time' ? timeOf : type === 'date' ? dayOf : norm
+    const before = conv(ev?.[key]), after = conv(form[key])
     if (before !== after) patch[key] = after
   }
   if (key_changed(patch, 'title') && !patch.title) delete patch.title // a title can't be blanked
   if ((form.status || 'active') !== (ev?.status || 'active')) patch.status = form.status
   if ('event_date' in patch || 'start_time' in patch || 'end_time' in patch) {
-    const date = patch.event_date ?? ev?.event_date
+    const date = patch.event_date ?? dayOf(ev?.event_date)
     if (!date) delete patch.event_date
     else {
       const { startsAt, endsAt } = formInstants(date, form.start_time, form.end_time, ev?.event_tz || 'America/Detroit')

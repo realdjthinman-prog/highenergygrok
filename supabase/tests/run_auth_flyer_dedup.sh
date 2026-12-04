@@ -8,10 +8,11 @@ export PGOPTIONS="-c client_min_messages=warning"
 cd "$(dirname "$0")"
 M=../migrations
 run_db() {
-  local db=$1 with_series=$2
+  local db=$1 with_series=$2 date_type=${3:-date}
   q() { psql -v ON_ERROR_STOP=1 -q -d "$db" "$@"; }
   psql -v ON_ERROR_STOP=1 -q -d postgres -c "drop database if exists $db" -c "create database $db" -c "alter database $db set search_path = \"\$user\", public, extensions"
-  sed "s/:ID_TYPE/uuid/; s/:ID_DEFAULT/default gen_random_uuid()/" stub_events.sql | q
+  sed "s/:ID_TYPE/uuid/; s/:ID_DEFAULT/default gen_random_uuid()/; s/event_date date,/event_date $date_type,/" stub_events.sql | q
+  q -c "alter database $db set timezone = 'UTC'"; echo "   events.event_date: $date_type"
   q -f stub_supabase_auth_storage.sql
   q -c "create schema if not exists extensions; create extension if not exists pg_trgm with schema extensions; grant usage on schema extensions to anon, authenticated, service_role"
   q -c "grant usage on schema public to anon, authenticated, service_role"
@@ -48,6 +49,7 @@ run_db() {
   r=$(q -At -f ../deploy/check_auth_ownership.sql); [[ $r == ok* && $r != *"|anon"* ]] || { echo "FAIL: check_auth_ownership after re-run ($r)"; exit 1; }
   echo "   re-run order check ok (older migration re-grant detected, fixed by re-running 20261209*)"
 }
-echo "── without the series migration"; run_db hee_auth_test 0
-if [ -n "${SERIES_SQL:-}" ]; then echo "── with the series migration"; run_db hee_auth_series_test 1; fi
+echo "── without the series migration"; run_db hee_auth_test 0 date
+echo "── without the series migration, live-like timestamptz event_date"; run_db hee_auth_tstz_test 0 timestamptz
+if [ -n "${SERIES_SQL:-}" ]; then echo "── with the series migration"; run_db hee_auth_series_test 1 timestamptz; fi
 echo "ALL OK"

@@ -160,3 +160,11 @@ assert.equal(M.posterKeyForVideo('a/b.webm'), 'a/b-poster.jpg')
 assert.equal(parseRequest('/api/flyer?s=' + encodeURIComponent('../x.mp4')), null)
 
 console.log('flyerMedia tests passed')
+
+// HEIC detection / renamed upload
+{
+  const { isHeicFile, heicJpegName } = M
+  assert.ok(isHeicFile({ name: 'IMG_1.HEIC', type: '' }) && isHeicFile({ name: 'x', type: 'image/heif' }) && !isHeicFile({ name: 'a.jpg', type: 'image/jpeg' }))
+  assert.equal(heicJpegName('IMG_1.HEIC'), 'IMG_1.jpg')
+  console.log('heic helpers passed')
+}

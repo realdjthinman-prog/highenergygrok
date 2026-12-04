@@ -9,7 +9,7 @@
 import {
   ANALYSE_BUDGET_BYTES, DEDUPE_MIN_DIFF, FLYER_VIDEO_MAX_SECONDS, FRAME_MAX_DIM, MAX_ANALYSE_FRAMES, POSTER_MAX_DIM, QUALITY_LADDER, THUMB_SIDE,
   contentTypeFor, fitSize, frameTimestamps, isAnimatedGif, isAnimatedWebp, mediaKind, perFrameBudget, pickEvenly, posterTimestamp,
-  selectDistinctFrames, storagePaths, storedMediaType, trimToBudget, validateDuration, validateFlyerFile,
+  HEIC_UNREADABLE, heicJpegName, isHeicFile, selectDistinctFrames, storagePaths, storedMediaType, trimToBudget, validateDuration, validateFlyerFile,
 } from './flyerMedia.js'
 
 const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))])
@@ -201,6 +201,19 @@ async function readAnimatedImage(file, type, onStep) {
 //   duration, width, height
 // }
 // Throws Error with a user-readable message (too big, too long, unsupported, undecodable).
+async function heicToJpeg(file) {
+  try {
+    if (typeof createImageBitmap !== 'function') return null
+    const bmp = await createImageBitmap(file)
+    const c = document.createElement('canvas')
+    c.width = bmp.width; c.height = bmp.height
+    c.getContext('2d').drawImage(bmp, 0, 0)
+    bmp.close?.()
+    const blob = await canvasToBlob(c, 0.92)
+    return new File([blob], heicJpegName(file.name), { type: 'image/jpeg', lastModified: Date.now() })
+  } catch { return null }
+}
+
 export async function prepareFlyerMedia(file, { onStep } = {}) {
   const v = validateFlyerFile(file)
   if (!v.ok) throw Object.assign(new Error(v.message), { code: v.code })
@@ -216,9 +229,16 @@ export async function prepareFlyerMedia(file, { onStep } = {}) {
       return { kind: storedMediaType(v.kind, true), analyseKind: 'gif', ...r }
     }
   }
+  // HEIC: decode in the browser (Safari can; most others can't) and upload a JPEG instead
+  let uploadFile = null
+  if (isHeicFile(file)) {
+    uploadFile = await heicToJpeg(file)
+    if (!uploadFile) throw Object.assign(new Error(HEIC_UNREADABLE), { code: 'heic' })
+  }
   // plain image: sent as it always was
-  const base64 = await blobToBase64(file)
-  return { kind: 'image', analyseKind: 'image', posterBlob: null, frames: [{ base64, mimeType: file.type || 'image/jpeg' }], duration: null, width: 0, height: 0 }
+  const src = uploadFile || file
+  const base64 = await blobToBase64(src)
+  return { kind: 'image', analyseKind: 'image', posterBlob: null, frames: [{ base64, mimeType: src.type || 'image/jpeg' }], duration: null, width: 0, height: 0, uploadFile }
 }
 
 // ---------- storage ----------

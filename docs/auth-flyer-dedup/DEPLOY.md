@@ -104,6 +104,36 @@ afterwards. Those older files put the anonymous grants back. Both check files wi
 **Importers** (legacy loaders, matcher backfills) keep working from the SQL editor or with the service role. They no
 longer work with the anon key.
 
+### Phase B: fingerprints (paste after 2.1–2.3)
+
+| # | File | What it does |
+|---|------|--------------|
+| 2.4 | `supabase/migrations/20261209010000_flyer_fingerprints.sql` | Adds fingerprint columns on events and event_media, plus unique indexes: one live event per (file, day), and each file once per event. Adds `check_flyer_duplicate` (the browser warning), the media_count trigger, and private tables (`he_private.settings`, `he_dedup_config`, `flyer_match_log`, `storage_cleanup`, `notifications`) |
+| 2.5 | **Fingerprint key** (one line, see below) | Lets the database trust fingerprints made by `/api/fingerprint` |
+| 2.6 | `supabase/deploy/backfill_flyer_fingerprints.sql` | Fingerprints for the existing events. It fills only empty rows whose flyer_url is unchanged, so it's safe to re-run. Rows that clash are skipped with a NOTICE |
+
+**2.5 Fingerprint key:**
+1. Make a random key on your own computer: `openssl rand -hex 32`.
+   Don't paste it in chat.
+2. Put it in Vercel → Project → Settings → Environment Variables as `FINGERPRINT_HMAC_KEY`, for Production and
+   Preview.
+3. In the SQL editor, run:
+
+```sql
+insert into he_private.settings(key, value) values ('fingerprint_hmac_key', '<the same key>')
+on conflict (key) do update set value = excluded.value, updated_at = now();
+```
+
+Without the key, posting still works, but new flyers aren't fingerprinted, so they're never caught as duplicates.
+
+**2.6 Backfill:** a version made on 2026-12-04 is committed. To refresh it right before you paste, run
+`node scripts/backfill_flyer_fingerprints.mjs` from the repo. That run only reads public data. It writes the SQL file
+plus `docs/auth-flyer-dedup/backfill-report.md`. The report lists:
+- legacy events that share one flyer file on the same day (34 groups on 2026-12-04, probably duplicate events). Only
+  the oldest of each group gets the file hash.
+- near-identical pictures.
+- calibration distances.
+
 ---
 
 ## 3. Make yourself admin (SQL editor, after you have signed in once)
@@ -128,7 +158,10 @@ accepts it exactly like the anon key.
 
 ## 5. Vercel
 
-Push or merge the branch the way you normally deploy. No new environment variables are needed for Phase A.
+Push or merge the branch the way you normally deploy.
+- Env: `FINGERPRINT_HMAC_KEY` (step 2.5).
+- `vercel.json` gives `api/fingerprint.js` 1 GB of memory and 30 s.
+- `sharp` is pinned to exactly 0.35.6, because a different version could hash the same image differently.
 
 ## 6. Smoke test (about 2 minutes)
 1. Signed out: open `/create`. You should see the sign-in panel, not the upload form.
