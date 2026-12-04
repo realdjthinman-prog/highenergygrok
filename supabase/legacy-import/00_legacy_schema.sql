@@ -1,5 +1,5 @@
 -- Staging area for the legacy import. Idempotent. Run once in the Supabase SQL editor BEFORE legacy_staging.sql.
--- Requires 20261202230000_people_venues_matching.sql to be applied first.
+-- Prereq: 20261203090000_he_people_venues_schema.sql (people/venues) and 20261203000000_events_legacy_columns.sql (events.legacy_id) when those tables are referenced.
 create schema if not exists legacy;
 
 create table if not exists legacy.raw (            -- every legacy row as jsonb, loaded by legacy_staging.sql
@@ -11,12 +11,25 @@ create table if not exists legacy.map_venues (
 create table if not exists legacy.text_review (    -- ambiguous names from events.promoter/performers text: a human may want to merge these
   id bigserial primary key, event_ref text, role text, raw_name text, best_candidate uuid, candidates jsonb,
   created_at timestamptz not null default now());
+create table if not exists legacy.import_errors (  -- per-row failures from 15_load_legacy_events.sql (the rest of the import continues)
+  id bigserial primary key,
+  occurred_at timestamptz not null default now(),
+  tbl text not null default 'events',
+  stage text,                 -- adopt | insert | media | run_report
+  legacy_id text,
+  slug text,
+  constraint_name text,
+  sqlstate_code text,
+  message text,
+  detail text,
+  data jsonb);
 
 -- Not exposed through the API: RLS on, no policies, no grants to anon/authenticated.
 alter table legacy.raw enable row level security;
 alter table legacy.map_people enable row level security;
 alter table legacy.map_venues enable row level security;
 alter table legacy.text_review enable row level security;
+alter table legacy.import_errors enable row level security;
 revoke all on schema legacy from anon, authenticated;
 revoke all on all tables in schema legacy from anon, authenticated;
 

@@ -75,15 +75,16 @@ CREATE TABLE public.events (
     ticket_pricing_tiers jsonb,
     is_hidden boolean DEFAULT false,
     ticketing_mode character varying(20) DEFAULT 'display'::character varying,
-    scanner_pin character varying(60)
+    scanner_pin character varying(60),
+    slug text
 );
-COPY public.events (id, title, description, flyer_url, venue, venue_address, date, start_time, end_time, category, created_by_id, created_at, promoter, performers, venue_id, ticket_pricing_tiers, is_hidden, ticketing_mode, scanner_pin) FROM stdin;
-1	Spot Night	long text	/storage/flyers/a.jpg	Club Nokai	123 Main St	2026-01-01 00:00:00	9:00 PM	2:00 AM	nightlife	u1	2026-01-01 10:00:00	Big Promo Co	DJ Kay Slay, Newcomer MC & DJ Zed	1	[{"label": "GA", "price": 20}]	f	in_app	1234
-2	Brunch	x	/objects/uploads/11111111-2222-3333-4444-555555555555	\N	\N	2026-01-02 00:00:00		\N	nightlife	u1	2026-01-01 10:00:00	Sunny Host	["Beyonc\\u00e9","Brand New Act"]	\N	[]	f	display	\N
-3	Gala	x	https://abc.kirk.replit.dev/objects/uploads/abc	Warehouse Live	\N	2001-08-23 00:00:00	TBD	\N	music	u1	2026-01-01 10:00:00	TBA	Earth, Wind & Fire	3	\N	t	display	\N
-4	Late	x	gs://my-bucket/flyers/z.png	Totally Unknown	5 Nowhere Rd, Reno, NV	2026-01-04 00:00:00	22:00	04:00	nightlife	u1	2026-01-01 10:00:00	Mystery Promo / Other Promo	DJ Mike feat. Solo Artist	\N	[]	f	external	\N
-5	Signed	x	https://storage.googleapis.com/b/o.jpg?X-Goog-Signature=abc&X-Goog-Expires=3600	Houston Spot	\N	2026-02-02 00:00:00	21:00	\N	nightlife	u1	2026-01-01 10:00:00	\N	\N	\N	[]	f	display	\N
-6	No flyer	x	\N	Nowhere	\N	2026-02-03 00:00:00	8:00 PM	\N	nightlife	u1	2026-01-01 10:00:00	\N	\N	\N	[]	f	display	\N
+COPY public.events (id, title, description, flyer_url, venue, venue_address, date, start_time, end_time, category, created_by_id, created_at, promoter, performers, venue_id, ticket_pricing_tiers, is_hidden, ticketing_mode, scanner_pin, slug) FROM stdin;
+1	Spot Night	long text	/storage/flyers/a.jpg	Club Nokai	123 Main St	2026-01-01 00:00:00	9:00 PM	2:00 AM	nightlife	u1	2026-01-01 10:00:00	Big Promo Co	DJ Kay Slay, Newcomer MC & DJ Zed	1	[{"label": "GA", "price": 20}]	f	in_app	1234	spot-night-2026-01-01
+2	Brunch	x	/objects/uploads/11111111-2222-3333-4444-555555555555	\N	\N	2026-01-02 00:00:00		\N	nightlife	u1	2026-01-01 10:00:00	Sunny Host	["Beyonc\\u00e9","Brand New Act"]	\N	[]	f	display	\N	brunch-2026-01-02
+3	Gala	x	https://abc.kirk.replit.dev/objects/uploads/abc	Warehouse Live	\N	2001-08-23 00:00:00	TBD	\N	music	u1	2026-01-01 10:00:00	TBA	Earth, Wind & Fire	3	\N	t	display	\N	gala-2001-08-23
+4	Late	x	gs://my-bucket/flyers/z.png	Totally Unknown	5 Nowhere Rd, Reno, NV	2026-01-04 00:00:00	22:00	04:00	nightlife	u1	2026-01-01 10:00:00	Mystery Promo / Other Promo	DJ Mike feat. Solo Artist	\N	[]	f	external	\N	late-2026-01-04
+5	Signed	x	https://storage.googleapis.com/b/o.jpg?X-Goog-Signature=abc&X-Goog-Expires=3600	Houston Spot	\N	2026-02-02 00:00:00	21:00	\N	nightlife	u1	2026-01-01 10:00:00	\N	\N	\N	[]	f	display	\N	signed-2026-02-02
+6	No flyer	x	\N	Nowhere	\N	2026-02-03 00:00:00	8:00 PM	\N	nightlife	u1	2026-01-01 10:00:00	\N	\N	\N	[]	f	display	\N	no-flyer-2026-02-03
 \.
 CREATE TABLE public.event_media (
     id character varying NOT NULL,
