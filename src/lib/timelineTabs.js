@@ -1,10 +1,9 @@
 // Carousel headings: the original highenergy.app puts a strip above the swiper: "Then" | date tabs | "Now".
 // Tapping a tab scrolls the carousel to that group's first event; the highlighted tab follows the event on screen.
 // Ported from events-page.tsx (dynamicTabs, formatTabDateRange, isBeforeEveningCutoff) onto our day-key helpers,
-// so it is Detroit-calendar based and has no UTC off-by-one. Differences from the original, on purpose:
-//   - "past" is time-aware (an event that ended earlier today is "then"), matching where the swiper opens;
-//   - labels and buckets otherwise match the original exactly (Last Week, Last Weekend, This Weekend, Next Week, Next Weekend,
-//     every past month); `maxPastMonths` is an opt-in cap only.
+// so it is Detroit-calendar based and has no UTC off-by-one. "Past" is date-only (an event stays current until
+// midnight Detroit), matching the original and eventStatus. Labels and buckets match the original exactly
+// (Last Week, Last Weekend, This Weekend, Next Week, Next Weekend, every past month); `maxPastMonths` is an opt-in cap only.
 import { addDays, dateKey, eventStatus, todayKey } from './eventTime.js'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
