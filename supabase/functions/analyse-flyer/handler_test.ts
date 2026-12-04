@@ -105,3 +105,80 @@ Deno.test("analyse-flyer: input validation, CORS, upstream errors", async () => 
   assertEquals(r.status, 502);
   assert(r.headers.get("Access-Control-Allow-Origin") === "*");
 });
+
+// ---- venue / people matching (match_entities RPC) ----
+const MATCH = {
+  venue: { decision: "link", venue_id: "v-1", score: 1, reason: "address_exact", candidates: [{ id: "v-1", name: "Club Nova", score: 1 }] },
+  people: [
+    { index: 1, name: "DJ A", role: "entertainer", type: null, decision: "choose", person_id: null, score: 0.7, reason: "tie", default: "p-1",
+      options: [{ id: "p-1", name: "DJ A1", score: 0.7 }, { id: "p-2", name: "DJ A2", score: 0.69 }], candidates: [] },
+    { index: 2, name: "Nova Crew", role: "promoter", type: null, decision: "new", person_id: null, score: 0, reason: "no_match", candidates: [] },
+  ],
+};
+
+function matchDeps(rpc: (init: RequestInit) => Response | Promise<Response>) {
+  const seen: { url: string; init: RequestInit }[] = [];
+  const d = deps({
+    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://proj.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "srk" } as Record<string, string>)[n],
+    fetch: ((url: string, init: RequestInit) => {
+      const u = String(url);
+      if (u.includes("api.x.ai")) {
+        return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(flyer) } }] })));
+      }
+      if (u.includes("/rest/v1/rpc/match_entities")) {
+        seen.push({ url: u, init });
+        return Promise.resolve(rpc(init));
+      }
+      return Promise.resolve(new Response(JSON.stringify([{ lat: "30.2672", lon: "-97.7431" }])));
+    }) as unknown as typeof fetch,
+  });
+  return { d, seen };
+}
+
+Deno.test("analyse-flyer: calls match_entities and adds matches without changing the existing fields", async () => {
+  const { d, seen } = matchDeps(() => new Response(JSON.stringify(MATCH)));
+  const out = await (await createHandler(d)(post({ imageBase64: "AAAA" }))).json();
+  // request: service role key, venue + people in billing order (entertainers, hosts, promoters)
+  assertEquals(seen.length, 1);
+  assertEquals(seen[0].url, "https://proj.supabase.co/rest/v1/rpc/match_entities");
+  const h = seen[0].init.headers as Record<string, string>;
+  assertEquals(h.apikey, "srk");
+  assertEquals(h.Authorization, "Bearer srk");
+  assertEquals(JSON.parse(String(seen[0].init.body)), {
+    p_venue: { name: "Club Nova", address: "100 Main St", city: "Austin", state: "TX" },
+    p_people: [{ name: "DJ A", role: "entertainer" }, { name: "Nova Crew", role: "promoter" }],
+  });
+  // additive
+  assertEquals(out.matches, MATCH);
+  assertEquals(out.match_error, null);
+  assertEquals(out.matches.venue.decision, "link");
+  assertEquals(out.matches.people[0].decision, "choose");
+  assertEquals(out.matches.people[0].options.length, 2);
+  // existing contract unchanged
+  assertEquals(out.event_date, "2026-12-11");
+  assertEquals(out.entertainers, ["DJ A"]);
+  assertEquals(out.promoters, ["Nova Crew"]);
+  assertEquals(out.tz, "America/Chicago");
+});
+
+Deno.test("analyse-flyer: a failing match_entities never fails the analysis", async () => {
+  const { d } = matchDeps(() => new Response('{"message":"function match_entities does not exist"}', { status: 404 }));
+  const res = await createHandler(d)(post({ imageBase64: "AAAA" }));
+  assertEquals(res.status, 200);
+  const out = await res.json();
+  assertEquals(out.matches, null);
+  assert(String(out.match_error).startsWith("match_entities 404"));
+  assertEquals(out.event_date, "2026-12-11");
+
+  const { d: d2 } = matchDeps(() => Promise.reject(new Error("network down")));
+  const out2 = await (await createHandler(d2)(post({ imageBase64: "AAAA" }))).json();
+  assertEquals(out2.matches, null);
+  assert(String(out2.match_error).includes("network down"));
+});
+
+Deno.test("analyse-flyer: without SUPABASE_URL matching is skipped, not an error", async () => {
+  const out = await (await createHandler(deps())(post({ imageBase64: "AAAA" }))).json();
+  assertEquals(out.matches, null);
+  assert(String(out.match_error).includes("matching skipped"));
+  assertEquals(out.title, "Neon Nights");
+});

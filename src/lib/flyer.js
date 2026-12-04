@@ -34,3 +34,24 @@ export function flyerAbsolute(url) {
   if (path === null) return u.startsWith('//') ? 'https:' + u : u
   return LEGACY_ORIGIN + path
 }
+
+// ---- from the legacy import (people-venues-matching) ----
+export const FLYER_ORIGIN = import.meta.env?.VITE_FLYER_ORIGIN || LEGACY_ORIGIN
+
+export function normalizeFlyerUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null
+  let u = raw.trim()
+  if (!u) return null
+  if (u.startsWith('blob:') || u.startsWith('data:')) return u
+  if (u.startsWith('gs://')) return 'https://storage.googleapis.com/' + u.slice(5)
+  if (/^https?:\/\/[^/]*(replit\.dev|repl\.co|replit\.app)(\/|$)/i.test(u)) u = u.replace(/^https?:\/\/[^/]+/i, '')
+  u = u.replace('/objects//objects/', '/objects/')
+  if (u.startsWith('/flyers/')) u = '/storage' + u
+  if (u.startsWith('/')) return FLYER_ORIGIN + u
+  return u
+}
+
+// true when the URL carries a signature that expires (these break after ~1 hour and should be re-uploaded / re-pointed)
+export function isSignedFlyerUrl(u) {
+  return !!u && /[?&](X-Goog-Signature|X-Goog-Expires|Expires|Signature)=/i.test(u)
+}
