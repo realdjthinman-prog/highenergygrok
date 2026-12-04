@@ -192,6 +192,28 @@ begin
   assert (select count(*) from event_people where event_id::text = r->>'event_id') = 2;
   assert (select roles from people where name = 'Mike Jones') @> array['promoter','host'];
 
+  -- F: the exact payload CreateEvent.jsx sends (src/lib/matching.js publishPayload): venue picked by id with
+  --    "update saved address" ticked, a person picked by id, an untouched "new" person, and the AI-vs-form corrections.
+  declare vfresh uuid := (select id from venues where name = 'Fresh Club'); pmike uuid := (select id from people where name = 'Mike Jones'); n_v int;
+  begin
+    r := publish_event(
+      '{"title":"F Night","event_date":"2026-12-18","start_time":"22:00","end_time":null,"flyer_url":"http://x/f2.jpg","venue":"Fresh Club","venue_address":"5 Other Rd","city":"Reno","state":"NV","ticket_pricing_tiers":[{"name":"GA","price":10,"quantity":100}],"ticketing_mode":"in_app","status":"active","performers":["Mike Jones"]}',
+      jsonb_build_object('name','Fresh Club','address','5 Other Rd','city','Reno','state','NV','timezone','America/Los_Angeles','venue_id',vfresh,'use_flyer_address',true),
+      jsonb_build_array(jsonb_build_object('name','Mike Jones','role','entertainer','person_id',pmike), '{"name":"Brand New Act","role":"entertainer"}'::jsonb),
+      '[{"field":"venue_address","original":"5 Othr Rd","corrected":"5 Other Rd","entity_type":"venue"}]');
+    assert (r->>'venue_id')::uuid = vfresh, 'picked venue id used: ' || r::text;
+    assert (select address from venues where id = vfresh) = '5 Other Rd, Reno, NV', 'use_flyer_address updated the saved address';
+    assert (select venue_id from events where id::text = r->>'event_id') = vfresh;
+    assert (select person_id from event_people where event_id::text = r->>'event_id' and billing_order = 1) = pmike, 'picked person id used';
+    assert (select roles from people where id = pmike) @> array['entertainer'], 'role added to the picked person';
+    assert exists (select 1 from people where name = 'Brand New Act'), 'untouched new person created';
+    assert (select corrected_fields from flyer_corrections where event_id::text = r->>'event_id') = array['venue_address'];
+    -- user overrode an address match with "New venue": create_new must not be re-linked by the race guard
+    select count(*) into n_v from venues;
+    r := publish_event('{"title":"G","event_date":"2026-12-19"}', '{"name":"Fresh Club Upstairs","address":"5 Other Rd, Reno, NV","create_new":true}', '[]');
+    assert (select count(*) from venues) = n_v + 1 and (r->>'venue_id')::uuid <> vfresh, 'create_new honoured';
+  end;
+
   -- E: atomicity: a bad role must roll back the whole publish (event row included)
   declare before_e int := (select count(*) from events); caught boolean := false;
   begin

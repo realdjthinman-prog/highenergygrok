@@ -10,10 +10,15 @@
  *   GOOGLE_MAPS_API_KEY             optional; if set Google Geocoding is used, otherwise Nominatim
  *   NOMINATIM_USER_AGENT            optional; set to "AppName/1.0 (contact@email)" per Nominatim policy
  *   DEFAULT_TZ                      optional, default "America/New_York"
+ *   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   set automatically by Supabase; used for the match_entities RPC
+ *
+ * After the AI call the venue and people are matched against the database (match_entities RPC). The response keeps
+ * every existing field and adds `matches` ({venue, people[]}, each with decision / candidates / reason) and `match_error`.
  */
 import { buildGrokRequestBody } from "../_shared/analyse-flyer-prompt.ts";
 import { type Geocoder, googleGeocoder, nominatimGeocoder, processDateInfo, type TzCache } from "../_shared/dateTz.ts";
 import { buildAnalyseResponse } from "../_shared/flyerResponse.ts";
+import { matchEntities } from "../_shared/matchEntities.ts";
 
 export const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -81,14 +86,17 @@ export function createHandler(deps: Deps) {
       return json({ error: `Flyer analysis failed: ${(e as Error).message}` }, 502);
     }
 
-    // ---- dates + timezone (deterministic post-processing) ----
-    const dates = await processDateInfo(flyer, {
-      refDate: deps.now(),
-      defaultTz: deps.env("DEFAULT_TZ") ?? "America/New_York",
-      geocoder: deps.geocoder ?? pickGeocoder(deps),
-      cache: deps.cache,
-    });
+    // ---- dates + timezone (deterministic post-processing) and venue/people matching, in parallel ----
+    const [dates, match] = await Promise.all([
+      processDateInfo(flyer, {
+        refDate: deps.now(),
+        defaultTz: deps.env("DEFAULT_TZ") ?? "America/New_York",
+        geocoder: deps.geocoder ?? pickGeocoder(deps),
+        cache: deps.cache,
+      }),
+      matchEntities(flyer, deps),
+    ]);
 
-    return json(buildAnalyseResponse(flyer, dates));
+    return json({ ...buildAnalyseResponse(flyer, dates), matches: match.matches, match_error: match.match_error });
   };
 }

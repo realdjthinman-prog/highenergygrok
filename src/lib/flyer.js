@@ -36,7 +36,7 @@ export function flyerAbsolute(url) {
 }
 
 // ---- from the legacy import (people-venues-matching) ----
-export const FLYER_ORIGIN = import.meta.env.VITE_FLYER_ORIGIN || LEGACY_ORIGIN
+export const FLYER_ORIGIN = import.meta.env?.VITE_FLYER_ORIGIN || LEGACY_ORIGIN
 
 export function normalizeFlyerUrl(raw) {
   if (!raw || typeof raw !== 'string') return null
