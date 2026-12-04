@@ -80,4 +80,20 @@ q -f $L/00_legacy_schema.sql -f "$tmp/legacy_staging.sql"
 q -f $L/15_load_legacy_events.sql >/dev/null; q -f $L/16_link_legacy_events.sql >/dev/null
 if q -f $M/20261205000000_matching_on_he_schema.sql 2>"$tmp/err"; then echo "FAIL: port migration should refuse bigint events.id"; exit 1; fi
 grep -q "events.id is bigint but event_people.event_id is uuid" "$tmp/err" && echo "bigint: port migration refused with a clear message (as designed)"
+# ── original feed rules: migration (twice), new-event default, diagnostic, optional discontinue preview/apply ──
+echo "── uuid: original feed rules migration + diagnostics"
+db=hee_test_feedrules
+psql -v ON_ERROR_STOP=1 -q -d postgres -c "drop database if exists $db" -c "create database $db"
+sed "s/:ID_TYPE/uuid/; s/:ID_DEFAULT/default gen_random_uuid()/" stub_events.sql | q
+q -f $M/20261203000000_events_legacy_columns.sql
+q -At -f original_feed_rules_test.sql >"$tmp/rules.out" 2>&1 || { cat "$tmp/rules.out"; echo "FAIL: original feed rules"; exit 1; }
+cat "$tmp/rules.out"; grep -q RULES_TEST_OK "$tmp/rules.out" && echo "original feed rules: PASSED"
+echo "── uuid: remove generated recurring copies (preview, apply twice, restore, tropical)"
+db=hee_test_removal
+psql -v ON_ERROR_STOP=1 -q -d postgres -c "drop database if exists $db" -c "create database $db"
+sed "s/:ID_TYPE/uuid/; s/:ID_DEFAULT/default gen_random_uuid()/" stub_events.sql | q
+q -f $M/20261203090000_he_people_venues_schema.sql -f $M/20261203000000_events_legacy_columns.sql -f $M/20261204000000_flyer_history.sql
+q -c "insert into people (name, roles, verified) values ('P One', array['entertainer'], true)" >/dev/null
+q -At -f remove_generated_copies_test.sql >"$tmp/removal.out" 2>&1 || { cat "$tmp/removal.out"; echo "FAIL: removal"; exit 1; }
+grep -v NOTICE "$tmp/removal.out"; grep -q REMOVE_TEST_OK "$tmp/removal.out" && echo "removal tests: PASSED"
 echo "ALL OK"

@@ -372,3 +372,13 @@ Deno.test("processDateInfo: bad model data never throws", async () => {
   assertEquals(recurring.recurring, "every Friday");
   assertEquals(recurring.occurrences, []);
 });
+
+Deno.test("inferYear: Afro Plus style flyer (printed THU, no year) lands on the first Thursday of that year only", () => {
+  const ref = new Date("2026-06-20T12:00:00Z");
+  // Thu Jul 2 2026 (first Thursday). A fixed day-of-month rolled by months would drift off Thursday; the printed weekday fixes the year.
+  const r = inferYear(7, 2, "THU", ref);
+  assertEquals([r.year, r.method, r.weekdayMatched], [2026, "weekday", true]);
+  // Aug 2 2026 is a Sunday, Aug 2 2027 a Monday: a printed THU matches neither year, so it is reported (needs review), never silently trusted.
+  const bad = inferYear(8, 2, "THU", ref);
+  assertEquals(bad.weekdayMatched, false);
+});
