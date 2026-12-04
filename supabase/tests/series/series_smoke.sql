@@ -1,5 +1,7 @@
 -- Behaviour checks for the series matcher on a tiny synthetic data set. Run on a scratch database after
 -- eval_schema.sql + the series migration (scripts/series-eval.mjs does this). Raises on the first failure.
+-- Arm auto-link for these inserts (they stand in for publish_event). Default in production is off.
+select set_config('he.series_auto', 'on', false);
 truncate public.event_people, public.events, public.people, public.venues, public.event_series cascade;
 insert into public.venues values ('00000000-0000-0000-0000-00000000000a', 'Brooksey''s Bar & Grill', '1 Main St'),
                                  ('00000000-0000-0000-0000-00000000000b', 'The Office Ultra Lounge', '20143 Livernois');
@@ -165,4 +167,69 @@ begin
   set constraints all immediate; set constraints all deferred;
   perform pg_temp.check((select recurring_group_id from events where id = c) = g, 'venue matched by street address: auto-linked');
 end $$;
+
+-- Auto-link policy: default off; legacy / import / archived rows are never auto-attached.
+do $$
+declare a uuid; b uuid; c uuid; d uuid; e uuid; g text; r record;
+begin
+  -- 1. without the flag, a direct insert is not auto-linked
+  perform set_config('he.series_auto', 'off', true);
+  truncate public.event_people, public.events, public.people, public.venues, public.event_series cascade;
+  insert into public.venues values ('00000000-0000-0000-0000-00000000000a', 'Brooksey''s Bar & Grill', '1 Main St');
+  a := pg_temp.ev('Quiet Night', '2026-07-03', 'a');
+  b := pg_temp.ev('Quiet Night', '2026-07-10', 'a');
+  perform pg_temp.check((select recurring_group_id from events where id = a) is null
+                    and (select recurring_group_id from events where id = b) is null, 'direct inserts do not auto-link when he.series_auto is off');
+  perform pg_temp.check((select inserted_via from events where id = a) is null, 'unstamped insert leaves inserted_via null');
+
+  -- 2. import flag stamps inserted_via and does not auto-link even if series_auto is on
+  perform set_config('he.series_auto', 'on', true);
+  perform set_config('he.importing', 'on', true);
+  c := pg_temp.ev('Quiet Night', '2026-07-17', 'a');
+  perform pg_temp.check((select inserted_via from events where id = c) = 'import', 'he.importing stamps inserted_via=import');
+  perform pg_temp.check((select recurring_group_id from events where id = c) is null, 'imported row is not auto-linked');
+  perform set_config('he.importing', 'off', true);
+
+  -- 3. a row with legacy_id is not auto-linked, and a new publish does not pull that standalone into a new group
+  perform set_config('he.series_auto', 'on', true);
+  truncate public.event_people, public.events, public.people, public.venues, public.event_series cascade;
+  insert into public.venues values ('00000000-0000-0000-0000-00000000000a', 'Brooksey''s Bar & Grill', '1 Main St'),
+                                   ('00000000-0000-0000-0000-00000000000b', 'The Office Ultra Lounge', '20143 Livernois');
+  insert into public.events (title, event_date, venue_id, venue, start_time, legacy_id)
+  values ('Afro Plus Dancehall', '2026-07-02'::timestamp at time zone 'UTC', '00000000-0000-0000-0000-00000000000b',
+          'The Office Ultra Lounge', '22:00', 'legacy-apd-1') returning id into a;
+  set constraints all immediate; set constraints all deferred;
+  perform pg_temp.check((select inserted_via from events where id = a) = 'legacy', 'legacy_id stamps inserted_via=legacy');
+  perform pg_temp.check((select recurring_group_id from events where id = a) is null, 'legacy insert is not auto-linked');
+  b := pg_temp.ev('Afro Plus Dancehall', '2026-08-06', 'b');  -- first Thursday, user publish
+  perform pg_temp.check((select recurring_group_id from events where id = b) is null, 'new upload does not auto-attach a legacy standalone');
+  perform pg_temp.check((select series_match_details->>'band' from events where id = b) in ('suggest', 'none'), 'legacy standalone is a suggestion, not auto');
+  perform pg_temp.check((select recurring_group_id from events where id = a) is null, 'legacy standalone stayed ungrouped');
+  -- manual link still works
+  perform public.link_event_series(b, a::text);
+  perform pg_temp.check((select recurring_group_id from events where id = a) is not null
+                    and (select recurring_group_id from events where id = a) = (select recurring_group_id from events where id = b),
+                    'link_event_series can attach a legacy standalone by hand');
+
+  -- 4. a new upload MAY auto-join a series that already exists (even if its members are legacy)
+  g := (select recurring_group_id from events where id = a);
+  c := pg_temp.ev('Afro Plus Dancehall', '2026-09-03', 'b');
+  perform pg_temp.check(g is not null and (select recurring_group_id from events where id = c) = g, 'new upload auto-joins an already-formed series');
+
+  -- 5. archived rows (removed_event_copies) are not candidates
+  truncate public.event_people, public.events, public.people, public.venues, public.event_series cascade;
+  insert into public.venues values ('00000000-0000-0000-0000-00000000000a', 'Brooksey''s Bar & Grill', '1 Main St');
+  a := pg_temp.ev('Hidden Copy Night', '2026-07-03', 'a');
+  create table if not exists public.removed_event_copies (
+    event_id text primary key, legacy_id text, group_id text, parent_legacy_id text,
+    removed_at timestamptz not null default now(), event jsonb not null default '{}'::jsonb, refs jsonb not null default '{}'::jsonb
+  );
+  insert into public.removed_event_copies (event_id, event) values (a::text, jsonb_build_object('id', a))
+    on conflict (event_id) do nothing;
+  b := pg_temp.ev('Hidden Copy Night', '2026-07-10', 'a');
+  perform pg_temp.check((select recurring_group_id from events where id = b) is null, 'archived event is not a match candidate');
+  delete from public.removed_event_copies where event_id = a::text;
+  drop table if exists public.removed_event_copies;
+end $$;
+
 \echo 'series smoke tests OK'

@@ -1,8 +1,9 @@
 # Automatic series detection
 
 Each date of a recurring party stays its own `events` row. The series is the shared `recurring_group_id` (a uuid
-stored as text). The `events_feed` view on `fix/series-collapse-visibility` shows one card per series; this branch
-fills `recurring_group_id` in when a flyer is published, and adds the rules that keep a series honest.
+stored as text). The feed (PR #11, `src/lib/feed.js`, migration `20261207000000_original_feed_rules.sql`) shows one
+card per series. This branch fills `recurring_group_id` in when a flyer is published, and adds the rules that keep a
+series honest. It does not redefine the feed.
 
 ## Hard rules
 
@@ -15,8 +16,10 @@ fills `recurring_group_id` in when a flyer is published, and adds the rules that
    every month with a different lineup each time, so the card for a date shows that date's lineup, and the
    previous / next buttons show the neighbouring dates' own lineups. An empty lineup stays empty ("Lineup not
    announced for this date"), never filled from another date.
-3. **Hide, never delete.** Anything that takes a date off the site sets `is_hidden` with a `hidden_reason`,
-   `hidden_at` and a `hidden_batch` id, and can be reversed.
+3. **This branch hides, never deletes.** `end_series` takes future dates off the site by setting `is_hidden` with a
+   `hidden_reason`, `hidden_at` and a `hidden_batch` id, and can be reversed. Removal of the old script-generated
+   copies (archive to `public.removed_event_copies`, then delete, with a restore file) is owned by PR #11
+   (`supabase/optional/` on `original-feed-rules`), not this branch.
 
 ## The umbrella: `event_series`
 One row per `recurring_group_id`, holding only: name, venue, cadence (frequency, weekday, nth), status (`active` or
@@ -49,17 +52,12 @@ happened.
 of the same series), `batch_future` (created in one batch, 14+ days ahead), `created_far_ahead` (45+ days ahead, weak).
 Confidence: **certain** = cloned from a parent and kept its flyer or description; **likely** = copied flyer plus a copied
 description, lineup or batch; **review** = only a reused flyer, or cloned but given its own flyer and description (a
-person worked on it). Only certain and likely rows are treated as copies. The matcher ignores them, so a copy on a
-date never blocks or attracts a real upload, and they don't count toward status.
+person worked on it). Only certain and likely rows are treated as copies. The matcher ignores them, and also ignores
+anything archived in `public.removed_event_copies` (PR #11's cleanup), so a copy never blocks or attracts a real upload,
+and they don't count toward status.
 
-### Cleanup (you run it, after reviewing)
-Files in `supabase/cleanup/`, run in the Supabase SQL editor after the series migration:
-1. `20261207_review_generated_copies.sql`: read-only. Counts per series, the exact rows the cleanup would hide, the
-   `review` rows it never touches, and the past copies it leaves alone.
-2. `20261207_hide_generated_copies.sql`: does nothing until `CONFIRMED` is changed to `true`. It hides certain/likely
-   copies dated **after today** (change `CUTOFF` for a different day, or set `ALSO_PAST_COPIES` for past ones), each
-   with `hidden_reason = 'generated copy (signals)'` and a batch id it prints.
-3. `20261207_undo_hide_generated_copies.sql`: lists the batches and un-hides one with `unhide_series_batch('<batch>')`.
+Removal of those copies is **not** in this branch. Use PR #11's `supabase/optional/preview_remove_generated_copies.sql`
+and `remove_generated_copies.sql` (archive, then delete, with `restore_generated_copies.sql` to undo).
 
 ## How a new event is matched
 1. **Candidates.** Rows within +/-800 days at the same venue (same `venue_id`, or the same normalized venue name or street
@@ -91,7 +89,13 @@ Files in `supabase/cleanup/`, run in the Supabase SQL editor after the series mi
 - `link_event_series(event, group_key)` links by hand (`manual`); `unlink_event_series(event)` removes it and opts it
   out. Anonymous callers may only change an event created in the last 2 hours; signed-in and service callers any.
 - `series_match_method` is auto, manual or legacy. Rows the legacy import grouped are tagged `legacy`.
-- Turn the trigger off for bulk imports: `select set_config('he.series_auto', 'off', true)`.
+- The auto-link trigger is **off by default**. Only `publish_event` turns it on, and only for a row with no
+  `legacy_id`. Direct SQL, the legacy loader, and imports never auto-link.
+- Importers must `select set_config('he.importing', 'on', true)` (transaction-local) so `inserted_via` is stamped
+  `import`, and should also set `legacy_id` when the row came from the old site. Leave `he.series_auto` unset.
+- Existing rows (legacy, imported, or anything not stamped `publish_event`) are only added to a series by
+  `link_event_series`. A new upload may auto-join a series that already exists; it will not pull a legacy or
+  imported standalone into a new group (that stays a "Link it" suggestion).
 
 ## RPCs and views
 `match_event_series_fields(...)` (preview before the row exists), `match_event_series(event_id)`,
@@ -134,3 +138,13 @@ Pairs that the old site's group ids call "false merges" are real repeats of one 
 
 111 copies in all (110 in the six series above, 1 more with the same flyer and no series); **38 are dated after today** and are what the default cleanup hides. Every one of them was created
 months ahead (some 8 months), with the seed's flyer, description and lineup.
+
+## Applying this migration
+
+Run this **after** PR #11's `20261207000000_original_feed_rules.sql`. Recommended: also run PR #11's generated-copy
+cleanup first, so deleted copies cannot be match candidates.
+
+1. Paste `supabase/migrations/20261207100000_series_auto_detect.sql` into the Supabase SQL editor and click Run.
+   It is idempotent (safe to run twice). It does not write event rows, does not delete, and does not redefine the feed.
+2. Paste `supabase/deploy/check_series_auto_detect.sql` and click Run. The first column should read `ok`, and
+   `publish_event_armed` should be `t`.

@@ -1,3 +1,5 @@
+-- These inserts stand in for publish_event, so arm auto-link and do not stamp legacy_id.
+select set_config('he.series_auto', 'on', false);
 -- Replays the old site's events through the matcher in upload order with the true series ids hidden.
 --   PGOPTIONS='-c he.skip_copies=1'  skips the old site's script-generated copies (see below), i.e. replays only
 --                                     events a person really uploaded - the only thing the new system will ever see.
@@ -20,11 +22,11 @@ begin
   for r in select * from legacy.events order by created_at::timestamp, date::timestamp, id loop
     if skip and exists (select 1 from legacy.copies where id = r.id) then continue; end if;
     insert into public.events (id, title, description, flyer_url, venue, venue_address, event_date, start_time, end_time,
-                               promoter, performers, status, is_hidden, venue_id, legacy_id, parent_legacy_id, created_at)
+                               promoter, performers, status, is_hidden, venue_id, parent_legacy_id, created_at)
     values (r.id::uuid, r.title, r.description, r.flyer_url, r.venue, r.venue_address, (r.date::timestamp at time zone 'UTC'),
             nullif(r.start_time, ''), nullif(r.end_time, ''), nullif(r.promoter, ''), nullif(r.performers, ''), r.status,
             false,    -- hiding is an admin action after the fact, not part of an upload
-            (select v.id from public.venues v where v.id::text = r.venue_id), r.id, nullif(r.parent_event_id, ''),
+            (select v.id from public.venues v where v.id::text = r.venue_id), nullif(r.parent_event_id, ''),
             r.created_at::timestamp at time zone 'UTC');
     insert into public.event_people (event_id, person_id, role)
     select r.id::uuid, p.user_id::uuid, case p.role when 'server_host' then 'host' else p.role end

@@ -19,8 +19,22 @@
 -- tiers or times from another date. The only rows written besides events' own series columns are in event_series
 -- (the umbrella: name, venue, cadence, status). See docs/series-auto-detect/README.md.
 --
--- Idempotent. Needs pg_trgm (installed in schema "extensions", as Supabase does). Independent of the events_feed
--- migration on fix/series-collapse-visibility: both only read/write recurring_group_id (uuid stored as text).
+-- AUTO-LINK POLICY: the deferred trigger is OFF by default. It only runs when publish_event has set
+-- he.series_auto = 'on' for the transaction (and only for that insert). Direct SQL, the legacy loader, Task Runner's
+-- 48-event import, and anything with a legacy_id or inserted_via of import/legacy are never auto-linked. Existing
+-- rows can only be added to a series by the manual RPC link_event_series. A new upload may auto-join an already
+-- existing series, but it will not pull a legacy/imported standalone into a new group (that stays a suggestion).
+-- Hidden rows and rows archived in public.removed_event_copies (if that table exists) are never candidates and
+-- are never auto-attached. Importers should `select set_config('he.importing', 'on', true)` (transaction-local)
+-- so inserted_via is stamped 'import'. They may also leave he.series_auto unset (the default) or set it to 'off'.
+--
+-- HARD RULE (continued): end_series / reopen_series / unhide_series_batch only set is_hidden; they never delete.
+-- Generated-copy removal (archive then delete) is owned by branch original-feed-rules, not this file.
+--
+-- Idempotent. Needs pg_trgm (installed in schema "extensions", as Supabase does). Independent of the feed on
+-- original-feed-rules (PR #11, migration 20261207000000): this file does not create or replace events_feed,
+-- main_page_status, or any feed object. Both only read/write recurring_group_id (uuid stored as text).
+-- Run AFTER 20261207000000_original_feed_rules.sql.
 
 create extension if not exists pg_trgm with schema extensions;
 
@@ -54,7 +68,8 @@ alter table public.events
   -- why / when / by which action a row was hidden (reversible: unhide by batch)
   add column if not exists hidden_reason             text,
   add column if not exists hidden_at                 timestamptz,
-  add column if not exists hidden_batch              text;
+  add column if not exists hidden_batch              text,
+  add column if not exists inserted_via              text;         -- publish_event | import | legacy; auto-link only for publish_event
 
 do $$ begin
   alter table public.events add constraint events_series_match_method_chk
@@ -64,12 +79,60 @@ exception when duplicate_object then null; end $$;
 comment on column public.events.series_match_score   is 'Matcher score (0..1) of the link into recurring_group_id. NULL for manual/legacy links.';
 comment on column public.events.series_match_method  is 'How the row joined its series: auto (matcher), manual (a person chose), legacy (backfilled from the old site).';
 comment on column public.events.series_match_details is 'Matcher audit: best candidate, component scores, suggestion / duplicate_of when not auto-linked.';
-comment on column public.events.hidden_batch is 'Id of the action that hid the row (generated-copy cleanup or end_series). unhide_series_batch(batch) reverses it.';
+comment on column public.events.hidden_batch is 'Id of the action that hid the row (end_series or a hide batch). unhide_series_batch(batch) reverses it.';
+comment on column public.events.inserted_via is 'How the row was created: publish_event (a person used Create Event), import, or legacy. Auto-link only runs for publish_event.';
+
 comment on column public.events.series_opt_out       is 'Someone said this event is not part of a series; the matcher never auto-links it.';
 
 -- Rows the legacy backfill already grouped.
 update public.events set series_match_method = 'legacy'
  where recurring_group_id is not null and series_match_method is null;
+update public.events set inserted_via = 'legacy' where nullif(btrim(legacy_id), '') is not null and inserted_via is null;
+
+-- Stamp how a row was created (before insert). publish_event sets he.series_auto='on'; importers set he.importing='on'.
+create or replace function public.he_series_stamp_source() returns trigger
+language plpgsql as $$
+begin
+  if nullif(btrim(new.legacy_id), '') is not null then
+    new.inserted_via := coalesce(nullif(btrim(new.inserted_via), ''), 'legacy');
+  elsif coalesce(current_setting('he.importing', true), '') = 'on' then
+    new.inserted_via := coalesce(nullif(btrim(new.inserted_via), ''), 'import');
+  elsif coalesce(current_setting('he.series_auto', true), '') = 'on' then
+    new.inserted_via := coalesce(nullif(btrim(new.inserted_via), ''), 'publish_event');
+  end if;
+  return new;
+end $$;
+drop trigger if exists events_series_stamp_source on public.events;
+create trigger events_series_stamp_source before insert on public.events
+  for each row execute function public.he_series_stamp_source();
+
+-- True when this event id (or its legacy_id) was archived by the generated-copy cleanup (removed_event_copies).
+-- The table is created by original-feed-rules' optional cleanup; if it is not there yet, nothing is archived.
+create or replace function public.he_series_is_archived(p_id uuid, p_legacy text default null)
+returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare n int;
+begin
+  if to_regclass('public.removed_event_copies') is null then return false; end if;
+  execute 'select count(*) from public.removed_event_copies r
+            where r.event_id = $1 or ($2 is not null and r.legacy_id = $2)'
+     into n using p_id::text, nullif(btrim(p_legacy), '');
+  return n > 0;
+end $$;
+
+-- True if a standalone event may be pulled into a NEW group automatically (paired with a fresh publish).
+-- Legacy, imported, hidden, opted-out and archived rows are false: they only join a series via link_event_series.
+-- An already-formed series (recurring_group_id set) can still receive a new upload without this check on each member.
+create or replace function public.he_series_may_auto_attach(p_id uuid)
+returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare e record;
+begin
+  select id, legacy_id, inserted_via, is_hidden, series_opt_out into e from public.events where id = p_id;
+  if not found then return false; end if;
+  if coalesce(e.is_hidden, false) or coalesce(e.series_opt_out, false) then return false; end if;
+  if public.he_series_is_archived(e.id, e.legacy_id) then return false; end if;
+  if nullif(btrim(e.legacy_id), '') is not null then return false; end if;
+  return coalesce(e.inserted_via, '') = 'publish_event';
+end $$;
 
 -- 2. Normalizers -------------------------------------------------------------------------------------------------
 -- Title -> comparable words: lowercase, punctuation/emoji out, '&'/'+' unified, years, ordinals ("22nd"), dates,
@@ -334,6 +397,7 @@ begin
        -- hidden rows and script-generated copies are not real occurrences: they never attract or block a real upload
        and not coalesce(e.is_hidden, false)
        and not exists (select 1 from public.series_generated_copies gc where gc.event_id = e.id and gc.confidence in ('certain', 'likely'))
+       and not public.he_series_is_archived(e.id, e.legacy_id)
        -- a row already flagged as a duplicate upload (and left out of every series) never seeds a new series
        and not (coalesce(btrim(e.recurring_group_id), '') = '' and e.series_match_details->>'band' = 'duplicate')
        and public.he_series_day(e.event_date) between p_event_date - 800 and p_event_date + 800
@@ -349,6 +413,7 @@ begin
      where (p_exclude_id is null or e.id <> p_exclude_id)
        and not coalesce(e.is_hidden, false)
        and not exists (select 1 from public.series_generated_copies gc where gc.event_id = e.id and gc.confidence in ('certain', 'likely'))
+       and not public.he_series_is_archived(e.id, e.legacy_id)
   ),
   people as (
     select grp.gk, array_agg(distinct n) filter (where n is not null) as names
@@ -404,7 +469,11 @@ begin
                 else (select count(*) from unnest(my_names) x where x = any (pe.names))::real
                      / least(cardinality(my_names), cardinality(pe.names)) end::real as p,
            case when a.tdiff is null then null when a.tdiff <= 30 then 1 when a.tdiff <= 90 then 0.5 else 0 end::real as s,
-           coalesce(es.status = 'ended', false) as ended      -- an ended series never takes a new date by itself
+           coalesce(es.status = 'ended', false) as ended,      -- an ended series never takes a new date by itself
+           -- auto-join is allowed to an already-formed series, or to a standalone that was itself a user publish
+           (exists (select 1 from public.events x where x.recurring_group_id = a.gk)
+            or (a.gk ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                and public.he_series_may_auto_attach(a.gk::uuid))) as auto_ok
       from agg a
       left join people pe on pe.gk = a.gk
       left join public.event_series es on es.id = a.gk
@@ -414,10 +483,10 @@ begin
          s.n, s.d1, s.d2, s.nd, s.pd, s.pid, s.nid,
          case when s.n >= 2 then s.f end, case when s.n >= 2 then s.dow end, case when s.n >= 2 then s.mo end,
          public.he_series_score(s.t, s.v, s.c, s.p, s.s) as sc,
-         public.he_series_band(public.he_series_score(s.t, s.v, s.c, s.p, s.s), s.t, s.v, s.c, s.p, s.s, s.exact and not s.ended, s.same_junk),
+         public.he_series_band(public.he_series_score(s.t, s.v, s.c, s.p, s.s), s.t, s.v, s.c, s.p, s.s, s.exact and not s.ended and s.auto_ok, s.same_junk),
          s.t, s.v, s.c, s.p, s.s, s.dup, s.exact
     from scored s
-   order by case public.he_series_band(public.he_series_score(s.t, s.v, s.c, s.p, s.s), s.t, s.v, s.c, s.p, s.s, s.exact and not s.ended, s.same_junk)
+   order by case public.he_series_band(public.he_series_score(s.t, s.v, s.c, s.p, s.s), s.t, s.v, s.c, s.p, s.s, s.exact and not s.ended and s.auto_ok, s.same_junk)
               when 'auto' then 0 when 'duplicate' then 1 when 'suggest' then 2 else 3 end,
             sc desc nulls last, s.n desc, s.gk
    limit greatest(p_limit, 1);
@@ -537,6 +606,10 @@ begin
   if p_group ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
      and exists (select 1 from public.events where id = p_group::uuid and coalesce(btrim(recurring_group_id), '') = '') then
     other := p_group::uuid;
+    -- auto never pulls a legacy / imported / archived / hidden standalone into a new group; manual link still can
+    if p_method = 'auto' and not public.he_series_may_auto_attach(other) then
+      raise exception 'auto-link cannot attach event % (not a user publish)', other;
+    end if;
     g := gen_random_uuid()::text;
     update public.events set recurring_group_id = g, series_match_method = coalesce(series_match_method, p_method), series_matched_at = now()
      where id = other;
@@ -566,6 +639,11 @@ begin
   if e.series_opt_out or coalesce(btrim(e.recurring_group_id), '') <> '' then
     return jsonb_build_object('band', 'skipped', 'reason', case when e.series_opt_out then 'opt_out' else 'already_in_series' end);
   end if;
+  -- only a row that just arrived through publish_event is auto-linked; everything else waits for link_event_series
+  if coalesce(e.is_hidden, false) or public.he_series_is_archived(e.id, e.legacy_id)
+     or nullif(btrim(e.legacy_id), '') is not null or coalesce(e.inserted_via, '') <> 'publish_event' then
+    return jsonb_build_object('band', 'skipped', 'reason', 'not_a_user_publish');
+  end if;
   select * into m from public.match_event_series(p_event_id, 1) limit 1;
   if not found then
     update public.events set series_match_details = jsonb_build_object('band', 'none', 'at', now()) where id = p_event_id;
@@ -584,14 +662,14 @@ begin
   return d || jsonb_build_object('linked', false);
 end $$;
 
--- Trigger: every new row goes through the matcher unless it arrived already in a series or opted out. Deferred to
--- the end of the transaction so promoters/hosts written right after the event (publish_event) are seen, and so a
--- later statement in the same transaction that sets recurring_group_id / series_opt_out wins.
--- Set he.series_auto = 'off' (set_config) to skip it, e.g. during bulk imports.
+-- Trigger: OFF by default. Only publish_event turns it on (he.series_auto = 'on', transaction-local) for a user
+-- upload. Deferred to the end of the transaction so promoters/hosts written right after the event are seen, and so
+-- a later statement in the same transaction that sets recurring_group_id / series_opt_out wins.
+-- Importers: leave the setting unset, or set he.importing = 'on' (and/or he.series_auto = 'off').
 create or replace function public.he_series_after_insert() returns trigger
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 begin
-  if coalesce(current_setting('he.series_auto', true), '') <> 'off' then
+  if coalesce(current_setting('he.series_auto', true), '') = 'on' then
     perform public.assign_event_series(new.id);
   end if;
   return null;
@@ -599,7 +677,7 @@ end $$;
 drop trigger if exists events_series_auto on public.events;
 create constraint trigger events_series_auto after insert on public.events
   deferrable initially deferred
-  for each row when (new.recurring_group_id is null and not new.series_opt_out)
+  for each row when (new.recurring_group_id is null and not new.series_opt_out and new.legacy_id is null)
   execute function public.he_series_after_insert();
 
 -- Public RPCs for the create form: link to a chosen series / say "not part of a series". Anonymous callers may only
@@ -702,7 +780,7 @@ select f.id as event_id, f.recurring_group_id as series_id, f.title, f.event_day
             when f.f_flyer or (f.f_parent and f.f_lineup) then 'review' end as confidence
   from flagged f
  where (f.f_parent and (f.f_flyer or f.f_desc or f.f_lineup)) or f.f_flyer or (f.f_desc and f.f_lineup and f.f_batch);
-comment on view public.series_generated_copies is 'Read-only: rows that look like script-generated copies of another date. See series_future_occurrences and supabase/cleanup/.';
+comment on view public.series_generated_copies is 'Read-only: rows that look like script-generated copies of another date. Removal of those copies is owned by original-feed-rules (archive to removed_event_copies, then delete).';
 
 -- Every future-dated occurrence of every series, hidden or not, real or generated: the place to find "all the
 -- future dates" of a series (e.g. before ending it).
@@ -842,3 +920,45 @@ revoke all on function public.end_series(text, date, text) from public, anon;
 revoke all on function public.reopen_series(text) from public, anon;
 revoke all on function public.unhide_series_batch(text) from public, anon;
 grant execute on function public.end_series(text, date, text), public.reopen_series(text), public.unhide_series_batch(text) to authenticated, service_role;
+
+-- 9. Arm auto-link only for publish_event ---------------------------------------------------------------
+-- If public.publish_event exists (matching / restrict-anon-publish migrations), wrap it so a user publish
+-- sets he.series_auto = 'on' for the transaction. Re-running this file after 20261206 is re-applied is safe:
+-- a replaced (unwrapped) publish_event is parked again and re-wrapped. Direct calls to publish_event_core
+-- do not arm the trigger. A publish that carries a legacy_id is not armed. On schemas without publish_event
+-- (eval/smoke) this section is a no-op.
+do $wrap$
+declare def text;
+begin
+  if to_regprocedure('public.publish_event(jsonb,jsonb,jsonb,jsonb)') is null then
+    return;
+  end if;
+  def := pg_get_functiondef('public.publish_event(jsonb,jsonb,jsonb,jsonb)'::regprocedure);
+  if def not like '%he.series_auto%' then
+    if to_regprocedure('public.publish_event_gated(jsonb,jsonb,jsonb,jsonb)') is not null then
+      drop function public.publish_event_gated(jsonb, jsonb, jsonb, jsonb);
+    end if;
+    alter function public.publish_event(jsonb, jsonb, jsonb, jsonb) rename to publish_event_gated;
+    execute $fn$
+      create or replace function public.publish_event(
+        p_event jsonb, p_venue jsonb default null, p_people jsonb default '[]'::jsonb, p_corrections jsonb default '[]'::jsonb)
+      returns jsonb language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+      begin
+        if to_regprocedure('public.publish_event_gated(jsonb,jsonb,jsonb,jsonb)') is null then
+          raise exception 'publish_event_gated missing: re-run 20261206000000_restrict_anon_publish.sql, then this migration';
+        end if;
+        if nullif(btrim(p_event->>'legacy_id'), '') is null then
+          perform set_config('he.series_auto', 'on', true);
+        else
+          perform set_config('he.series_auto', 'off', true);
+        end if;
+        return public.publish_event_gated(p_event, p_venue, p_people, p_corrections);
+      end $$;
+    $fn$;
+    execute 'revoke all on function public.publish_event_gated(jsonb, jsonb, jsonb, jsonb) from public, anon, authenticated';
+    execute 'grant execute on function public.publish_event(jsonb, jsonb, jsonb, jsonb) to anon, authenticated, service_role';
+  end if;
+end
+$wrap$;
+revoke all on function public.he_series_is_archived(uuid, text) from public, anon, authenticated;
+revoke all on function public.he_series_may_auto_attach(uuid) from public, anon, authenticated;

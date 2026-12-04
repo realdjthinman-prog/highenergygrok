@@ -18,7 +18,8 @@ const walk = (d, out = []) => {
 }
 
 // 1. SQL: series migration + cleanup scripts never insert / copy event rows
-const sqlFiles = ['supabase/migrations/20261206010000_series_auto_detect.sql', ...walk('supabase/cleanup').filter(f => f.endsWith('.sql'))]
+const sqlFiles = ['supabase/migrations/20261207100000_series_auto_detect.sql']
+// Task Runner owns generated-copy removal (supabase/optional on original-feed-rules). This branch has no cleanup SQL.
 for (const f of sqlFiles) {
   const sql = stripSql(read(f))
   assert.ok(!/\binsert\s+into\s+(public\.)?events\b/i.test(sql), `${f} must not insert into events`)
@@ -31,7 +32,7 @@ for (const f of sqlFiles) {
 const mig = stripSql(read(sqlFiles[0]))
 const updates = [...mig.matchAll(/update\s+public\.events\s+(?:e\s+)?set\s+([\s\S]*?)\s+(?:from|where)\b/gi)].map(m => m[1])
 assert.ok(updates.length >= 5, 'scan found the migration updates')
-const allowedCol = /^(recurring_group_id|series_match_\w+|series_matched_at|series_opt_out|is_hidden|hidden_\w+|is_recurring|recurring_\w+|updated_at)$/
+const allowedCol = /^(recurring_group_id|series_match_\w+|series_matched_at|series_opt_out|is_hidden|hidden_\w+|is_recurring|recurring_\w+|updated_at|inserted_via)$/
 for (const u of updates) {
   for (const m of u.matchAll(/(?:^|,)\s*(\w+)\s*=/g)) assert.ok(allowedCol.test(m[1]), `unexpected column write in series SQL: ${m[1]}`)
 }
