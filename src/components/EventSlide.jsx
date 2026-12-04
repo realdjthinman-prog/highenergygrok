@@ -1,22 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  eventStatus, formatDay, formatTimeRange, formatPrice, mapsUrl, dateKey, todayKey, dayDiff,
-} from '../lib/eventTime'
-import { eventTitle, calmTitle } from '../lib/text'
+import { eventStatus, mapsUrl, glanceWhen, ticketPriceLabel } from '../lib/eventTime'
+import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
 import { externalUrl } from '../lib/url'
 import { entertainersOf } from '../lib/follow'
 import { useFlyerAccent } from '../lib/useAccent'
 import EntertainerChip from './EntertainerChip'
 import ActionRail from './ActionRail'
+import { MapPinIcon } from './Icons'
 
-// Date colour mirrors the original's "proximity" cue, but softened: live red, tonight/tomorrow amber, then gold;
-// past is grey. One colour per card, used only on the date line.
-function dateColor(ev, status, now) {
+// One accent colour on the when-line: live/starting-soon in red, tonight/tomorrow in amber, else gold. Past is grey.
+function whenColor(when, status) {
   if (status === 'past') return 'text-gray-400'
-  if (status === 'live') return 'text-red-400'
-  const diff = dayDiff(todayKey(ev.event_tz || 'America/Detroit', now), dateKey(ev.event_date))
-  return diff <= 1 ? 'text-amber-400' : 'text-brand'
+  if (status === 'live' || when.soon) return 'text-red-400'
+  if (when.lead === 'Tonight' || when.lead === 'Tomorrow' || when.lead === 'Today') return 'text-amber-400'
+  return 'text-brand'
 }
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -31,29 +29,28 @@ function useFlash(ms = 1800) {
 
 const MAX_CHIPS = 3
 
-// One event as its own ID card. Hierarchy, top to bottom: flyer + action rail, date and time, title, venue, then
-// the lineup and fine print. No tinted edge or wash: the card is a plain surface, the flyer colour only appears on
-// active rail buttons, so nothing competes with the flyer or the facts.
+// ID card hierarchy, at a glance: title, when, venue, entertainers, price, then a clamped description.
 export default function EventSlide({
   ev, now, index, total, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
 }) {
   const status = eventStatus(ev, now)
+  const when = glanceWhen(ev, now)
   const title = eventTitle(ev)
   const entertainers = entertainersOf(ev)
   const followedN = entertainers.filter(e => follows.has(e.key)).length
   const accent = useFlyerAccent(flyerSrc(ev.flyer_url, { w: 400 }))
-  const tiers = Array.isArray(ev.ticket_pricing_tiers) ? ev.ticket_pricing_tiers.filter(t => t && (t.name || t.price != null)) : []
-  let prices = tiers.map(t => [t.name, formatPrice(t.price)].filter(Boolean).join(' ')).join(' · ')
-  if (!prices && ev.ticket_price != null && ev.ticket_price !== '') prices = Number(ev.ticket_price) === 0 ? 'Free entry' : `Entry ${formatPrice(ev.ticket_price)}`
+  const price = ticketPriceLabel(ev)
   const ticketUrl = externalUrl(ev.ticket_url)
-  const time = formatTimeRange(ev.start_time, ev.end_time)
-  const place = [ev.city, ev.state].filter(Boolean).join(', ')
-  const address = [ev.venue_address, place].filter(Boolean).join(', ')
-  const venue = ev.venue ? calmTitle(ev.venue) : ''
-  // Many rows repeat the venue name in the address field; show it once.
-  const addressLine = address && norm(address) !== norm(venue) && !(venue && norm(address).startsWith(norm(venue))) ? address : ''
+  const venueName = ev.venue ? calmTitle(ev.venue) : ''
+  const venueIsAddress = looksLikeAddress(venueName)
+  const city = ev.city || cityFromAddress(ev.venue_address)
+  const street = ev.venue_address && !city ? ev.venue_address : (ev.venue_address && !norm(ev.venue_address).includes(norm(city)) ? ev.venue_address.split(',')[0] : '')
+  // Don't repeat the venue name as the street, and don't lead with a street if the venue already is that address.
+  const mutedPlace = city || (!venueIsAddress && street && norm(street) !== norm(venueName) && !norm(street).startsWith(norm(venueName)) ? street : '')
+  const placeLabel = venueName || street
   const cancelled = ev.status === 'cancelled' || ev.status === 'postponed'
   const src = flyerSrc(ev.flyer_url, { w: 700 })
+  const fine = [ev.age_restriction, ev.dress_code].filter(Boolean).join(' · ')
 
   const [expanded, setExpanded] = useState(false)
   const [allChips, setAllChips] = useState(false)
@@ -71,12 +68,11 @@ export default function EventSlide({
     : `Follow ${entertainers.length === 1 ? entertainers[0].name : `all ${entertainers.length} entertainers`}`
   const chips = allChips ? entertainers : entertainers.slice(0, MAX_CHIPS)
   const hiddenChips = entertainers.length - chips.length
-  const statusText = status === 'live' ? 'Happening now' : status === 'past' ? 'Past' : ''
-  const fine = [prices, ev.age_restriction, ev.dress_code].filter(Boolean).join(' · ')
+  const whenText = [when.lead, when.start].filter(Boolean).join(' · ')
 
   return (
     <article
-      aria-label={`${title}${statusText ? `, ${statusText}` : ''}`}
+      aria-label={`${title}${when.lead ? `, ${when.lead}` : ''}`}
       data-status={status}
       data-testid="event-slide"
       style={{ '--accent': `${accent.h} ${accent.s}% ${accent.l}%`, '--accent-text': `${accent.h} ${Math.min(accent.s, 80)}% 74%`, '--accent-fg': accent.fg }}
@@ -111,63 +107,67 @@ export default function EventSlide({
           calBurst={calBurst}
           followBurst={followBurst}
           upcoming={status !== 'past'}
+          ticketUrl={ticketUrl}
+          ticketPrice={price}
           onShare={share}
           onFollow={() => { onToggleAll(ev, entertainers); setFollowBurst(b => b + 1) }}
           onCalendar={() => { onCalendar(ev); flashCal() }}
         />
       </div>
 
-      <div className="mt-4 space-y-1 px-1">
-        <p className={`text-sm font-semibold ${dateColor(ev, status, now)}`} data-testid="slide-date">
-          {[formatDay(ev.event_date, now), time].filter(Boolean).join(' · ')}
-          {statusText && <span className={`ml-2 text-xs font-medium ${status === 'live' ? 'text-red-400' : 'text-gray-500'}`} data-testid="status-chip">{statusText}</span>}
+      <div className="mt-4 space-y-1.5 px-1">
+        <h2 className="text-[1.45rem] font-semibold leading-snug tracking-tight text-balance break-words line-clamp-2" data-testid="slide-title">{title}</h2>
+        <p className={`text-sm font-semibold tabular-nums ${whenColor(when, status)}`} data-testid="slide-date">
+          {(status === 'live' || when.soon) && (
+            <span className={`mr-1.5 inline-block h-1.5 w-1.5 translate-y-[-1px] rounded-full bg-current ${status === 'live' ? 'animate-pulse' : ''}`} aria-hidden="true" />
+          )}
+          {whenText}
         </p>
-        <h2 className="text-xl font-semibold leading-snug tracking-tight text-balance break-words line-clamp-2">{title}</h2>
-        {venue && (
-          <p className="text-sm text-gray-300">
+        {placeLabel && (
+          <p className="text-[15px] leading-snug text-gray-200">
             <a
               href={mapsUrl(ev.venue, ev.venue_address, ev.city, ev.state)}
               target="_blank"
               rel="noopener noreferrer"
-              className="-my-2.5 inline-flex min-h-[44px] max-w-full items-center break-words"
-              aria-label={`${venue}${addressLine ? `, ${addressLine}` : ''}. Open map`}
+              className="-my-2.5 inline-flex min-h-[44px] max-w-full items-center gap-1.5 overflow-hidden"
+              aria-label={`${placeLabel}${mutedPlace ? `, ${mutedPlace}` : ''}. Open map`}
             >
-              <span className="truncate">{venue}</span>
-              {addressLine && <span className="ml-1.5 truncate text-gray-500">· {addressLine}</span>}
+              <MapPinIcon width="14" height="14" className="shrink-0 text-gray-500" />
+              <span className="min-w-0 truncate">
+                <span className="font-medium">{placeLabel}</span>
+                {mutedPlace && <span className="text-gray-500"> · {mutedPlace}</span>}
+              </span>
             </a>
           </p>
         )}
-        {!venue && addressLine && <p className="text-sm text-gray-400">{addressLine}</p>}
+        {entertainers.length > 0 && (
+          <div className="flex flex-wrap gap-x-1.5" data-testid="entertainers">
+            {chips.map(e => (
+              <EntertainerChip key={e.key} name={e.name} following={follows.has(e.key)} onToggle={() => { onToggleFollow(e) }} />
+            ))}
+            {hiddenChips > 0 && (
+              <button type="button" onClick={() => setAllChips(true)} className="-my-1.5 min-h-[44px] px-2 text-sm text-gray-400">+{hiddenChips} more</button>
+            )}
+          </div>
+        )}
+        {(price || ticketUrl) && (
+          <p className="text-base font-semibold tracking-tight text-gray-100" data-testid="slide-price">
+            {ticketUrl ? (
+              <a href={ticketUrl} target="_blank" rel="noopener noreferrer" className="-my-2.5 inline-flex min-h-[44px] items-center gap-1" data-testid="tickets-link">
+                {price || 'Tickets'}
+                <span className="text-xs font-medium text-gray-500">↗</span>
+              </a>
+            ) : price}
+          </p>
+        )}
+        {fine && <p className="text-xs text-gray-500">{fine}</p>}
+        {ev.description && (
+          <button type="button" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} className="block w-full pt-0.5 text-left">
+            <span className={`text-sm leading-relaxed text-gray-500 ${expanded ? 'block' : 'line-clamp-2'}`}>{ev.description}</span>
+          </button>
+        )}
+        {expanded && ev.special_details && <p className="text-sm leading-relaxed text-gray-500">{ev.special_details}</p>}
       </div>
-
-      {(entertainers.length > 0 || fine || ticketUrl || ev.description) && (
-        <div className="mt-2 space-y-1 px-1">
-          {entertainers.length > 0 && (
-            <div className="flex flex-wrap gap-x-1.5" data-testid="entertainers">
-              {chips.map(e => (
-                <EntertainerChip key={e.key} name={e.name} following={follows.has(e.key)} onToggle={() => { onToggleFollow(e) }} />
-              ))}
-              {hiddenChips > 0 && (
-                <button type="button" onClick={() => setAllChips(true)} className="-my-1.5 min-h-[44px] px-2 text-sm text-gray-400">+{hiddenChips} more</button>
-              )}
-            </div>
-          )}
-          {ev.description && (
-            <button type="button" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} className="block w-full text-left">
-              <span className={`text-sm leading-relaxed text-gray-400 ${expanded ? "block" : "line-clamp-2"}`}>{ev.description}</span>
-            </button>
-          )}
-          {expanded && ev.special_details && <p className="text-sm leading-relaxed text-gray-400">{ev.special_details}</p>}
-          {(fine || ticketUrl) && (
-            <p className="flex flex-wrap items-center gap-x-2 text-xs text-gray-500">
-              {fine}
-              {ticketUrl && (
-                <a href={ticketUrl} target="_blank" rel="noopener noreferrer" className="-my-2.5 inline-flex min-h-[44px] items-center underline decoration-white/20 underline-offset-2" data-testid="tickets-link">Tickets ↗</a>
-              )}
-            </p>
-          )}
-        </div>
-      )}
       <p className="sr-only">Event {index + 1} of {total}</p>
     </article>
   )
