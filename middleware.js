@@ -40,7 +40,8 @@ export async function fetchEvent(id, fetchImpl = fetch) {
     const res = await fetchImpl(url, { signal: ctl.signal, headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, Accept: 'application/json' } })
     if (!res.ok) return null
     const rows = await res.json()
-    return Array.isArray(rows) && rows[0] ? rows[0] : null
+    const ev = Array.isArray(rows) && rows[0] ? rows[0] : null
+    return ev && (ev.status === 'removed' || ev.removed_at) ? null : ev // a removed event shares like a missing one
   } catch { return null } finally { clearTimeout(timer) }
 }
 

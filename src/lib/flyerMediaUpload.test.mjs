@@ -35,7 +35,7 @@ assert.equal(r.flyer_media_type, 'gif'); assert.ok(r.flyer_media_url.endsWith('.
 // plain image: one upload, like before
 sb = mock(); const img = { name: 'f.png', type: 'image/png', size: 5 }
 r = await uploadFlyerMedia(sb, img, { kind: 'image', posterBlob: null })
-assert.equal(sb.calls.uploads.length, 1); assert.deepEqual({ ...r, flyer_url: 'x' }, { flyer_url: 'x', flyer_media_type: 'image', flyer_media_url: null })
+assert.equal(sb.calls.uploads.length, 1); assert.equal(r.flyer_media_type, 'image'); assert.equal(r.flyer_media_url, null); assert.deepEqual(r.storage_paths, [sb.calls.uploads[0].path])
 assert.ok(r.flyer_url.endsWith('.png'))
 
 // bucket refuses the video: the message says what to do
@@ -49,3 +49,9 @@ sb = mock(); assert.equal(await attachFlyerMedia(sb, 'ev-1', { flyer_media_type:
 sb = mock({ failOn: 'rpc' }); const warn = console.warn; console.warn = () => {}
 assert.equal(await attachFlyerMedia(sb, 'ev-1', { flyer_media_type: 'gif', flyer_media_url: PUB + 'a.gif' }), false); console.warn = warn
 console.log('flyerMedia upload tests passed')
+
+// signed-in user: objects go under u/<uid>/ (storage policy), and the paths are returned for replace / cleanup
+sb = mock(); r = await uploadFlyerMedia(sb, video, { kind: 'video', posterBlob: poster }, { userId: '00000000-0000-4000-a000-000000000001' })
+assert.ok(sb.calls.uploads.every(u => u.path.startsWith('u/00000000-0000-4000-a000-000000000001/')), 'user folder')
+assert.equal(r.storage_paths.length, 2); assert.equal(r.poster_path, sb.calls.uploads[0].path)
+console.log('flyerMediaUpload tests passed')

@@ -1,0 +1,138 @@
+# Sign-in, ownership and flyer dedup: deploy steps
+
+Branch `feat/auth-flyer-dedup` (based on `feat/video-flyers`). Everything here is pasted by hand in the Supabase and
+Vercel dashboards. Nothing in this branch writes to the live database by itself.
+
+**Order matters.** Deploy the app (step 5) only after the SQL (step 2). The new app calls `submit_flyer`, and the old app
+calls `publish_event` as anon, which step 2 switches off. So between step 2 and step 5, posting is down for a few
+minutes. Reading the feed keeps working the whole time.
+
+Before you start, these must already be live: `20261206000000_restrict_anon_publish.sql` and
+`20261208000000_flyer_media.sql` (the video-flyers deploy). Series auto-detect (`20261207100000`) is optional: these
+migrations work with or without it.
+
+---
+
+## 1. Auth dashboard setup (Supabase → Authentication)
+
+Project ref `amcigukirevotwxzjlxq`. The callback URL every provider needs is:
+
+```
+https://amcigukirevotwxzjlxq.supabase.co/auth/v1/callback
+```
+
+### 1a. URL configuration (Authentication → URL Configuration)
+- **Site URL:** `https://highenergygrok.vercel.app`
+- **Redirect URLs** (add all three):
+  - `https://highenergygrok.vercel.app/**`
+  - `http://localhost:5173/**`
+  - optional, for Vercel previews: your preview domain with a wildcard, e.g. `https://highenergygrok-*.vercel.app/**`
+
+The app sends people back to `/signin?next=<page>`, which then returns them to the page they were on.
+
+### 1b. Email magic link (Authentication → Providers → Email)
+- Enable **Email**. Leave **Confirm email** on. Magic links work with it on.
+- Optional: Authentication → Email Templates → Magic Link. Change the subject to "Your High Energy sign-in link".
+- **Rate limit:** Supabase's built-in mailer sends only a few emails per hour, which is fine for testing. Before a public
+  launch, set up custom SMTP (Authentication → SMTP Settings, e.g. Resend or Postmark) or sign-ins will start failing
+  with "Too many tries".
+
+### 1c. Google (Authentication → Providers → Google)
+1. In Google Cloud Console → APIs & Services → **OAuth consent screen**:
+   - User type **External**, app name "High Energy Events", support email.
+   - Authorized domain: `supabase.co` (and `vercel.app` if it asks for the app's domain).
+   - Scopes: `openid`, `email`, `profile`.
+   - Publish the app (from Testing to In production). Otherwise only test users can sign in.
+2. Credentials → **Create credentials → OAuth client ID** → Application type **Web application**:
+   - **Authorized JavaScript origins:** `https://highenergygrok.vercel.app` and `http://localhost:5173`
+   - **Authorized redirect URIs:** `https://amcigukirevotwxzjlxq.supabase.co/auth/v1/callback`
+3. Copy the **Client ID** and **Client secret** into Supabase → Providers → Google, then Save. Paste the secret only
+   there. Never put it in the repo or in chat.
+
+### 1d. Apple (Authentication → Providers → Apple)
+**Requirements:**
+- A paid **Apple Developer Program** membership ($99/year).
+- Your 10-character **Team ID** (top right of developer.apple.com/account).
+
+Steps:
+1. **Identifiers → App IDs → +**:
+   - Type App, bundle ID e.g. `app.highenergygrok`.
+   - Tick **Sign in with Apple**.
+2. **Identifiers → Services IDs → +**:
+   - Identifier e.g. `app.highenergygrok.web`. This is the **Client ID** for Supabase.
+   - Tick **Sign in with Apple** → Configure:
+     - Primary App ID: the one from step 1
+     - **Domains and Subdomains:** `amcigukirevotwxzjlxq.supabase.co`
+     - **Return URLs:** `https://amcigukirevotwxzjlxq.supabase.co/auth/v1/callback`
+3. **Keys → +**:
+   - Tick **Sign in with Apple** and pick the App ID from step 1.
+   - Download `AuthKey_XXXXXXXXXX.p8` (you can download it only once) and note the **Key ID**.
+   - Keep the .p8 file somewhere safe and offline. Never commit it.
+4. Optional, for people who use "Hide my email": go to **Services → Sign in with Apple for Email Communication** and
+   register the sending domain/email of your SMTP provider. Without this, Apple's relay addresses won't receive your
+   emails. Sign-in still works.
+5. Supabase → Providers → Apple:
+   - Enable it.
+   - **Client IDs:** the Services ID (`app.highenergygrok.web`).
+   - **Secret Key:** generate it with the tool on that settings page (or the Supabase docs page "Sign in with Apple")
+     from the Team ID, Key ID, Services ID and .p8.
+   - Save.
+6. **Every 6 months:** Apple's secret expires. Generate a new one from the same .p8 and paste it in again. Set a
+   calendar reminder, or Apple sign-in stops working.
+7. Apple gives the user's name only on their first sign-in. The app shows their email when there's no name.
+
+If Google or Apple isn't switched on yet, those buttons show "That sign-in option isn't switched on yet. Use the email
+link." Email works on its own.
+
+---
+
+## 2. SQL (Supabase → SQL editor, paste the whole file, Run)
+
+| # | File | What it does |
+|---|------|--------------|
+| 2.1 | `supabase/migrations/20261209000000_auth_ownership.sql` | events.owner_id; app_admins; anon read-only (table writes revoked, RLS on events); `submit_flyer` (signed-in); `update_event` / `remove_event` / `restore_event`; anon can no longer call publish_event, set_event_flyer_media or link/unlink_event_series; storage: uploads only into `u/<your user id>/`, no client deletes; event_media no longer readable by anon (use `list_event_media`) |
+| 2.2 | `supabase/deploy/check_auth_ownership.sql` | read only; expect `result = ok` |
+| 2.3 | `supabase/deploy/check_anon_restricted.sql` | read only; expect `signed-in only: …` |
+
+The SQL editor prints a NOTICE listing any older storage write policies it dropped (e.g. "Anyone can upload flyers…").
+That's expected.
+
+**Re-run rule:** if you ever re-run `20261206000000_restrict_anon_publish.sql` or the series migration
+`20261207100000_series_auto_detect.sql`, re-run `20261209000000_auth_ownership.sql` (and the later 20261209 files)
+afterwards. Those older files put the anonymous grants back. Both check files will say NOT OK until you do.
+
+**Importers** (legacy loaders, matcher backfills) keep working from the SQL editor or with the service role. They no
+longer work with the anon key.
+
+---
+
+## 3. Make yourself admin (SQL editor, after you have signed in once)
+
+Sign in on the app first (any method), so that your user exists. Then:
+
+```sql
+insert into public.app_admins(user_id) select id from auth.users where email = '<your email>' on conflict do nothing;
+```
+
+An admin can edit, remove or restore any event, including legacy events that have no owner. They get an
+"All events (admin)" tab on My events.
+
+---
+
+## 4. Edge function
+
+No change is needed for Phase A. The app now sends the signed-in user's token to `analyse-flyer`, and the function
+accepts it exactly like the anon key.
+
+---
+
+## 5. Vercel
+
+Push or merge the branch the way you normally deploy. No new environment variables are needed for Phase A.
+
+## 6. Smoke test (about 2 minutes)
+1. Signed out: open `/create`. You should see the sign-in panel, not the upload form.
+2. Sign in with email, then open the link on the same device. You land back on `/create`.
+3. Post a flyer. It opens on the feed. Then go to Profile → **My events**: the event is listed.
+4. Edit the start time → Save. Remove it, and it disappears from the feed. Restore it, and it's back.
+5. Share link `/e/<id>` of a removed event: the preview shows the generic card.

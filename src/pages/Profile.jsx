@@ -7,6 +7,8 @@ import { useFollows, nextEventFor } from '../lib/follow'
 import { loadEvents } from '../lib/events'
 import { eventStatus, formatDay } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
+import { useAuth } from '../lib/auth'
+import { userLabel } from '../lib/authCore'
 
 function Row({ children, ...p }) {
   return <div className="flex items-center justify-between gap-3 border-t border-white/10 first:border-t-0 px-4 py-3 min-h-[56px]" {...p}>{children}</div>
@@ -62,6 +64,7 @@ function Entertainers() {
 
 export default function Profile() {
   const install = useInstallState()
+  const auth = useAuth()
   const [note, setNote] = useState('')
 
   async function share() {
@@ -76,13 +79,19 @@ export default function Profile() {
       <section className="card p-5 flex items-center gap-4">
         <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-raised text-brand"><UserIcon width="28" height="28" /></span>
         <div className="min-w-0">
-          <p className="font-display text-lg font-bold">Guest</p>
-          <p className="text-sm text-gray-400">Accounts and ticket purchases are on highenergy.app for now.</p>
+          <p className="truncate font-display text-lg font-bold">{userLabel(auth.user)}</p>
+          <p className="truncate text-sm text-gray-400">{auth.user ? (auth.user.email || 'Signed in') + (auth.isAdmin ? ' · admin' : '') : 'Sign in to post events and manage the ones you posted.'}</p>
         </div>
       </section>
-      <a href="https://highenergy.app/login" target="_blank" rel="noopener noreferrer" className="flex min-h-[48px] items-center justify-center rounded-control bg-brand font-bold text-brand-fg">
-        Sign in on highenergy.app
-      </a>
+      {auth.user ? (
+        <div className="flex gap-2">
+          <Link to="/me/events" className="flex flex-1 min-h-[48px] items-center justify-center rounded-control bg-brand font-bold text-brand-fg">My events</Link>
+          <button type="button" onClick={() => auth.signOut()} className="min-h-[48px] rounded-control bg-raised px-4">Sign out</button>
+        </div>
+      ) : (
+        <Link to="/signin?next=%2Fprofile" className="flex min-h-[48px] items-center justify-center rounded-control bg-brand font-bold text-brand-fg">Sign in</Link>
+      )}
+      <p className="px-1 text-xs text-gray-500">Ticket purchases are still on <a href="https://highenergy.app" target="_blank" rel="noopener noreferrer" className="underline">highenergy.app</a>.</p>
 
       <Entertainers />
 

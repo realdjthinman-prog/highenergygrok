@@ -252,9 +252,11 @@ export function extFor(file, kind) {
   return safeExt(file?.name, kind === 'video' ? 'mp4' : 'jpg')
 }
 // -> { original, poster }  object names in the `flyers` bucket (same stem so they sort together).
-export function storagePaths(file, kind, { now = Date.now(), rand = Math.random } = {}) {
+// With a signed-in user the objects go under u/<user id>/ (the only folder the storage policy lets them write to).
+export function storagePaths(file, kind, { now = Date.now(), rand = Math.random, userId = '' } = {}) {
   const stem = `${now}-${rand().toString(36).slice(2, 10)}`
-  return { original: `${stem}.${extFor(file, kind)}`, poster: `${stem}-poster.jpg` }
+  const dir = userId ? `u/${String(userId).replace(/[^A-Za-z0-9-]/g, '')}/` : ''
+  return { original: `${dir}${stem}.${extFor(file, kind)}`, poster: `${dir}${stem}-poster.jpg` }
 }
 
 // Content-Type for the stored original. Browsers sometimes leave type empty for .mov / .webm.

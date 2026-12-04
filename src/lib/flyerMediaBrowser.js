@@ -233,9 +233,9 @@ function storageMessage(err, what) {
 
 // Uploads the original (and the poster for animated media) to the `flyers` bucket.
 // -> { flyer_url, flyer_media_type, flyer_media_url }  (flyer_url is always a static image)
-export async function uploadFlyerMedia(supabase, file, prepared) {
+export async function uploadFlyerMedia(supabase, file, prepared, { userId = '' } = {}) {
   const kind = prepared?.kind || 'image'
-  const paths = storagePaths(file, kind === 'video' ? 'video' : 'image')
+  const paths = storagePaths(file, kind === 'video' ? 'video' : 'image', { userId })
   const pub = (path) => supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl
   const put = async (path, body, contentType, what) => {
     const { error } = await supabase.storage.from(BUCKET).upload(path, body, { contentType, cacheControl: '31536000', upsert: false })
@@ -243,11 +243,11 @@ export async function uploadFlyerMedia(supabase, file, prepared) {
   }
   if (kind === 'image' || !prepared?.posterBlob) {
     await put(paths.original, file, contentTypeFor(file, 'image'), 'flyer')
-    return { flyer_url: pub(paths.original), flyer_media_type: 'image', flyer_media_url: null }
+    return { flyer_url: pub(paths.original), flyer_media_type: 'image', flyer_media_url: null, storage_paths: [paths.original], poster_path: paths.original }
   }
   await put(paths.poster, prepared.posterBlob, 'image/jpeg', 'poster image')
   await put(paths.original, file, contentTypeFor(file, kind), kind === 'video' ? 'video' : 'animated image')
-  return { flyer_url: pub(paths.poster), flyer_media_type: kind, flyer_media_url: pub(paths.original) }
+  return { flyer_url: pub(paths.poster), flyer_media_type: kind, flyer_media_url: pub(paths.original), storage_paths: [paths.poster, paths.original], poster_path: paths.poster, original_path: paths.original }
 }
 
 // After publish_event: attach the animated original to the new event (publish_event's allowlist is left untouched).

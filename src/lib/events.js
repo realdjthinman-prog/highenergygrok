@@ -24,7 +24,7 @@ export async function loadEvents({ focusId } = {}) {
   // A shared link always lands on its event, even if that row was collapsed away or hidden.
   if (focusId && !rows.some(e => e.id === focusId)) {
     const { data: one } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
-    if (one) rows = [...rows, one]
+    if (one && one.status !== 'removed' && !one.removed_at) rows = [...rows, one] // removed by its owner: not shown
   }
   return { events: sortChronological(rows), error: '' }
 }

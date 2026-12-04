@@ -77,6 +77,11 @@ calls = []
 r = await middleware(req('/e/..%2F..%2Fetc', FB)); assert.equal(r.status, 200); assert.equal(calls.length, 0)
 r = await middleware(req('/e/boom', FB)); assert.equal(r.status, 200); assert.ok((await r.text()).includes('og-default.png'))
 assert.equal(await fetchEvent('boom'), null)
+// an event its owner removed previews like a missing one
+const fakeRows = (row) => async () => ({ ok: true, json: async () => [row] })
+assert.equal(await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Gone', status: 'removed' })), null)
+assert.equal(await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Gone', removed_at: '2026-12-01T00:00:00Z' })), null)
+assert.equal((await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Here', status: 'active' }))).title, 'Here')
 globalThis.fetch = real
 
 assert.deepEqual(config.matcher, ['/e/:id'])

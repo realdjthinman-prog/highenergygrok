@@ -5,7 +5,12 @@ import { formInstants } from '../lib/tz'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
 import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MAX_SECONDS, buildAnalyseRequest, formatBytes, formatDuration, validateFlyerFile } from '../lib/flyerMedia'
-import { attachFlyerMedia, prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
+import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
+import { useAuth } from '../lib/auth'
+import { friendlyAuthError } from '../lib/authCore'
+
+// Public anon key (same one as src/lib/supabase.js); not a secret.
+const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
 
 // Small badge shown next to the date when the analysis inferred the year or wants a second look
 function DateBadge({ meta }) {
@@ -91,6 +96,7 @@ const LOW_CONF = 0.7
 
 export default function CreateEvent() {
   const nav = useNavigate()
+  const auth = useAuth()
   const [step, setStep] = useState(1)
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
@@ -196,8 +202,8 @@ export default function CreateEvent() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA',
-          'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
+          'Authorization': `Bearer ${auth.accessToken || ANON_KEY}`, // the user's JWT (analyse-flyer can require it)
+          'apikey': ANON_KEY
         },
         body: JSON.stringify(requestBody)
       })
@@ -340,7 +346,8 @@ export default function CreateEvent() {
         prepared = await prepareFlyerMedia(file)
         preparedRef.current = { file, prepared }
       }
-      const media = await uploadFlyerMedia(supabase, file, prepared)
+      if (!auth.user) throw new Error('Sign in to post')
+      const media = await uploadFlyerMedia(supabase, file, prepared, { userId: auth.user.id })
 
       const { startsAt, endsAt } = formInstants(form.event_date, form.start_time, form.end_time, dateMeta?.tz)
 
@@ -378,12 +385,15 @@ export default function CreateEvent() {
       // One transaction: venue (linked or new), event, people + event_people, and the AI-vs-form corrections.
       const people = flyerPeople({ entertainers, hosts, promoters })
       const args = publishPayload({ event, form, tz: dateMeta?.tz, selections, people, original })
-      const { data: published, error: pubErr } = await supabase.rpc('publish_event', args)
+      // submit_flyer (signed-in only): publishes, sets you as the owner and attaches the video / animated original.
+      const { data: published, error: pubErr } = await supabase.rpc('submit_flyer', {
+        ...args,
+        p_fp: { flyer_media_type: media.flyer_media_type, flyer_media_url: media.flyer_media_url, storage_paths: media.storage_paths },
+      })
       if (pubErr) throw pubErr
-      await attachFlyerMedia(supabase, published?.event_id, media) // the event is saved either way; the poster is its flyer
       nav(published?.event_id ? `/?focus=${encodeURIComponent(published.event_id)}` : '/')
     } catch (err) {
-      setError(err.message || 'Failed to create event')
+      setError(/sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
     } finally {
       setLoading(false)
     }
