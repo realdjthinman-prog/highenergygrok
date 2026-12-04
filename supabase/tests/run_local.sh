@@ -49,6 +49,7 @@ q -f $L/fixtures/adopt_setup.sql
 q -f $L/14_precheck_live_events.sql >"$tmp/precheck.out"
 # one-row-per-dump preview; first data row should include adopt_by_slug / will_insert counts
 grep -q "adopt_by_slug" "$tmp/precheck.out" && echo "precheck lists adoption plans"
+q -At -f $L/14b_unmatched_preview.sql >"$tmp/precheck_b.out" && grep -q "^SUMMARY:" "$tmp/precheck_b.out" && echo "14b diagnostic runs (one text column)"
 # first run, then 16, asserts; second run must be idempotent (same event/people/media counts; still one adopt note)
 for i in 1 2; do
   q -f $L/15_load_legacy_events.sql -f $L/16_link_legacy_events.sql >"$tmp/adopt$i.out" 2>&1 || { cat "$tmp/adopt$i.out"; echo "FAIL: adopt 15/16 run $i"; exit 1; }
