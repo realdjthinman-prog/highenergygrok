@@ -13,3 +13,10 @@ No new SQL migration is needed. `match_entities` and `publish_event` are already
 | 6 | Run [`supabase/deploy/check_last_published_event.sql`](../../supabase/deploy/check_last_published_event.sql). | One row with your test event. `venue` is the saved venue name, `people_linked` equals the people on the flyer, `event_tz` and `starts_at` are filled, and `venues_from_flyers` is still 0. |
 
 If step 2 hasn't been done yet, the page still works, because it asks the database for matches itself.
+
+## Lock down anon publishing (20261206000000_restrict_anon_publish.sql)
+
+Run [`supabase/migrations/20261206000000_restrict_anon_publish.sql`](../../supabase/migrations/20261206000000_restrict_anon_publish.sql) in the SQL editor
+(expected: "Success. No rows returned"), then [`supabase/deploy/check_anon_restricted.sql`](../../supabase/deploy/check_anon_restricted.sql)
+(expected: `restricted: guard installed, core hidden from anon, anon can still call publish_event`).
+If `20261205000000_matching_on_he_schema.sql` is ever re-run, run this file again afterwards.

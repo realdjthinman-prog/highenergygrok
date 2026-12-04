@@ -36,6 +36,16 @@ grep -c "TESTS PASSED" "$tmp/test.out" | grep -q 1 || { cat "$tmp/test.out"; ech
 # the only ERROR allowed is the deliberate bad-role publish used for the rollback proof
 [ "$(grep -c "ERROR" "$tmp/test.out")" = 1 ] && grep -q "bad role wizard" "$tmp/test.out" && echo "matching tests: PASSED (1 deliberate rollback-proof error, as designed)"
 
+echo "── uuid: restrict anon publish_event (migration applied twice) + anon/service_role tests"
+q -f $M/20261206000000_restrict_anon_publish.sql
+q -f $M/20261206000000_restrict_anon_publish.sql
+q -c "insert into venues (name, address, city, state, verified) values ('Fresh Club', '1 New Rd, Reno, NV 89501', 'Reno', 'NV', true) on conflict do nothing; insert into people (name, roles, verified) select 'Mike Jones', array['entertainer'], true where not exists (select 1 from people where name = 'Mike Jones')" >/dev/null
+vid=$(q -At -c "select id from venues where name = 'Fresh Club' limit 1"); pid=$(q -At -c "select id from people where name = 'Mike Jones' limit 1")
+payload=$(node frontend_payload.mjs "$vid" "$pid" | sed "s/$vid/__VID__/g")
+echo "$payload" > "$tmp/payload.json"
+q -v payload="$payload" -f restrict_anon_publish_test.sql >"$tmp/restrict.out" 2>&1 || { cat "$tmp/restrict.out"; cp "$tmp/restrict.out" /tmp/restrict.out; echo "FAIL: restrict anon tests"; exit 1; }
+grep -q "RESTRICT ANON TESTS PASSED" "$tmp/restrict.out" && echo "restrict anon tests: PASSED"
+
 # ── live events already have some of the dump slugs (and one unique title collision) ──
 echo "── uuid: adopt / reslug / unique-violation continue"
 db=hee_test_adopt
