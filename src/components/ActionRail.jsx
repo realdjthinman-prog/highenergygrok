@@ -4,7 +4,7 @@ import { CalendarPlusIcon, CheckIcon, ShareIcon, StarIcon, StarOutlineIcon, Tick
 // and Add to calendar. Idle buttons stay plain; the flyer's colour only shows once a button is active.
 const btn = (pressed) =>
   `group relative flex h-11 w-11 items-center justify-center rounded-xl transition-[transform,background-color,color,box-shadow] duration-200 active:scale-90 disabled:opacity-40 ${
-    pressed ? 'bg-[hsl(var(--accent))] text-[var(--accent-fg)]' : 'bg-white/[0.06] text-gray-200 hover:bg-white/[0.1]'
+    pressed ? 'bg-[hsl(var(--accent))] text-[var(--accent-fg)]' : 'bg-white/[0.08] text-white hover:bg-white/[0.12]'
   }`
 
 function RailButton({ label, onClick, href, pressed, burst, pop, cue, disabled, children, testid }) {
@@ -43,7 +43,7 @@ export default function ActionRail({
     ? (ticketPrice ? `Tickets, ${ticketPrice}` : 'Tickets')
     : ticketPrice
   return (
-    <div className="flex w-12 shrink-0 flex-col items-center justify-center gap-2" role="group" aria-label={`Actions for ${title}`}>
+    <div className="flex w-11 shrink-0 flex-col items-center justify-center gap-2.5" role="group" aria-label={`Actions for ${title}`}>
       <RailButton label={shareDone ? 'Shared' : `Share ${title}`} onClick={onShare} pressed={shareDone} burst={shareBurst} cue={cue} testid="rail-share">
         {shareDone ? <CheckIcon width="20" height="20" /> : <ShareIcon width="20" height="20" />}
       </RailButton>
@@ -56,9 +56,6 @@ export default function ActionRail({
         <RailButton label={ticketLabel} href={ticketUrl} testid="rail-tickets">
           <TicketIcon width="20" height="20" />
         </RailButton>
-      )}
-      {!ticketUrl && ticketPrice && (
-        <div className="flex h-11 w-11 items-center justify-center text-center text-[11px] font-semibold leading-tight text-gray-200" aria-label={ticketPrice} data-testid="rail-price">{ticketPrice}</div>
       )}
       {upcoming && (
         <RailButton label={calDone ? 'Calendar file ready' : 'Add to calendar'} onClick={onCalendar} pressed={calDone} burst={calBurst} testid="rail-calendar">

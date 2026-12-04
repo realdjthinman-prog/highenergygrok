@@ -24,16 +24,16 @@ export default function TimelineTabs({ tabs, section, activeId, onTab, onThen, o
       disabled={disabled}
       aria-current={section === key ? 'true' : undefined}
       data-testid={`section-${key}`}
-      className={`-mb-px min-h-[44px] shrink-0 border-b-2 px-2 text-sm font-semibold transition-colors disabled:opacity-30 ${section === key ? 'border-brand text-white' : 'border-transparent text-gray-500'}`}
+      className={`-mb-px min-h-[40px] shrink-0 border-b-2 px-2.5 text-xs font-bold uppercase tracking-[0.08em] transition-colors disabled:opacity-30 ${section === key ? 'border-brand text-white' : 'border-transparent text-gray-400'}`}
     >
       {label}
     </button>
   )
 
   return (
-    <nav aria-label="Jump to a date" className="mb-3 flex items-center gap-1 border-b border-white/[0.08]" data-testid="timeline-tabs">
+    <nav aria-label="Jump to a date" className="flex shrink-0 items-center border-b border-white/[0.08] px-1" data-testid="timeline-tabs">
       {hasThen && section_('then', 'Then', onThen)}
-      <div ref={strip} className="relative flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div ref={strip} className="relative flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map(t => {
           const active = t.id === activeId
           const hot = t.id === 'today' || t.id === 'tonight'
@@ -45,17 +45,17 @@ export default function TimelineTabs({ tabs, section, activeId, onTab, onThen, o
               data-active={active}
               data-testid={`tab-${t.id}`}
               aria-pressed={active}
-              className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors ${
-                active ? (hot ? 'bg-red-500 text-white' : 'bg-brand text-brand-fg') : `bg-white/[0.06] ${hot ? 'text-red-300' : 'text-gray-300'}`
+              className={`min-h-[32px] shrink-0 whitespace-nowrap rounded-full px-3 text-[13px] font-semibold transition-colors ${
+                active ? (hot ? 'bg-red-500 text-white' : 'bg-brand text-brand-fg') : `bg-white/[0.07] ${hot ? 'text-red-300' : 'text-gray-200'}`
               }`}
             >
-              {t.label}<span className="ml-1 text-[10px] opacity-60">{t.count}</span>
+              {t.label}<span className="ml-1 text-[11px] font-medium opacity-60">{t.count}</span>
             </button>
           )
         })}
       </div>
       {followCount > 0 && (
-        <button type="button" onClick={onFollowing} data-testid="jump-following" aria-label={`Jump to the next of ${followCount} upcoming events with entertainers you follow`} className="inline-flex min-h-[44px] shrink-0 items-center gap-1 px-2 text-xs font-medium text-brand">
+        <button type="button" onClick={onFollowing} data-testid="jump-following" aria-label={`Jump to the next of ${followCount} upcoming events with entertainers you follow`} className="inline-flex min-h-[40px] shrink-0 items-center gap-1 px-2 text-xs font-medium text-brand">
           <StarIcon width="12" height="12" />{followCount}
         </button>
       )}
