@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useNavigate } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
+import MatchPanel from '../components/EntityMatch'
+import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
 
 // Small badge shown next to the date when the analysis inferred the year or wants a second look
 function DateBadge({ meta }) {
@@ -105,6 +107,12 @@ export default function CreateEvent() {
   const [error, setError] = useState('')
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
+  // Venue / people matching (match_entities): selections the user can override, the AI values (for flyer_corrections),
+  // and the venue fields the current venue match was made for (re-checked when the user edits them).
+  const [matchStatus, setMatchStatus] = useState('idle') // idle | loading | ready | unavailable
+  const [selections, setSelections] = useState({ venue: null, people: [] })
+  const [original, setOriginal] = useState(null)
+  const [matchedVenueKey, setMatchedVenueKey] = useState('')
   const previewRef = useRef(null)
   const libraryRef = useRef(null)
   const cameraRef = useRef(null)
@@ -152,6 +160,9 @@ export default function CreateEvent() {
     setError('')
     setPartial(false)
     setDateMeta(null)
+    setSelections({ venue: null, people: [] })
+    setMatchStatus('idle')
+    setOriginal(null)
     try {
       const base64 = await new Promise((resolve, reject) => {
         const reader = new FileReader()
@@ -176,7 +187,7 @@ export default function CreateEvent() {
       const data = JSON.parse(text)
       if (data.error) throw new Error(data.error)
 
-      setForm({
+      const nextForm = {
         title: data.title || '',
         event_date: data.event_date || '',
         start_time: data.start_time || '',
@@ -191,7 +202,9 @@ export default function CreateEvent() {
         dress_code: data.dress_code || '',
         category: data.category || '',
         promoter: Array.isArray(data.promoters) ? data.promoters[0] || '' : (data.promoter || '')
-      })
+      }
+      setForm(nextForm)
+      setOriginal(nextForm)
 
       if (Array.isArray(data.ticket_pricing_tiers) && data.ticket_pricing_tiers.length) setTiers(data.ticket_pricing_tiers)
       if (Array.isArray(data.entertainers)) setEntertainers(data.entertainers)
@@ -216,6 +229,7 @@ export default function CreateEvent() {
         warnings: Array.isArray(data.warnings) ? data.warnings : []
       })
       setPartial(!!data._partial)
+      await applyMatches(data, nextForm)
       // Review-first: skip the long form so the user can confirm and publish immediately
       setStep(4)
     } catch (err) {
@@ -225,6 +239,53 @@ export default function CreateEvent() {
       setAnalyzing(false)
     }
   }
+
+  const venueKey = (f) => [f.venue, f.venue_address, f.city, f.state].map(x => String(x || '').trim().toLowerCase()).join('|')
+  const venueInput = (f) => (String(f.venue || '').trim() || String(f.venue_address || '').trim())
+    ? { name: f.venue || null, address: f.venue_address || null, city: f.city || null, state: f.state || null }
+    : null
+
+  // Matches come from analyse-flyer (`matches`). If that is missing (older deployment, or the function could not reach
+  // the database) the page asks match_entities directly; if that fails too, everything is published as new.
+  async function applyMatches(data, f) {
+    const people = flyerPeople({ entertainers: data.entertainers, hosts: data.hosts, promoters: data.promoters })
+    let matches = data.matches && typeof data.matches === 'object' ? data.matches : null
+    if (!matches) {
+      setMatchStatus('loading')
+      const { data: m, error: mErr } = await supabase.rpc('match_entities', {
+        p_venue: venueInput(f),
+        p_people: people.map(p => (p.type ? { name: p.name, role: p.role, type: p.type } : { name: p.name, role: p.role })),
+      })
+      if (!mErr && m) matches = m
+    }
+    setSelections(initialSelections(matches, people))
+    setMatchedVenueKey(venueKey(f))
+    setMatchStatus(matches ? 'ready' : 'unavailable')
+  }
+
+  // The user changed the venue fields (or typed them in manually): match the venue again before review.
+  async function recheckVenue() {
+    if (venueKey(form) === matchedVenueKey) return
+    const input = venueInput(form)
+    setMatchedVenueKey(venueKey(form))
+    if (!input) { setSelections(s => ({ ...s, venue: null })); return }
+    setMatchStatus('loading')
+    const { data: m, error: mErr } = await supabase.rpc('match_entities', { p_venue: input, p_people: [] })
+    if (mErr || !m) { setSelections(s => ({ ...s, venue: null })); setMatchStatus('unavailable'); return }
+    setSelections(s => ({ ...s, venue: initialSelections(m, []).venue }))
+    setMatchStatus('ready')
+  }
+
+  async function goToReview() {
+    setStep(4)
+    await recheckVenue()
+  }
+
+  const setVenueSel = (next) => setSelections(s => ({ ...s, venue: next }))
+  const setPersonSel = (i, next) => setSelections(s => ({ ...s, people: s.people.map((p, j) => (j === i ? next : p)) }))
+  const matchPanel = (
+    <MatchPanel status={matchStatus} selections={selections} venueLabel={form.venue || form.venue_address} onVenue={setVenueSel} onPerson={setPersonSel} />
+  )
 
   const flags = reviewFlags(dateMeta, tiers)
   const lowConf = (key) => typeof dateMeta?.confidence?.[key] === 'number' && dateMeta.confidence[key] < LOW_CONF
@@ -243,6 +304,9 @@ export default function CreateEvent() {
 
   async function publish() {
     if (!file) return setError('Flyer is required')
+    if (matchStatus === 'loading') return setError('Still checking saved venues and people. Try again in a moment.')
+    const pending = unresolved(selections)
+    if (pending.length) return setError(`Pick a match (or "New") for: ${pending.join(', ')}`)
     setLoading(true)
     setError('')
     try {
@@ -285,9 +349,12 @@ export default function CreateEvent() {
         genre_tags: genreTags.length ? genreTags : null
       }
 
-      const { error: insErr } = await supabase.from('events').insert(event)
-      if (insErr) throw insErr
-      nav('/')
+      // One transaction: venue (linked or new), event, people + event_people, and the AI-vs-form corrections.
+      const people = flyerPeople({ entertainers, hosts, promoters })
+      const args = publishPayload({ event, form, tz: dateMeta?.tz, selections, people, original })
+      const { data: published, error: pubErr } = await supabase.rpc('publish_event', args)
+      if (pubErr) throw pubErr
+      nav(published?.event_id ? `/?focus=${encodeURIComponent(published.event_id)}` : '/')
     } catch (err) {
       setError(err.message || 'Failed to create event')
     } finally {
@@ -315,9 +382,7 @@ export default function CreateEvent() {
 
   const peopleLines = (
     <>
-      {entertainers.length > 0 && <div className="text-sm"><span className="text-gray-400">Entertainers: </span>{entertainers.map(e => e.name || e).join(', ')}</div>}
-      {promoters.length > 0 && <div className="text-sm"><span className="text-gray-400">Promoters: </span>{promoters.join(', ')}</div>}
-      {hosts.length > 0 && <div className="text-sm"><span className="text-gray-400">Hosts: </span>{hosts.join(', ')}</div>}
+      {matchPanel}
       {sponsors.length > 0 && <div className="text-sm"><span className="text-gray-400">Sponsors: </span>{sponsors.join(', ')}</div>}
       {igTags.length > 0 && <div className="text-sm"><span className="text-gray-400">IG: </span>{igTags.map(t => '@' + t).join(' ')}</div>}
       {genreTags.length > 0 && <div className="text-sm"><span className="text-gray-400">Genres: </span>{genreTags.join(', ')}</div>}
@@ -519,10 +584,10 @@ export default function CreateEvent() {
           )}
 
           <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
-            <button type="button" onClick={() => setStep(file ? 4 : 1)} className="px-6 py-3 bg-raised rounded-control">
+            <button type="button" onClick={() => (file ? goToReview() : setStep(1))} className="px-6 py-3 bg-raised rounded-control">
               {file ? 'Back to review' : 'Back'}
             </button>
-            <button type="button" onClick={() => setStep(4)} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold">
+            <button type="button" onClick={goToReview} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold">
               Review &amp; Confirm
             </button>
           </div>
