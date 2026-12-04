@@ -8,6 +8,7 @@ import { useFollows, entertainersOf, followedOn, nextFollowedIndex } from '../li
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { calmTitle } from '../lib/text'
+import { flyerSrc } from '../lib/flyer'
 import { StarIcon } from './Icons'
 
 // A soft glow tinted with the current flyer's colours, behind everything. It is a heavily blurred copy of the
@@ -19,7 +20,7 @@ function Bloom({ ev, status }) {
       {ev?.flyer_url && (
         <img
           key={ev.id}
-          src={ev.flyer_url}
+          src={flyerSrc(ev.flyer_url)}
           alt=""
           className={`absolute left-1/2 top-[-12%] h-[75vh] w-[150vw] max-w-none -translate-x-1/2 animate-bloom object-cover blur-[90px] saturate-150 ${status === 'past' ? 'opacity-60' : ''}`}
         />
@@ -214,7 +215,7 @@ export default function EventSwiper({ events, focusId }) {
 
       {flyer && (
         <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${calmTitle(flyer.title)} flyer`}>
-          <img src={flyer.flyer_url} alt={flyer.title} className="max-h-full max-w-full rounded-2xl object-contain" />
+          <img src={flyerSrc(flyer.flyer_url)} alt={flyer.title} className="max-h-full max-w-full rounded-2xl object-contain" />
           <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={() => setFlyer(null)} aria-label="Close flyer">✕</button>
         </div>
       )}

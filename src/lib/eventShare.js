@@ -3,10 +3,11 @@ import { calmTitle } from './text.js'
 
 // Everything needed to share one event: a friendly message plus a link that opens the swiper on it.
 //   text:     "Best of the Best 2026\nSat, Dec 12 at 9 PM\nClub Caribbean, Detroit"
-//   url:      https://<site>/?focus=<id>   (Events.jsx reads ?focus and opens on that event)
+//   url:      https://<site>/e/<id>   (clean share path: crawlers get per-event previews from middleware.js,
+//             browsers are redirected by the app to /?focus=<id>, which opens the swiper on that event)
 //   copyText: text + link, used by the copy fallback so a pasted message is useful on its own
 export function eventShareUrl(ev, origin = (typeof window !== 'undefined' ? window.location.origin : '')) {
-  return `${origin}/?focus=${encodeURIComponent(ev.id)}`
+  return `${origin}/e/${encodeURIComponent(ev.id)}`
 }
 
 export function buildEventShare(ev, now = new Date(), origin) {

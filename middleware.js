@@ -1,0 +1,118 @@
+// Per-event link previews (Open Graph / Twitter cards).
+//
+// The app is a client-rendered SPA, so a shared link would show the generic site card in iMessage, WhatsApp,
+// Slack, etc. This Vercel Routing Middleware runs only for share URLs  (/e/<id>  and  /?focus=<id>)  and,
+// when the requester is a link-preview crawler, answers with a tiny HTML page whose <meta> tags describe that
+// event. Everyone else (real browsers, unknown user agents) gets the normal SPA, untouched and instant.
+//
+// Data comes from the public Supabase REST API with the same public anon key the frontend ships (row-level
+// security applies). No service key is used or needed.
+import { next } from '@vercel/functions'
+import { formatDay, formatTimeRange } from './src/lib/eventTime.js'
+import { calmTitle } from './src/lib/text.js'
+import { entertainersOf } from './src/lib/entertainers.js'
+import { flyerSrc } from './src/lib/flyer.js'
+
+export const config = {
+  matcher: ['/e/:id', { source: '/', has: [{ type: 'query', key: 'focus' }] }],
+}
+
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://amcigukirevotwxzjlxq.supabase.co'
+// Public anon key (same value as src/lib/supabase.js; it is meant to be public and is protected by RLS).
+const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
+
+// Link-preview fetchers. iMessage identifies as Applebot / facebookexternalhit / Twitterbot depending on iOS version.
+const CRAWLER = /facebookexternalhit|facebot|twitterbot|applebot|slackbot|slack-imgproxy|discordbot|whatsapp|telegrambot|linkedinbot|skypeuripreview|pinterest|redditbot|embedly|vkshare|mastodon|signal|googlebot|google-inspectiontool|bingbot|bingpreview|iframely|quora link preview|outbrain|snapchat|line-poker|kakaotalk|viber|flipboard|tumblr|nuzzel|xing-contenttabreceiver|w3c_validator/i
+const ID = /^[A-Za-z0-9_-]{1,64}$/
+const THEME = '#080808'
+const SITE = 'High Energy Events'
+const TAGLINE = 'Swipe through Detroit nightlife: past, happening now and upcoming events.'
+
+export const isCrawler = (ua) => CRAWLER.test(ua || '')
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+
+export async function fetchEvent(id, fetchImpl = fetch) {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 3000)
+  try {
+    const url = `${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(id)}&select=*&limit=1`
+    const res = await fetchImpl(url, { signal: ctl.signal, headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, Accept: 'application/json' } })
+    if (!res.ok) return null
+    const rows = await res.json()
+    return Array.isArray(rows) && rows[0] ? rows[0] : null
+  } catch { return null } finally { clearTimeout(timer) }
+}
+
+// og:description -> "Sat, Dec 12 at 9 PM – 2 AM · Club Caribbean, Detroit · With DJ A, DJ B and 2 more"
+export function describeEvent(ev, now = new Date()) {
+  const when = [formatDay(ev.event_date, now), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' at ')
+  const where = [ev.venue, ev.city].filter(Boolean).join(', ')
+  const names = entertainersOf(ev).map(e => e.name)
+  const who = names.length ? `With ${names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ')}` : ''
+  return [when, where, who].filter(Boolean).join(' · ')
+}
+
+export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
+  const found = !!ev
+  const title = found ? calmTitle(ev.title) || SITE : SITE
+  const description = found ? describeEvent(ev, now) || TAGLINE : TAGLINE
+  // Legacy rows hold a site-relative path that lives on highenergy.app; flyerSrc makes it absolute.
+  const flyer = found ? flyerSrc(ev.flyer_url) : ''
+  const image = flyer || `${origin}/og-default.png`
+  const url = found ? `${origin}/e/${encodeURIComponent(id)}` : origin + '/'
+  const imageAlt = flyer ? `Flyer for ${title}` : SITE
+  const open = found ? `/?focus=${encodeURIComponent(id)}&app=1` : '/?app=1'
+  const t = esc(found ? `${title} · ${SITE}` : SITE)
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${t}</title>
+<meta name="description" content="${esc(description)}">
+<meta name="theme-color" content="${THEME}">
+<link rel="canonical" href="${esc(url)}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="${SITE}">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(description)}">
+<meta property="og:url" content="${esc(url)}">
+<meta property="og:image" content="${esc(image)}">
+<meta property="og:image:alt" content="${esc(imageAlt)}">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:image" content="${esc(image)}">
+<meta name="twitter:image:alt" content="${esc(imageAlt)}">
+</head>
+<body style="background:${THEME};color:#fff;font-family:system-ui,sans-serif">
+<h1>${esc(title)}</h1>
+<p>${esc(description)}</p>
+<p><a href="${esc(open)}" style="color:#e6a817">Open in ${SITE}</a></p>
+<script>location.replace(${JSON.stringify(open)})</script>
+</body>
+</html>`
+}
+
+export default async function middleware(request) {
+  const url = new URL(request.url)
+  // Not a preview crawler (or the explicit "open the app" hop): let the SPA load normally.
+  if (url.searchParams.has('app') || !isCrawler(request.headers.get('user-agent'))) return next()
+
+  const m = url.pathname.match(/^\/e\/([^/]+)\/?$/)
+  const id = decodeURIComponent(m ? m[1] : url.searchParams.get('focus') || '')
+  const origin = url.origin
+  const ev = ID.test(id) ? await fetchEvent(id) : null
+  const html = renderPreviewHtml({ ev, id, origin })
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      // Edge-cache briefly (events rarely change; a fix to the flyer shows up within minutes).
+      'cache-control': ev ? 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' : 'public, max-age=0, s-maxage=60',
+      'x-robots-tag': 'noindex',
+      vary: 'user-agent',
+    },
+  })
+}

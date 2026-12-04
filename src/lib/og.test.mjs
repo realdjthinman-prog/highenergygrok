@@ -1,0 +1,68 @@
+// Tests for the per-event link-preview middleware (middleware.js). Run: node src/lib/og.test.mjs
+import assert from 'node:assert/strict'
+import { flyerSrc } from './flyer.js'
+const mod = await import('../../middleware.js')
+const { default: middleware, isCrawler, describeEvent, renderPreviewHtml, fetchEvent, config } = mod
+
+// flyer URLs: legacy relative paths live on highenergy.app, full URLs are untouched
+assert.equal(flyerSrc('/storage/flyers/a.jpeg'), 'https://highenergy.app/storage/flyers/a.jpeg')
+assert.equal(flyerSrc('https://x.supabase.co/storage/v1/object/public/flyers/a.png'), 'https://x.supabase.co/storage/v1/object/public/flyers/a.png')
+assert.equal(flyerSrc('//cdn.example/a.png'), 'https://cdn.example/a.png')
+assert.equal(flyerSrc(''), ''); assert.equal(flyerSrc(null), '')
+
+// crawler detection
+for (const ua of ['facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)', 'Twitterbot/1.0', 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (Applebot/0.1; +http://www.apple.com/go/applebot)', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) facebookexternalhit/1.1 Facebot Twitterbot/1.0', 'WhatsApp/2.23.20.0', 'Slackbot-LinkExpanding 1.0', 'Mozilla/5.0 (compatible; Discordbot/2.0)', 'TelegramBot (like TwitterBot)', 'LinkedInBot/1.0']) assert.ok(isCrawler(ua), ua)
+for (const ua of ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1', 'Mozilla/5.0 (Linux; Android 14) Chrome/124.0 Mobile Safari/537.36', 'curl/8.5.0', '', undefined]) assert.ok(!isCrawler(ua), String(ua))
+
+// description / html
+const ev = { id: 'abc-1', title: 'AFRO PLUS DANCEHALL "BASH" <3', event_date: '2026-12-12T00:00:00+00:00', start_time: '21:00', end_time: '02:00', venue: 'The Office Ultra Lounge', city: 'Detroit', flyer_url: '/storage/flyers/img_2838.jpeg', performers: ['DJ A', { name: 'B Sound' }, 'C', 'D', 'E'] }
+const now = new Date('2026-12-03T17:00:00Z')
+assert.equal(describeEvent(ev, now), 'Sat, Dec 12 at 9 PM – 2 AM · The Office Ultra Lounge, Detroit · With DJ A, B Sound, C and 2 more')
+assert.equal(describeEvent({ event_date: '2026-12-12', venue: 'V' }, now), 'Sat, Dec 12 · V')
+const html = renderPreviewHtml({ ev, id: 'abc-1', origin: 'https://hes.example', now })
+for (const needle of [
+  '<meta property="og:title" content="Afro Plus Dancehall &quot;Bash&quot; &lt;3">',
+  '<meta property="og:description" content="Sat, Dec 12 at 9 PM – 2 AM · The Office Ultra Lounge, Detroit · With DJ A, B Sound, C and 2 more">',
+  '<meta property="og:image" content="https://highenergy.app/storage/flyers/img_2838.jpeg">',
+  '<meta property="og:url" content="https://hes.example/e/abc-1">',
+  '<meta name="twitter:card" content="summary_large_image">',
+  '<meta name="theme-color" content="#080808">',
+]) assert.ok(html.includes(needle), 'missing ' + needle)
+assert.ok(!html.includes('<3"'), 'title is escaped')
+const generic = renderPreviewHtml({ ev: null, id: 'zzz', origin: 'https://hes.example', now })
+assert.ok(generic.includes('og:image" content="https://hes.example/og-default.png"') && generic.includes('og:title" content="High Energy Events"'), 'unknown event -> branded fallback')
+const noFlyer = renderPreviewHtml({ ev: { ...ev, flyer_url: null }, id: 'abc-1', origin: 'https://hes.example', now })
+assert.ok(noFlyer.includes('og:image" content="https://hes.example/og-default.png"'), 'no flyer -> branded fallback')
+
+// middleware end to end with a stubbed Supabase
+const real = globalThis.fetch
+let calls = []
+globalThis.fetch = async (url, init) => {
+  calls.push({ url: String(url), init })
+  if (String(url).includes('id=eq.abc-1')) return new Response(JSON.stringify([ev]), { status: 200 })
+  if (String(url).includes('id=eq.boom')) throw new Error('network')
+  return new Response('[]', { status: 200 })
+}
+const req = (path, ua) => new Request('https://hes.example' + path, { headers: ua ? { 'user-agent': ua } : {} })
+const FB = 'facebookexternalhit/1.1'
+let r = await middleware(req('/e/abc-1', FB))
+assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/html/); assert.match(r.headers.get('cache-control'), /s-maxage=300/)
+assert.ok((await r.text()).includes('og:url" content="https://hes.example/e/abc-1"'))
+assert.ok(calls[0].url.includes('/rest/v1/events?id=eq.abc-1'), 'queries the public REST API')
+assert.ok(calls[0].init.headers.apikey.includes('"anon"') === false && JSON.parse(Buffer.from(calls[0].init.headers.apikey.split('.')[1], 'base64url')).role === 'anon', 'only the anon key is ever sent')
+r = await middleware(req('/?focus=abc-1', 'Twitterbot/1.0'))
+assert.ok((await r.text()).includes('og:title" content="Afro Plus Dancehall'), '?focus= links get previews too')
+// humans and the app hop pass through (next() -> x-middleware-next)
+for (const rq of [req('/e/abc-1', 'Mozilla/5.0 Safari'), req('/e/abc-1'), req('/?focus=abc-1&app=1', FB)]) {
+  const res = await middleware(rq)
+  assert.equal(res.headers.get('x-middleware-next'), '1')
+}
+// bad ids never reach Supabase; Supabase failure still yields a valid branded page, never a 500
+calls = []
+r = await middleware(req('/e/..%2F..%2Fetc', FB)); assert.equal(r.status, 200); assert.equal(calls.length, 0)
+r = await middleware(req('/e/boom', FB)); assert.equal(r.status, 200); assert.ok((await r.text()).includes('og-default.png'))
+assert.equal(await fetchEvent('boom'), null)
+globalThis.fetch = real
+
+assert.deepEqual(config.matcher[0], '/e/:id')
+console.log('og tests OK')

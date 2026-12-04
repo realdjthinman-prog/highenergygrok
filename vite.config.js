@@ -35,8 +35,11 @@ export default defineConfig({
       workbox: {
         // App shell only. Fonts: precache the latin subset (the other unicode-range subsets load online if ever needed).
         globPatterns: ['**/*.{js,css,html,png,svg}', '**/*latin-wght-normal*.woff2'],
-        globIgnores: ['**/icon-maskable-512.png'],
+        globIgnores: ['**/icon-maskable-512.png', '**/og-default.png'],
         navigateFallback: '/index.html',
+        // Share links (/e/<id>) are plain navigations the app redirects client-side; never let the worker
+        // treat the Vercel middleware / preview assets as app shell.
+        navigateFallbackDenylist: [/^\/api\//, /^\/og-default\.png$/],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
@@ -47,7 +50,7 @@ export default defineConfig({
           },
           {
             // Flyers are immutable once uploaded (random file names): cache them as you browse.
-            urlPattern: ({ url }) => url.hostname.endsWith('.supabase.co') && url.pathname.startsWith('/storage/v1/object/public/flyers/'),
+            urlPattern: ({ url }) => (url.hostname.endsWith('.supabase.co') && url.pathname.startsWith('/storage/v1/object/public/flyers/')) || (url.hostname === 'highenergy.app' && url.pathname.startsWith('/storage/flyers/')),
             handler: 'CacheFirst',
             options: { cacheName: 'flyers', expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 }, cacheableResponse: { statuses: [0, 200] } },
           },

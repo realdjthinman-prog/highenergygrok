@@ -2,6 +2,7 @@ import {
   eventStatus, relativeLabel, formatDay, formatTimeRange, formatPrice, mapsUrl, dateKey, todayKey, dayDiff,
 } from '../lib/eventTime'
 import { calmTitle } from '../lib/text'
+import { flyerSrc } from '../lib/flyer'
 import { entertainersOf } from '../lib/follow'
 import EntertainerChip from './EntertainerChip'
 import { StarIcon } from './Icons'
@@ -61,7 +62,7 @@ export default function EventSlide({ ev, now, index, total, follows, onToggleFol
           aria-label={`View flyer for ${title}`}
         >
           {ev.flyer_url ? (
-            <img src={ev.flyer_url} alt="" loading="lazy" draggable="false" className={`mx-auto block h-auto max-h-[26rem] w-full rounded-[1.4rem] object-contain ${status === 'past' ? 'opacity-85' : ''}`} />
+            <img src={flyerSrc(ev.flyer_url)} alt="" loading="lazy" draggable="false" className={`mx-auto block h-auto max-h-[26rem] w-full rounded-[1.4rem] object-contain ${status === 'past' ? 'opacity-85' : ''}`} />
           ) : (
             <span className="flex aspect-[4/5] w-full items-center justify-center rounded-[1.4rem] bg-ink/60 text-xs text-gray-500">No flyer</span>
           )}
