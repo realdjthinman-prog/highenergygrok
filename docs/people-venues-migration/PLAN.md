@@ -39,7 +39,7 @@ The old app stores only relative paths. It serves them from its own domain, whic
    ```
    Open 5 of the `flyer_url` links in a browser: each should show the flyer image.
 8. **Open the website.** After the bot's frontend change is deployed, the Events page shows the imported flyers (hidden events are not listed). Spot-check about 10 events against the old site.
-9. **People and venues (decision needed, see "Open question" below).** Once chosen, run that people/venues SQL, then paste `supabase/legacy-import/16_link_legacy_events.sql` → Run. It links events to venues (`events.venue_id`) and to people (event_people),
+9. **People and venues.** Apply he-migration (`migration.sql` then `seed.sql`, split into ≤400 KB parts for the SQL editor; see "Recommendation" below), then paste `supabase/legacy-import/16_link_legacy_events.sql` → Run. It links events to venues (`events.venue_id`) and to people (event_people),
    and fills `event_id` on flyer_corrections. It reports each count in the Messages tab. Safe to run before the people/venues step too: it just reports 0 links and can be re-run later.
 10. **Optional, later: free-text names.** `supabase/legacy-import/20_load_legacy_text_people.sql` only applies to the matching-migration design. Not needed for the real data (promoter/performers text is filled on only about 9 and 7 events).
 11. **Clean up (optional, after everything is verified):** `drop schema legacy cascade;`
@@ -47,10 +47,20 @@ The old app stores only relative paths. It serves them from its own domain, whic
     export as CSV, then on your computer: `SUPABASE_URL=... SUPABASE_SERVICE_KEY=... python3 supabase/legacy-import/copy_flyers_to_supabase_storage.py flyers.csv`
     (about 257 distinct files, about 416 MB, largest 15 MB). It writes `flyer_repoint.sql`; paste that in the SQL editor to switch events to the Supabase links. The bot has NOT run this.
 
-## Open question (blocks only step 9)
-Two people/venues designs exist and they must not both be applied: (a) `/workspace/he-migration` (real data: 451 people, 45 venues, 2,017 event_people, a venue_id_map; seed.sql is 557 KB so it must be split into ≤400 KB parts for the SQL editor) and
-(b) this branch's `20261202230000_people_venues_matching.sql` (adds `match_entities()` / `publish_event()` for the flyer-upload form). 16_link_legacy_events.sql works with (a) as is (tested end to end locally: 348/370 events get a venue, 2,017/2,017 event_people and 9/10 flyer_corrections get an event_id)
-and with (b). Reconciling the matching functions onto (a)'s table shapes is separate work.
+## Recommendation (compared on the real backup, local Postgres only)
+
+**Use Code Guardian's he-migration for the historical people and venues data**, then this branch's events/flyers import (steps 3–8, already compatible), then `16_link_legacy_events.sql`. As a follow-up, port `match_entities()` / `publish_event()` onto he-migration's table shapes so new flyer uploads still auto-match. Do not apply both people/venues schemas.
+
+Why he-migration is more accurate for existing data (measured side by side; see the comparison the bot sent):
+- People come from the real source (users / event_participants). This branch's loader looks at `artists` / `event_artists`, which are empty in the dump, so it only picks up a handful of free-text names.
+- he-migration already merged 60 duplicate people and 5 duplicate venues, and left out 580 participant rows that pointed at events not in this backup (dead links).
+- This branch's unmerged venue duplicates (Club Caribbean / 15331 Fenkell, El Club, Marygrove) would confuse auto-matching later.
+- Event and flyer loading is the same in both designs (370 events, all current flyer URLs live). Shared flyers on recurring series must be kept. Three Instagram-import pairs look like duplicate events; flag them with step 13, do not auto-delete.
+- The earlier "21 of 24 flyer_history URLs are dead" finding is only true of the raw stored values (dead Replit dev hosts and one typo path). After the same URL rewrite used for events, all 24 return HTTP 200. Import them with step 12; do not drop them.
+
+## Optional follow-ups (after step 8, still in the SQL editor)
+12. **Flyer history (replaced flyers).** Paste `supabase/migrations/20261204000000_flyer_history.sql`, then `supabase/legacy-import/17_load_flyer_history.sql`. Expect 24 rows, 7 linked to an imported event, 17 with `event_not_in_dump` (those events are not in this backup). Re-running adds nothing.
+13. **Review possible duplicate events.** Paste `supabase/legacy-import/25_review_possible_duplicate_events.sql`. It only flags 6 events (3 pairs) with `needs_review` and an import note; it does not hide or delete anything. The optional hide statement at the bottom is commented out on purpose.
 
 ## How matching works (design b, for reference)
 - **Venues:** same street number + street + city → link. Else same `place_id` → link. Else similar name and address within ~150 m → link. Else create new. No address: link only on one strong name+city match.

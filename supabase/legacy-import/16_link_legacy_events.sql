@@ -60,7 +60,13 @@ begin
   end if;
   if to_regclass('public.flyer_corrections') is not null and pg_temp.has_col('flyer_corrections', 'legacy_event_id') then
     update public.flyer_corrections fc set event_id = e.id from public.events e where e.legacy_id = fc.legacy_event_id and fc.event_id is null;
-    get diagnostics n = row_count; rep := rep || format('B flyer_corrections: %s; ', n);
+    get diagnostics n = row_count; rep := rep || format('B flyer_corrections via legacy_event_id: %s; ', n);
+  end if;
+  -- matching-schema loader stores the old event id in legacy_data, not in a legacy_event_id column
+  if to_regclass('public.flyer_corrections') is not null and pg_temp.has_col('flyer_corrections', 'legacy_data') then
+    update public.flyer_corrections fc set event_id = e.id from public.events e
+     where fc.event_id is null and e.legacy_id = fc.legacy_data->>'event_id';
+    get diagnostics n = row_count; rep := rep || format('B flyer_corrections via legacy_data: %s; ', n);
   end if;
 
   -- ── C. generic event_artists -> event_people ──
