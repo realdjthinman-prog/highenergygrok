@@ -1,10 +1,15 @@
--- SQL tests for the people/venues migration. Run via run_local.sh (throwaway Postgres only).
+-- SQL tests for the matching port on the he schema (20261205000000_matching_on_he_schema.sql). Run via run_local.sh (throwaway Postgres only).
 \set ON_ERROR_STOP on
 begin;
 
 -- ── normalize helpers ──
 do $$ begin
-  assert normalize_name('  DJ  O''Brien & The Crew!! ') = 'dj obrien and the crew', 'normalize_name basic: ' || coalesce(normalize_name('  DJ  O''Brien & The Crew!! '),'null');
+  assert normalize_name('  DJ  O''Brien & The Crew!! ') = 'dj o brien and the crew', 'normalize_name basic (transform.py norm_text): ' || coalesce(normalize_name('  DJ  O''Brien & The Crew!! '),'null');
+  assert normalize_person_name('DJ Kay Slay') = 'kay slay' and normalize_person_name('dj. Kay') = 'kay' and normalize_person_name('VDJ Nova') = 'nova', 'leading DJ/MC/VDJ dropped';
+  assert normalize_person_name('DjUpTown') = 'uptown' and normalize_person_name('Djembe Crew') = 'djembe crew', 'glued camel-case only';
+  assert normalize_person_name('The Wailers') = 'the wailers', 'people keep "the"';
+  assert normalize_address('41 Erie St. S') = '41 s erie st' and normalize_address('70 Talbot Street E, Leamington') = '70 e talbot st', 'trailing direction moves to the front like seeded venues';
+  assert street_base('w vernon hwy') = 'vernon' and street_base('fenkell st') = street_base('fenkell ave');
   assert normalize_name('The Hive') = 'hive', 'leading the';
   assert normalize_name('Beyoncé') = 'beyonce', 'accents';
   assert normalize_name('   ') is null, 'blank -> null';
@@ -20,27 +25,32 @@ do $$ begin
   assert (select street from parse_address('123 Main St')) = '123 Main St';
 end $$;
 
--- ── triggers fill normalized columns, dedupe aliases ──
+-- ── triggers fill helper columns; seeded values are never overwritten ──
 insert into venues (name, address, city, state, lat, lng, timezone, verified, source)
-values ('Club Nokia', '123 Main Street, Suite 2', 'Atlanta', 'GA', 33.7490, -84.3880, 'America/New_York', true, 'test'),
-       ('The Warehouse', '500 Oak Ave', 'Dallas', 'TX', 32.7767, -96.7970, 'America/Chicago', true, 'test'),
-       ('Warehouse Live', '900 Elm St', 'Houston', 'TX', null, null, null, true, 'test');
-insert into venues (name, address, verified) values ('Full Address Venue', '77 Pine Blvd, Tampa, FL 33602', true);
-insert into people (name, roles, aliases, instagram_handle, verified, source) values
-  ('DJ Kay Slay', array['entertainer'], array['Kay Slay','dj kay slay','KAY SLAY'], '@DJKaySlay', true, 'test'),
+values ('Club Nokia', '123 Main Street, Suite 2, Atlanta, GA 30303', 'Atlanta', 'GA', 33.7490, -84.3880, 'America/New_York', true, 'test'),
+       ('The Warehouse', '500 Oak Ave, Dallas, TX', 'Dallas', 'TX', 32.7767, -96.7970, 'America/Chicago', true, 'test'),
+       ('Warehouse Live', '900 Elm St, Houston, TX', 'Houston', 'TX', null, null, null, true, 'test');
+insert into venues (name, address, street_number, street_normalized, city, state, verified) values ('Seeded Keys Venue', '10 Old Rd, Tampa, FL', '10', 'custom keep', 'Tampa', 'FL', true);
+insert into people (name, roles, aliases, ig_handle, verified, source) values
+  ('DJ Kay Slay', array['entertainer'], array['Kay Slay','dj kay slay','Slay Master','SLAY MASTER'], '@DJKaySlay', true, 'test'),
   ('Mike Jones', array['promoter'], '{}', null, true, 'test'),
   ('DJ Mike', array['entertainer'], '{}', null, true, 'test'),
   ('DJ Mike', array['entertainer'], '{}', null, false, 'test');
+insert into people (name, normalized_name, name_source) values ('Keep My Norm', 'seeded value', 'name_parts'), ('Unnamed entertainer 99', null, 'placeholder');
 do $$ begin
   assert (select normalized_address from venues where name='Club Nokia') = '123 main st';
   assert (select street_number from venues where name='Club Nokia') = '123';
   assert (select street_normalized from venues where name='Club Nokia') = 'main st';
-  assert (select address from venues where name='Full Address Venue') = '77 Pine Blvd';
-  assert (select city from venues where name='Full Address Venue') = 'Tampa';
-  assert (select state from venues where name='Full Address Venue') = 'FL';
-  assert (select aliases from people where name='DJ Kay Slay') = array['Kay Slay'], 'alias dedupe: ' || (select aliases::text from people where name='DJ Kay Slay');
-  assert (select instagram_handle from people where name='DJ Kay Slay') = 'djkayslay';
-  begin insert into people (name, legacy_id) values ('x','L1'), ('y','L1'); assert false, 'legacy_id must be unique';
+  assert (select city_normalized from venues where name='Club Nokia') = 'atlanta';
+  assert (select street_normalized from venues where name='Seeded Keys Venue') = 'custom keep', 'seeded street key untouched';
+  assert (select normalized_name from people where name='Keep My Norm') = 'seeded value', 'seeded normalized_name untouched';
+  assert (select normalized_name from people where name='Unnamed entertainer 99') is null, 'placeholder people stay unmatched (null normalized_name)';
+  assert (select normalized_name from people where name='DJ Kay Slay') = 'kay slay';
+  assert (select normalized_aliases from people where name='DJ Kay Slay') = array['slay master'], 'normalized aliases de-duped, own name excluded: ' || (select normalized_aliases::text from people where name='DJ Kay Slay');
+  assert (select ig_handle from people where name='DJ Kay Slay') = 'djkayslay';
+  begin insert into people (name, legacy_user_id) values ('x','L1'), ('y','L1'); assert false, 'legacy_user_id must be unique';
+  exception when unique_violation then null; end;
+  begin insert into people (name, ig_handle) values ('x2','dup_ig'), ('y2','@dup_ig'); assert false, 'ig_handle must be unique';
   exception when unique_violation then null; end;
 end $$;
 
@@ -49,6 +59,8 @@ do $$ declare r jsonb; begin
   r := match_person('DJ Kay Slay', 'entertainer');
   assert r->>'decision' = 'link' and r->>'reason' = 'exact_name', 'exact: ' || r::text;
   r := match_person('kay slay', 'entertainer');
+  assert r->>'decision' = 'link' and r->>'reason' = 'exact_name', 'DJ prefix ignored: ' || r::text;
+  r := match_person('Slay Master', 'entertainer');
   assert r->>'decision' = 'link' and r->>'reason' = 'exact_alias', 'alias: ' || r::text;
   r := match_person('Totally Different Name', 'entertainer', '@djkayslay');
   assert r->>'decision' = 'link' and r->>'reason' = 'instagram', 'ig: ' || r::text;
@@ -64,6 +76,15 @@ do $$ declare r jsonb; begin
   assert r->>'decision' = 'link', 'exact other role: ' || r::text;
   r := match_person('Mikey Jonez', 'entertainer');                            -- mid score + role mismatch -> choose, default new
   assert r->>'decision' in ('choose','new'), 'mid: ' || r::text;
+  -- thresholds: >= 0.85 links on its own; 0.60..0.85 asks ('choose') unless ONE candidate has a compatible role
+  insert into people (name, roles, verified, source) values ('Quentin Abernathy', array['entertainer'], true, 'test'), ('Quentin Abernathy Jr Band', array['promoter'], true, 'test');
+  r := match_person('Quentin Abernathyy', 'entertainer');
+  assert r->>'decision' = 'link' and (r->>'score')::numeric >= 0.85, '>=0.85 links: ' || r::text;
+  r := match_person('Quentin Aberna', 'entertainer');
+  assert r->>'decision' in ('choose', 'link') and (r->>'score')::numeric between 0.6 and 0.849, 'mid band: ' || r::text;
+  assert r->>'decision' = 'choose' or r->>'reason' = 'single_candidate_role_match', 'mid band decision: ' || r::text;
+  r := match_person('Zzz Quentin', 'entertainer');
+  assert r->>'decision' = 'new', 'below 0.60: ' || r::text;
   assert match_person('', 'host')->>'decision' = 'new';
 end $$;
 
@@ -74,6 +95,9 @@ do $$ declare r jsonb; begin
   assert r->>'decision' = 'link' and r->>'reason' = 'address_exact', 'addr exact: ' || r::text;
   r := match_venue('{"name":"Whatever","address":"123 MAIN STREET Ste 9","city":"Atlanta","state":"GA"}');
   assert r->>'decision' = 'link' and r->>'reason' = 'address_exact', 'addr abbreviations: ' || r::text;
+  -- relaxed tier (how he-migration merged venues): same number + street name, other suffix -> link
+  r := match_venue('{"name":"The Spot","address":"123 Main Ave, Atlanta, GA"}');
+  assert r->>'decision' = 'link' and r->>'reason' = 'address_relaxed', 'relaxed suffix: ' || r::text;
   -- same number+street but another city -> not the same venue
   r := match_venue('{"name":"Club Nokia","address":"123 Main St","city":"Marietta","state":"GA"}');
   assert r->>'decision' = 'new', 'other city: ' || r::text;
@@ -134,12 +158,17 @@ begin
   assert (select aliases from venues where id = vkay) @> array['The Spot'], 'flyer name became alias';
   assert (select count(*) from people) = n_people + 2, 'two new people (Newcomer MC, New Promo)';
   assert (select count(*) from event_people where event_id::text = evid) = 3;
-  assert (select count(*) from event_people ep join people p on p.id = ep.person_id where ep.event_id::text = evid and p.name = 'DJ Kay Slay' and ep.billing_order = 1 and ep.role_detail = 'DJ') = 1, 'kay slay linked, order 1';
+  assert (select count(*) from event_people ep join people p on p.id = ep.person_id where ep.event_id::text = evid and p.name = 'DJ Kay Slay' and ep.billing_order = 1 and ep.raw_name = 'DJ Kay Slayy' and ep.status = 'confirmed') = 1, 'kay slay linked, order 1';
   assert (select aliases from people where name = 'DJ Kay Slay') @> array['DJ Kay Slayy'], 'typo became alias';
   assert (select venue_id::text from events where id::text = evid) = vkay::text and (select venue from events where id::text = evid) = 'Club Nokia', 'events.venue_id set';
   assert (select title from events where id::text = evid) = 'Spot Night';
-  assert (select count(*) from flyer_corrections where event_id::text = evid) = 2, 'unchanged field skipped, two real corrections recorded';
-  assert (select instagram_handle from people where name = 'New Promo') = 'newpromo';
+  assert (select count(*) from flyer_corrections where event_id::text = evid) = 1, 'one flyer_corrections row per publish';
+  assert (select corrected_fields from flyer_corrections where event_id::text = evid) = array['title','venue'], 'unchanged field skipped, two real corrections recorded';
+  assert (select corrected_output from flyer_corrections where event_id::text = evid) = '{"title":"Spot Night","venue":"club nokia"}'::jsonb;
+  assert (select original_ai_output from flyer_corrections where event_id::text = evid) = '{"title":"SPOT NIGHT","venue":"Club Nokia"}'::jsonb;
+  assert (select ig_handle from people where name = 'New Promo') = 'newpromo';
+  assert (select primary_type from people where name = 'Newcomer MC') = 'mc' and (select primary_type from people where name = 'New Promo') = 'promoter', 'primary_type from flyer type/role';
+  assert (select source from people where name = 'Newcomer MC') = 'flyer' and (select name_source from people where name = 'Newcomer MC') = 'flyer';
 
   -- B: brand-new venue + user forced a new person even though an exact match exists
   r := publish_event('{"title":"B","event_date":"2026-12-13"}',
@@ -147,6 +176,8 @@ begin
     '[{"name":"DJ Mike","role":"entertainer","force_new":true}]');
   assert (select count(*) from venues) = n_venues + 1;
   assert (select timezone from venues where name = 'Fresh Club') = 'America/Los_Angeles';
+  assert (select address from venues where name = 'Fresh Club') = '1 New Rd, Reno, NV 89501' and (select zip from venues where name = 'Fresh Club') = '89501'
+     and (select street_number || '|' || street_normalized from venues where name = 'Fresh Club') = '1|new rd', 'new venue stored like a seeded one (full address + street key)';
   assert (select count(*) from people where name = 'DJ Mike') = 3, 'force_new honoured';
 
   -- C: race guard: same address again without venue_id -> reuses the venue created in B; same-name person reused

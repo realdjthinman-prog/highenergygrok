@@ -1,3 +1,4 @@
+-- RETIRED / DO NOT RUN (belongs to the retired matching design; see supabase/archive/README.md).
 -- Data-quality profile of the staged legacy data (reads legacy.raw only). Run by profile_legacy.sh on a throwaway DB.
 set search_path = public, extensions;
 \pset null '·'

@@ -1,3 +1,4 @@
+-- RETIRED / DO NOT RUN (belongs to the retired matching design; see supabase/archive/README.md).
 -- Legacy import, part 2 (OPTIONAL, run after part 1): turn the free-text events.promoter / events.performers / events.hosts
 -- of events that already exist into people + event_people.
 --   * names are split on , & / + x feat. b2b ; | newline (legacy.split_names). A whole string that is already a known

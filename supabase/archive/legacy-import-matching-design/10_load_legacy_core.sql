@@ -1,3 +1,4 @@
+-- RETIRED / DO NOT RUN (belongs to the retired matching design; see supabase/archive/README.md).
 -- Legacy import, part 1 (generic loader for the people/venues design in migrations/20261202230000_*): artists -> people,
 -- venues -> venues, flyer_corrections -> flyer_corrections. Events are loaded by 15_*, linked (event_artists, venue_id) by 16_*.
 -- NOTE: in the real High Energy backup `artists` and `event_artists` are EMPTY (people live in users/user_roles/event_participants);

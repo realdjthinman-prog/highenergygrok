@@ -2,30 +2,6 @@
 do $$
 declare n int;
 begin
-  -- people from artists: 1+2 merged by IG handle (aliases keep "Kay Slay"), 3 and 4 stay separate (different handles)
-  assert (select count(*) from people where legacy_id like 'artists:%') = 6, 'artists -> 6 people (7 rows, one merge): ' || (select count(*) from people where legacy_id like 'artists:%');
-  assert (select legacy_ids from people where legacy_id = 'artists:1') = array['artists:2'];
-  assert (select aliases from people where legacy_id = 'artists:1') = array['Kay Slay'] and (select instagram_handle from people where legacy_id='artists:1') = 'djkayslay';
-  assert (select count(*) from legacy.map_people) = 7, 'map has all 7 legacy keys';
-  assert (select person_id from legacy.map_people where legacy_key = 'artists:2') = (select id from people where legacy_id = 'artists:1');
-  assert (select roles from people where legacy_id = 'artists:5') @> array['promoter'];
-  assert (select roles from people where legacy_id = 'artists:7') @> array['host'];  -- also promoter after part 2 (events.promoter = 'Sunny Host')
-  assert (select entertainer_types from people where legacy_id = 'artists:1') = array['DJ'];
-  assert (select verified from people where legacy_id = 'artists:1');
-  assert (select bio from people where legacy_id = 'artists:6') = E'line1\nline2';
-  -- venues: 1+2 same normalized address -> merged
-  assert (select count(*) from venues where legacy_id like 'venues:%') = 3, 'venues merged by address';
-  assert (select aliases from venues where legacy_id = 'venues:1') = array['The Nokia'];
-  assert (select timezone from venues where legacy_id = 'venues:1') = 'America/New_York' and (select address from venues where legacy_id='venues:1') = '123 Main Street';
-  assert (select lat from venues where legacy_id = 'venues:3') is null, 'junk lat -> null, not an abort';
-  assert (select person_id from legacy.map_people where legacy_key = 'artists:1') is not null;
-  -- event_people from event_artists (row for event 99 has no event -> skipped; row 2 duplicates row 1 after the merge)
-  assert (select count(*) from event_people where source = 'legacy_event_artists') = 4, 'event_artists linked: ' || (select count(*) from event_people where source = 'legacy_event_artists');
-  -- Kay Slay appears twice on event 1 (artists 1 and 2 are the same person, same role) -> one row
-  assert (select count(*) from event_people ep join events e on e.id = ep.event_id join people p on p.id = ep.person_id where e.legacy_id = '1' and p.legacy_id = 'artists:1') = 1;
-  -- corrections
-  assert (select count(*) from flyer_corrections where legacy_id like 'flyer_corrections:%') = 2;
-  assert (select corrected_value from flyer_corrections where legacy_id = 'flyer_corrections:1') = 'Club Nokia';
   -- ── events (15) ──
   assert (select count(*) from events where legacy_id is not null) = 6, 'six events imported';
   assert (select count(*) from events where legacy_id is not null and legacy_extra::text like '%1234%') = 0 and not exists (select 1 from legacy.raw where data::text like '%1234%'), 'scanner_pin never copied';
@@ -62,23 +38,16 @@ begin
   -- media: the row for a missing event is skipped; urls normalized
   assert (select count(*) from event_media) = 2, 'two media rows (third has no event)';
   assert (select url from event_media where legacy_id = 'event_media:m1') = 'https://highenergy.app/objects/uploads/m1.mp4' and (select status from event_media where legacy_id = 'event_media:m2') = 'pending';
-  -- ── links (16) ──
-  assert (select venue_id from events where legacy_id = '1') = (select id from venues where legacy_id = 'venues:1');
-  assert (select venue_id from events where legacy_id = '3') = (select id from venues where legacy_id = 'venues:3');
+  -- ── links (16) with the he-migration fixture (he_fixture.sql) ──
+  assert (select venue_id from events where legacy_id = '1') = '00000000-0000-4000-8000-0000000000a1', 'event 1 -> venue via venue_id_map';
+  assert (select venue_id from events where legacy_id = '3') = '00000000-0000-4000-8000-0000000000a2', 'event 3 -> venue via venue_id_map';
   assert (select venue_id from events where legacy_id = '4') is null, 'unknown venue stays unlinked';
-  -- text people. Known limitation: "Earth, Wind & Fire" is split into 3 names unless the act already exists in people (test only checks the rest)
-  assert (select count(*) from people where normalized_name = 'dj mike') = 2, 'no third DJ Mike created for the ambiguous text name';
-  assert exists (select 1 from legacy.text_review where raw_name = 'DJ Mike'), 'ambiguous name logged for review';
-  assert exists (select 1 from people where source = 'legacy_text' and normalized_name = 'newcomer mc');
-  assert exists (select 1 from people where source = 'legacy_text' and normalized_name = 'dj zed');
-  assert exists (select 1 from people where source = 'legacy_text' and normalized_name = 'solo artist');
-  assert exists (select 1 from people where source = 'legacy_text' and normalized_name = 'other promo');
-  assert not exists (select 1 from people where normalized_name = 'tba'), 'TBA ignored';
-  assert (select count(*) from people where normalized_name = 'beyonce') = 1, 'Beyoncé from JSON array linked to the legacy artist, not duplicated';
-  assert (select count(*) from people where normalized_name = 'dj kay slay') = 1, 'Kay Slay from text linked to legacy person';
-  assert exists (select 1 from event_people ep join events e on e.id = ep.event_id join people p on p.id = ep.person_id
-                 where e.legacy_id = '1' and p.normalized_name = 'dj zed' and ep.role = 'entertainer' and ep.billing_order = 3);
-  assert exists (select 1 from event_people ep join events e on e.id = ep.event_id join people p on p.id = ep.person_id
-                 where e.legacy_id = '4' and p.normalized_name = 'mystery promo' and ep.role = 'promoter');
+  assert (select count(*) from events where legacy_id is not null and venue_id is not null) = 2;
+  assert (select event_id from event_people where legacy_participant_id = 'ep-1') = (select id from events where legacy_id = '1'), 'event_people relinked';
+  assert (select event_id from event_people where legacy_participant_id = 'ep-3') is null, 'participant of an event that is not in the dump stays unlinked';
+  assert (select event_id from event_venue where legacy_event_id = '1') = (select id from events where legacy_id = '1');
+  assert (select event_id from flyer_corrections where legacy_id = 'fc-1') = (select id from events where legacy_id = '1');
+  assert (select event_id from flyer_corrections where legacy_id = 'fc-2') is null;
+  -- 17-style history is not loaded in this fixture; 25: nothing shared -> nothing flagged
 end $$;
 select 'LEGACY IMPORT ASSERTS PASSED' as result;

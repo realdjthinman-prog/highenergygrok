@@ -10,6 +10,10 @@ set local search_path = public, extensions;
 
 create or replace function pg_temp.has_col(t text, c text) returns boolean language sql as $$
   select exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = t and column_name = c) $$;
+-- the he-migration tables keep event_id as uuid; when events.id is another type (e.g. bigint) those links cannot be filled and are skipped with a notice
+create or replace function pg_temp.id_type_ok(t text) returns boolean language sql as $$
+  select coalesce((select format_type(a.atttypid, a.atttypmod) from pg_attribute a where a.attrelid = ('public.' || t)::regclass and a.attname = 'event_id' and not a.attisdropped),
+                  'n/a') = (select format_type(a.atttypid, a.atttypmod) from pg_attribute a where a.attrelid = 'public.events'::regclass and a.attname = 'id' and not a.attisdropped) $$;
 
 do $$
 declare n int; rep text := ''; vt text;
@@ -42,11 +46,11 @@ begin
   end if;
 
   -- ── B. he-migration relink ──
-  if to_regclass('public.event_people') is not null and pg_temp.has_col('event_people', 'legacy_event_id') then
+  if to_regclass('public.event_people') is not null and pg_temp.has_col('event_people', 'legacy_event_id') and pg_temp.id_type_ok('event_people') then
     update public.event_people ep set event_id = e.id from public.events e where e.legacy_id = ep.legacy_event_id and ep.event_id is null;
     get diagnostics n = row_count; rep := rep || format('B event_people: %s; ', n);
   end if;
-  if to_regclass('public.event_venue') is not null then
+  if to_regclass('public.event_venue') is not null and pg_temp.id_type_ok('event_venue') then
     update public.event_venue ev set event_id = e.id from public.events e where e.legacy_id = ev.legacy_event_id and ev.event_id is null;
     get diagnostics n = row_count; rep := rep || format('B event_venue: %s; ', n);
     if pg_temp.has_col('events', 'venue_id') then
@@ -54,16 +58,16 @@ begin
       get diagnostics n = row_count; rep := rep || format('B events.venue_id via event_venue: %s; ', n);
     end if;
   end if;
-  if to_regclass('public.event_venue_links') is not null then
+  if to_regclass('public.event_venue_links') is not null and pg_temp.id_type_ok('event_venue_links') then
     update public.event_venue_links l set event_id = e.id from public.events e where e.legacy_id = l.legacy_event_id and l.event_id is null;
     get diagnostics n = row_count; rep := rep || format('B event_venue_links: %s; ', n);
   end if;
-  if to_regclass('public.flyer_corrections') is not null and pg_temp.has_col('flyer_corrections', 'legacy_event_id') then
+  if to_regclass('public.flyer_corrections') is not null and pg_temp.has_col('flyer_corrections', 'legacy_event_id') and pg_temp.id_type_ok('flyer_corrections') then
     update public.flyer_corrections fc set event_id = e.id from public.events e where e.legacy_id = fc.legacy_event_id and fc.event_id is null;
     get diagnostics n = row_count; rep := rep || format('B flyer_corrections via legacy_event_id: %s; ', n);
   end if;
   -- matching-schema loader stores the old event id in legacy_data, not in a legacy_event_id column
-  if to_regclass('public.flyer_corrections') is not null and pg_temp.has_col('flyer_corrections', 'legacy_data') then
+  if to_regclass('public.flyer_corrections') is not null and pg_temp.has_col('flyer_corrections', 'legacy_data') and pg_temp.id_type_ok('flyer_corrections') then
     update public.flyer_corrections fc set event_id = e.id from public.events e
      where fc.event_id is null and e.legacy_id = fc.legacy_data->>'event_id';
     get diagnostics n = row_count; rep := rep || format('B flyer_corrections via legacy_data: %s; ', n);

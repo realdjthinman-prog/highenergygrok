@@ -1,67 +1,106 @@
--- !! DO NOT RUN THIS TOGETHER WITH /workspace/he-migration/migration.sql (Code Guardian's real people/venues schema): both define
--- !! public.people / public.venues with different columns. Pick one design first (see docs/people-venues-migration/PLAN.md, step 9).
--- !! The events/flyers import (migration 20261203000000 + legacy-import/15, 16) works with either, or with neither.
--- People / venues / event_people / flyer_corrections + matching helpers.
--- DRAFT: NOT applied anywhere. Review, then paste into the Supabase SQL editor (or `supabase db push`).
--- Run AFTER 20261202220000_event_date_tz.sql. Every statement is idempotent (safe to re-run).
--- Assumes public.events already exists with a primary-key `id` (any type: uuid / bigint / int are all handled).
--- Does not drop, rename, or rewrite anything: events.promoter / events.performers stay as they are.
+-- Matching + publishing on the he-migration schema (people / venues / event_people / flyer_corrections).
+-- Ports match_entities(), match_venue(), match_person() and publish_event() from the retired matching design
+-- (archived in supabase/archive/) onto Code Guardian's tables. DRAFT: NOT applied anywhere. Idempotent.
+--
+-- Run order (see docs/people-venues-migration/PLAN.md):
+--   he people/venues schema (20261203090000) -> he seed parts -> 20261203000000 events columns -> legacy staging + 15 -> 16 -> 17 -> 25 -> THIS FILE
+-- It is purely additive: it adds helper functions, a few helper columns (normalized_aliases, alias_search, city_normalized,
+-- normalized_address, source), two triggers that keep them filled, trigram/GIN indexes, and the four functions.
+-- It never changes an existing people/venues value (normalized_name, street_number, street_normalized, ig_handle stay as seeded).
+--
+-- Behaviour (unchanged from the original design):
+--   venues : address first (street number + street + city -> link; same number + street name with a different suffix/direction -> link;
+--            then place_id; then name>=0.6 + address within ~150 m or same street +-2),
+--            a usable address with no match -> 'new' (confirm=true when a same-named venue exists elsewhere), no address -> name+city only if exactly one strong match
+--   people : instagram / exact name / exact alias or similarity >= 0.85 -> link; 0.60..0.85 -> link only if ONE candidate with a compatible role, else 'choose'; < 0.60 -> new
+--   publish: ONE transaction (any error rolls back the venue, people, event, event_people and corrections together)
 
--- ───────────────────────── extensions ─────────────────────────
-create schema if not exists extensions;                       -- already exists on Supabase
-create extension if not exists pg_trgm with schema extensions; -- no-op if already installed (anywhere)
-set search_path = public, extensions;                          -- so gin_trgm_ops / similarity() resolve
+create schema if not exists extensions;
+create extension if not exists pg_trgm with schema extensions;   -- no-op when pg_trgm is already installed (the he schema installs it)
+set search_path = public, extensions;
 
--- ───────────────────────── normalize helpers ─────────────────────────
--- normalize_name: lower-case, strip accents/punctuation, '&' -> 'and', collapse spaces, drop a leading "the ".
-create or replace function public.normalize_name(p text)
-returns text language plpgsql immutable parallel safe as $$
-declare s text;
+-- ───────────────────────── preconditions (fail fast, change nothing) ─────────────────────────
+do $$
+declare t_ev text; t_ep text;
 begin
-  if p is null then return null; end if;
-  s := translate(lower(p), 'àáâãäåāçćčèéêëēėęìíîïīłñńòóôõöøōšśùúûüūýÿžźż',
-                           'aaaaaaaccceeeeeeeiiiiilnnooooooossuuuuuyyzzz');
-  s := regexp_replace(s, '[''’`]', '', 'g');         -- o'brien -> obrien
-  s := replace(s, '&', ' and ');
-  s := regexp_replace(s, '[^a-z0-9]+', ' ', 'g');
-  s := btrim(regexp_replace(s, '\s+', ' ', 'g'));
-  if s like 'the %' then s := substr(s, 5); end if;
-  return nullif(s, '');
+  if to_regclass('public.people') is null or to_regclass('public.venues') is null or to_regclass('public.event_people') is null then
+    raise exception 'run the he people/venues schema (20261203090000_he_people_venues_schema.sql) first';
+  end if;
+  if not exists (select 1 from information_schema.columns where table_schema='public' and table_name='people' and column_name='legacy_user_ids')
+     or not exists (select 1 from information_schema.columns where table_schema='public' and table_name='people' and column_name='ig_handle') then
+    raise exception 'public.people does not have the he-migration shape (ig_handle / legacy_user_ids missing). Is the retired matching design installed instead?';
+  end if;
+  select format_type(a.atttypid, a.atttypmod) into t_ev from pg_attribute a where a.attrelid='public.events'::regclass and a.attname='id' and not a.attisdropped;
+  select format_type(a.atttypid, a.atttypmod) into t_ep from pg_attribute a where a.attrelid='public.event_people'::regclass and a.attname='event_id' and not a.attisdropped;
+  if t_ev is distinct from t_ep then
+    raise exception 'events.id is % but event_people.event_id is %: they must match before publish_event can link people to new events', t_ev, t_ep;
+  end if;
 end $$;
 
--- normalize_handle: '@Some_DJ', 'https://instagram.com/some_dj/?hl=en' -> 'some_dj'
+-- ───────────────────────── normalization (mirrors transform.py so new rows compare equal to the seeded ones) ─────────────────────────
+-- norm_text = transform.py norm_text: lower-case, accents stripped, "&" -> "and", every non-alphanumeric run -> one space.
+create or replace function public.norm_text(p text)
+returns text language sql immutable parallel safe as $$
+  select nullif(btrim(regexp_replace(regexp_replace(
+    replace(translate(lower(replace(coalesce(p, ''), '’', '''')), 'àáâãäåāçćčèéêëēėęìíîïīłñńòóôõöøōšśùúûüūýÿžźż', 'aaaaaaaccceeeeeeeiiiiilnnooooooossuuuuuyyzzz'), '&', ' and '),
+    '[^a-z0-9]+', ' ', 'g'), '\s+', ' ', 'g')), '')
+$$;
+
+-- normalize_name = venue rule: norm_text, then a leading "the " is dropped (also used for cities).
+create or replace function public.normalize_name(p text)
+returns text language sql immutable parallel safe as $$
+  select nullif(regexp_replace(public.norm_text(p), '^the\s+', ''), '')
+$$;
+
+-- normalize_person_name = transform.py person_norm: a leading DJ / VDJ / MC is dropped ("DJ Kay Slay" = "Kay Slay"), glued camel-case too ("DjUpTown").
+create or replace function public.normalize_person_name(p text)
+returns text language plpgsql immutable parallel safe as $$
+declare s text; cand text;
+begin
+  if p is null then return null; end if;
+  s := btrim(regexp_replace(p, '\s+', ' ', 'g'));
+  cand := regexp_replace(s, '^(vdj|dj|mc)\M[\s.\-_]*', '', 'i');
+  if cand = s then cand := regexp_replace(s, '^(VDJ|Vdj|DJ|Dj|MC|Mc)(?=[A-Z][a-z0-9])', ''); end if;
+  return coalesce(public.norm_text(cand), public.norm_text(s));
+end $$;
+
+-- normalize_handle: '@Some_DJ', 'https://instagram.com/some_dj/?hl=en' -> 'some_dj'   (people.ig_handle is stored lower-case without '@')
 create or replace function public.normalize_handle(p text)
 returns text language sql immutable parallel safe as $$
   select nullif(regexp_replace(regexp_replace(regexp_replace(lower(btrim(coalesce(p,''))),
          '^(https?://)?(www\.)?(instagram\.com|instagr\.am)/', ''), '[/?#].*$', ''), '^@+', ''), '')
 $$;
 
--- normalize_address: street line only (text before the first comma), lower-case, no unit/suite,
--- USPS-style abbreviations (street->st, avenue->ave, north->n ...). "123 Main Street, Apt 4" -> "123 main st"
+-- normalize_address: street line only (text before the first comma). Faithful port of transform.py parse_street, so a flyer address
+-- normalizes exactly like the seeded venues.street_number + street_normalized:
+--   unit/suite dropped; number = leading digits; a leading direction is kept ("W Vernon Highway" -> "w vernon hwy");
+--   a trailing direction after a street suffix moves to the front ("Erie St. S" -> "s erie st"); only the LAST word is abbreviated as a suffix.
+-- Returns "<number> <street_normalized>" (or just the street when it has no number).
 create or replace function public.normalize_address(p text)
 returns text language plpgsql immutable parallel safe as $$
 declare
-  s text;
-  pair text[];
-  pairs text[][] := array[
-    ['street','st'],['avenue','ave'],['boulevard','blvd'],['road','rd'],['drive','dr'],['lane','ln'],
-    ['court','ct'],['place','pl'],['highway','hwy'],['parkway','pkwy'],['square','sq'],['terrace','ter'],
-    ['circle','cir'],['trail','trl'],['northeast','ne'],['northwest','nw'],['southeast','se'],
-    ['southwest','sw'],['north','n'],['south','s'],['east','e'],['west','w']];
+  s text; m text[]; num text; rest text;
+  toks text[]; d text; d2 text; suf text; base text;
+  dirs jsonb := '{"north":"n","n":"n","south":"s","s":"s","east":"e","e":"e","west":"w","w":"w","northeast":"ne","ne":"ne","northwest":"nw","nw":"nw","southeast":"se","se":"se","southwest":"sw","sw":"sw"}';
+  sfx  jsonb := '{"street":"st","st":"st","str":"st","avenue":"ave","ave":"ave","av":"ave","road":"rd","rd":"rd","boulevard":"blvd","blvd":"blvd","highway":"hwy","hwy":"hwy","drive":"dr","dr":"dr","freeway":"fwy","fwy":"fwy","expressway":"expy","expy":"expy","lane":"ln","ln":"ln","court":"ct","ct":"ct","place":"pl","pl":"pl","parkway":"pkwy","pkwy":"pkwy","circle":"cir","cir":"cir","terrace":"ter","ter":"ter","trail":"trl","trl":"trl","square":"sq","sq":"sq"}';
+  norm text;
 begin
   if p is null then return null; end if;
-  s := lower(split_part(p, ',', 1));
-  s := translate(s, 'àáâãäåāçćčèéêëēėęìíîïīłñńòóôõöøōšśùúûüūýÿžźż',
-                    'aaaaaaaccceeeeeeeiiiiilnnooooooossuuuuuyyzzz');
-  s := regexp_replace(s, '#\s*\S+', ' ', 'g');                                          -- "#4"
-  s := regexp_replace(s, '\m(suite|ste|unit|apt|apartment|floor|fl|bldg|building|rm|room)\M\.?\s*\S+', ' ', 'g');
-  s := regexp_replace(s, '[.'']', '', 'g');
-  s := regexp_replace(s, '[^a-z0-9]+', ' ', 'g');
-  foreach pair slice 1 in array pairs loop
-    s := regexp_replace(s, '\m' || pair[1] || '\M', pair[2], 'g');
-  end loop;
-  s := btrim(regexp_replace(s, '\s+', ' ', 'g'));
-  return nullif(s, '');
+  s := btrim(split_part(p, ',', 1));
+  s := translate(s, 'àáâãäåāçćčèéêëēėęìíîïīłñńòóôõöøōšśùúûüūýÿžźż', 'aaaaaaaccceeeeeeeiiiiilnnooooooossuuuuuyyzzz');
+  s := regexp_replace(s, '\s*(#\s*\w+|suite\M.*|ste\.?\s*\w+|apt\.?\s*\w+|unit\M.*|(floor|fl)\.?\s*\w+)\s*$', '', 'i');
+  m := regexp_match(s, '^(\d+)(?=\s|$)\s*(.*)$');
+  if m is not null then num := m[1]; rest := m[2]; else num := null; rest := s; end if;
+  select coalesce(array_agg(t), '{}') into toks from unnest(regexp_split_to_array(btrim(regexp_replace(lower(rest), '[.,]', ' ', 'g')), '\s+')) t where t <> '';
+  if cardinality(toks) > 1 and dirs ? toks[1] then d := dirs->>toks[1]; toks := toks[2:]; end if;
+  if cardinality(toks) > 2 and dirs ? toks[cardinality(toks)] and sfx ? toks[cardinality(toks) - 1] then
+    d2 := dirs->>toks[cardinality(toks)]; toks := toks[1:cardinality(toks) - 1]; d := coalesce(d, d2);
+  end if;
+  if cardinality(toks) > 1 and sfx ? toks[cardinality(toks)] then suf := sfx->>toks[cardinality(toks)]; toks := toks[1:cardinality(toks) - 1]; end if;
+  base := array_to_string(toks, ' ');
+  norm := nullif(btrim(concat_ws(' ', d, nullif(base, ''), suf)), '');
+  if norm is null and num is null then return null; end if;
+  return nullif(btrim(concat_ws(' ', num, norm)), '');
 end $$;
 
 -- parse_address: split "123 Main St, Atlanta, GA 30303" into street / city / state / postal_code (best effort).
@@ -96,43 +135,66 @@ begin
   return next;
 end $$;
 
--- ───────────────────────── people ─────────────────────────
-create table if not exists public.people (
-  id            uuid primary key default gen_random_uuid(),
-  name          text not null,
-  created_at    timestamptz not null default now()
-);
+-- street_base: street name without a leading direction or the trailing suffix ("w vernon hwy" -> "vernon", "fenkell st" = "fenkell ave" -> "fenkell").
+-- Used for the relaxed address tier, which mirrors how he-migration merged venues (same number + same street name + same city).
+create or replace function public.street_base(p text)
+returns text language plpgsql immutable parallel safe as $$
+declare
+  toks text[];
+  dirs text[] := array['n','s','e','w','ne','nw','se','sw'];
+  sfx  text[] := array['st','ave','rd','blvd','hwy','dr','fwy','expy','ln','ct','pl','pkwy','cir','ter','trl','sq'];
+begin
+  if p is null then return null; end if;
+  toks := regexp_split_to_array(btrim(p), '\s+');
+  if cardinality(toks) > 1 and toks[1] = any (dirs) then toks := toks[2:]; end if;
+  if cardinality(toks) > 1 and toks[cardinality(toks)] = any (sfx) then toks := toks[1:cardinality(toks) - 1]; end if;
+  return nullif(array_to_string(toks, ' '), '');
+end $$;
+
+-- person_type_from_flyer: flyer "type" text + role -> people.primary_type (allowed values of people_primary_type_check)
+create or replace function public.person_type_from_flyer(p_type text, p_role text)
+returns text language sql immutable parallel safe as $$
+  select case
+    when lower(btrim(coalesce(p_type, ''))) in ('dj', 'vdj') then 'dj'
+    when lower(btrim(coalesce(p_type, ''))) = 'mc' then 'mc'
+    when lower(btrim(coalesce(p_type, ''))) = 'singer' then 'singer'
+    when lower(btrim(coalesce(p_type, ''))) = 'rapper' then 'rapper'
+    when lower(btrim(coalesce(p_type, ''))) in ('live band', 'live_band', 'band') then 'live_band'
+    when lower(btrim(coalesce(p_type, ''))) in ('sound system', 'sound_system', 'soundsystem') then 'sound_system'
+    when p_role = 'promoter' then 'promoter'
+    when p_role = 'host' then 'host'
+    when p_role = 'sponsor' then 'sponsor'
+    else 'artist' end
+$$;
+
+-- ───────────────────────── helper columns (additive) ─────────────────────────
 alter table public.people
-  add column if not exists normalized_name    text,
-  add column if not exists aliases            text[] not null default '{}',
-  add column if not exists normalized_aliases text[] not null default '{}',
+  add column if not exists normalized_aliases text[] not null default '{}',   -- person-normalized aliases (filled by trigger)
   add column if not exists alias_search       text,                           -- normalized aliases joined by ' | ' (trigram-indexed)
-  add column if not exists roles              text[] not null default '{}',   -- any of: entertainer, promoter, host
-  add column if not exists entertainer_types  text[] not null default '{}',   -- DJ, MC, band, host ... as printed on flyers
-  add column if not exists instagram_handle   text,                           -- normalized: lower-case, no '@'
-  add column if not exists socials            jsonb not null default '{}'::jsonb,
-  add column if not exists bio                text,
-  add column if not exists image_url          text,
-  add column if not exists website            text,
-  add column if not exists verified           boolean not null default false,
-  add column if not exists source             text not null default 'manual',  -- legacy | flyer | manual
-  add column if not exists legacy_id          text,                            -- e.g. 'artists:123'
-  add column if not exists legacy_ids         text[] not null default '{}',    -- other legacy rows merged into this person
-  add column if not exists legacy_data        jsonb,
-  add column if not exists updated_at         timestamptz not null default now();
+  add column if not exists source             text;                           -- null = legacy seed, 'flyer' = created by publish_event
+alter table public.venues
+  add column if not exists normalized_aliases text[] not null default '{}',
+  add column if not exists alias_search       text,
+  add column if not exists normalized_address text,                           -- normalize_address(address)
+  add column if not exists city_normalized    text,
+  add column if not exists source             text;
+
+-- events -> venue link (events.venue text stays for display). 16_link_legacy_events.sql adds it too; both are no-ops when present.
+alter table public.events add column if not exists venue_id uuid references public.venues(id) on delete set null;
+create index if not exists events_venue_id_idx on public.events (venue_id);
 
 create or replace function public.tg_people_normalize() returns trigger language plpgsql as $$
 begin
   new.name := btrim(new.name);
-  new.normalized_name := public.normalize_name(new.name);
-  new.aliases := coalesce((select array_agg(a order by o) from (
-      select distinct on (public.normalize_name(a)) a, o
-        from unnest(coalesce(new.aliases, '{}')) with ordinality t(a, o)
-       where btrim(a) <> '' and public.normalize_name(a) is distinct from new.normalized_name
-       order by public.normalize_name(a), o) q), '{}');
-  new.normalized_aliases := coalesce((select array_agg(public.normalize_name(a)) from unnest(new.aliases) a), '{}');
+  if (new.normalized_name is null and new.name_source is distinct from 'placeholder')
+     or (tg_op = 'UPDATE' and new.name is distinct from old.name and new.normalized_name is not distinct from old.normalized_name) then
+    new.normalized_name := public.normalize_person_name(new.name);
+  end if;
+  new.normalized_aliases := coalesce((select array_agg(distinct x) from (
+      select public.normalize_person_name(a) as x from unnest(coalesce(new.aliases, '{}')) a) q
+     where x is not null and x is distinct from new.normalized_name), '{}');
   new.alias_search := nullif(array_to_string(new.normalized_aliases, ' | '), '');
-  new.instagram_handle := public.normalize_handle(coalesce(new.instagram_handle, new.socials->>'instagram'));
+  new.ig_handle := public.normalize_handle(new.ig_handle);
   new.updated_at := now();
   return new;
 end $$;
@@ -140,72 +202,27 @@ drop trigger if exists people_normalize on public.people;
 create trigger people_normalize before insert or update on public.people
   for each row execute function public.tg_people_normalize();
 
-create unique index if not exists people_legacy_id_key       on public.people (legacy_id);
-create index        if not exists people_normalized_name_trgm on public.people using gin (normalized_name gin_trgm_ops);
-create index        if not exists people_norm_aliases_gin     on public.people using gin (normalized_aliases);
-create index        if not exists people_alias_search_trgm    on public.people using gin (alias_search gin_trgm_ops);
-create index        if not exists people_instagram_idx        on public.people (instagram_handle) where instagram_handle is not null;
-create index        if not exists people_normalized_name_idx  on public.people (normalized_name);
-
--- ───────────────────────── venues ─────────────────────────
-create table if not exists public.venues (
-  id            uuid primary key default gen_random_uuid(),
-  name          text not null,
-  created_at    timestamptz not null default now()
-);
-alter table public.venues
-  add column if not exists normalized_name    text,
-  add column if not exists aliases            text[] not null default '{}',
-  add column if not exists normalized_aliases text[] not null default '{}',
-  add column if not exists alias_search       text,                            -- normalized aliases joined by ' | ' (trigram-indexed)
-  add column if not exists address            text,            -- street line as saved (e.g. "123 Main St")
-  add column if not exists city               text,
-  add column if not exists state              text,
-  add column if not exists postal_code        text,
-  add column if not exists country            text not null default 'US',
-  add column if not exists normalized_address text,            -- normalize_address(address): "123 main st"
-  add column if not exists street_number      text,            -- "123"
-  add column if not exists street_normalized  text,            -- "main st"
-  add column if not exists city_normalized    text,
-  add column if not exists lat                double precision,
-  add column if not exists lng                double precision,
-  add column if not exists timezone           text,            -- IANA, e.g. America/Chicago
-  add column if not exists place_id           text,            -- geocoder place id when known
-  add column if not exists instagram_handle   text,
-  add column if not exists website            text,
-  add column if not exists verified           boolean not null default false,
-  add column if not exists source             text not null default 'manual',
-  add column if not exists legacy_id          text,            -- e.g. 'venues:42'
-  add column if not exists legacy_ids         text[] not null default '{}',
-  add column if not exists legacy_data        jsonb,
-  add column if not exists updated_at         timestamptz not null default now();
-
 create or replace function public.tg_venues_normalize() returns trigger language plpgsql as $$
-declare pa record;
+declare addr_changed boolean;
 begin
   new.name := btrim(new.name);
-  -- if the address column holds a full "street, city, ST zip" string, split it (only fills blanks)
-  if new.address like '%,%' then
-    select * into pa from public.parse_address(new.address);
-    new.city        := coalesce(nullif(btrim(new.city), ''), pa.city);
-    new.state       := coalesce(nullif(btrim(new.state), ''), pa.state);
-    new.postal_code := coalesce(nullif(btrim(new.postal_code), ''), pa.postal_code);
-    new.address     := pa.street;
+  if new.normalized_name is null or (tg_op = 'UPDATE' and new.name is distinct from old.name and new.normalized_name is not distinct from old.normalized_name) then
+    new.normalized_name := public.normalize_name(new.name);
   end if;
-  new.normalized_name   := public.normalize_name(new.name);
-  new.normalized_address:= public.normalize_address(new.address);
-  new.street_number     := substring(new.normalized_address from '^(\d+)');
-  new.street_normalized := case when new.street_number is null then new.normalized_address
-                                else nullif(btrim(substr(new.normalized_address, length(new.street_number) + 1)), '') end;
-  new.city_normalized   := public.normalize_name(new.city);
-  new.aliases := coalesce((select array_agg(a order by o) from (
-      select distinct on (public.normalize_name(a)) a, o
-        from unnest(coalesce(new.aliases, '{}')) with ordinality t(a, o)
-       where btrim(a) <> '' and public.normalize_name(a) is distinct from new.normalized_name
-       order by public.normalize_name(a), o) q), '{}');
-  new.normalized_aliases := coalesce((select array_agg(public.normalize_name(a)) from unnest(new.aliases) a), '{}');
+  addr_changed := (tg_op = 'INSERT') or new.address is distinct from old.address;
+  new.normalized_address := public.normalize_address(new.address);
+  -- fill the street key only when the caller did not set it (seeded rows keep their values)
+  if addr_changed and (new.street_number is null and new.street_normalized is null
+                       or (tg_op = 'UPDATE' and new.street_number is not distinct from old.street_number and new.street_normalized is not distinct from old.street_normalized)) then
+    new.street_number     := substring(new.normalized_address from '^(\d+)(?= |$)');
+    new.street_normalized := case when new.street_number is null then new.normalized_address
+                                  else nullif(btrim(substr(new.normalized_address, length(new.street_number) + 1)), '') end;
+  end if;
+  new.city_normalized := public.normalize_name(new.city);
+  new.normalized_aliases := coalesce((select array_agg(distinct x) from (
+      select public.normalize_name(a) as x from unnest(coalesce(new.aliases, '{}')) a) q
+     where x is not null and x is distinct from new.normalized_name), '{}');
   new.alias_search := nullif(array_to_string(new.normalized_aliases, ' | '), '');
-  new.instagram_handle := public.normalize_handle(new.instagram_handle);
   new.updated_at := now();
   return new;
 end $$;
@@ -213,80 +230,18 @@ drop trigger if exists venues_normalize on public.venues;
 create trigger venues_normalize before insert or update on public.venues
   for each row execute function public.tg_venues_normalize();
 
-create unique index if not exists venues_legacy_id_key          on public.venues (legacy_id);
-create index        if not exists venues_normalized_name_trgm   on public.venues using gin (normalized_name gin_trgm_ops);
-create index        if not exists venues_normalized_address_trgm on public.venues using gin (normalized_address gin_trgm_ops);
-create index        if not exists venues_norm_aliases_gin       on public.venues using gin (normalized_aliases);
-create index        if not exists venues_alias_search_trgm      on public.venues using gin (alias_search gin_trgm_ops);
-create index        if not exists venues_street_key_idx         on public.venues (street_number, street_normalized, city_normalized);
-create index        if not exists venues_place_id_idx           on public.venues (place_id) where place_id is not null;
-create index        if not exists venues_latlng_idx             on public.venues (lat, lng) where lat is not null;
+-- backfill the helper columns for the seeded rows (the triggers recompute them; existing values are not changed)
+update public.people set name = name where normalized_aliases = '{}' or alias_search is null;
+update public.venues set name = name where normalized_address is null or city_normalized is null;
 
--- events -> venue link (events.venue text stays for display / backwards compatibility)
-alter table public.events add column if not exists venue_id uuid references public.venues(id) on delete set null;
-create index if not exists events_venue_id_idx on public.events (venue_id);
-
--- ───────────────────────── event_people + flyer_corrections ─────────────────────────
--- event_id is created with the same type as events.id, whatever it is (uuid / bigint / int).
-do $$
-declare idtype text;
-begin
-  select format_type(a.atttypid, a.atttypmod) into idtype
-    from pg_attribute a where a.attrelid = 'public.events'::regclass and a.attname = 'id' and not a.attisdropped;
-  if idtype is null then raise exception 'public.events.id not found'; end if;
-
-  execute format($f$
-    create table if not exists public.event_people (
-      id            uuid primary key default gen_random_uuid(),
-      event_id      %1$s not null references public.events(id) on delete cascade,
-      person_id     uuid not null references public.people(id) on delete restrict,
-      role          text not null check (role in ('entertainer','promoter','host')),
-      role_detail   text,                         -- as printed: DJ, MC, Live Band ...
-      billing_order integer not null default 0,   -- order on the flyer, 1 = top billing
-      flyer_name    text,                         -- exact spelling on this flyer
-      source        text not null default 'manual', -- legacy_event_artists | legacy_text | auto | user | flyer | manual
-      confidence    numeric(4,3),                 -- match score 0..1 when linked automatically
-      created_at    timestamptz not null default now(),
-      unique (event_id, person_id, role)
-    )$f$, idtype);
-
-  execute format($f$
-    create table if not exists public.flyer_corrections (
-      id              uuid primary key default gen_random_uuid(),
-      event_id        %1$s references public.events(id) on delete set null,
-      field           text not null,              -- title, venue, address, entertainers, promoters, tier_label ...
-      entity_type     text,                       -- event | venue | person
-      entity_id       uuid,
-      original_value  text,                       -- what the AI returned
-      corrected_value text,                       -- what the user published
-      flyer_url       text,
-      legacy_id       text,
-      legacy_data     jsonb,
-      created_at      timestamptz not null default now()
-    )$f$, idtype);
-end $$;
-
-create index        if not exists event_people_event_idx   on public.event_people (event_id, billing_order);
-create index        if not exists event_people_person_idx  on public.event_people (person_id);
-create unique index if not exists flyer_corrections_legacy_id_key on public.flyer_corrections (legacy_id);
-create index        if not exists flyer_corrections_recent_idx    on public.flyer_corrections (created_at desc);
-create index        if not exists flyer_corrections_field_idx     on public.flyer_corrections (field);
-
--- ───────────────────────── RLS ─────────────────────────
--- Same stance as venue_tz_cache: RLS on everywhere. people / venues / event_people are publicly readable
--- (event pages show them); ALL writes go through publish_event() (security definer) or the service role.
--- flyer_corrections has no policies = service-role only (the analyse-flyer function reads it with the service key).
-alter table public.people            enable row level security;
-alter table public.venues            enable row level security;
-alter table public.event_people      enable row level security;
-alter table public.flyer_corrections enable row level security;
-
-drop policy if exists people_read       on public.people;
-drop policy if exists venues_read       on public.venues;
-drop policy if exists event_people_read on public.event_people;
-create policy people_read       on public.people       for select to anon, authenticated using (true);
-create policy venues_read       on public.venues       for select to anon, authenticated using (true);
-create policy event_people_read on public.event_people for select to anon, authenticated using (true);
+create index if not exists people_norm_aliases_gin    on public.people using gin (normalized_aliases);
+create index if not exists people_alias_search_trgm   on public.people using gin (alias_search gin_trgm_ops);
+create index if not exists venues_norm_aliases_gin    on public.venues using gin (normalized_aliases);
+create index if not exists venues_alias_search_trgm   on public.venues using gin (alias_search gin_trgm_ops);
+create index if not exists venues_normalized_address_trgm on public.venues using gin (normalized_address gin_trgm_ops);
+create index if not exists venues_street_key_idx2     on public.venues (street_number, street_normalized, city_normalized);
+create index if not exists venues_latlng_idx          on public.venues (lat, lng) where lat is not null;
+-- (people.normalized_name / venues.normalized_name trigram indexes, venues.place_id unique index and people.ig_handle unique index come from the he schema)
 
 -- ═════════════════════════ matching (read-only) ═════════════════════════
 -- Thresholds (change here if tuning is needed):
@@ -311,7 +266,7 @@ $$;
 create or replace function public.match_person(p_name text, p_role text default null, p_instagram text default null)
 returns jsonb language plpgsql stable set search_path = public, extensions, pg_temp as $$
 declare
-  n text := public.normalize_name(p_name);
+  n text := public.normalize_person_name(p_name);
   h text := public.normalize_handle(p_instagram);
   cj jsonb;
   top record;
@@ -327,13 +282,13 @@ begin
     select * from (
       select p.id, p.name,
         round(case
-          when h is not null and p.instagram_handle = h then 1.0
+          when h is not null and p.ig_handle = h then 1.0
           when p.normalized_name = n or p.normalized_aliases @> array[n] then 1.0
           else greatest(similarity(p.normalized_name, n),
                         coalesce((select max(similarity(a, n)) from unnest(p.normalized_aliases) a), 0))
         end::numeric, 3) as score,
         case
-          when h is not null and p.instagram_handle = h then 'instagram'
+          when h is not null and p.ig_handle = h then 'instagram'
           when p.normalized_name = n then 'exact_name'
           when p.normalized_aliases @> array[n] then 'exact_alias'
           else 'trigram'
@@ -341,7 +296,7 @@ begin
         public.role_compatible(p.roles, p_role) as role_ok,
         p.verified
       from public.people p
-      where (h is not null and p.instagram_handle = h)
+      where (h is not null and p.ig_handle = h)
          or p.normalized_name = n
          or p.normalized_aliases @> array[n]
          or p.normalized_name % n
@@ -422,7 +377,7 @@ begin
   v_city  := coalesce(nullif(btrim(p_venue->>'city'), ''), pa.city);
   v_cityn := public.normalize_name(v_city);
   v_addr  := public.normalize_address(v_street_raw);
-  v_num   := substring(v_addr from '^(\d+)');
+  v_num   := substring(v_addr from '^(\d+)(?= |$)');
   v_str   := case when v_num is null then null else nullif(btrim(substr(v_addr, length(v_num) + 1)), '') end;
   has_addr := (v_num is not null and v_str is not null);
 
@@ -433,12 +388,13 @@ begin
   select coalesce(jsonb_agg(to_jsonb(q) order by q.rank, q.name_sim desc, q.name), '[]') into cj from (
     select z.id, z.name, z.address, z.city, z.name_sim, z.city_ok,
       case when z.addr_exact then 'address_exact'
+           when z.addr_relaxed then 'address_relaxed'
            when z.place_hit then 'place_id'
            when z.name_sim >= 0.6 and (coalesce(z.dist_m, 1e9) <= 150 or z.near_street) then 'name_and_near_address'
            else 'name_only' end as reason,
-      case when z.addr_exact then 1 when z.place_hit then 2
-           when z.name_sim >= 0.6 and (coalesce(z.dist_m, 1e9) <= 150 or z.near_street) then 3 else 4 end as rank,
-      round((case when z.addr_exact then 1.0 when z.place_hit then 0.98
+      case when z.addr_exact then 1 when z.addr_relaxed then 2 when z.place_hit then 3
+           when z.name_sim >= 0.6 and (coalesce(z.dist_m, 1e9) <= 150 or z.near_street) then 4 else 5 end as rank,
+      round((case when z.addr_exact then 1.0 when z.addr_relaxed then 0.95 when z.place_hit then 0.98
            when z.name_sim >= 0.6 and (coalesce(z.dist_m, 1e9) <= 150 or z.near_street) then 0.9 else z.name_sim end)::numeric, 3) as score
     from (
       select v.id, v.name, v.address, v.city,
@@ -449,6 +405,9 @@ begin
         (v_cityn is null or v.city_normalized is null or v.city_normalized = v_cityn) as city_ok,
         (has_addr and v.street_number = v_num and v.street_normalized = v_str
            and (v_cityn is null or v.city_normalized is null or v.city_normalized = v_cityn)) as addr_exact,
+        (has_addr and not (v.street_number = v_num and v.street_normalized = v_str) and v.street_number = v_num
+           and public.street_base(v.street_normalized) = public.street_base(v_str)
+           and (v_cityn is null or v.city_normalized is null or v.city_normalized = v_cityn)) as addr_relaxed,
         (v_pid is not null and v.place_id = v_pid) as place_hit,
         public.haversine_m(v_lat, v_lng, v.lat, v.lng) as dist_m,
         (has_addr and v.street_normalized = v_str and v.street_number ~ '^\d+$' and v_num ~ '^\d+$'
@@ -457,7 +416,7 @@ begin
       from public.venues v
       where (v_name is not null and (v.normalized_name % v_name or v.normalized_aliases @> array[v_name]
                 or v_name <% v.alias_search))
-         or (has_addr and v.street_normalized = v_str)
+         or (has_addr and (v.street_normalized = v_str or v.street_number = v_num))
          or (v_pid is not null and v.place_id = v_pid)
          or (v_lat is not null and v_lng is not null and v.lat between v_lat - 0.003 and v_lat + 0.003
                                                       and v.lng between v_lng - 0.004 and v_lng + 0.004)
@@ -469,7 +428,7 @@ begin
 
   -- tiers 1-3: strong address evidence -> auto-link (best name similarity wins among venues sharing the address)
   select * into top from jsonb_to_recordset(cj) as t(id uuid, name text, address text, city text, name_sim numeric, city_ok boolean, reason text, rank int, score numeric)
-   where rank <= 3 limit 1;       -- cj is already ordered by rank, then name similarity
+   where rank <= 4 limit 1;       -- cj is already ordered by rank, then name similarity
   if top.id is not null then
     out := jsonb_build_object('decision','link','venue_id',top.id,'score',top.score,'reason',top.reason,'candidates',cands);
     if top.reason <> 'address_exact' and v_addr is not null and public.normalize_address(top.address) is distinct from v_addr then
@@ -529,14 +488,17 @@ end $$;
 -- the user's radio/checkbox choices):
 --   p_event       = columns of public.events (only keys that exist as columns are inserted; id/created_at are never taken)
 --   p_venue       = {venue_id?, create_new?, use_flyer_address?, name, address, city, state, postal_code, lat, lng, timezone, place_id}
---   p_people      = [{person_id?, force_new?, name, role, type?, instagram?, confidence?, source?}] in flyer order (billing_order = position)
+--   p_people      = [{person_id?, force_new?, name, role: entertainer|promoter|host|sponsor, type?, instagram?, confidence?, source?}]
+--                   in flyer order (billing_order = position)
 --   p_corrections = [{field, original, corrected, entity_type?}]  (client diff of AI output vs submitted form)
 -- Returns {event_id, venue_id, people:[{index, person_id, created}], corrections: n}
+-- he shapes: venues.address is the full "street, City, ST zip" string, venues.zip, people.ig_handle / primary_type / roles,
+-- event_people(status 'confirmed', raw_name = spelling on this flyer), one flyer_corrections row per publish
+-- (original_ai_output = the AI values that were changed, corrected_output = the published values, corrected_fields = field names).
 create or replace function public.publish_event(
   p_event jsonb, p_venue jsonb default null, p_people jsonb default '[]'::jsonb, p_corrections jsonb default '[]'::jsonb)
 returns jsonb language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare
-  idtype text;
   cols text;
   v_event_id text;
   v_venue_id uuid;
@@ -545,29 +507,37 @@ declare
   v_pa record;
   v_street text;
   v_city text;
+  v_state text;
+  v_zip text;
+  v_full text;
   item jsonb;
   ord int := 0;
   pid uuid;
   created boolean;
   role_in text;
   fname text;
+  ig text;
   res_people jsonb := '[]'::jsonb;
   ncorr int := 0;
   c jsonb;
   ev jsonb;
+  co jsonb := '{}'::jsonb;
+  cn jsonb := '{}'::jsonb;
+  cf text[] := '{}';
 begin
   if p_event is null or jsonb_typeof(p_event) <> 'object' then raise exception 'publish_event: p_event must be a json object'; end if;
   perform pg_advisory_xact_lock(hashtext('publish_event'));   -- serialize publishes so two flyers can't both create the same new venue/person
-
-  select format_type(a.atttypid, a.atttypmod) into idtype
-    from pg_attribute a where a.attrelid = 'public.events'::regclass and a.attname = 'id' and not a.attisdropped;
 
   -- ── venue ──
   if p_venue is not null and jsonb_typeof(p_venue) = 'object' and coalesce(p_venue->>'name', p_venue->>'address') is not null then
     v_vname := btrim(coalesce(p_venue->>'name', ''));
     select * into v_pa from public.parse_address(p_venue->>'address');
-    v_street := coalesce(v_pa.street, p_venue->>'address');
+    v_street := coalesce(v_pa.street, nullif(btrim(coalesce(p_venue->>'address', '')), ''));
     v_city   := coalesce(nullif(btrim(p_venue->>'city'), ''), v_pa.city);
+    v_state  := coalesce(nullif(btrim(p_venue->>'state'), ''), v_pa.state);
+    v_zip    := coalesce(nullif(btrim(p_venue->>'postal_code'), ''), v_pa.postal_code);
+    -- same "street, City, ST zip" form the seeded venues use
+    v_full   := nullif(concat_ws(', ', v_street, v_city, nullif(concat_ws(' ', v_state, v_zip), '')), '');
 
     v_venue_id := nullif(p_venue->>'venue_id', '')::uuid;
     if v_venue_id is null and not coalesce((p_venue->>'create_new')::boolean, false) then
@@ -581,22 +551,27 @@ begin
     if v_venue_id is not null then
       if not exists (select 1 from public.venues where id = v_venue_id) then raise exception 'publish_event: venue % does not exist', v_venue_id; end if;
       update public.venues v set
-        aliases     = case when v_vname <> '' and public.normalize_name(v_vname) is distinct from v.normalized_name
-                           then v.aliases || v_vname else v.aliases end,          -- trigger de-dupes aliases
-        address     = case when coalesce((p_venue->>'use_flyer_address')::boolean, false) and v_street is not null then v_street else coalesce(v.address, v_street) end,
-        city        = coalesce(v.city, v_city),
-        state       = coalesce(v.state, nullif(p_venue->>'state', ''), v_pa.state),
-        postal_code = coalesce(v.postal_code, nullif(p_venue->>'postal_code', ''), v_pa.postal_code),
-        lat         = coalesce(v.lat, nullif(p_venue->>'lat', '')::double precision),
-        lng         = coalesce(v.lng, nullif(p_venue->>'lng', '')::double precision),
-        timezone    = coalesce(v.timezone, nullif(p_venue->>'timezone', '')),
-        place_id    = coalesce(v.place_id, nullif(p_venue->>'place_id', ''))
+        aliases  = case when v_vname <> '' and public.normalize_name(v_vname) is distinct from v.normalized_name and not (v.aliases @> array[v_vname])
+                        then v.aliases || v_vname else v.aliases end,
+        address  = case when coalesce((p_venue->>'use_flyer_address')::boolean, false) and v_full is not null then v_full else coalesce(v.address, v_full) end,
+        address_raw = case when coalesce((p_venue->>'use_flyer_address')::boolean, false) and v_full is not null then p_venue->>'address' else v.address_raw end,
+        address_missing = case when coalesce((p_venue->>'use_flyer_address')::boolean, false) and v_full is not null then false else v.address_missing end,
+        city     = coalesce(v.city, v_city),
+        state    = coalesce(v.state, v_state),
+        zip      = coalesce(v.zip, v_zip),
+        lat      = coalesce(v.lat, nullif(p_venue->>'lat', '')::double precision),
+        lng      = coalesce(v.lng, nullif(p_venue->>'lng', '')::double precision),
+        timezone = coalesce(v.timezone, nullif(p_venue->>'timezone', '')),
+        place_id = coalesce(v.place_id, case when exists (select 1 from public.venues o where o.id <> v.id and o.place_id = nullif(p_venue->>'place_id', ''))
+                                             then null else nullif(p_venue->>'place_id', '') end)
        where v.id = v_venue_id;
     elsif v_vname <> '' then
-      insert into public.venues (name, address, city, state, postal_code, lat, lng, timezone, place_id, verified, source)
-      values (v_vname, v_street, v_city, coalesce(nullif(p_venue->>'state', ''), v_pa.state), coalesce(nullif(p_venue->>'postal_code', ''), v_pa.postal_code),
+      insert into public.venues (name, address, address_raw, city, state, zip, lat, lng, timezone, place_id, verified, address_missing, source)
+      values (v_vname, v_full, p_venue->>'address', v_city, v_state, v_zip,
               nullif(p_venue->>'lat', '')::double precision, nullif(p_venue->>'lng', '')::double precision,
-              nullif(p_venue->>'timezone', ''), nullif(p_venue->>'place_id', ''), false, 'flyer')
+              nullif(p_venue->>'timezone', ''),
+              case when exists (select 1 from public.venues o where o.place_id = nullif(p_venue->>'place_id', '')) then null else nullif(p_venue->>'place_id', '') end,
+              false, (v_street is null), 'flyer')
       returning id into v_venue_id;
     end if;
   end if;
@@ -622,9 +597,12 @@ begin
     fname := btrim(coalesce(item->>'name', ''));
     role_in := lower(coalesce(nullif(item->>'role', ''), 'entertainer'));
     if fname = '' then continue; end if;
-    if role_in not in ('entertainer', 'promoter', 'host') then raise exception 'publish_event: bad role % for %', role_in, fname; end if;
+    if role_in not in ('entertainer', 'promoter', 'host', 'sponsor') then raise exception 'publish_event: bad role % for %', role_in, fname; end if;
     created := false;
     pid := nullif(item->>'person_id', '')::uuid;
+    ig := public.normalize_handle(item->>'instagram');
+    -- an Instagram handle can belong to one person only (unique index): never reuse one that is taken
+    if ig is not null and exists (select 1 from public.people where ig_handle = ig and (pid is null or id <> pid)) then ig := null; end if;
 
     if pid is null and not coalesce((item->>'force_new')::boolean, false) then
       -- race guard: identical name/alias/instagram already exists -> reuse
@@ -637,40 +615,40 @@ begin
     if pid is not null then
       if not exists (select 1 from public.people where id = pid) then raise exception 'publish_event: person % does not exist', pid; end if;
       update public.people p set
-        aliases = case when public.normalize_name(fname) is distinct from p.normalized_name then p.aliases || fname else p.aliases end,
-        roles = (select array_agg(distinct r) from unnest(p.roles || role_in) r),
-        entertainer_types = case when nullif(item->>'type', '') is not null and not (p.entertainer_types @> array[item->>'type'])
-                                 then p.entertainer_types || (item->>'type') else p.entertainer_types end,
-        instagram_handle = coalesce(p.instagram_handle, public.normalize_handle(item->>'instagram'))
+        aliases = case when public.normalize_person_name(fname) is distinct from p.normalized_name and not (p.aliases @> array[fname])
+                       then p.aliases || fname else p.aliases end,
+        roles = (select array_agg(distinct r order by r) from unnest(p.roles || role_in) r),
+        primary_type = coalesce(p.primary_type, public.person_type_from_flyer(item->>'type', role_in)),
+        ig_handle = coalesce(p.ig_handle, ig)
        where p.id = pid;
     else
-      insert into public.people (name, roles, entertainer_types, instagram_handle, verified, source)
-      values (fname, array[role_in], case when nullif(item->>'type', '') is not null then array[item->>'type'] else '{}' end,
-              public.normalize_handle(item->>'instagram'), false, 'flyer')
+      insert into public.people (name, roles, ig_handle, primary_type, name_source, type_source, verified, source)
+      values (fname, array[role_in], ig, public.person_type_from_flyer(item->>'type', role_in), 'flyer', 'flyer', false, 'flyer')
       returning id into pid;
       created := true;
     end if;
 
-    execute format($q$insert into public.event_people (event_id, person_id, role, role_detail, billing_order, flyer_name, source, confidence)
-                      values ($1::%s, $2, $3, $4, $5, $6, $7, $8)
-                      on conflict (event_id, person_id, role) do update
-                        set billing_order = least(public.event_people.billing_order, excluded.billing_order)$q$, idtype)
-      using v_event_id, pid, role_in, nullif(item->>'type', ''), ord, fname,
-            coalesce(nullif(item->>'source', ''), case when created then 'flyer' else 'auto' end),
-            nullif(item->>'confidence', '')::numeric;
+    insert into public.event_people (event_id, person_id, role, status, billing_order, raw_name)
+    values (v_event_id::uuid, pid, role_in, 'confirmed', ord, fname)
+    on conflict (event_id, person_id, role) where event_id is not null
+      do update set billing_order = least(coalesce(public.event_people.billing_order, excluded.billing_order), excluded.billing_order);
 
     res_people := res_people || jsonb_build_array(jsonb_build_object('index', ord, 'person_id', pid, 'created', created));
   end loop;
 
-  -- ── corrections (only real differences) ──
+  -- ── corrections (only real differences; one row per publish) ──
   for c in select * from jsonb_array_elements(coalesce(p_corrections, '[]'::jsonb)) loop
     continue when nullif(c->>'field', '') is null;
     continue when coalesce(c->>'original', '') = coalesce(c->>'corrected', '');   -- unchanged: nothing to learn (case-only edits ARE kept)
-    execute format($q$insert into public.flyer_corrections (event_id, field, entity_type, original_value, corrected_value, flyer_url)
-                      values ($1::%s, $2, $3, $4, $5, $6)$q$, idtype)
-      using v_event_id, c->>'field', nullif(c->>'entity_type', ''), c->>'original', c->>'corrected', ev->>'flyer_url';
+    co := co || jsonb_build_object(c->>'field', c->'original');
+    cn := cn || jsonb_build_object(c->>'field', c->'corrected');
+    cf := array_append(cf, c->>'field');
     ncorr := ncorr + 1;
   end loop;
+  if ncorr > 0 then
+    insert into public.flyer_corrections (event_id, flyer_url, original_ai_output, corrected_output, corrected_fields)
+    values (v_event_id::uuid, ev->>'flyer_url', co, cn, cf);
+  end if;
 
   return jsonb_build_object('event_id', v_event_id, 'venue_id', v_venue_id, 'people', res_people, 'corrections', ncorr);
 end $$;
