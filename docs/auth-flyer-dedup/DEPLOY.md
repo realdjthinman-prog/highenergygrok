@@ -183,3 +183,11 @@ Push or merge the branch the way you normally deploy.
 3. Post a flyer. It opens on the feed. Then go to Profile → **My events**: the event is listed.
 4. Edit the start time → Save. Remove it, and it disappears from the feed. Restore it, and it's back.
 5. Share link `/e/<id>` of a removed event: the preview shows the generic card.
+
+### Phase D checks (after 2.7)
+7. Post a second, different flyer for the same event (e.g. one entertainer's flyer). It's added without a question, and a toast offers **Undo**. On the feed the card shows **+1 more**. Tap the flyer: a strip under it shows the main flyer and the promo flyer.
+8. Post the same file again: "Already posted", with a link to the event. Nothing new is created.
+9. My events → **Flyers** on that event: move it up or down, change its category, or remove it. Removing it takes back the details it added.
+10. My events → **Re-read flyer**: the app reads the main flyer again and shows what would change. **Apply these changes** updates the event.
+11. Sign in as a second user and post a flyer for the first user's event: it shows "Sent to the event's owner". The first user sees it under **Waiting for you (1)**, and can approve (optionally applying the changes) or decline it.
+12. My events → **Add or replace flyer** opens `/create?event=<id>` with a choice: let the app decide, add to the promo flyers, or replace the main flyer (the last one is shown to owners and admins only).
