@@ -278,7 +278,11 @@ function normalizeTime(input) {
   }
   return `${pad(h)}:${pad(min)}`;
 }
-function inferYear(month, day, weekday, refDate = /* @__PURE__ */ new Date(), graceDays = 30) {
+function detroitTodayRef(now = /* @__PURE__ */ new Date()) {
+  const p = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Detroit", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  return /* @__PURE__ */ new Date(`${p}T00:00:00Z`);
+}
+function inferYear(month, day, weekday, refDate = detroitTodayRef(), graceDays = 30) {
   const refY = refDate.getUTCFullYear();
   const valid = (years) => years.filter((y) => isValidDate(y, month, day));
   let candidates = valid([refY - 1, refY, refY + 1]);
@@ -604,7 +608,7 @@ var toInt = (v) => {
   return Number.isInteger(n) ? n : null;
 };
 async function processDateInfo(modelOutput, opts = {}) {
-  const ref = opts.refDate ?? /* @__PURE__ */ new Date();
+  const ref = opts.refDate ?? detroitTodayRef();
   const grace = opts.graceDays ?? 30;
   const di = modelOutput?.date_info ?? null;
   const globalWarnings = [];

@@ -3,6 +3,7 @@ import {
   chainGeocoders,
   type Geocoder,
   inferYear,
+  detroitTodayRef,
   isValidDate,
   nominatimGeocoder,
   normalizeTime,
@@ -381,4 +382,10 @@ Deno.test("inferYear: Afro Plus style flyer (printed THU, no year) lands on the 
   // Aug 2 2026 is a Sunday, Aug 2 2027 a Monday: a printed THU matches neither year, so it is reported (needs review), never silently trusted.
   const bad = inferYear(8, 2, "THU", ref);
   assertEquals(bad.weekdayMatched, false);
+});
+
+Deno.test("detroitTodayRef: the Detroit calendar day, not the UTC day", () => {
+  // 11:30 PM Dec 4 in Detroit is already Dec 5 in UTC
+  assertEquals(detroitTodayRef(new Date("2026-12-05T04:30:00Z")).toISOString().slice(0, 10), "2026-12-04");
+  assertEquals(detroitTodayRef(new Date("2026-12-05T05:30:00Z")).toISOString().slice(0, 10), "2026-12-05");
 });
