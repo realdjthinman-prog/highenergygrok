@@ -7,7 +7,7 @@ globalThis.localStorage = { getItem: k => (mem.has(k) ? mem.get(k) : null), setI
 
 const { normalizeName, entertainersOf, followedOn, nextEventFor, nextFollowedIndex, followStore } = await import('./follow.js')
 const { eventStatus } = await import('./eventTime.js')
-const { calmTitle } = await import('./text.js')
+const { calmTitle, eventTitle } = await import('./text.js')
 const { buildEventShare } = await import('./eventShare.js')
 
 // --- name normalization -------------------------------------------------------------------------------------
@@ -32,7 +32,9 @@ assert.deepEqual(entertainersOf({ performers: [{ name: 'Mixology Sound', id: 'u1
 ])
 assert.deepEqual(entertainersOf({ entertainers: [{ name: 'A Sound' }] }).map(e => e.name), ['A Sound'], 'falls back to entertainers[] like the original API')
 assert.deepEqual(entertainersOf({ performers: null }), [])
-assert.deepEqual(entertainersOf({ performers: 'DJ X' }), [], 'a bare string is not a list')
+assert.deepEqual(entertainersOf({ performers: 'Yung D, High Energy Sound,  DJ Pressure ;Chike\nyung d' }).map(e => e.name), ['Yung D', 'High Energy Sound', 'DJ Pressure', 'Chike'], 'legacy comma-separated text, de-duplicated')
+assert.deepEqual(entertainersOf({ performers: 'DJ X' }).map(e => e.name), ['DJ X'])
+assert.deepEqual(entertainersOf({ performers: '' }), [])
 assert.deepEqual(entertainersOf({ performers: [null, '', '  ', {}, { name: '' }, 42] }).map(e => e.key), ['42'].filter(() => false), 'junk ignored')
 assert.deepEqual(entertainersOf({}), [])
 
@@ -93,6 +95,10 @@ assert.equal(calmTitle('  A  NIGHT  '), 'A Night')
 assert.equal(calmTitle(null), '')
 assert.equal(calmTitle("LADIES' NIGHT"), "Ladies' Night")
 
+assert.equal(eventTitle({ title: '2e9ab6c4 f768 4ccd 9009 5b650ceb6646', venue: 'The Lobby' }), 'Event at The Lobby')
+assert.equal(eventTitle({ title: 'img 1845', venue: 'X' }), 'Event at X'); assert.equal(eventTitle({ title: 'IMG_2838' }), 'Untitled event'); assert.equal(eventTitle({ title: '' }), 'Untitled event')
+assert.equal(eventTitle({ title: 'Afro Plus Dancehall', venue: 'X' }), 'Afro Plus Dancehall'); assert.equal(eventTitle({ title: 'BASHMENT' }), 'Bashment')
+
 // --- share text + deep link ---------------------------------------------------------------------------------
 const s = buildEventShare({ id: 'abc 123', title: 'BEST OF THE BEST 2026', event_date: '2026-12-12', start_time: '21:00', end_time: '02:00', venue: 'Club Caribbean', city: 'Detroit' }, new Date('2026-12-03T17:00:00Z'), 'https://hes.example')
 assert.equal(s.title, 'Best of the Best 2026')
@@ -101,5 +107,20 @@ assert.equal(s.url, 'https://hes.example/e/abc%20123')
 assert.equal(s.copyText, `${s.text}\n${s.url}`)
 const bare = buildEventShare({ id: 'z', title: 'Show', event_date: '2026-12-12' }, new Date('2026-12-03T17:00:00Z'), 'https://hes.example')
 assert.equal(bare.text, 'Show\nSat, Dec 12', 'missing time/venue are skipped, not printed as blanks')
+
+// --- accent colour, ics, links -----------------------------------------------------------------------------
+const { pickAccent } = await import('./color.js')
+const { buildIcs } = await import('./calendar.js')
+const { externalUrl } = await import('./url.js')
+const fill = (r, g, b, n = 200) => Uint8ClampedArray.from(Array.from({ length: n }, () => [r, g, b, 255]).flat())
+const red = pickAccent(fill(200, 30, 30)); assert.ok(red && (red.h <= 5 || red.h >= 355) && red.s >= 55 && red.l >= 42 && red.l <= 56, JSON.stringify(red))
+const purple = pickAccent(Uint8ClampedArray.from([...fill(30, 30, 30, 500), ...fill(130, 40, 200, 100)])); assert.ok(purple.h > 260 && purple.h < 290, 'dark background ignored: ' + JSON.stringify(purple))
+assert.equal(pickAccent(fill(20, 20, 20)), null, 'black art -> no accent'); assert.equal(pickAccent(fill(128, 128, 128)), null, 'grey -> no accent'); assert.equal(pickAccent(fill(250, 250, 250)), null)
+assert.equal(pickAccent(fill(250, 220, 20)).fg, '#14110a', 'light accents get dark text'); assert.equal(pickAccent(fill(40, 60, 200)).fg, '#ffffff')
+const ics = buildIcs({ id: 'e1', title: 'BEST OF THE BEST', event_date: '2026-12-12T00:00:00+00:00', start_time: '21:00', end_time: '02:00', venue: 'Club, Caribbean', venue_address: '15331 Fenkell' }, new Date('2026-12-03T17:00:00Z'))
+for (const l of ['SUMMARY:Best of the Best', 'DTSTART:20261212T210000', 'DTEND:20261213T020000', 'LOCATION:Club\\, Caribbean\\, 15331 Fenkell', 'END:VCALENDAR']) assert.ok(ics.includes(l), l + '\n' + ics)
+assert.ok(buildIcs({ id: 'e2', title: 'x', event_date: '2026-12-12' }).includes('DTSTART;VALUE=DATE:20261212'), 'no time -> all day')
+assert.equal(externalUrl('JERKXJOLLOF.COM'), 'https://jerkxjollof.com/'); assert.equal(externalUrl('Posh.vip'), 'https://posh.vip/'); assert.equal(externalUrl('https://a.co/x?y=1'), 'https://a.co/x?y=1')
+for (const bad of ['', 'javascript:alert(1)', 'not a url', 'mailto:a@b.co', 'localhost', null]) assert.equal(externalUrl(bad), '', String(bad))
 
 console.log('follow tests OK')

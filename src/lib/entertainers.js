@@ -16,7 +16,9 @@ export function normalizeName(name) {
 
 // Entertainers on an event as [{ key, name, id? }], de-duplicated.
 export function entertainersOf(ev) {
-  const raw = ev?.performers ?? ev?.entertainers
+  let raw = ev?.performers ?? ev?.entertainers
+  // The original app stores the lineup as one comma-separated text value ("Yung D, High Energy Sound, Chike").
+  if (typeof raw === 'string') raw = raw.split(/[,;\n|]+/)
   const out = []
   const seen = new Set()
   for (const p of Array.isArray(raw) ? raw : []) {

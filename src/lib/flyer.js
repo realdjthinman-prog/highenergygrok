@@ -1,12 +1,36 @@
 // Events imported from the original highenergy.app store flyers as site-relative paths
-// ("/storage/flyers/img_2838.jpeg") that only resolve on highenergy.app. Events created in this app store the
-// full public Supabase URL. Normalise both to an absolute URL.
+// ("/storage/flyers/img_2838.jpeg") on highenergy.app, which refuses to be embedded by other sites
+// (Cross-Origin-Resource-Policy: same-origin). In the app those go through our same-origin proxy
+// (api/flyer.js: resized, cached, and readable for colour sampling). Events created in this app store a full
+// public Supabase URL, which is used as-is.
 export const LEGACY_ORIGIN = 'https://highenergy.app'
 
-export function flyerSrc(url) {
+function legacyPath(u) {
+  if (u.startsWith('//')) u = 'https:' + u
+  if (/^https?:\/\//i.test(u)) {
+    try {
+      const x = new URL(u)
+      return x.hostname === 'highenergy.app' || x.hostname === 'www.highenergy.app' ? x.pathname : null
+    } catch { return null }
+  }
+  if (u.startsWith('data:') || u.startsWith('blob:')) return null
+  return u.startsWith('/') ? u : '/' + u
+}
+
+// URL to put in an <img>. `w` = display width hint for the proxy's resize.
+export function flyerSrc(url, { w } = {}) {
   const u = String(url ?? '').trim()
   if (!u) return ''
-  if (/^https?:\/\//i.test(u) || u.startsWith('data:') || u.startsWith('blob:')) return u
-  if (u.startsWith('//')) return 'https:' + u
-  return LEGACY_ORIGIN + (u.startsWith('/') ? u : '/' + u)
+  const path = legacyPath(u)
+  if (path === null) return u.startsWith('//') ? 'https:' + u : u
+  return `/api/flyer?u=${encodeURIComponent(path)}${w ? `&w=${w}` : ''}`
+}
+
+// Absolute, directly fetchable URL (for link-preview crawlers, which ignore CORP).
+export function flyerAbsolute(url) {
+  const u = String(url ?? '').trim()
+  if (!u) return ''
+  const path = legacyPath(u)
+  if (path === null) return u.startsWith('//') ? 'https:' + u : u
+  return LEGACY_ORIGIN + path
 }

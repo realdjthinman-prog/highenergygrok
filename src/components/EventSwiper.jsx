@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
-import ActionBar from './ActionBar'
+import { downloadIcs } from '../lib/calendar'
 import { initialIndex, eventStatus } from '../lib/eventTime'
-import { useFollows, entertainersOf, followedOn, nextFollowedIndex } from '../lib/follow'
+import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
-import { calmTitle } from '../lib/text'
+import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
 import { StarIcon } from './Icons'
 
@@ -20,7 +20,7 @@ function Bloom({ ev, status }) {
       {ev?.flyer_url && (
         <img
           key={ev.id}
-          src={flyerSrc(ev.flyer_url)}
+          src={flyerSrc(ev.flyer_url, { w: 300 })}
           alt=""
           className={`absolute left-1/2 top-[-12%] h-[75vh] w-[150vw] max-w-none -translate-x-1/2 animate-bloom object-cover blur-[90px] saturate-150 ${status === 'past' ? 'opacity-60' : ''}`}
         />
@@ -50,6 +50,14 @@ export default function EventSwiper({ events, focusId }) {
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
   const follows = useFollows()
+  // A one-time nudge on Share the first time anyone opens the app (remembered per device).
+  const [cueSeen, setCueSeen] = useState(() => { try { return !!localStorage.getItem('he-share-cue-seen') } catch { return true } })
+  const markCueSeen = useCallback(() => { setCueSeen(true); try { localStorage.setItem('he-share-cue-seen', '1') } catch { /* private mode */ } }, [])
+  useEffect(() => {
+    if (cueSeen) return
+    const t = setTimeout(markCueSeen, 7000)
+    return () => clearTimeout(t)
+  }, [cueSeen, markCueSeen])
 
   const say = useCallback((msg) => {
     setNotice(msg)
@@ -104,8 +112,6 @@ export default function EventSwiper({ events, focusId }) {
   const atNow = selected === nowIdx
   const arrow = 'h-11 w-11 rounded-full bg-white/[0.07] text-xl flex items-center justify-center disabled:opacity-30'
 
-  const curEntertainers = cur ? entertainersOf(cur) : []
-  const curFollowed = cur ? followedOn(cur, follows.keys).length : 0
   const aheadCount = events.filter(ev => eventStatus(ev, now) !== 'past' && followedOn(ev, follows.keys).length > 0).length
 
   const toggleOne = useCallback((e) => {
@@ -113,23 +119,29 @@ export default function EventSwiper({ events, focusId }) {
     else { follows.follow(e); say(`Following ${e.name}`) }
   }, [follows, say])
 
-  const toggleAll = useCallback(() => {
-    if (!curEntertainers.length) return
-    if (curFollowed === curEntertainers.length) {
-      follows.unfollowMany(curEntertainers.map(e => e.key))
-      say(curEntertainers.length === 1 ? `Unfollowed ${curEntertainers[0].name}` : 'Unfollowed them all')
+  const toggleAll = useCallback((ev, ents) => {
+    if (!ents.length) return
+    if (ents.every(e => follows.has(e.key))) {
+      follows.unfollowMany(ents.map(e => e.key))
+      say(ents.length === 1 ? `Unfollowed ${ents[0].name}` : 'Unfollowed them all')
     } else {
-      follows.followMany(curEntertainers)
-      say(curEntertainers.length === 1 ? `Following ${curEntertainers[0].name}` : `Following ${curEntertainers.length} entertainers`)
+      follows.followMany(ents)
+      say(ents.length === 1 ? `Following ${ents[0].name}` : `Following ${ents.length} entertainers`)
     }
-  }, [curEntertainers, curFollowed, follows, say])
+  }, [follows, say])
 
-  const share = useCallback(async () => {
-    if (!cur) return
-    const r = await shareLink(buildEventShare(cur, new Date()))
+  const share = useCallback(async (ev) => {
+    markCueSeen()
+    const r = await shareLink(buildEventShare(ev, new Date()))
     if (r === 'copied') say('Link copied. Paste it anywhere')
     else if (r === 'failed') say('Couldn’t share. Copy the address bar instead')
-  }, [cur, say])
+    return r
+  }, [markCueSeen, say])
+
+  const addToCalendar = useCallback((ev) => {
+    downloadIcs(ev)
+    say('Calendar file ready. Open it to add the event')
+  }, [say])
 
   const jumpFollowed = useCallback(() => {
     const i = nextFollowedIndex(events, follows.keys, selected, eventStatus, new Date())
@@ -137,7 +149,7 @@ export default function EventSwiper({ events, focusId }) {
   }, [events, follows.keys, selected, embla])
 
   return (
-    <section aria-roledescription="carousel" aria-label="Events in date order" className="pb-28">
+    <section aria-roledescription="carousel" aria-label="Events in date order" className="pb-4">
       <Bloom ev={cur} status={curStatus} />
 
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -187,7 +199,7 @@ export default function EventSwiper({ events, focusId }) {
                 if (i !== selected) { e.preventDefault(); e.stopPropagation(); embla?.scrollTo(i) }
               }}
             >
-              <EventSlide ev={ev} now={now} index={i} total={events.length} follows={follows} onToggleFollow={toggleOne} onOpenFlyer={setFlyer} />
+              <EventSlide ev={ev} now={now} index={i} total={events.length} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
             </div>
           ))}
         </div>
@@ -195,27 +207,16 @@ export default function EventSwiper({ events, focusId }) {
 
       <p className="mt-3 hidden text-center text-xs text-gray-500 sm:block">Use ← → keys or swipe</p>
 
-      {cur && createPortal(
-        <>
-          {notice && (
-            <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar)+4.75rem)] z-40 flex justify-center px-4" role="status" data-testid="notice">
-              <span className="animate-sheet-in rounded-full bg-surface/95 px-4 py-2 text-sm ring-1 ring-white/15 backdrop-blur-xl">{notice}</span>
-            </div>
-          )}
-          <ActionBar
-            title={calmTitle(cur.title)}
-            entertainers={curEntertainers}
-            followedCount={curFollowed}
-            onShare={share}
-            onToggleFollow={toggleAll}
-          />
-        </>,
+      {notice && createPortal(
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar)+1rem)] z-40 flex justify-center px-4" role="status" data-testid="notice">
+          <span className="animate-sheet-in rounded-full bg-surface/95 px-4 py-2 text-sm ring-1 ring-white/15 backdrop-blur-xl">{notice}</span>
+        </div>,
         document.body,
       )}
 
       {flyer && (
-        <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${calmTitle(flyer.title)} flyer`}>
-          <img src={flyerSrc(flyer.flyer_url)} alt={flyer.title} className="max-h-full max-w-full rounded-2xl object-contain" />
+        <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${eventTitle(flyer)} flyer`}>
+          <img src={flyerSrc(flyer.flyer_url, { w: 1600 })} alt={flyer.title} className="max-h-full max-w-full rounded-2xl object-contain" />
           <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={() => setFlyer(null)} aria-label="Close flyer">✕</button>
         </div>
       )}

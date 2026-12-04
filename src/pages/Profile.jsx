@@ -6,7 +6,7 @@ import { UserIcon, ShareIcon, StarIcon } from '../components/Icons'
 import { useFollows, nextEventFor } from '../lib/follow'
 import { loadEvents } from '../lib/events'
 import { eventStatus, formatDay } from '../lib/eventTime'
-import { calmTitle } from '../lib/text'
+import { eventTitle } from '../lib/text'
 
 function Row({ children, ...p }) {
   return <div className="flex items-center justify-between gap-3 border-t border-white/10 first:border-t-0 px-4 py-3 min-h-[56px]" {...p}>{children}</div>
@@ -46,8 +46,8 @@ function Entertainers() {
                   <p className="line-clamp-2 text-sm text-gray-400">
                     {!events ? 'Looking for their next event…'
                       : !ev ? 'No events listed yet'
-                      : hit.past ? `Last seen ${formatDay(ev.event_date)} · ${calmTitle(ev.title)}`
-                      : `${eventStatus(ev) === 'live' ? 'On now' : `Next: ${formatDay(ev.event_date)}`} · ${ev.venue || calmTitle(ev.title)}`}
+                      : hit.past ? `Last seen ${formatDay(ev.event_date)} · ${eventTitle(ev)}`
+                      : `${eventStatus(ev) === 'live' ? 'On now' : `Next: ${formatDay(ev.event_date)}`} · ${ev.venue || eventTitle(ev)}`}
                   </p>
                 </Link>
                 <button type="button" onClick={() => follows.unfollow(f.key)} className="touch shrink-0 rounded-full bg-brand/15 px-4 text-sm font-medium text-brand ring-1 ring-brand/40" aria-label={`Unfollow ${f.name}`}>Following</button>
