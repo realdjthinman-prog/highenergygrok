@@ -25,4 +25,17 @@ assert.equal(evs[T.initialIndex(evs, new Date('2026-12-03T15:00:00Z'))].id, 'x')
 assert.equal(evs[T.initialIndex(evs, now)].id, 'x')
 assert.equal(evs[T.initialIndex(evs, new Date('2026-12-03T21:00:00Z'))].id, 'b') // 4 PM Detroit: x (10 AM + 5h default) is over
 assert.equal(T.addDays('2026-03-01', -1), '2026-02-28')
+// 12-hour times parse with AM/PM (rows like '9:00 PM' used to read as 9 AM)
+assert.equal(T.hm('9:00 PM'), 21 * 60); assert.equal(T.hm('10pm'), 22 * 60); assert.equal(T.hm('12 am'), 0)
+assert.equal(T.hm('TBD'), null); assert.equal(T.hm('9'), null); assert.equal(T.hm('22:00'), 22 * 60)
+assert.equal(T.eventStatus(mk('2026-12-03','9:00 PM',null), now), 'upcoming')
+// last night 10 PM - 2 AM, no instants: live at 1 AM, past at 3 AM
+assert.equal(T.eventStatus(mk('2026-12-03','22:00','02:00'), new Date('2026-12-04T06:00:00Z')), 'live')
+assert.equal(T.eventStatus(mk('2026-12-03','22:00','02:00'), new Date('2026-12-04T08:00:00Z')), 'past')
+assert.equal(T.eventStatus(mk('2026-12-03',null,null), new Date('2026-12-04T06:00:00Z')), 'past')
+// series label
+assert.equal(T.seriesLabel({ series_count: 33, recurring_frequency: 'weekly', event_date: '2026-12-04T00:00:00+00:00' }), 'Every Friday · 33 dates')
+assert.equal(T.seriesLabel({ series_count: 14, recurring_frequency: 'monthly', event_date: '2027-01-02' }), 'Monthly · 14 dates')
+assert.equal(T.seriesLabel({ series_count: 1, recurring_frequency: 'weekly', event_date: '2027-01-02' }), '')
+assert.equal(T.seriesLabel({ event_date: '2027-01-02' }), '')
 console.log('eventTime tests OK')

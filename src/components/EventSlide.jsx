@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  eventStatus, relativeLabel, formatDay, formatTimeRange, formatPrice, mapsUrl, dateKey, todayKey, dayDiff,
+  eventStatus, relativeLabel, formatDay, formatTimeRange, formatPrice, mapsUrl, dateKey, todayKey, dayDiff, seriesLabel,
 } from '../lib/eventTime'
 import { eventTitle, calmTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
@@ -44,7 +44,7 @@ function useFlash(ms = 1800) {
 // One event as its own ID card: accent edge, status/category header, flyer with the action rail beside it, a title
 // strip, then the facts. Calm sentence-case type throughout.
 export default function EventSlide({
-  ev, now, index, total, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
+  ev, now, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
 }) {
   const status = eventStatus(ev, now)
   const st = STATUS[status]
@@ -154,6 +154,7 @@ export default function EventSlide({
           <p className={`text-base font-semibold leading-snug ${dateColor(ev, status, now)}`} data-testid="slide-date">
             {[formatDay(ev.event_date, now), time].filter(Boolean).join(' at ')}
           </p>
+          {seriesLabel(ev) && <p className="-mt-1.5 text-xs text-gray-400" data-testid="series-label">{seriesLabel(ev)}</p>}
 
           {(ev.venue || address) && (
             <div>
@@ -187,7 +188,6 @@ export default function EventSlide({
           )}
         </div>
       </div>
-      <p className="sr-only">Event {index + 1} of {total}</p>
     </article>
   )
 }

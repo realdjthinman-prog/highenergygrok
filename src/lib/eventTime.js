@@ -49,10 +49,27 @@ function minutesNow(tz, now) {
   }
 }
 
-const hm = (t) => {
-  if (!t || !String(t).includes(':')) return null
-  const [h, m] = String(t).split(':').map(Number)
-  return Number.isNaN(h) ? null : h * 60 + (m || 0)
+// Minutes after midnight from '22:00', '9:00 PM', '10pm', '12 am', 'noon'. null for 'TBD' or a bare '9'.
+// Same rules as public.he_parse_time() in supabase/migrations/20261204120000_series_visibility.sql.
+export function hm(t) {
+  if (t == null) return null
+  const s = String(t).trim().toLowerCase()
+  if (s === 'noon') return 12 * 60
+  if (s === 'midnight') return 0
+  const m = s.match(/^(\d{1,2})(?:[:.](\d{2}))?(?::\d{2})?\s*([ap])?\.?\s*m?\.?$/)
+  if (!m) return null
+  let h = Number(m[1])
+  const min = m[2] ? Number(m[2]) : 0
+  if (min > 59) return null
+  if (m[3]) {
+    if (h < 1 || h > 12) return null
+    h = m[3] === 'a' ? (h === 12 ? 0 : h) : (h === 12 ? 12 : h + 12)
+  } else {
+    if (!m[2]) return null
+    if (h === 24 && min === 0) h = 0
+    if (h > 23) return null
+  }
+  return h * 60 + min
 }
 
 // 'past' | 'live' | 'upcoming'.
@@ -74,13 +91,19 @@ export function eventStatus(ev, now = new Date()) {
   const key = dateKey(ev.event_date)
   const today = todayKey(tz, now)
   if (key > today) return 'upcoming'
-  if (key < today) return 'past'
   const start = hm(ev.start_time)
-  if (start === null) return 'upcoming'
-  let end = hm(ev.end_time)
-  end = end === null ? start + LIVE_FALLBACK_HOURS * 60 : end
-  if (end < start) end += 1440
+  let end = start === null ? null : hm(ev.end_time)
+  if (start !== null) {
+    end = end === null ? start + LIVE_FALLBACK_HOURS * 60 : end
+    if (end < start) end += 1440
+  }
   const cur = minutesNow(tz, now)
+  if (key < today) {
+    // Last night's show that runs past midnight (10 PM - 2 AM) is still live until it ends.
+    if (start !== null && end > 1440 && dayDiff(key, today) === 1 && cur <= end - 1440) return 'live'
+    return 'past'
+  }
+  if (start === null) return 'upcoming'
   if (cur < start) return 'upcoming'
   return cur <= end ? 'live' : 'past'
 }
@@ -156,4 +179,21 @@ export function formatPrice(p) {
 export function mapsUrl(venue, address, city, state) {
   const q = [venue, address, city, state].filter(Boolean).join(', ')
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`
+}
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+// 'Every Friday · 33 dates' / 'Monthly · 14 dates' / '3 dates' for a series card from events_feed; '' for a one-off.
+export function seriesLabel(ev) {
+  const n = Number(ev?.series_count) || 0
+  if (n < 2) return ''
+  const dates = `${n} dates`
+  const freq = String(ev.recurring_frequency || '').toLowerCase()
+  if (freq === 'weekly') {
+    const key = dateKey(ev.event_date)
+    const day = key ? WEEKDAY_NAMES[new Date(`${key}T00:00:00Z`).getUTCDay()] : ''
+    return day ? `Every ${day} · ${dates}` : `Weekly · ${dates}`
+  }
+  if (freq === 'monthly') return `Monthly · ${dates}`
+  return dates
 }

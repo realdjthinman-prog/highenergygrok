@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { RefreshIcon } from '../components/Icons'
-import { loadEvents } from '../lib/events'
+import { loadEvents, loadOlderEvents, mergeEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
 
 export default function Events() {
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [past, setPast] = useState({ loaded: 0, hasMore: false })
   const [params] = useSearchParams()
 
   // A shared link (?focus=<id>) only applies to the first load; Refresh goes back to "now".
@@ -17,9 +18,17 @@ export default function Events() {
     setError('')
     const r = await loadEvents({ focusId: focus })
     if (r.error) setError(r.error)
-    else setEvents(r.events)
+    else { setEvents(r.events); setPast({ loaded: r.pastLoaded, hasMore: r.hasMorePast }) }
     setLoading(false)
   }, [])
+
+  // Older past series, a page at a time, when the swiper reaches its oldest slide.
+  const loadOlder = useCallback(async () => {
+    const r = await loadOlderEvents(past.loaded)
+    if (r.error) { setPast(p => ({ ...p, hasMore: false })); return }
+    setEvents(cur => mergeEvents(cur, r.events))
+    setPast(p => ({ loaded: p.loaded + r.events.length, hasMore: r.hasMore }))
+  }, [past.loaded])
 
   useEffect(() => { load(focusId) }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = () => { setFocusId(null); load() }
@@ -82,7 +91,7 @@ export default function Events() {
           <RefreshIcon width="20" height="20" />
         </button>
       </div>
-      <EventSwiper events={events} focusId={focusId} />
+      <EventSwiper events={events} focusId={focusId} hasMorePast={past.hasMore} onLoadOlder={loadOlder} />
     </div>
   )
 }

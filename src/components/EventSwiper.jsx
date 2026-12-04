@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
 import { downloadIcs } from '../lib/calendar'
-import { initialIndex, eventStatus } from '../lib/eventTime'
+import { initialIndex, eventStatus, formatDay } from '../lib/eventTime'
 import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
@@ -34,7 +34,7 @@ function Bloom({ ev, status }) {
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same engine as the original highenergy.app carousel (Embla, no loop, duration 20) but the slides are a little
 // narrower and centred so the neighbouring events peek in at the edges.
-export default function EventSwiper({ events, focusId }) {
+export default function EventSwiper({ events, focusId, hasMorePast = false, onLoadOlder }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
     const f = focusId ? events.findIndex(e => e.id === focusId) : -1
@@ -46,6 +46,26 @@ export default function EventSwiper({ events, focusId }) {
     loop: false, align: 'center', containScroll: false, slidesToScroll: 1, duration: reduced ? 4 : 20, startIndex: home,
   })
   const [selected, setSelected] = useState(home)
+
+  // "Load older": reaching the oldest slide fetches the next page of past series. They are prepended, so keep the
+  // event that was on screen in place instead of jumping by the number of new slides.
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const onScreenId = useRef(events[home]?.id)
+  useEffect(() => { onScreenId.current = events[selected]?.id }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
+  const firstId = events[0]?.id
+  useEffect(() => {
+    if (!embla) return
+    embla.reInit()
+    const i = events.findIndex(e => e.id === onScreenId.current)
+    if (i >= 0 && i !== embla.selectedScrollSnap()) embla.scrollTo(i, true)
+  }, [embla, firstId, events.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (selected !== 0 || !hasMorePast || !onLoadOlder || loadingOlder) return
+    let live = true
+    setLoadingOlder(true)
+    Promise.resolve(onLoadOlder()).finally(() => { if (live) setLoadingOlder(false) })
+    return () => { live = false }
+  }, [selected, hasMorePast]) // eslint-disable-line react-hooks/exhaustive-deps
   const [flyer, setFlyer] = useState(null)
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
@@ -153,10 +173,11 @@ export default function EventSwiper({ events, focusId }) {
       <Bloom ev={cur} status={curStatus} />
 
       <div className="mb-3 flex items-center justify-between gap-2">
-        <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
+        <button type="button" className={arrow} onClick={prev} disabled={selected === 0 && !hasMorePast} aria-label="Earlier event">‹</button>
         <div className="min-w-0 text-center">
           <p className="text-xs text-gray-400" aria-live="polite">
-            {curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Now' : 'Coming up'} · {selected + 1} of {events.length}
+            {curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Now' : 'Coming up'}
+            {loadingOlder && <span className="sr-only"> · loading older events</span>}
           </p>
           <div className="flex items-center justify-center whitespace-nowrap">
             <button
@@ -193,13 +214,13 @@ export default function EventSwiper({ events, focusId }) {
               className={`min-w-0 shrink-0 grow-0 basis-[84%] px-2 transition-[opacity,transform] duration-300 sm:basis-[80%] ${i === selected ? '' : 'scale-[0.96] opacity-40'}`}
               role="group"
               aria-roledescription="slide"
-              aria-label={`${i + 1} of ${events.length}`}
+              aria-label={`${eventTitle(ev)}, ${formatDay(ev.event_date, now)}`}
               onClickCapture={(e) => {
                 // Tapping a peeking neighbour brings it to the front instead of triggering its buttons.
                 if (i !== selected) { e.preventDefault(); e.stopPropagation(); embla?.scrollTo(i) }
               }}
             >
-              <EventSlide ev={ev} now={now} index={i} total={events.length} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
+              <EventSlide ev={ev} now={now} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
             </div>
           ))}
         </div>

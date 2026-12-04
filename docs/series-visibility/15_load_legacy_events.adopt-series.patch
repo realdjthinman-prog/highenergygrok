@@ -1,0 +1,32 @@
+--- a/supabase/legacy-import/15_load_legacy_events.sql
++++ b/supabase/legacy-import/15_load_legacy_events.sql
+@@ -516,6 +516,29 @@
+       end if;
+     end;
+   end loop;
++
++  -- Series links + visibility flags for EVERY imported row, including adopted live rows (the adopt paths above only set
++  -- legacy_id, so recurring_group_id / is_hidden / main_page_status ... stayed empty and every weekly date showed as its own
++  -- card). Only these fields are copied; the live title, flyer and dates are left alone. Safe to re-run.
++  update public.events e set
++         recurring_group_id        = nullif(legacy.pick(x.data, array['recurring_group_id']), ''),
++         parent_legacy_id          = nullif(legacy.pick(x.data, array['parent_event_id']), ''),
++         is_recurring              = coalesce(legacy.pick(x.data, array['is_recurring']) in ('t', 'true', '1'), false),
++         recurring_frequency       = nullif(legacy.pick(x.data, array['recurring_frequency']), ''),
++         recurring_day_of_week     = legacy.to_int(legacy.pick(x.data, array['recurring_day_of_week'])),
++         recurring_monthly_ordinal = legacy.to_int(legacy.pick(x.data, array['recurring_monthly_ordinal'])),
++         recurrence_end_date       = case when legacy.pick(x.data, array['recurrence_end_date']) ~ '^\d{4}-\d{2}-\d{2}'
++                                          then left(legacy.pick(x.data, array['recurrence_end_date']), 10)::date end,
++         is_hidden                 = coalesce(legacy.pick(x.data, array['is_hidden']) in ('t', 'true', '1'), false),
++         is_discontinued           = coalesce(legacy.pick(x.data, array['is_discontinued']) in ('t', 'true', '1'), false)
++    from legacy.raw x
++   where x.tbl = 'events' and e.legacy_id = legacy.pick(x.data, array['id']);
++  -- main_page_status is a real column once 20261204120000_series_visibility.sql is applied; fill it when present.
++  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'events' and column_name = 'main_page_status') then
++    execute $q$update public.events e set main_page_status = nullif(legacy.pick(x.data, array['main_page_status']), '')
++                 from legacy.raw x where x.tbl = 'events' and e.legacy_id = legacy.pick(x.data, array['id'])$q$;
++  end if;
++
+   insert into legacy.import_errors (tbl, stage, message, data)
+     values ('events', 'run_report',
+             format('inserted %s, already imported (skipped) %s, matched existing site events by slug %s, by title+date %s, by title+date+flyer %s, by title+date (tied) %s, by near date %s, by fuzzy title+date %s, slug renamed %s, errors %s',
