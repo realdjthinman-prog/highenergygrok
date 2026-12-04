@@ -29,6 +29,7 @@
 --   flyer_url -> legacy.normalize_flyer_url(flyer_url); the original path is kept in flyer_original_url
 --   performers -> split names (jsonb array of {name} or text[] depending on your column type) | genre_tags <- event_genres
 --   is_hidden / recurring_* / parent_event_id (-> parent_legacy_id) / created_at -> same
+--   main_page_status is a real column (the feed requires 'approved'). Copied from the dump; do not leave it to the live default (often null or 'private').
 --   ticketing_mode: old 'in_app' becomes 'display' (no ticket history is migrated) unless settings.keep_in_app_ticketing = 'true' AND the event is upcoming
 --   other old fields (labels, social post links, ticket counts ...) -> legacy_extra jsonb. scanner_pin is never copied.
 -- needs_review = true when: start/end time not parseable (e.g. 'TBD'), date outside 2020-2028, no venue text, flyer URL problem.
@@ -567,6 +568,8 @@ begin
         'total_tickets', legacy.pick(d, array['total_tickets']), 'tickets_sold', legacy.pick(d, array['tickets_sold']),
         'comp_allowance', legacy.pick(d, array['comp_allowance']), 'status_reason', legacy.pick(d, array['status_reason']),
         'legacy_venue_id', legacy.pick(d, array['venue_id','venueid']), 'legacy_status', legacy.pick(d, array['status'])))));
+    v := v || jsonb_strip_nulls(jsonb_build_object(
+      'main_page_status', nullif(btrim(legacy.pick(d, array['main_page_status'])), '')));
 
     -- insert only keys that are real columns of public.events (adapts to the live table)
     select string_agg(quote_ident(c.column_name), ', ' order by c.ordinal_position) into cols

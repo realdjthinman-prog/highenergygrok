@@ -200,6 +200,7 @@ begin
       'ticket_url', legacy.pick(d, array['ticket_url']), 'ticket_price', legacy.to_float(legacy.pick(d, array['ticket_price'])),
       'ticket_pricing_tiers', coalesce(legacy.try_jsonb(legacy.pick(d, array['ticket_pricing_tiers'])), '[]'::jsonb),
       'ticketing_mode', mode_new, 'status', 'active',
+      'main_page_status', nullif(btrim(legacy.pick(d, array['main_page_status'])), ''),
       'special_details', legacy.pick(d, array['special_details']),
       'is_hidden', legacy.pick(d, array['is_hidden']) in ('t', 'true', '1'),
       'is_recurring', legacy.pick(d, array['is_recurring']) in ('t', 'true', '1'),
