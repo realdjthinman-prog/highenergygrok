@@ -159,3 +159,106 @@ create or replace function legacy.state_abbr(s text) returns text language sql i
   select case when s is null then null when length(btrim(s)) = 2 then upper(btrim(s))
     else coalesce((select a from (values ('michigan','MI'),('ohio','OH'),('ontario','ON'),('illinois','IL'),('indiana','IN'),('georgia','GA'),('florida','FL'),
       ('new york','NY'),('texas','TX'),('california','CA'),('pennsylvania','PA'),('wisconsin','WI')) v(n, a) where n = lower(btrim(s))), btrim(s)) end $$;
+
+-- When events.venue is NOT NULL (live) but the staged row has no venue name, fill it:
+-- live venues row (or live event) with the same normalized address, else the staged
+-- venue name via venue_id, else the first segment of the address, else 'TBA'.
+create or replace function legacy.event_venue_text(p_venue text, p_address text, p_venue_id text)
+returns text
+language plpgsql
+stable
+as $$
+declare
+  v text;
+  naddr text;
+  street text;
+  has_fn boolean;
+  has_col boolean;
+begin
+  v := nullif(btrim(p_venue), '');
+  if v is not null then
+    return v;
+  end if;
+
+  street := nullif(btrim(split_part(coalesce(p_address, ''), ',', 1)), '');
+  has_fn := to_regprocedure('public.normalize_address(text)') is not null;
+  has_col := exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'venues' and column_name = 'normalized_address');
+
+  if has_fn then
+    naddr := public.normalize_address(p_address);
+  else
+    naddr := nullif(btrim(lower(regexp_replace(coalesce(street, ''), '[^a-z0-9]+', ' ', 'g'))), '');
+  end if;
+
+  if to_regclass('public.venues') is not null and naddr is not null then
+    if has_col then
+      select nullif(btrim(nv.name), '') into v
+        from public.venues nv
+       where nullif(btrim(nv.name), '') is not null
+         and nv.normalized_address is not distinct from naddr
+       limit 1;
+    elsif has_fn then
+      select nullif(btrim(nv.name), '') into v
+        from public.venues nv
+       where nullif(btrim(nv.name), '') is not null
+         and public.normalize_address(nv.address) is not distinct from naddr
+       limit 1;
+    else
+      select nullif(btrim(nv.name), '') into v
+        from public.venues nv
+       where nullif(btrim(nv.name), '') is not null
+         and (
+           lower(btrim(nv.address)) = lower(btrim(p_address))
+           or (street is not null and lower(btrim(split_part(coalesce(nv.address, ''), ',', 1))) = lower(street))
+         )
+       limit 1;
+    end if;
+    if v is not null then
+      return v;
+    end if;
+  end if;
+
+  if exists (
+       select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'events' and column_name = 'venue_address')
+     and naddr is not null then
+    if has_fn then
+      select nullif(btrim(e.venue), '') into v
+        from public.events e
+       where nullif(btrim(e.venue), '') is not null
+         and public.normalize_address(e.venue_address) is not distinct from naddr
+       limit 1;
+    else
+      select nullif(btrim(e.venue), '') into v
+        from public.events e
+       where nullif(btrim(e.venue), '') is not null
+         and (
+           lower(btrim(e.venue_address)) = lower(btrim(p_address))
+           or (street is not null and lower(btrim(split_part(coalesce(e.venue_address, ''), ',', 1))) = lower(street))
+         )
+       limit 1;
+    end if;
+    if v is not null then
+      return v;
+    end if;
+  end if;
+
+  if p_venue_id is not null and btrim(p_venue_id) <> '' then
+    select nullif(btrim(legacy.pick(x.data, array['name', 'venue', 'title'])), '') into v
+      from legacy.raw x
+     where x.tbl = 'venues'
+       and legacy.pick(x.data, array['id']) = p_venue_id
+     limit 1;
+    if v is not null then
+      return v;
+    end if;
+  end if;
+
+  if street is not null then
+    return street;
+  end if;
+  return 'TBA';
+end;
+$$;

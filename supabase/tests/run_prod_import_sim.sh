@@ -14,6 +14,15 @@ q -f $REPO/migrations/20261204000000_flyer_history.sql >/dev/null 2>&1 || true
 q -At -f $REPO/optional/backfill_series_flags_from_legacy.sql 2>&1 | grep -v NOTICE | tail -1
 q -At -f $REPO/optional/remove_generated_copies.sql 2>&1 | grep -v NOTICE | tail -1 | cut -c1-140
 [ "$(q -At -c 'select count(*) from events')" = 254 ] || { echo "FAIL: expected 254 after removal"; exit 1; }
+# Live events.venue is NOT NULL. The stub allowed nulls, which hid two production rows with an empty venue name.
+q -c "
+  update public.events
+     set venue = coalesce(nullif(btrim(venue), ''),
+                          nullif(btrim(split_part(coalesce(venue_address, ''), ',', 1)), ''),
+                          'TBA')
+   where venue is null or btrim(venue) = '';
+  alter table public.events alter column venue set not null;
+"
 for f in $S/legacy_staging_part0*.sql; do q -f $f; done
 q -At -f $REPO/legacy-import/13_incremental_plan_preview.sql 2>&1 | grep -v NOTICE | sed -n 1,6p
 plan() { q -At -c "select count(*) from legacy.incremental_plan() where plan = '$1'"; }
@@ -23,6 +32,10 @@ q -f $REPO/legacy-import/15_load_legacy_events.sql 2>&1 | grep -E "NOTICE:  even
 q -f $REPO/legacy-import/16_link_legacy_events.sql >/dev/null 2>&1
 q -f $REPO/legacy-import/17_load_flyer_history.sql 2>&1 | grep -E "ERROR" || true
 [ "$(q -At -c 'select count(*) from events')" = 301 ]
+[ "$(q -At -c "select venue from events where legacy_id = '2cfa2ead-192f-4837-8e7e-c5b7713757b1'")" = "16574 Braile St" ] \
+  || { echo "FAIL: Earl event venue not filled from address"; exit 1; }
+[ "$(q -At -c "select venue from events where legacy_id = '1276cf55-9f86-4c32-b539-4d797999636f'")" = "16574 Braile St" ] \
+  || { echo "FAIL: Shez event venue not filled from address"; exit 1; }
 [ "$(q -At -c "select count(*) from events where legacy_id like 'b7a20065%' or title ilike 'tracey%' and event_date = '2026-07-18'")" = 1 ] || { echo "FAIL: Tracey's duplicated"; exit 1; }
 [ "$(q -At -c "select count(*) from events where title ilike 'tropical friday%' and event_date in ('2026-07-31','2026-08-28','2026-09-25')")" = 3 ]
 q -f $REPO/legacy-import/15_load_legacy_events.sql 2>&1 | grep -E "NOTICE:  events:" | cut -c1-120
@@ -48,10 +61,10 @@ q -c "
     union all
     select 2, title, event_date, slug from events where legacy_id = '$id2';
   delete from events where legacy_id in ('$id1','$id2');
-  insert into events (title, event_date, slug, status, legacy_id)
-    select 'Slug Occupant', event_date, slug, 'active', 'occupant-slug' from public._occ where k = 1;
-  insert into events (title, event_date, slug, status, legacy_id)
-    select title, event_date, 'occupant-td', 'active', 'occupant-td' from public._occ where k = 2;
+  insert into events (title, event_date, slug, status, legacy_id, venue)
+    select 'Slug Occupant', event_date, slug, 'active', 'occupant-slug', 'TBA' from public._occ where k = 1;
+  insert into events (title, event_date, slug, status, legacy_id, venue)
+    select title, event_date, 'occupant-td', 'active', 'occupant-td', 'TBA' from public._occ where k = 2;
   drop table public._occ;
 "
 q -o /tmp/pre14.txt -A -F $'\t' -f $REPO/legacy-import/14_precheck_live_events.sql
@@ -80,3 +93,25 @@ PY
 [ "$(q -At -c "select count(*) from events where legacy_id = '$id2'")" = 0 ] || { echo "FAIL: title+date collision should be skipped"; exit 1; }
 [ "$(q -At -c "select count(*) from legacy.skipped_events where legacy_id = '$id2'")" = 1 ] || { echo "FAIL: collision not logged"; exit 1; }
 echo "UNLOADED DIAGNOSE/LOAD OK"
+
+echo "── 27c no-venue fill"
+ID_EARL=2cfa2ead-192f-4837-8e7e-c5b7713757b1
+ID_SHEZ=1276cf55-9f86-4c32-b539-4d797999636f
+q -c "delete from events where legacy_id in ('$ID_EARL','$ID_SHEZ')"
+out=$(q -At -f $REPO/legacy-import/27c_load_no_venue_events.sql 2>&1 | grep -v NOTICE)
+echo "$out" | head -5
+echo "$out" | grep -q '^loaded: 2; still unloaded: 0' || { echo "FAIL: 27c expected loaded: 2; still unloaded: 0"; echo "$out"; exit 1; }
+[ "$(q -At -c "select venue from events where legacy_id = '$ID_EARL'")" = "16574 Braile St" ]
+[ "$(q -At -c "select venue from events where legacy_id = '$ID_SHEZ'")" = "16574 Braile St" ]
+out2=$(q -At -f $REPO/legacy-import/27c_load_no_venue_events.sql 2>&1 | grep -v NOTICE)
+echo "$out2" | grep -q '^loaded: 2; still unloaded: 0' || { echo "FAIL: 27c not idempotent"; echo "$out2"; exit 1; }
+
+# live venues row at the same address wins
+q -c "delete from events where legacy_id in ('$ID_EARL','$ID_SHEZ')"
+q -c "insert into venues (name, address) values ('Yaad Party House', '16574 Braile St, Detroit, MI')"
+out3=$(q -At -f $REPO/legacy-import/27c_load_no_venue_events.sql 2>&1 | grep -v NOTICE)
+echo "$out3" | grep -q '^loaded: 2; still unloaded: 0' || { echo "FAIL: 27c after live venue"; echo "$out3"; exit 1; }
+[ "$(q -At -c "select venue from events where legacy_id = '$ID_EARL'")" = "Yaad Party House" ] \
+  || { echo "FAIL: expected live venue name"; q -c "select legacy_id, venue from events where legacy_id in ('$ID_EARL','$ID_SHEZ')"; exit 1; }
+[ "$(q -At -c "select venue from events where legacy_id = '$ID_SHEZ'")" = "Yaad Party House" ]
+echo "NO-VENUE LOAD OK"
