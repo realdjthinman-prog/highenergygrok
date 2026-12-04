@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { eventStatus, mapsUrl, ticketPriceLabel, cardDateLine, proximityTone } from '../lib/eventTime'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
@@ -36,17 +36,16 @@ const SIZES = '(max-width: 640px) calc(100vw - 88px), 480px'
 
 // TimelineEventCard from the original highenergy.app (events-page.tsx 1348-1460), borderless:
 // [flyer | 48px rail], then title strip, presented by, description, hairline, info panel.
-export default function EventSlide({
-  ev, now, index, total, selected, selectedIndex, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
+function EventSlide({
+  ev, now, index, total, eager, withImage, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
 }) {
   const status = eventStatus(ev, now)
   const title = eventTitle(ev)
   const entertainers = entertainersOf(ev)
   const followedN = entertainers.filter(e => follows.has(e.key)).length
-  const dist = Math.abs(index - selectedIndex)
-  const eager = dist <= 1
-  const withImage = dist <= 3
-  const accent = useFlyerAccent(dist <= 2 ? flyerSrc(ev.flyer_url, { w: 320 }) : '')
+  // eager / withImage come from the swiper (distance from the slide on screen), so a swipe changes props on a handful
+  // of slides only and memo() skips the other ~280. The accent is sampled for the slide on screen, after it settles.
+  const accent = useFlyerAccent(selected ? flyerSrc(ev.flyer_url, { w: 320 }) : '')
   const price = ticketPriceLabel(ev)
   const ticketUrl = externalUrl(ev.ticket_url)
   const upcoming = status !== 'past'
@@ -225,3 +224,5 @@ export default function EventSlide({
     </article>
   )
 }
+
+export default memo(EventSlide)
