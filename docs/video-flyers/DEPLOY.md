@@ -1,6 +1,6 @@
 # Video and animated flyers: deploy steps (dashboard only, no Supabase CLI)
 
-What it does: Create Event accepts a short video (MP4, MOV, WEBM) or an animated GIF / WebP as well as a picture. Limits: **50 MB and 60 seconds** for videos
+What it does: Create Event accepts a short video (MP4, MOV, WEBM) or an animated GIF / WebP as well as a picture. Limits: **49 MB and 60 seconds** for videos
 (constants in `src/lib/flyerMedia.js`). The browser grabs a poster (about 1 s in) and 4 to 6 frames, sends the frames to `analyse-flyer` (Grok reads images, not
 video), and uploads the original plus the poster to the `flyers` bucket. Cards, the swiper and the full-screen viewer play the video muted on a loop; link previews
 use the poster.
@@ -11,9 +11,9 @@ Data: `events.flyer_url` stays a still image (for a video it is the poster, so e
 Run in this order. Nothing here changes existing events.
 
 1. **SQL**: open `supabase/deploy/flyer_media_paste.sql` on GitHub, press "Copy raw file", paste it in Supabase, SQL Editor, Run. It (a) widens the `flyers` bucket so it accepts
-   video and files up to 50 MB (it only widens, never narrows), (b) adds the two columns and `set_event_flyer_media()`, (c) prints a check. You should see five NOTICE lines that
+   video and files up to 49 MB (it only widens, never narrows), (b) adds the two columns and `set_event_flyer_media()`, (c) prints a check. You should see five NOTICE lines that
    all end in `OK`. Safe to run twice. If the bucket line says `NO (see step 1 / project upload limit)`: Supabase Dashboard, Storage, Settings, "Upload file size limit"
-   must be at least 50 MB (it is 50 MB by default; the free plan cannot go higher).
+   must be at least 49 MB (we stay under the free plan's 50 MB maximum).
 2. **Edge function**: Supabase, Edge Functions, `analyse-flyer`, Code. Replace everything with the contents of `supabase/deploy/analyse-flyer.single-file.ts` and Deploy.
    One image requests behave exactly as before; the function now also accepts `images: [...]` (up to 8 frames).
 3. **App**: merge and let Vercel deploy. Do this after steps 1 and 2: until the SQL has run, a video upload still publishes (the poster is the flyer) but the video itself is not attached.
