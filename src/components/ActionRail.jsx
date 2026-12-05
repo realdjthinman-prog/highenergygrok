@@ -1,7 +1,8 @@
 import { CalendarPlusIcon, CheckIcon, ShareIcon, StarIcon, StarOutlineIcon, TicketIcon, ZapIcon } from './Icons'
+import SaveFlyerButton from './SaveFlyerButton'
 
 // The original's 48px icon rail (h-9 w-9 rounded-md buttons, 16px icons, no visible labels), top to bottom:
-// Info, Share, Follow, Tickets (only with a ticket link), Calendar (upcoming only). Idle buttons are muted; an active
+// Info, Share, Save flyer (when the event has a flyer), Follow, Tickets (only with a ticket link), Calendar (upcoming only). Idle buttons are muted; an active
 // one (open panel, followed, saved) takes the flyer's colour with a slight scale-up, exactly like the original.
 // Deviation: the original's Media and Comments slots do not exist in this app; Follow and Tickets take their place.
 const btn = (pressed) =>
@@ -38,7 +39,7 @@ function RailButton({ label, onClick, href, pressed, burst, pop, cue, disabled, 
 }
 
 export default function ActionRail({
-  title, infoOpen, onInfo, canFollow, followAll, followSome, followLabel, shareDone, shareBurst, cue, calDone, calBurst, followBurst, upcoming,
+  ev, title, infoOpen, onInfo, canFollow, followAll, followSome, followLabel, shareDone, shareBurst, cue, calDone, calBurst, followBurst, upcoming,
   ticketUrl, ticketPrice, onShare, onFollow, onCalendar,
 }) {
   const ticketLabel = ticketPrice ? `Tickets, ${ticketPrice}` : 'Tickets'
@@ -52,6 +53,7 @@ export default function ActionRail({
         <RailButton label={shareDone ? 'Shared' : `Share ${title}`} onClick={onShare} pressed={shareDone} burst={shareBurst} cue={cue} testid="rail-share">
           {shareDone ? <CheckIcon {...i} /> : <ShareIcon {...i} />}
         </RailButton>
+        {ev?.flyer_url && <SaveFlyerButton ev={ev} variant="rail" />}
         {canFollow && (
           <RailButton label={followLabel} onClick={onFollow} pressed={followAll} burst={followBurst} pop={followBurst > 0 && followAll} testid="rail-follow">
             {followAll ? <StarIcon {...i} /> : followSome ? <StarIcon {...i} className="opacity-50" /> : <StarOutlineIcon {...i} />}

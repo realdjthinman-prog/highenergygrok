@@ -10,6 +10,7 @@ import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { eventTitle } from '../lib/text'
 import TimelineTabs from './TimelineTabs'
+import SaveFlyerButton from './SaveFlyerButton'
 import { buildTabs, tabForIndex } from '../lib/timelineTabs'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
@@ -201,6 +202,9 @@ export default function EventSwiper({ events, focusId }) {
         <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${eventTitle(flyer)} flyer`}>
           <PromoRollout ev={flyer} />
           <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={() => setFlyer(null)} aria-label="Close flyer">✕</button>
+          <div className="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-0 right-0 flex justify-center" onClick={(e) => e.stopPropagation()}>
+            <SaveFlyerButton ev={flyer} variant="sheet" />
+          </div>
         </div>
       )}
     </section>

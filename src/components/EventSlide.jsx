@@ -149,6 +149,7 @@ function EventSlide({
           </button>
         </div>
         <ActionRail
+          ev={ev}
           title={title}
           infoOpen={infoOpen}
           onInfo={() => setInfoOpen(v => !v)}
