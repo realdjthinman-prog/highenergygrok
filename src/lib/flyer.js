@@ -1,3 +1,6 @@
+// Files in our Cloudflare R2 bucket (r2.dev now, media.highenergy.app later) go through the same proxy (?r=<key>).
+import { r2KeyFromUrl } from './mediaKeys.js'
+
 // Events imported from the original highenergy.app store flyers as site-relative paths
 // ("/storage/flyers/img_2838.jpeg") on highenergy.app, which refuses to be embedded by other sites
 // (Cross-Origin-Resource-Policy: same-origin). In the app those go through our same-origin proxy
@@ -59,6 +62,8 @@ const prefetched = new Set()
 export function flyerSrc(url, { w } = {}) {
   const u = String(url ?? '').trim()
   if (!u) return ''
+  const r2 = r2KeyFromUrl(u)
+  if (r2) return `/api/flyer?r=${encodeURIComponent(r2)}${w ? `&w=${w}` : ''}`
   if (u.startsWith(SUPABASE_FLYERS)) {
     return `/api/flyer?s=${encodeURIComponent(u.slice(SUPABASE_FLYERS.length))}${w ? `&w=${w}` : ''}`
   }

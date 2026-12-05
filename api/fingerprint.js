@@ -19,27 +19,40 @@ const MAX_VIDEO_BYTES = 200 * 1024 * 1024
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const OBJ = /^u\/([0-9a-f-]{36})\/[A-Za-z0-9._~%@+-]{1,200}$/
 
-// -> object path inside the bucket, or null when the URL isn't a file in this user's folder
-export function ownObjectPath(url, uid) {
-  if (typeof url !== 'string' || !url.startsWith(PUBLIC_FLYERS) || !UUID.test(uid || '')) return null
-  const path = url.slice(PUBLIC_FLYERS.length).split('?')[0]
-  if (path.includes('..') || path.includes('//')) return null
-  const m = OBJ.exec(path)
-  return m && m[1].toLowerCase() === uid.toLowerCase() ? path : null
+// Our public file addresses: the Supabase flyers bucket, and (once set) the R2 public address. Same u/<user>/ paths.
+export function publicBases(env = process.env) {
+  const r2 = String(env.R2_PUBLIC_BASE || '').replace(/\/+$/, '')
+  return [PUBLIC_FLYERS, ...(/^https:\/\/[a-z0-9.-]+$/i.test(r2) ? [r2 + '/'] : [])]
 }
 
-export function parseBody(body, uid) {
+// -> { base, path } inside one of our stores, or null when the URL isn't a file in this user's folder
+export function ownObject(url, uid, env = process.env) {
+  if (typeof url !== 'string' || !UUID.test(uid || '')) return null
+  const base = publicBases(env).find(b => url.startsWith(b))
+  if (!base) return null
+  const path = url.slice(base.length).split('?')[0]
+  if (path.includes('..') || path.includes('//')) return null
+  const m = OBJ.exec(path)
+  return m && m[1].toLowerCase() === uid.toLowerCase() ? { base, path } : null
+}
+
+// -> object path inside the bucket, or null when the URL isn't a file in this user's folder
+export function ownObjectPath(url, uid, env = process.env) {
+  return ownObject(url, uid, env)?.path || null
+}
+
+export function parseBody(body, uid, env = process.env) {
   let b = body
   if (typeof b === 'string') { try { b = JSON.parse(b) } catch { return { error: 'Body must be JSON' } } }
   if (!b || typeof b !== 'object') return { error: 'Body must be JSON' }
-  const path = ownObjectPath(b.url, uid)
-  if (!path) return { error: 'url must be a file you uploaded to the flyers bucket' }
-  let posterPath = null
+  const main = ownObject(b.url, uid, env)
+  if (!main) return { error: 'url must be a file you uploaded to the flyers bucket' }
+  let poster = null
   if (b.poster_url != null) {
-    posterPath = ownObjectPath(b.poster_url, uid)
-    if (!posterPath) return { error: 'poster_url must be a file you uploaded to the flyers bucket' }
+    poster = ownObject(b.poster_url, uid, env)
+    if (!poster) return { error: 'poster_url must be a file you uploaded to the flyers bucket' }
   }
-  return { url: PUBLIC_FLYERS + path, posterUrl: posterPath ? PUBLIC_FLYERS + posterPath : null }
+  return { url: main.base + main.path, posterUrl: poster ? poster.base + poster.path : null }
 }
 
 export async function verifyUser(authHeader, fetchImpl = fetch) {

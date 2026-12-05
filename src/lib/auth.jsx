@@ -1,11 +1,17 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabase'
-import { authRedirectUrl, friendlyAuthError } from './authCore'
+import {
+  authRedirectUrl, friendlyAuthError,
+  signInWithPassword as signInWithPasswordCall,
+  signUpWithPassword as signUpWithPasswordCall,
+  requestPasswordReset as requestPasswordResetCall,
+  updatePassword as updatePasswordCall,
+} from './authCore'
 
 const AuthContext = createContext(null)
 
-// Supabase Auth session for the whole app. Magic link + Google + Apple; supabase-js reads the session from the
-// redirect URL (detectSessionInUrl) and keeps it fresh in localStorage.
+// Supabase Auth session for the whole app. Email + password (and optional OAuth / email link).
+// supabase-js reads tokens from the redirect URL (detectSessionInUrl) and keeps the session in localStorage.
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [ready, setReady] = useState(false)
@@ -32,6 +38,18 @@ export function AuthProvider({ children }) {
     user: session?.user || null,
     isAdmin,
     accessToken: session?.access_token || null,
+    async signInWithPassword(email, password) {
+      await signInWithPasswordCall(supabase, email, password)
+    },
+    async signUp(email, password) {
+      return signUpWithPasswordCall(supabase, email, password, window.location.origin)
+    },
+    async resetPassword(email) {
+      await requestPasswordResetCall(supabase, email, window.location.origin)
+    },
+    async updatePassword(password) {
+      await updatePasswordCall(supabase, password)
+    },
     async signInWithEmail(email, next) {
       const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: authRedirectUrl(window.location.origin, next) } })
       if (error) throw new Error(friendlyAuthError(error))

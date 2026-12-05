@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import handler, { validateFiles } from './media-upload.js'
+const U = '0b6d1c1e-3f7a-4d2b-9c1e-2a3b4c5d6e7f'
+const ENV = { MEDIA_STORAGE: 'r2', R2_ACCOUNT_ID: 'acct', R2_ACCESS_KEY_ID: 'AKID', R2_SECRET_ACCESS_KEY: 'SECRET', R2_BUCKET: 'high-energy-media', R2_PUBLIC_BASE: 'https://pub-0123456789abcdef0123456789abcdef.r2.dev' }
+const f = (o = {}) => ({ path: `u/${U}/1700-ab.jpg`, contentType: 'image/jpeg', size: 1000, ...o })
+
+assert.equal(validateFiles([f()], U), null)
+assert.equal(validateFiles([f(), f({ path: `u/${U}/1700-ab.mp4`, contentType: 'video/mp4', size: 50 * 1024 * 1024 })], U), null, 'exactly 50 MB is fine')
+assert.match(validateFiles([f({ size: 50 * 1024 * 1024 + 1 })], U), /50 MB/)
+assert.match(validateFiles([f({ contentType: 'text/html' })], U), /not allowed/)
+assert.match(validateFiles([f({ contentType: 'image/svg+xml' })], U), /not allowed/, 'no SVG (scripts)')
+assert.match(validateFiles([f({ path: 'u/11111111-1111-4111-8111-111111111111/a.jpg' })], U), /own/)
+assert.match(validateFiles([f({ path: 'legacy/storage/flyers/a.jpg' })], U), /own/)
+assert.match(validateFiles([f({ size: 0 })], U), /size/)
+assert.match(validateFiles([], U), /one or two/); assert.match(validateFiles([f(), f(), f()], U), /one or two/)
+
+const res = () => ({ statusCode: 0, headers: {}, setHeader(k, v) { this.headers[k] = v }, end(b) { this.body = JSON.parse(b) } })
+const req = (body, auth = 'Bearer user-token') => ({ method: 'POST', headers: { authorization: auth }, body })
+const asUser = async t => (t === 'user-token' ? { id: U, token: t } : null)
+
+let out = res(); await handler(req({ files: [f()] }), out, { env: { ...ENV, MEDIA_STORAGE: '' }, userFromToken: asUser })
+assert.equal(out.statusCode, 503); assert.equal(out.body.code, 'r2_off', 'flag off -> client falls back to Supabase')
+out = res(); await handler(req({ files: [f()] }), out, { env: { ...ENV, R2_SECRET_ACCESS_KEY: '' }, userFromToken: asUser })
+assert.equal(out.statusCode, 503, 'R2 env incomplete -> still Supabase')
+out = res(); await handler(req({ files: [f()] }, ''), out, { env: ENV, userFromToken: asUser }); assert.equal(out.statusCode, 401)
+out = res(); await handler({ method: 'GET', headers: {} }, out, { env: ENV }); assert.equal(out.statusCode, 405)
+out = res(); await handler(req({ files: [f({ size: 60e6 })] }), out, { env: ENV, userFromToken: asUser }); assert.equal(out.statusCode, 400)
+
+out = res(); await handler(req(JSON.stringify({ files: [f(), f({ path: `u/${U}/1700-ab.mov`, contentType: 'video/quicktime', size: 2000 })] })), out, { env: ENV, userFromToken: asUser })
+assert.equal(out.statusCode, 200)
+const [a, b] = out.body.files
+assert.equal(a.publicUrl, `${ENV.R2_PUBLIC_BASE}/u/${U}/1700-ab.jpg`)
+const url = new URL(a.uploadUrl)
+assert.equal(url.host, 'acct.r2.cloudflarestorage.com'); assert.equal(url.pathname, `/high-energy-media/u/${U}/1700-ab.jpg`)
+assert.equal(url.searchParams.get('X-Amz-SignedHeaders'), 'content-length;content-type;host;if-none-match', 'size, type and no-overwrite are signed')
+assert.equal(url.searchParams.get('X-Amz-Expires'), '600')
+assert.ok(!a.uploadUrl.includes('SECRET'), 'secret never in the URL')
+assert.deepEqual(a.headers, { 'content-type': 'image/jpeg', 'if-none-match': '*' })
+assert.equal(b.headers['content-type'], 'video/quicktime')
+assert.ok(!JSON.stringify(out.body).includes('SECRET'))
+console.log('media-upload tests passed')

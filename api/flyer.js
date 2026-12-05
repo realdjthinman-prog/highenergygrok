@@ -8,6 +8,11 @@
 //
 //   GET /api/flyer?u=/storage/flyers/img_2838.jpeg&w=960      (legacy highenergy.app original)
 //   GET /api/flyer?s=<file in our Supabase flyers bucket>&w=960
+//   GET /api/flyer?r=<key in our R2 bucket>&w=960             (R2_PUBLIC_BASE + key; e.g. legacy/storage/flyers/x.jpeg)
+//
+// R2 (docs/r2-media): every file is tried in R2 first when R2_PUBLIC_BASE is set, then where it used to live:
+//   r=legacy/<path>  -> highenergy.app/<path>      r=u/<user>/<file> -> Supabase flyers bucket
+//   u=/<path>        -> R2 legacy/<path> first, then highenergy.app
 //   GET /api/flyer?u=...&download=1&name=best-of-the-best-2026-2026-12-12
 //       -> the original bytes (or a full-size JPEG when the original is too big for a function response), sent as an
 //          attachment named <name>.<ext>. Same allow-list as above.
@@ -17,6 +22,7 @@
 // upscaling), so small originals just come back at their own size. Only a fixed set of paths on highenergy.app and
 // our own Supabase flyers bucket is fetchable (no open proxy / SSRF).
 import { posterKeyForVideo } from '../src/lib/flyerMedia.js'
+import { isSafeKey } from '../src/lib/mediaKeys.js'
 
 const ORIGIN = 'https://highenergy.app'
 const SUPABASE_FLYERS = 'https://amcigukirevotwxzjlxq.supabase.co/storage/v1/object/public/flyers/'
@@ -28,6 +34,21 @@ const DEFAULT_W = 960
 const QUALITY = 78
 const MAX_BYTES = 25 * 1024 * 1024
 const FN_LIMIT = 4_400_000 // Vercel function responses are capped at ~4.5 MB
+
+function r2Base(env = process.env) {
+  const b = String(env.R2_PUBLIC_BASE || '').replace(/\/+$/, '')
+  return /^https:\/\/[a-z0-9.-]+$/i.test(b) ? b : ''
+}
+
+// Where to fetch a parsed request from, in order (R2 first, then the old home of the file).
+export function sourcesFor(parsed, env = process.env) {
+  const base = r2Base(env)
+  const k = parsed.key
+  if (k.startsWith('/')) return [...(base ? [`${base}/legacy${k}`] : []), ORIGIN + k]                       // ?u=
+  if (k.startsWith('legacy/')) return [...(base ? [`${base}/${k}`] : []), ORIGIN + k.slice(6)]              // ?r=legacy/...
+  if (parsed.url.startsWith(SUPABASE_FLYERS) && !base) return [parsed.url]                                   // ?s=
+  return [...(base ? [`${base}/${k}`] : []), SUPABASE_FLYERS + k]                                           // ?r=u/... or ?s=
+}
 
 export function snapWidth(raw) {
   const n = parseInt(raw || '', 10)
@@ -45,6 +66,14 @@ export function parseRequest(reqUrl) {
   if (u != null) {
     if (!ALLOWED.test(u) || u.includes('..') || u.includes('//') || THUMB.test(u)) return null
     return { url: ORIGIN + u, key: u, w, download, name }
+  }
+  const r = q.get('r')
+  if (r != null) {
+    if (!isSafeKey(r) || !/^(legacy\/(storage|objects)\/|u\/[0-9a-f-]{36}\/)/i.test(r) || THUMB.test(r)) return null
+    const key = posterKeyForVideo(r)
+    const base = r2Base()
+    const fallback = key.startsWith('legacy/') ? ORIGIN + key.slice(6) : SUPABASE_FLYERS + key
+    return { url: base ? `${base}/${key}` : fallback, key, w, download, name }
   }
   const s = q.get('s')
   if (s != null) {
@@ -68,8 +97,14 @@ export default async function handler(req, res) {
   if (!parsed) return send(400, 'Bad flyer path', { 'content-type': 'text/plain', 'cache-control': 'public, s-maxage=3600' })
 
   try {
-    const up = await fetch(parsed.url, { redirect: 'follow', signal: AbortSignal.timeout(9000), headers: { 'user-agent': 'HighEnergyFlyerProxy/1.0' } })
-    const type = up.headers.get('content-type') || ''
+    let up, type = ''
+    for (const src of sourcesFor(parsed)) {
+      up = await fetch(src, { redirect: 'follow', signal: AbortSignal.timeout(9000), headers: { 'user-agent': 'HighEnergyFlyerProxy/1.0' } }).catch(() => null)
+      type = up?.headers.get('content-type') || ''
+      if (up?.ok && /^image\//i.test(type)) break
+      try { await up?.body?.cancel() } catch { /* ignore */ }
+    }
+    if (!up) throw new Error('fetch failed')
     if (!up.ok || !/^image\//i.test(type)) return send(up.status === 404 ? 404 : 502, 'Flyer not available', { 'content-type': 'text/plain', 'cache-control': 'public, s-maxage=300' })
     let body = Buffer.from(await up.arrayBuffer())
     if (body.length > MAX_BYTES) return send(413, 'Flyer too large', { 'content-type': 'text/plain', 'cache-control': 'public, s-maxage=3600' })
