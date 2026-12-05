@@ -62,7 +62,7 @@ export default function Events() {
     if (!quiet) { setLoading(true); setError('') }
     const r = await loadEvents({ focusId: focus })
     if (r.error) { if (!quiet) setError(r.error) }
-    else { setEvents(r.events); if (quiet) setEpoch(n => n + 1) }
+    else { setEvents(r.events); if (r.focusId && r.focusId !== focus) setFocusId(r.focusId); if (quiet) setEpoch(n => n + 1) }
     loadedAt.current = Date.now()
     if (!quiet) setLoading(false)
   }, [])

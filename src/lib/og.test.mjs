@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { flyerSrc, flyerAbsolute } from './flyer.js'
 const mod = await import('../../middleware.js')
-const { default: middleware, isCrawler, describeEvent, renderPreviewHtml, fetchEvent, config } = mod
+const { default: middleware, isCrawler, describeEvent, renderPreviewHtml, fetchEvent, resolveMergedId, config } = mod
 
 // flyer URLs: legacy highenergy.app paths go through our same-origin proxy, full URLs are untouched
 assert.equal(flyerSrc('/storage/flyers/a.jpeg'), '/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg')
@@ -82,6 +82,27 @@ const fakeRows = (row) => async () => ({ ok: true, json: async () => [row] })
 assert.equal(await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Gone', status: 'removed' })), null)
 assert.equal(await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Gone', removed_at: '2026-12-01T00:00:00Z' })), null)
 assert.equal((await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Here', status: 'active' }))).title, 'Here')
+// merged duplicates: the old link 301s to the kept event for crawlers; everything else keeps working
+{
+  const OLD = '11111111-1111-4111-8111-111111111111', KEEP = '22222222-2222-4222-8222-222222222222', FREE = '33333333-3333-4333-8333-333333333333'
+  const rpc = async (url, init) => {
+    assert.ok(String(url).endsWith('/rest/v1/rpc/resolve_event_id') && init.method === 'POST')
+    const id = JSON.parse(init.body).p_id
+    return new Response(JSON.stringify(id === OLD ? KEEP : id), { status: 200 })
+  }
+  assert.equal(await resolveMergedId(OLD, rpc), KEEP)
+  assert.equal(await resolveMergedId(FREE, rpc), FREE, 'not merged -> same id')
+  assert.equal(await resolveMergedId('abc-1', async () => { throw new Error('must not be called') }), 'abc-1', 'non-uuid ids are never looked up')
+  assert.equal(await resolveMergedId(OLD, async () => { throw new Error('network') }), OLD, 'fails open')
+  assert.equal(await resolveMergedId(OLD, async () => new Response('nope', { status: 404 })), OLD, 'function missing -> no redirect')
+  const keep = globalThis.fetch
+  globalThis.fetch = async (url, init) => String(url).includes('/rpc/resolve_event_id') ? rpc(url, init) : new Response(JSON.stringify([{ ...ev, id: KEEP }]), { status: 200 })
+  let res = await middleware(req('/e/' + OLD, FB))
+  assert.equal(res.status, 301); assert.equal(res.headers.get('location'), 'https://hes.example/e/' + KEEP)
+  res = await middleware(req('/e/' + KEEP, FB)); assert.equal(res.status, 200, 'a kept event previews normally')
+  res = await middleware(req('/e/' + OLD, 'Mozilla/5.0 Safari')); assert.equal(res.headers.get('x-middleware-next'), '1', 'browsers pass through (the app redirects)')
+  globalThis.fetch = keep
+}
 globalThis.fetch = real
 
 assert.deepEqual(config.matcher, ['/e/:id'])

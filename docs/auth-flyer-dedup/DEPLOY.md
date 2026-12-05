@@ -195,3 +195,20 @@ Push or merge the branch the way you normally deploy.
 ### Videos are public (decision 2026-12-05)
 Every approved video (promo, live, recap) and approved audio is visible and downloadable by signed-out visitors, because promo is good. Pending and rejected media are never returned to the public. There is no private bucket and no "sign in to watch" step.
 Check: signed out, open an event that has an approved live or recap video: it plays.
+
+---
+
+## 7. Legacy duplicate events (optional; the user's decision 2026-12-05)
+34 pairs of old events share one flyer file on the same date. The plan is in `/workspace/high-energy/plans/legacy-duplicate-merge-report.md` (one line per group).
+Paste in the SQL editor, in this order, any time after 2.3 (before or after the fingerprint backfill):
+
+| # | File | What it does |
+|---|------|--------------|
+| 7.1 | `supabase/deploy/legacy_duplicate_merge.sql` | Merges 31 groups (32 copies): the copy with the most complete info is kept, its empty fields are filled, lineups are combined, links are repointed, the copies are hidden (and marked removed when the 2026-12-09 migration is in). Records every row in `he_private.event_merges` and creates `public.resolve_event_id()` for the redirect. Prints one result line per group. Safe to run twice |
+| 7.2 | `supabase/deploy/check_legacy_duplicate_merge.sql` | Read only. Expect `merged_copies 32 | copies_still_visible 0 | copies_with_lineup_left 0 | redirects_ok 32 | groups_skipped_or_failed 0` |
+| 7.3 | `supabase/deploy/legacy_duplicate_merge_needs_check.sql` | OPTIONAL. 3 groups where only the start time disagrees. Read the report first; it keeps the kept event's own time |
+| undo | `supabase/deploy/legacy_duplicate_merge_undo.sql` | Brings every copy back exactly and restores the filled fields (a field edited after the merge is left alone). Safe to run twice |
+
+Old links: `/e/<old id>` and `/?focus=<old id>` land on the kept event in the app; link-preview crawlers get a 301 from `middleware.js`. Both fail open (no redirect) until 7.1 is pasted.
+If a row was edited after the plan was drawn up, that group is skipped with a message in the result table. Regenerate with `scripts/legacy-merge/` (see its README).
+Tests: `supabase/tests/run_legacy_merge.sh` loads the real rows into a throwaway Postgres and checks merge, second run, redirect, undo, re-merge, an edited row, media repointing, and the file-hash rule, both before and after the 2026-12-09 migrations.

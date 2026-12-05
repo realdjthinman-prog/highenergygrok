@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react'
 import { Routes, Route, Navigate, useParams } from 'react-router-dom'
+import { supabase } from './lib/supabase'
+import { resolveEventId } from './lib/eventMerge'
 import AppShell from './components/AppShell'
 import Events from './pages/Events'
 import CreateEvent from './pages/CreateEvent'
@@ -11,7 +14,11 @@ import RequireAuth from './components/RequireAuth'
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
   const { id } = useParams()
-  return <Navigate to={`/?focus=${encodeURIComponent(id)}`} replace />
+  const [to, setTo] = useState(null)
+  // a merged duplicate's old link goes to the event it was merged into
+  useEffect(() => { let live = true; resolveEventId(id, (fn, args) => supabase.rpc(fn, args)).then(r => { if (live) setTo(r) }); return () => { live = false } }, [id])
+  if (to === null) return null
+  return <Navigate to={`/?focus=${encodeURIComponent(to)}`} replace />
 }
 
 export default function App() {
