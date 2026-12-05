@@ -7,6 +7,7 @@ import { entertainersOf } from '../lib/follow'
 import { useFlyerAccent } from '../lib/useAccent'
 import EntertainerChip from './EntertainerChip'
 import ActionRail from './ActionRail'
+import SeriesNav, { useSeriesOccurrence } from './SeriesNav'
 import { MapPinIcon, TicketIcon, CalendarIcon } from './Icons'
 
 // getProximityColor from the original (event-card.tsx 501-514): only the date line is coloured.
@@ -37,8 +38,11 @@ const SIZES = '(max-width: 640px) calc(100vw - 88px), 480px'
 // TimelineEventCard from the original highenergy.app (events-page.tsx 1348-1460), borderless:
 // [flyer | 48px rail], then title strip, presented by, description, hairline, info panel.
 function EventSlide({
-  ev, now, index, total, eager, withImage, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
+  ev: baseEv, now, index, total, eager, withImage, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onCalendar, onOpenFlyer,
 }) {
+  // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
+  const series = useSeriesOccurrence(baseEv, selected)
+  const ev = series.ev
   const status = eventStatus(ev, now)
   const title = eventTitle(ev)
   const entertainers = entertainersOf(ev)
@@ -163,6 +167,7 @@ function EventSlide({
       <div className="mt-1 px-1">
         <h2 className="line-clamp-2 rounded bg-muted/30 px-2 py-0.5 font-display text-lg font-bold uppercase tracking-wide" data-testid="slide-title">{title}</h2>
         {ev.promoter && <p className="mt-0.5 truncate px-2 text-[10px] text-muted-foreground/70">Presented by {ev.promoter}</p>}
+        {series.isSeries && <div className="mt-1 px-2"><SeriesNav ev={ev} list={series.list} prev={series.prev} next={series.next} go={series.go} info={series.info} now={now} /></div>}
         {ev.description && (
           <button type="button" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} className="block w-full text-left">
             <span className={`mt-1 px-2 text-xs text-muted-foreground ${expanded ? 'block' : 'line-clamp-3'}`}>{ev.description}</span>
