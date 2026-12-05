@@ -12,11 +12,11 @@ begin
   raise notice 'no animated event without a file: %', case when ok then 'OK' else 'PROBLEM' end;
   if not exists (select 1 from storage.buckets where id = 'flyers') then
     raise notice 'flyers bucket: NO (missing)';
-    raise notice 'flyers bucket allows 49 MB: NO (bucket missing)';
+    raise notice 'flyers bucket allows 50 MB: NO (bucket missing)';
     raise notice 'flyers bucket allows mp4 / mov / webm: NO (bucket missing)';
   else
-    ok := coalesce((select file_size_limit is null or file_size_limit >= 51380224 from storage.buckets where id = 'flyers'), false);
-    raise notice 'flyers bucket allows 49 MB: %', case when ok then 'OK' else 'NO (below 49 MB; see step 0 / project upload limit)' end;
+    ok := coalesce((select file_size_limit is null or file_size_limit >= 52428800 from storage.buckets where id = 'flyers'), false);
+    raise notice 'flyers bucket allows 50 MB: %', case when ok then 'OK' else 'NO (below 50 MB; see step 0 / project upload limit)' end;
     ok := coalesce((select allowed_mime_types is null or allowed_mime_types @> array['video/mp4','video/quicktime','video/webm'] from storage.buckets where id = 'flyers'), false);
     raise notice 'flyers bucket allows mp4 / mov / webm: %', case when ok then 'OK' else 'NO' end;
   end if;

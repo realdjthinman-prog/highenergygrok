@@ -8,7 +8,7 @@
 //   flyer_media_url   the original animated file (video, GIF or animated WebP) in the `flyers` bucket; null for images.
 
 // ---- limits (change here) ----
-export const FLYER_MEDIA_MAX_BYTES = 49 * 1024 * 1024 // 49 MB, just under Supabase's free-plan 50 MB cap
+export const FLYER_MEDIA_MAX_BYTES = 50 * 1024 * 1024 // 50 MB, also Supabase's default per-file cap
 export const FLYER_VIDEO_MAX_SECONDS = 60
 export const FRAME_MAX_DIM = 1280 // longest side of a frame sent for reading
 export const POSTER_MAX_DIM = 1600

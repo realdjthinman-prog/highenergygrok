@@ -4,18 +4,18 @@
 -- Order: (1) this file in the SQL editor, (2) redeploy the analyse-flyer edge function (supabase/deploy/analyse-flyer.single-file.ts),
 --        (3) merge / deploy the app. Expected at the end: the NOTICE lines of the check below, all saying OK.
 --
--- Step 1 of 3 below: the `flyers` storage bucket must exist and must accept video files up to 49 MB. If the bucket is missing,
+-- Step 1 of 3 below: the `flyers` storage bucket must exist and must accept video files up to 50 MB. If the bucket is missing,
 -- it is created public, with no size or MIME limit of its own (the project-wide upload limit is the cap). If it already exists,
 -- this only WIDENS its limits (never narrows them). A bucket with no size limit and no MIME list is left as-is. Note: Supabase
 -- also has a project-wide "Upload file size limit" (Dashboard -> Storage -> Settings; 50 MB by default and on the free plan, the
--- maximum). A bucket limit cannot go above it; we use 49 MB so we stay under that cap.
+-- maximum). A bucket limit cannot go above it; to allow more than 50 MB raise that setting too (paid plans), otherwise leave it at 50 MB.
 
 do $$
 declare
   b record;
   need_mime constant text[] := array['image/jpeg','image/png','image/webp','image/gif','image/heic','image/heif','image/avif',
                                      'video/mp4','video/quicktime','video/webm'];
-  need_size constant bigint := 51380224; -- 49 MB (49 * 1024 * 1024)
+  need_size constant bigint := 52428800; -- 50 MB
 begin
   select id, file_size_limit, allowed_mime_types into b from storage.buckets where id = 'flyers';
   if not found then
@@ -116,11 +116,11 @@ begin
   raise notice 'no animated event without a file: %', case when ok then 'OK' else 'PROBLEM' end;
   if not exists (select 1 from storage.buckets where id = 'flyers') then
     raise notice 'flyers bucket: NO (missing)';
-    raise notice 'flyers bucket allows 49 MB: NO (bucket missing)';
+    raise notice 'flyers bucket allows 50 MB: NO (bucket missing)';
     raise notice 'flyers bucket allows mp4 / mov / webm: NO (bucket missing)';
   else
-    ok := coalesce((select file_size_limit is null or file_size_limit >= 51380224 from storage.buckets where id = 'flyers'), false);
-    raise notice 'flyers bucket allows 49 MB: %', case when ok then 'OK' else 'NO (below 49 MB; see step 0 / project upload limit)' end;
+    ok := coalesce((select file_size_limit is null or file_size_limit >= 52428800 from storage.buckets where id = 'flyers'), false);
+    raise notice 'flyers bucket allows 50 MB: %', case when ok then 'OK' else 'NO (below 50 MB; see step 0 / project upload limit)' end;
     ok := coalesce((select allowed_mime_types is null or allowed_mime_types @> array['video/mp4','video/quicktime','video/webm'] from storage.buckets where id = 'flyers'), false);
     raise notice 'flyers bucket allows mp4 / mov / webm: %', case when ok then 'OK' else 'NO' end;
   end if;

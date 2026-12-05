@@ -6,7 +6,7 @@ const MB = 1024 * 1024
 const f = (name, type, size = 1000) => ({ name, type, size })
 
 // ---- limits are the documented defaults ----
-assert.equal(M.FLYER_MEDIA_MAX_BYTES, 49 * MB)
+assert.equal(M.FLYER_MEDIA_MAX_BYTES, 50 * MB)
 assert.equal(M.FLYER_VIDEO_MAX_SECONDS, 60)
 
 // ---- classification ----
@@ -40,11 +40,10 @@ assert.equal(M.storedMediaType('image', true), 'image')
 
 // ---- validation: size ----
 assert.deepEqual(M.validateFlyerFile(f('a.mp4', 'video/mp4', 10 * MB)), { ok: true, kind: 'video' })
-assert.deepEqual(M.validateFlyerFile(f('a.mp4', 'video/mp4', 49 * MB)), { ok: true, kind: 'video' }, 'exactly 49 MB is fine')
-assert.equal(M.validateFlyerFile(f('a.mp4', 'video/mp4', 50 * MB)).code, 'size', '50 MB is over the 49 MB cap')
+assert.deepEqual(M.validateFlyerFile(f('a.mp4', 'video/mp4', 50 * MB)), { ok: true, kind: 'video' }, 'exactly 50 MB is fine')
 const big = M.validateFlyerFile(f('a.mp4', 'video/mp4', 72.4 * MB))
 assert.equal(big.ok, false); assert.equal(big.code, 'size')
-assert.match(big.message, /72\.4 MB.*limit is 49\.0 MB/)
+assert.match(big.message, /72\.4 MB.*limit is 50\.0 MB/)
 assert.equal(M.validateFlyerFile(f('a.avi', 'video/x-msvideo', 5)).code, 'type')
 assert.equal(M.validateFlyerFile(f('a.mp4', 'video/mp4', 0)).code, 'empty')
 assert.equal(M.validateFlyerFile(null).code, 'none')
