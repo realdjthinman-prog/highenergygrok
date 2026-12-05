@@ -1,12 +1,22 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
 import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, seriesName } from '../lib/series'
 import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MAX_SECONDS, buildAnalyseRequest, formatBytes, formatDuration, validateFlyerFile } from '../lib/flyerMedia'
-import { attachFlyerMedia, prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
+import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
+import { useAuth } from '../lib/auth'
+import { friendlyAuthError } from '../lib/authCore'
+import SubmitResult from '../components/SubmitResult'
+import { describeResult, discardsUpload } from '../lib/submitResult'
+import { showToast } from '../lib/toast'
+import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
+import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
+
+// Public anon key (same one as src/lib/supabase.js); not a secret.
+const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
 
 // Small badge shown next to the date when the analysis inferred the year or wants a second look
 function DateBadge({ meta }) {
@@ -57,6 +67,17 @@ export function SeriesControl({ match, choice, onChoice, eventDate, venue }) {
           <button type="button" className={btn} onClick={() => onChoice('auto')}>Undo</button>
         </>
       )}
+    </div>
+  )
+}
+
+// Early warning from the browser's SHA-256: never blocks; submit_flyer makes the real decision.
+function DupNotice({ hits, date }) {
+  const m = precheckMessage(hits, date)
+  if (!m) return null
+  return (
+    <div data-testid="dup-notice" role="status" className={`rounded-control border p-3 text-xs ${m.level === 'dup' ? 'border-amber-500/50 bg-amber-500/10 text-amber-200' : 'border-white/10 bg-raised text-gray-300'}`}>
+      {m.text} <a href={`/?focus=${encodeURIComponent(m.eventId)}`} className="underline">Open it</a>
     </div>
   )
 }
@@ -134,6 +155,18 @@ const LOW_CONF = 0.7
 
 export default function CreateEvent() {
   const nav = useNavigate()
+  const auth = useAuth()
+  // /create?event=<id> (from My events, "Add or replace flyer"): this flyer is for that event.
+  const [params] = useSearchParams()
+  const targetId = params.get('event')
+  const [target, setTarget] = useState(null)
+  const [targetMode, setTargetMode] = useState('auto')
+  useEffect(() => {
+    if (!targetId) return
+    let live = true
+    supabase.from('events').select('id, title, event_date, owner_id').eq('id', targetId).maybeSingle().then(({ data }) => { if (live) setTarget(data || null) }, () => {})
+    return () => { live = false }
+  }, [targetId])
   const [step, setStep] = useState(1)
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
@@ -157,6 +190,10 @@ export default function CreateEvent() {
   const [genreTags, setGenreTags] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [dupHits, setDupHits] = useState([])
+  const [result, setResult] = useState(null) // submit_flyer answer that needs the user (duplicate / ask / pending)
+  const submitRef = useRef(null) // { args, media } of the last upload, reused for the follow-up choice (no re-upload)
+  const shaRef = useRef(null) // { file, sha } browser SHA-256 of the picked file (warning only)
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
   const [seriesMatch, setSeriesMatch] = useState(null)
@@ -199,8 +236,24 @@ export default function CreateEvent() {
     setPreview(url)
     setPreviewIsVideo(check.kind === 'video')
     setStep(2)
+    setDupHits([])
+    shaRef.current = null
+    sha256OfBlob(f).then(sha => {
+      if (!sha) return
+      shaRef.current = { file: f, sha }
+      return precheckDuplicate(supabase, sha).then(h => { if (shaRef.current?.file === f) setDupHits(h) })
+    }).catch(() => {})
     await analyzeFlyer(f)
   }
+
+  // once the date is known, re-check: the same file on the same date is "already posted"; on another date it's fine
+  useEffect(() => {
+    const cur = shaRef.current
+    if (!cur?.sha || !form.event_date) return
+    let live = true
+    precheckDuplicate(supabase, cur.sha, form.event_date).then(h => { if (live && shaRef.current === cur) setDupHits(h) })
+    return () => { live = false }
+  }, [form.event_date])
 
   function onFile(e) {
     const f = e.target.files?.[0]
@@ -242,8 +295,8 @@ export default function CreateEvent() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA',
-          'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
+          'Authorization': `Bearer ${auth.accessToken || ANON_KEY}`, // the user's JWT (analyse-flyer can require it)
+          'apikey': ANON_KEY
         },
         body: JSON.stringify(requestBody)
       })
@@ -405,7 +458,16 @@ export default function CreateEvent() {
         prepared = await prepareFlyerMedia(file)
         preparedRef.current = { file, prepared }
       }
-      const media = await uploadFlyerMedia(supabase, file, prepared)
+      if (!auth.user) throw new Error('Sign in to post')
+      const uploadFile = prepared.uploadFile || file // HEIC is uploaded as the browser-made JPEG
+      const media = await uploadFlyerMedia(supabase, uploadFile, prepared, { userId: auth.user.id })
+      // fingerprint of the bytes as stored (signed by the server); if the function is unavailable, the browser SHA is
+      // sent unverified and the event is still created
+      const animated = media.flyer_media_type && media.flyer_media_type !== 'image'
+      const serverFp = await serverFingerprint({
+        url: animated ? media.flyer_media_url : media.flyer_url, posterUrl: animated ? media.flyer_url : null, token: auth.accessToken,
+      }).catch(() => null)
+      const browserSha = shaRef.current?.file === file && uploadFile === file ? shaRef.current.sha : null
 
       const { startsAt, endsAt } = formInstants(form.event_date, form.start_time, form.end_time, dateMeta?.tz)
 
@@ -449,18 +511,63 @@ export default function CreateEvent() {
 
       const people = flyerPeople({ entertainers, hosts, promoters })
       const args = publishPayload({ event, form, tz: dateMeta?.tz, selections, people, original })
-      const { data: published, error: pubErr } = await supabase.rpc('publish_event', args)
-      if (pubErr) throw pubErr
-      const newId = published?.event_id
-      if (newId && linkTo) await linkEventSeries(newId, linkTo).catch(() => {}) // the event is saved either way
-      if (newId && seriesMatch?.band === 'auto' && seriesChoice === 'none') await unlinkEventSeries(newId).catch(() => {}) // belt and braces
-      await attachFlyerMedia(supabase, published?.event_id, media) // the event is saved either way; the poster is its flyer
-      nav(published?.event_id ? `/?focus=${encodeURIComponent(published.event_id)}` : '/')
+      // submit_flyer (signed-in only) decides: new event, already posted, promo flyer for an existing event, or a
+      // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
+      submitRef.current = {
+        media,
+        series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
+        args: { ...args, p_fp: fpForSubmit(media, serverFp, browserSha),
+                p_extracted: { event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null } },
+      }
+      await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {
-      setError(err.message || 'Failed to create event')
+      setError(/sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
     } finally {
       setLoading(false)
     }
+  }
+
+  async function sendSubmit(choice) {
+    const cur = submitRef.current
+    if (!cur) return
+    const { data: res, error: err } = await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
+    if (err) throw err
+    const d = describeResult(res)
+    if (discardsUpload(res)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    if (d.navigate) {
+      submitRef.current = null
+      setResult(null)
+      if (d.toast) {
+        showToast({
+          text: d.title + (d.body ? `. ${d.body}` : ''),
+          ...(d.undo && res.media_id ? { actionLabel: 'Undo', onAction: () => supabase.rpc('remove_event_media', { p_media_id: res.media_id })
+            .then(({ error: e }) => showToast({ text: e ? `Couldn’t undo: ${e.message}` : 'Removed that flyer and what it added.' })) } : {}),
+        })
+      }
+      // Series: an accepted suggestion is linked once the new event exists; "Not part of a series" is unlinked as belt and braces.
+      if (res?.action === 'created' && res.event_id && cur.series) {
+        if (cur.series.linkTo) await linkEventSeries(res.event_id, cur.series.linkTo).catch(() => {}) // the event is saved either way
+        if (cur.series.optOut) await unlinkEventSeries(res.event_id).catch(() => {})
+      }
+      nav(res?.event_id ? `/?focus=${encodeURIComponent(res.event_id)}` : '/')
+      return
+    }
+    setResult(res)
+  }
+
+  async function chooseResult(choice) {
+    setLoading(true); setError('')
+    try { await sendSubmit({ action: choice, event_id: result?.event_id, media_id: result?.flyer?.media_id || null }) }
+    catch (err) { setError(err.message || 'Could not save') }
+    finally { setLoading(false) }
+  }
+
+  function closeResult() {
+    // cancelled / done without saving: give the uploaded files back (the sweep removes them if nothing uses them)
+    const cur = submitRef.current
+    if (cur && result && !['pending'].includes(result.action)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    submitRef.current = null
+    setResult(null)
   }
 
   function ReviewFlagsBanner({ compact }) {
@@ -494,6 +601,17 @@ export default function CreateEvent() {
     <div className="max-w-2xl mx-auto pb-8">
       <h1 className="text-2xl sm:text-3xl font-bold text-brand mb-1">Create Event</h1>
       <p className="text-gray-400 mb-4 text-sm">Upload a flyer and we&apos;ll extract the event details.</p>
+      {target && (
+        <fieldset className="card mb-4 space-y-2 p-3 text-sm" data-testid="target-event">
+          <legend className="px-1 font-semibold">Flyer for “{target.title}”</legend>
+          {TARGET_CHOICES.filter(c => c.value !== 'replace_primary' || target.owner_id === auth.user?.id || auth.isAdmin).map(c => (
+            <label key={c.value} className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-control px-3 ${targetMode === c.value ? 'bg-brand/15 ring-1 ring-brand' : 'bg-raised'}`}>
+              <input type="radio" name="target-mode" value={c.value} checked={targetMode === c.value} onChange={() => setTargetMode(c.value)} />
+              <span>{c.label}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <Stepper current={step} />
 
       <input
@@ -710,6 +828,13 @@ export default function CreateEvent() {
               {dateMeta?.raw_date_text && <span className="block text-xs text-gray-400">Flyer says: {dateMeta.raw_date_text}</span>}
             </p>
             <ReviewFlagsBanner compact />
+            <DupNotice hits={dupHits} date={form.event_date} />
+            {result && (
+              <SubmitResult key={JSON.stringify([result.action, result.kind, result.event_id])} result={result} busy={loading}
+                onChoose={chooseResult} onCancel={closeResult}
+                onOpen={(id) => { closeResult(); nav(`/?focus=${encodeURIComponent(id)}`) }}
+                onReread={(id) => { closeResult(); nav(`/me/events?reread=${encodeURIComponent(id)}`) }} />
+            )}
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
             <SeriesControl match={seriesMatch} choice={seriesChoice} onChoice={setSeriesChoice} eventDate={form.event_date} venue={form.venue} />

@@ -2,6 +2,7 @@ import { NavLink, Link, useLocation } from 'react-router-dom'
 import { EventsIcon, PlusIcon, TicketIcon, UserIcon } from './Icons'
 import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
+import Toaster from './Toaster'
 
 const TABS = [
   { to: '/', label: 'Events', Icon: EventsIcon, end: true },
@@ -80,6 +81,7 @@ export default function AppShell({ children }) {
       </main>
       <InstallPrompt />
       <UpdateToast />
+      <Toaster />
       <TabBar />
     </div>
   )

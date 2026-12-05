@@ -9,7 +9,7 @@
 import {
   ANALYSE_BUDGET_BYTES, DEDUPE_MIN_DIFF, FLYER_VIDEO_MAX_SECONDS, FRAME_MAX_DIM, MAX_ANALYSE_FRAMES, POSTER_MAX_DIM, QUALITY_LADDER, THUMB_SIDE,
   contentTypeFor, fitSize, frameTimestamps, isAnimatedGif, isAnimatedWebp, mediaKind, perFrameBudget, pickEvenly, posterTimestamp,
-  selectDistinctFrames, storagePaths, storedMediaType, trimToBudget, validateDuration, validateFlyerFile,
+  HEIC_UNREADABLE, heicJpegName, isHeicFile, selectDistinctFrames, storagePaths, storedMediaType, trimToBudget, validateDuration, validateFlyerFile,
 } from './flyerMedia.js'
 
 const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))])
@@ -201,6 +201,19 @@ async function readAnimatedImage(file, type, onStep) {
 //   duration, width, height
 // }
 // Throws Error with a user-readable message (too big, too long, unsupported, undecodable).
+async function heicToJpeg(file) {
+  try {
+    if (typeof createImageBitmap !== 'function') return null
+    const bmp = await createImageBitmap(file)
+    const c = document.createElement('canvas')
+    c.width = bmp.width; c.height = bmp.height
+    c.getContext('2d').drawImage(bmp, 0, 0)
+    bmp.close?.()
+    const blob = await canvasToBlob(c, 0.92)
+    return new File([blob], heicJpegName(file.name), { type: 'image/jpeg', lastModified: Date.now() })
+  } catch { return null }
+}
+
 export async function prepareFlyerMedia(file, { onStep } = {}) {
   const v = validateFlyerFile(file)
   if (!v.ok) throw Object.assign(new Error(v.message), { code: v.code })
@@ -216,9 +229,16 @@ export async function prepareFlyerMedia(file, { onStep } = {}) {
       return { kind: storedMediaType(v.kind, true), analyseKind: 'gif', ...r }
     }
   }
+  // HEIC: decode in the browser (Safari can; most others can't) and upload a JPEG instead
+  let uploadFile = null
+  if (isHeicFile(file)) {
+    uploadFile = await heicToJpeg(file)
+    if (!uploadFile) throw Object.assign(new Error(HEIC_UNREADABLE), { code: 'heic' })
+  }
   // plain image: sent as it always was
-  const base64 = await blobToBase64(file)
-  return { kind: 'image', analyseKind: 'image', posterBlob: null, frames: [{ base64, mimeType: file.type || 'image/jpeg' }], duration: null, width: 0, height: 0 }
+  const src = uploadFile || file
+  const base64 = await blobToBase64(src)
+  return { kind: 'image', analyseKind: 'image', posterBlob: null, frames: [{ base64, mimeType: src.type || 'image/jpeg' }], duration: null, width: 0, height: 0, uploadFile }
 }
 
 // ---------- storage ----------
@@ -233,9 +253,9 @@ function storageMessage(err, what) {
 
 // Uploads the original (and the poster for animated media) to the `flyers` bucket.
 // -> { flyer_url, flyer_media_type, flyer_media_url }  (flyer_url is always a static image)
-export async function uploadFlyerMedia(supabase, file, prepared) {
+export async function uploadFlyerMedia(supabase, file, prepared, { userId = '' } = {}) {
   const kind = prepared?.kind || 'image'
-  const paths = storagePaths(file, kind === 'video' ? 'video' : 'image')
+  const paths = storagePaths(file, kind === 'video' ? 'video' : 'image', { userId })
   const pub = (path) => supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl
   const put = async (path, body, contentType, what) => {
     const { error } = await supabase.storage.from(BUCKET).upload(path, body, { contentType, cacheControl: '31536000', upsert: false })
@@ -243,11 +263,11 @@ export async function uploadFlyerMedia(supabase, file, prepared) {
   }
   if (kind === 'image' || !prepared?.posterBlob) {
     await put(paths.original, file, contentTypeFor(file, 'image'), 'flyer')
-    return { flyer_url: pub(paths.original), flyer_media_type: 'image', flyer_media_url: null }
+    return { flyer_url: pub(paths.original), flyer_media_type: 'image', flyer_media_url: null, storage_paths: [paths.original], poster_path: paths.original }
   }
   await put(paths.poster, prepared.posterBlob, 'image/jpeg', 'poster image')
   await put(paths.original, file, contentTypeFor(file, kind), kind === 'video' ? 'video' : 'animated image')
-  return { flyer_url: pub(paths.poster), flyer_media_type: kind, flyer_media_url: pub(paths.original) }
+  return { flyer_url: pub(paths.poster), flyer_media_type: kind, flyer_media_url: pub(paths.original), storage_paths: [paths.poster, paths.original], poster_path: paths.poster, original_path: paths.original }
 }
 
 // After publish_event: attach the animated original to the new event (publish_event's allowlist is left untouched).

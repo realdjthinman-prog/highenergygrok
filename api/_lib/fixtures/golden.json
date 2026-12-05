@@ -1,0 +1,40 @@
+{
+  "sharp": "0.35.6",
+  "cases": {
+    "base": {
+      "phash": "061e32e383063870",
+      "width": 600,
+      "height": 800
+    },
+    "recompressed": {
+      "phash": "061e32e383063870",
+      "width": 600,
+      "height": 800
+    },
+    "larger": {
+      "phash": "061e32e383063870",
+      "width": 1200,
+      "height": 1600
+    },
+    "png": {
+      "phash": "061e32e383063870",
+      "width": 600,
+      "height": 800
+    },
+    "rotated_exif": {
+      "phash": "18103763c6860818",
+      "width": 800,
+      "height": 600
+    },
+    "alpha": {
+      "phash": "1a1a3afa9a1a1a7a",
+      "width": 600,
+      "height": 800
+    },
+    "different": {
+      "phash": "131313c3347b7a34",
+      "width": 600,
+      "height": 800
+    }
+  }
+}

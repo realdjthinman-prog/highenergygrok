@@ -22,9 +22,28 @@ const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://amcigukirevotwxzj
 // Public anon key (same value as src/lib/supabase.js; it is meant to be public and is protected by RLS).
 const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
 
+// A merged duplicate's old link -> the event it was merged into (public.resolve_event_id; same id when not merged).
+// Fails open: any error or a non-uuid id means "no redirect".
+export async function resolveMergedId(id, fetchImpl = fetch) {
+  if (!UUID.test(id)) return id
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 2000)
+  try {
+    const res = await fetchImpl(`${SUPABASE_URL}/rest/v1/rpc/resolve_event_id`, {
+      method: 'POST', signal: ctl.signal,
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ p_id: id }),
+    })
+    if (!res.ok) return id
+    const to = await res.json()
+    return typeof to === 'string' && UUID.test(to) ? to : id
+  } catch { return id } finally { clearTimeout(timer) }
+}
+
 // Link-preview fetchers. iMessage identifies as Applebot / facebookexternalhit / Twitterbot depending on iOS version.
 const CRAWLER = /facebookexternalhit|facebot|twitterbot|applebot|slackbot|slack-imgproxy|discordbot|whatsapp|telegrambot|linkedinbot|skypeuripreview|pinterest|redditbot|embedly|vkshare|mastodon|signal|googlebot|google-inspectiontool|bingbot|bingpreview|iframely|quora link preview|outbrain|snapchat|line-poker|kakaotalk|viber|flipboard|tumblr|nuzzel|xing-contenttabreceiver|w3c_validator/i
 const ID = /^[A-Za-z0-9_-]{1,64}$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const THEME = '#080808'
 const SITE = 'High Energy Events'
 const TAGLINE = 'Swipe through Detroit nightlife: past, happening now and upcoming events.'
@@ -40,7 +59,8 @@ export async function fetchEvent(id, fetchImpl = fetch) {
     const res = await fetchImpl(url, { signal: ctl.signal, headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, Accept: 'application/json' } })
     if (!res.ok) return null
     const rows = await res.json()
-    return Array.isArray(rows) && rows[0] ? rows[0] : null
+    const ev = Array.isArray(rows) && rows[0] ? rows[0] : null
+    return ev && (ev.status === 'removed' || ev.removed_at) ? null : ev // a removed event shares like a missing one
   } catch { return null } finally { clearTimeout(timer) }
 }
 
@@ -110,6 +130,11 @@ export default async function middleware(request) {
   let id = ''
   try { id = m ? decodeURIComponent(m[1]) : '' } catch { /* malformed escape -> generic card */ }
   const origin = url.origin
+  // Crawlers follow a permanent redirect from a merged duplicate's old link to the kept event (browsers are redirected by the app).
+  if (ID.test(id)) {
+    const to = await resolveMergedId(id)
+    if (to !== id) return new Response(null, { status: 301, headers: { location: `${origin}/e/${encodeURIComponent(to)}`, 'cache-control': 'public, max-age=0, s-maxage=3600' } })
+  }
   const ev = ID.test(id) ? await fetchEvent(id) : null
   const html = renderPreviewHtml({ ev, id, origin })
   return new Response(html, {

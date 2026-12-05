@@ -91,6 +91,11 @@ export function storedMediaType(kind, animated) {
 }
 
 // ---- validation (messages are shown to the user as they are) ----
+// HEIC / HEIF (iPhone): converted to JPEG in the browser before upload (the server can't read HEIC).
+export const isHeicFile = (file) => /^image\/hei[cf]/i.test(file?.type || '') || /\.(heic|heif)$/i.test(file?.name || '')
+export const heicJpegName = (name) => String(name || 'flyer').replace(/\.(heic|heif)$/i, '') + '.jpg'
+export const HEIC_UNREADABLE = 'This HEIC photo can’t be read in this browser. On iPhone, choose “Most Compatible” in Settings › Camera › Formats, or save it as JPG, then upload that.'
+
 export function validateFlyerFile(file, { maxBytes = FLYER_MEDIA_MAX_BYTES } = {}) {
   if (!file) return { ok: false, code: 'none', message: 'Choose a flyer first.' }
   const kind = mediaKind(file)
@@ -252,9 +257,11 @@ export function extFor(file, kind) {
   return safeExt(file?.name, kind === 'video' ? 'mp4' : 'jpg')
 }
 // -> { original, poster }  object names in the `flyers` bucket (same stem so they sort together).
-export function storagePaths(file, kind, { now = Date.now(), rand = Math.random } = {}) {
+// With a signed-in user the objects go under u/<user id>/ (the only folder the storage policy lets them write to).
+export function storagePaths(file, kind, { now = Date.now(), rand = Math.random, userId = '' } = {}) {
   const stem = `${now}-${rand().toString(36).slice(2, 10)}`
-  return { original: `${stem}.${extFor(file, kind)}`, poster: `${stem}-poster.jpg` }
+  const dir = userId ? `u/${String(userId).replace(/[^A-Za-z0-9-]/g, '')}/` : ''
+  return { original: `${dir}${stem}.${extFor(file, kind)}`, poster: `${dir}${stem}-poster.jpg` }
 }
 
 // Content-Type for the stored original. Browsers sometimes leave type empty for .mov / .webm.
