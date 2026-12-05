@@ -1,6 +1,6 @@
 -- UNDO the legacy duplicate merge
 -- Generated 2026-12-05 from the live rows (read only). Paste the whole file in the Supabase SQL editor and Run.
--- Brings back every hidden copy, gives its links back, puts the kept events' filled fields back. Change the last line to undo only one batch or one copy.
+-- Brings back every hidden copy, gives its links back, puts the kept events' filled fields back (including start times that were cleared). Change the last line to undo only one batch or one copy.
 -- Safe to run twice: groups that are already merged, or whose rows changed since the plan was made, are skipped.
 -- Nothing is deleted: copies are hidden (and marked removed when that column exists), and he_private.event_merges keeps a
 -- snapshot of every row so legacy_duplicate_merge_undo.sql can bring them back. Old /e/<id> links redirect to the kept event.
@@ -58,7 +58,6 @@ begin
 end $$;
 revoke all on function he_private.undo_event_merges(text, uuid) from public, anon, authenticated;
 
--- every merge (both files):
+-- every merge:
 select he_private.undo_event_merges();
--- only the optional start-time groups:  select he_private.undo_event_merges('legacy-dup-2026-12-check');
 -- one copy:  select he_private.undo_event_merges(null, '<merged id>');

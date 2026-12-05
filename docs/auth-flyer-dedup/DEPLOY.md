@@ -199,16 +199,20 @@ Check: signed out, open an event that has an approved live or recap video: it pl
 ---
 
 ## 7. Legacy duplicate events (optional; the user's decision 2026-12-05)
-34 pairs of old events share one flyer file on the same date. The plan is in `/workspace/high-energy/plans/legacy-duplicate-merge-report.md` (one line per group).
-Paste in the SQL editor, in this order, any time after 2.3 (before or after the fingerprint backfill):
+34 pairs of old events share one flyer file on the same date. Same date = same event. The plan is in `docs/auth-flyer-dedup/legacy-duplicate-merge-report.md (copy also at /workspace/high-energy/plans/legacy-duplicate-merge-report.md)` (one line per group).
+Paste in the SQL editor, any time after 2.3 (before or after the fingerprint backfill):
 
 | # | File | What it does |
 |---|------|--------------|
-| 7.1 | `supabase/deploy/legacy_duplicate_merge.sql` | Merges 31 groups (32 copies): the copy with the most complete info is kept, its empty fields are filled, lineups are combined, links are repointed, the copies are hidden (and marked removed when the 2026-12-09 migration is in). Records every row in `he_private.event_merges` and creates `public.resolve_event_id()` for the redirect. Prints one result line per group. Safe to run twice |
-| 7.2 | `supabase/deploy/check_legacy_duplicate_merge.sql` | Read only. Expect `merged_copies 32 | copies_still_visible 0 | copies_with_lineup_left 0 | redirects_ok 32 | groups_skipped_or_failed 0` |
-| 7.3 | `supabase/deploy/legacy_duplicate_merge_needs_check.sql` | OPTIONAL. 3 groups where only the start time disagrees. Read the report first; it keeps the kept event's own time |
-| undo | `supabase/deploy/legacy_duplicate_merge_undo.sql` | Brings every copy back exactly and restores the filled fields (a field edited after the merge is left alone). Safe to run twice |
+| 7.1 | `supabase/deploy/legacy_duplicate_merge.sql` | Merges all 34 groups (35 copies): the copy with the most complete info is kept, its empty fields are filled, lineups are combined, links are repointed, the copies are hidden (and marked removed when the 2026-12-09 migration is in). Three Afro Plus Dancehall keepers have their start time cleared, because the flyer prints none (both old times stay in the snapshot). Records every row in `he_private.event_merges` and creates `public.resolve_event_id()` for the redirect. Prints one result line per group. Safe to run twice |
+| 7.2 | `supabase/deploy/check_legacy_duplicate_merge.sql` | Read only. Expect `merged_copies 35 | copies_still_visible 0 | copies_with_lineup_left 0 | redirects_ok 35 | groups_skipped_or_failed 0 | keepers_that_should_have_no_start_but_still_do 0` |
+| undo | `supabase/deploy/legacy_duplicate_merge_undo.sql` | Brings every copy back exactly and restores the filled fields, including start times that were cleared (a field edited after the merge is left alone). Safe to run twice |
+
+`legacy_duplicate_merge_needs_check.sql` is a no-op leftover; those three groups are in 7.1.
 
 Old links: `/e/<old id>` and `/?focus=<old id>` land on the kept event in the app; link-preview crawlers get a 301 from `middleware.js`. Both fail open (no redirect) until 7.1 is pasted.
 If a row was edited after the plan was drawn up, that group is skipped with a message in the result table. Regenerate with `scripts/legacy-merge/` (see its README).
-Tests: `supabase/tests/run_legacy_merge.sh` loads the real rows into a throwaway Postgres and checks merge, second run, redirect, undo, re-merge, an edited row, media repointing, and the file-hash rule, both before and after the 2026-12-09 migrations.
+Tests: `supabase/tests/run_legacy_merge.sh` loads the real rows into a throwaway Postgres and checks merge, second run, redirect, date-only start times, undo (including restored start times), re-merge, an edited row, media repointing, and the file-hash rule, both before and after the 2026-12-09 migrations.
+
+### Edge function (start time rule, 2026-12-05)
+After you paste the SQL, also paste the updated `supabase/deploy/analyse-flyer.single-file.ts` into Edge Functions → analyse-flyer → Code and Deploy. The new rule: if the flyer prints no start, show, or doors time, `start_time` is left empty. A ticket window such as “free before 10pm” is not a start time. Until you paste this, a new upload can still pick up a time the flyer never listed.

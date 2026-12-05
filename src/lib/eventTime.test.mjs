@@ -64,3 +64,13 @@ assert.equal(T.cardDateLine({ event_date: '2026-12-12' }), 'Sat, Dec 12')
 const tz = (d, t) => T.proximityTone({ event_date: d, start_time: t, event_tz: 'America/Detroit' }, now)
 assert.equal(tz('2026-12-03', '22:00'), 'today'); assert.equal(tz('2026-12-04', '22:00'), 'tomorrow'); assert.equal(tz('2026-12-08', '22:00'), 'week'); assert.equal(tz('2026-12-20', '22:00'), 'later'); assert.equal(tz('2026-12-01', '22:00'), 'past')
 console.log('eventTime card date OK')
+
+// Date-only: no start time in the info, never shown as a time, stays "upcoming" all day.
+assert.equal(T.formatTime(null), ''); assert.equal(T.formatTime(''), ''); assert.equal(T.formatTime('TBD'), '')
+assert.equal(T.formatTimeRangeShort(null, '02:00'), '')
+assert.equal(T.cardDateLine({ event_date: '2025-02-05T00:00:00+00:00', start_time: null, end_time: null }), 'Wed, Feb 5')
+assert.equal(T.eventStatus({ event_date: '2026-12-03', start_time: null }, now), 'upcoming', 'today with no start time is not live')
+assert.equal(T.minutesUntilStart({ event_date: '2026-12-03', start_time: null, event_tz: 'America/Detroit' }, now), null)
+const gNone = T.glanceWhen({ event_date: '2026-12-12', start_time: null, event_tz: 'America/Detroit' }, now)
+assert.equal(gNone.start, '')
+console.log('date-only eventTime tests passed')

@@ -65,6 +65,7 @@ p2=$R/paste2_fingerprints_dedup_merge.sql
 
 -- ════════ summary (the one result you see) ════════
 select g.merged_copies, g.copies_still_visible, g.redirects_ok, g.groups_skipped_or_failed,
+       g.keepers_that_should_have_no_start_but_still_do,
        (select count(*) from public.events where flyer_hash is not null) as events_fingerprinted,
        a.result as sign_in_check, n.anon_publish_status, f.feed_original_rules
 from _rel_merge g, _rel_auth a, _rel_anon n, _rel_feed f;

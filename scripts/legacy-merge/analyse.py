@@ -132,8 +132,17 @@ for grp in groups:
             for y in range(x+1,len(cs)):
                 iss+= [f"copies {E[cs[x]]['title'][:20]!r} vs {E[cs[y]]['title'][:20]!r}: {z}" for z in issues(cs[x],cs[y]) if z.split(':')[0] in('start time','end time','venue','lineup')]
     f=fill_fields(k,cs); mv,dr=ppl_plan(k,cs)
-    plan.append(dict(day=E[k]['event_date'][:10],keeper=k,copies=cs,issues=sorted(set(iss)),notes=nts,filled=f,people_moved=mv,people_dropped=dr,
-        guards={i:guard(i) for i in grp},fp=fp[k],keeper_title=E[k]['title'],venue=E[k]['venue']))
+    iss=sorted(set(iss))
+    # User 2026-12-05: same date = same event. These three flyers print no start time (only a "free before" window),
+    # so the disagreeing times were inferred and must be cleared on the keeper (both old times stay in the snapshots).
+    clear_start=False
+    time_only=iss and all(x.split(':',1)[0].endswith('start time') or x.startswith('start time') for x in iss)
+    if time_only:
+        nts.append("flyer prints no start time (only a ticket window); both copies had inferred times, so the kept event's start time is cleared")
+        for x in iss: nts.append('cleared inferred start time: '+x)
+        iss=[]; clear_start=True
+    plan.append(dict(day=E[k]['event_date'][:10],keeper=k,copies=cs,issues=iss,notes=nts,filled=f,people_moved=mv,people_dropped=dr,
+        guards={i:guard(i) for i in grp},fp=fp[k],keeper_title=E[k]['title'],venue=E[k]['venue'],clear_start=clear_start))
 json.dump(plan,open(D+'plan.json','w'),indent=1,default=str)
 if __name__=='__main__':
     ok=[p for p in plan if not p['issues']]; chk=[p for p in plan if p['issues']]
