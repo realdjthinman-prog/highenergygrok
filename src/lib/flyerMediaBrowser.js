@@ -251,23 +251,55 @@ function storageMessage(err, what) {
   return `Could not upload the ${what}: ${m}`
 }
 
-// Uploads the original (and the poster for animated media) to the `flyers` bucket.
+// R2 first (presigned PUT from /api/media-upload); the Supabase `flyers` bucket when R2 is not switched on yet
+// (503 r2_off) or not reachable. Same paths either way: u/<user id>/<stamp>-<rand>.<ext>.
+let r2Off = false
+const normType = t => ({ 'video/mov': 'video/quicktime', 'image/jpg': 'image/jpeg' })[t] || t
+export async function r2Put(supabase, files, { fetchImpl = fetch } = {}) {
+  if (r2Off) return null
+  let token = ''
+  try { token = (await supabase.auth.getSession())?.data?.session?.access_token || '' } catch { /* signed out */ }
+  if (!token) return null
+  let r
+  try {
+    r = await fetchImpl('/api/media-upload', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ files: files.map(f => ({ path: f.path, contentType: normType(f.contentType), size: f.body.size })) }) })
+  } catch { return null }
+  if (r.status === 503 || r.status === 404) { r2Off = true; return null }
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(`Could not upload the ${files[0].what}: ${j.error || r.status}`)
+  const out = {}
+  for (const [i, f] of files.entries()) {
+    const slot = j.files[i]
+    const put = await fetchImpl(slot.uploadUrl, { method: 'PUT', headers: slot.headers, body: f.body })
+    if (!put.ok) throw new Error(`Could not upload the ${f.what} (${put.status})`)
+    out[f.path] = slot.publicUrl
+  }
+  return out
+}
+
+// Uploads the original (and the poster for animated media).
 // -> { flyer_url, flyer_media_type, flyer_media_url }  (flyer_url is always a static image)
-export async function uploadFlyerMedia(supabase, file, prepared, { userId = '' } = {}) {
+export async function uploadFlyerMedia(supabase, file, prepared, { userId = '', fetchImpl } = {}) {
   const kind = prepared?.kind || 'image'
   const paths = storagePaths(file, kind === 'video' ? 'video' : 'image', { userId })
-  const pub = (path) => supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl
-  const put = async (path, body, contentType, what) => {
+  const sbPub = (path) => supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl
+  const sbPut = async (path, body, contentType, what) => {
     const { error } = await supabase.storage.from(BUCKET).upload(path, body, { contentType, cacheControl: '31536000', upsert: false })
     if (error) throw new Error(storageMessage(error, what))
   }
-  if (kind === 'image' || !prepared?.posterBlob) {
-    await put(paths.original, file, contentTypeFor(file, 'image'), 'flyer')
-    return { flyer_url: pub(paths.original), flyer_media_type: 'image', flyer_media_url: null, storage_paths: [paths.original], poster_path: paths.original }
+  const animated = !(kind === 'image' || !prepared?.posterBlob)
+  const files = animated
+    ? [{ path: paths.poster, body: prepared.posterBlob, contentType: 'image/jpeg', what: 'poster image' },
+       { path: paths.original, body: file, contentType: contentTypeFor(file, kind), what: kind === 'video' ? 'video' : 'animated image' }]
+    : [{ path: paths.original, body: file, contentType: contentTypeFor(file, 'image'), what: 'flyer' }]
+  let urls = userId ? await r2Put(supabase, files, { fetchImpl: fetchImpl || fetch }) : null
+  if (!urls) {
+    urls = {}
+    for (const f of files) { await sbPut(f.path, f.body, f.contentType, f.what); urls[f.path] = sbPub(f.path) }
   }
-  await put(paths.poster, prepared.posterBlob, 'image/jpeg', 'poster image')
-  await put(paths.original, file, contentTypeFor(file, kind), kind === 'video' ? 'video' : 'animated image')
-  return { flyer_url: pub(paths.poster), flyer_media_type: kind, flyer_media_url: pub(paths.original), storage_paths: [paths.poster, paths.original], poster_path: paths.poster, original_path: paths.original }
+  if (!animated) return { flyer_url: urls[paths.original], flyer_media_type: 'image', flyer_media_url: null, storage_paths: [paths.original], poster_path: paths.original }
+  return { flyer_url: urls[paths.poster], flyer_media_type: kind, flyer_media_url: urls[paths.original], storage_paths: [paths.poster, paths.original], poster_path: paths.poster, original_path: paths.original }
 }
 
 // After publish_event: attach the animated original to the new event (publish_event's allowlist is left untouched).

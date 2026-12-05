@@ -9,6 +9,7 @@ import { eventStatus, formatDay } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { useAuth } from '../lib/auth'
 import { userLabel } from '../lib/authCore'
+import MediaMovePanel from '../components/MediaMovePanel'
 
 function Row({ children, ...p }) {
   return <div className="flex items-center justify-between gap-3 border-t border-white/10 first:border-t-0 px-4 py-3 min-h-[56px]" {...p}>{children}</div>
@@ -94,6 +95,8 @@ export default function Profile() {
       <p className="px-1 text-xs text-gray-500">Ticket purchases are still on <a href="https://highenergy.app" target="_blank" rel="noopener noreferrer" className="underline">highenergy.app</a>.</p>
 
       <Entertainers />
+
+      {auth.isAdmin && <MediaMovePanel />}
 
       <section className="card overflow-hidden" aria-label="App">
         <Row>

@@ -6,6 +6,13 @@
     },
     "api/storage-sweep.js": {
       "maxDuration": 60
+    },
+    "api/media-migrate.js": {
+      "maxDuration": 60,
+      "memory": 1024
+    },
+    "api/media-upload.js": {
+      "maxDuration": 10
     }
   },
   "crons": [
