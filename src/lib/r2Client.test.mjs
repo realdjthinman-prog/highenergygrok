@@ -65,11 +65,19 @@ const seq = []
 const counts = { copy: 3, verify: 2 }
 const loopFetch = async (url, init) => {
   const { action } = JSON.parse(init.body); seq.push(action)
+  if (action === 'check') return new Response(JSON.stringify({ action, ok: true, keys: 'R2 keys OK', status: { total: 10, by_status: { verified: 9, dead: 1 }, bytes_copied: 2 ** 30, problems: [] } }), { status: 200 })
   const processed = action === 'seed' ? undefined : (counts[action]-- > 0 ? 5 : 0)
   return new Response(JSON.stringify({ action, processed, status: { total: 10, by_status: { verified: 9, dead: 1 }, bytes_copied: 2 ** 30, problems: [] } }), { status: 200 })
 }
 const st = await runMediaMove({ token: 't', fetchImpl: loopFetch })
-assert.deepEqual(seq, ['seed', 'copy', 'copy', 'copy', 'copy', 'verify', 'verify', 'verify'])
+assert.deepEqual(seq, ['seed', 'check', 'copy', 'copy', 'copy', 'copy', 'verify', 'verify', 'verify'])
 assert.deepEqual(summarize(st), { total: 10, verified: 9, copied: 0, pending: 0, problems: 1, gb: '1.00', done: true })
+const blocked = []
+await assert.rejects(runMediaMove({ token: 't', fetchImpl: async (url, init) => {
+  const { action } = JSON.parse(init.body); blocked.push(action)
+  if (action === 'check') return new Response(JSON.stringify({ action, ok: false, keys: 'R2 PUT 400 InvalidArgument: Credential access key has length 40, should be 32', error: 'R2 PUT 400 InvalidArgument: Credential access key has length 40, should be 32', status: { total: 10, by_status: {} } }), { status: 200 })
+  return new Response(JSON.stringify({ action, processed: 0, status: { total: 10, by_status: {} } }), { status: 200 })
+} }), /R2 PUT 400 InvalidArgument: Credential access key has length 40, should be 32/)
+assert.deepEqual(blocked, ['seed', 'check'], 'a failed preflight does not start the copy')
 await assert.rejects(runMediaMove({ token: 't', fetchImpl: async () => new Response(JSON.stringify({ error: 'Admins only' }), { status: 401 }) }), /Admins only/)
 console.log('r2 client tests passed')
