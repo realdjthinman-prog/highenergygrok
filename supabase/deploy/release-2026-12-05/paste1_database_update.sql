@@ -994,10 +994,11 @@ revoke all on function public.he_series_may_auto_attach(uuid) from public, anon,
 -- Order: (1) this file in the SQL editor, (2) redeploy the analyse-flyer edge function (supabase/deploy/analyse-flyer.single-file.ts),
 --        (3) merge / deploy the app. Expected at the end: the NOTICE lines of the check below, all saying OK.
 --
--- Step 1 of 3 below: the `flyers` storage bucket must accept video files up to 49 MB. This only WIDENS the bucket's own limits
--- (never narrows them). If the bucket has no size limit and no MIME list, nothing changes. Note: Supabase also has a project-wide
--- "Upload file size limit" (Dashboard -> Storage -> Settings; 50 MB by default and on the free plan, the maximum). A bucket limit
--- cannot go above it; we use 49 MB so we stay under that cap.
+-- Step 1 of 3 below: the `flyers` storage bucket must exist and must accept video files up to 49 MB. If the bucket is missing,
+-- it is created public, with no size or MIME limit of its own (the project-wide upload limit is the cap). If it already exists,
+-- this only WIDENS its limits (never narrows them). A bucket with no size limit and no MIME list is left as-is. Note: Supabase
+-- also has a project-wide "Upload file size limit" (Dashboard -> Storage -> Settings; 50 MB by default and on the free plan, the
+-- maximum). A bucket limit cannot go above it; we use 49 MB so we stay under that cap.
 
 do $$
 declare
@@ -1008,15 +1009,17 @@ declare
 begin
   select id, file_size_limit, allowed_mime_types into b from storage.buckets where id = 'flyers';
   if not found then
-    raise notice 'flyers bucket: NOT FOUND (create a public bucket named "flyers" in Storage first)';
-    return;
+    insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    values ('flyers', 'flyers', true, null, null);
+    raise notice 'flyers bucket: created (public, no size or MIME limit; the project upload limit is the cap)';
+  else
+    raise notice 'flyers bucket before: size limit = %, mime types = %', coalesce(b.file_size_limit::text, 'none'), coalesce(b.allowed_mime_types::text, 'any');
+    update storage.buckets set
+      file_size_limit = case when file_size_limit is not null and file_size_limit < need_size then need_size else file_size_limit end,
+      allowed_mime_types = case when allowed_mime_types is null then null
+                                else (select array_agg(distinct m order by m) from unnest(allowed_mime_types || need_mime) m) end
+    where id = 'flyers';
   end if;
-  raise notice 'flyers bucket before: size limit = %, mime types = %', coalesce(b.file_size_limit::text, 'none'), coalesce(b.allowed_mime_types::text, 'any');
-  update storage.buckets set
-    file_size_limit = case when file_size_limit is not null and file_size_limit < need_size then need_size else file_size_limit end,
-    allowed_mime_types = case when allowed_mime_types is null then null
-                              else (select array_agg(distinct m order by m) from unnest(allowed_mime_types || need_mime) m) end
-  where id = 'flyers';
   select id, file_size_limit, allowed_mime_types into b from storage.buckets where id = 'flyers';
   raise notice 'flyers bucket after:  size limit = %, mime types = %', coalesce(b.file_size_limit::text, 'none'), coalesce(b.allowed_mime_types::text, 'any');
 end $$;
@@ -1101,10 +1104,16 @@ begin
   raise notice 'set_event_flyer_media(): %', case when ok then 'OK' else 'MISSING' end;
   select count(*) = 0 into ok from public.events where flyer_media_type is distinct from 'image' and flyer_media_url is null;
   raise notice 'no animated event without a file: %', case when ok then 'OK' else 'PROBLEM' end;
-  ok := coalesce((select file_size_limit is null or file_size_limit >= 51380224 from storage.buckets where id = 'flyers'), false);
-  raise notice 'flyers bucket allows 49 MB: %', case when ok then 'OK' else 'NO (see step 0 / project upload limit)' end;
-  ok := coalesce((select allowed_mime_types is null or allowed_mime_types @> array['video/mp4','video/quicktime','video/webm'] from storage.buckets where id = 'flyers'), false);
-  raise notice 'flyers bucket allows mp4 / mov / webm: %', case when ok then 'OK' else 'NO' end;
+  if not exists (select 1 from storage.buckets where id = 'flyers') then
+    raise notice 'flyers bucket: NO (missing)';
+    raise notice 'flyers bucket allows 49 MB: NO (bucket missing)';
+    raise notice 'flyers bucket allows mp4 / mov / webm: NO (bucket missing)';
+  else
+    ok := coalesce((select file_size_limit is null or file_size_limit >= 51380224 from storage.buckets where id = 'flyers'), false);
+    raise notice 'flyers bucket allows 49 MB: %', case when ok then 'OK' else 'NO (below 49 MB; see step 0 / project upload limit)' end;
+    ok := coalesce((select allowed_mime_types is null or allowed_mime_types @> array['video/mp4','video/quicktime','video/webm'] from storage.buckets where id = 'flyers'), false);
+    raise notice 'flyers bucket allows mp4 / mov / webm: %', case when ok then 'OK' else 'NO' end;
+  end if;
 end $$;
 
 ;
@@ -1837,6 +1846,8 @@ select case
   when (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'events'
          and column_name in ('flyer_media_type', 'flyer_media_url')) <> 2 then 'MISSING: flyer_media columns'
   when to_regprocedure('public.set_event_flyer_media(text,text,text)') is null then 'MISSING: set_event_flyer_media()'
+  when not exists (select 1 from storage.buckets where id = 'flyers')
+    then 'NO: flyers bucket missing'
   when not coalesce((select file_size_limit is null or file_size_limit >= 51380224 from storage.buckets where id = 'flyers'), false)
     then 'NO: flyers bucket below 49 MB (Storage > Settings > Upload file size limit)'
   when not coalesce((select allowed_mime_types is null or allowed_mime_types @> array['video/mp4','video/quicktime','video/webm'] from storage.buckets where id = 'flyers'), false)

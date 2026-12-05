@@ -10,6 +10,7 @@
 #   extensions — already in schema extensions (the usual local setup)
 #   public     — moved to public first (the live-Supabase failure: extensions.gin_trgm_ops was missing)
 #   missing    — dropped after the baseline (paste1 must create it in extensions)
+# Plus one no-bucket run (the live-Supabase failure: storage.buckets was empty; paste1 must create public flyers).
 set -euo pipefail
 export PGOPTIONS="-c client_min_messages=warning"
 T=$(cd "$(dirname "$0")" && pwd); M=$T/../migrations; R=$T/../deploy/release-2026-12-05
@@ -71,6 +72,7 @@ run_pastes() { # $1 = db
   [ "$k1" = "$(q -At -c "select value from he_private.settings where key = 'fingerprint_hmac_key'")" ] || { echo "FAIL: key changed on re-run"; exit 1; }
   echo "   fingerprint key kept across re-runs"
   echo "end: $(q -At -c "select count(*) || ' events, ' || count(*) filter (where not coalesce(is_hidden,false)) || ' visible, ' || count(*) filter (where status = 'removed') || ' removed' from public.events")"
+  echo "   flyers bucket: $(q -At -c "select 'public=' || public::text || ' size=' || coalesce(file_size_limit::text, 'none') || ' mime=' || coalesce(allowed_mime_types::text, 'any') from storage.buckets where id = 'flyers'")"
 }
 
 for mode in extensions public missing; do
@@ -81,4 +83,17 @@ for mode in extensions public missing; do
   run_pastes "$db"
   echo "OK ($mode)"
 done
+
+# Live had no storage buckets at all. paste1 must create public flyers with no size or MIME limit of its own.
+db=hee_release_20261205_nobucket
+echo "======== no flyers bucket ========"
+setup_live "$db"
+q() { psql -v ON_ERROR_STOP=1 -q -d "$db" "$@"; }
+q -c "delete from storage.buckets"
+[ "$(q -At -c "select count(*) from storage.buckets")" = 0 ] || { echo "FAIL: could not clear storage.buckets"; exit 1; }
+echo "   buckets before paste1: 0"
+run_pastes "$db"
+got=$(q -At -c "select public::text || '|' || coalesce(file_size_limit::text, 'null') || '|' || coalesce(allowed_mime_types::text, 'null') from storage.buckets where id = 'flyers'")
+[ "$got" = "true|null|null" ] || { echo "FAIL: expected created flyers bucket public|null|null, got $got"; exit 1; }
+echo "OK (no-bucket)"
 echo "RELEASE DEPLOY SIM OK"
