@@ -8,6 +8,7 @@ import CreateEvent from './pages/CreateEvent'
 import MyTickets from './pages/MyTickets'
 import Profile from './pages/Profile'
 import SignIn from './pages/SignIn'
+import ResetPassword from './pages/ResetPassword'
 import MyEvents from './pages/MyEvents'
 import RequireAuth from './components/RequireAuth'
 
@@ -29,6 +30,7 @@ export default function App() {
         <Route path="/e/:id" element={<ShareRedirect />} />
         <Route path="/create" element={<RequireAuth><CreateEvent /></RequireAuth>} />
         <Route path="/signin" element={<SignIn />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/me/events" element={<RequireAuth title="Sign in to see your events" blurb=""><MyEvents /></RequireAuth>} />
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />

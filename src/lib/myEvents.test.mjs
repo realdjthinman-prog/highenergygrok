@@ -26,7 +26,7 @@ assert.equal(safeNext('/create'), '/create'); assert.equal(safeNext('//evil.com'
 assert.equal(authRedirectUrl('https://highenergygrok.vercel.app/', '/create?x=1'), 'https://highenergygrok.vercel.app/signin?next=%2Fcreate%3Fx%3D1')
 assert.equal(authRedirectUrl('http://localhost:5173', '//x'), 'http://localhost:5173/signin?next=%2F')
 assert.ok(isEmail('a@b.co') && !isEmail('a@b') && !isEmail(''))
-assert.match(friendlyAuthError({ message: 'Unsupported provider: provider is not enabled' }), /email link/)
+assert.match(friendlyAuthError({ message: 'Unsupported provider: provider is not enabled' }), /email and password/)
 assert.match(friendlyAuthError({ message: 'Sign in to post' }), /sign in again/i)
 assert.equal(userLabel(null), 'Guest'); assert.equal(userLabel({ email: 'a@b.co', user_metadata: { full_name: 'Ann' } }), 'Ann')
 console.log('myEvents + auth helper tests passed')

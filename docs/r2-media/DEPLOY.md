@@ -7,8 +7,12 @@ switch has an undo.
 Links: `B = https://github.com/realdjthinman-prog/highenergygrok/blob/feat/r2-media`
 Background: [PLAN.md](https://github.com/realdjthinman-prog/highenergygrok/blob/feat/r2-media/docs/r2-media/PLAN.md) (layout, moderation, cost).
 
-Before step 9 the branch `feat/r2-media` needs your OK to merge and deploy. It's built on `main` (which already has
-the 2026-12-05 release), so it goes after the release paste steps you've already run.
+The branch `feat/r2-media` is built on `main` (which already has the 2026-12-05 release), so it goes after the
+release paste steps you've already run. You can test it on the **Vercel Preview** of this branch before merging:
+add the Preview env vars in section B, then follow
+[docs/auth-password/STEPS.md](https://github.com/realdjthinman-prog/highenergygrok/blob/feat/r2-media/docs/auth-password/STEPS.md)
+(password sign-in, including giving the existing admin a password without email). Production deploy still waits for
+your OK to merge.
 
 ## A. Cloudflare (free account)
 
@@ -61,8 +65,8 @@ the 2026-12-05 release), so it goes after the release paste steps you've already
 
 ## B. Vercel settings
 
-8. **Vercel -> project highenergygrok -> Settings -> Environment Variables**, environment **Production** (and Preview if you
-   use previews). Add:
+8. **Vercel -> project highenergygrok -> Settings -> Environment Variables**, environments **Production** and
+   **Preview** (tick both). Add:
 
    | name | value |
    |---|---|
@@ -72,13 +76,19 @@ the 2026-12-05 release), so it goes after the release paste steps you've already
    | `R2_BUCKET` | `high-energy-media` |
    | `R2_PUBLIC_BASE` | the r2.dev URL from step 4, e.g. `https://pub-0123…abcdef.r2.dev` (no trailing slash) |
 
-   Don't add `MEDIA_STORAGE` yet (that's step 16). `SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET` are already set from the
-   cleanup sweep; leave them. (`MIGRATE_SECRET` is optional, only for running the copy from a terminal.)
-   *Expected:* five new variables listed. Values are hidden.
+   Don't add `MEDIA_STORAGE` yet (that's step 16). (`MIGRATE_SECRET` is optional, only for running the copy from a terminal.)
+   Also check the **existing** variables. If any of these are Production-only, enable **Preview** on them too:
+   `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (the names `middleware.js` reads), `FINGERPRINT_HMAC_KEY`,
+   `SUPABASE_SERVICE_ROLE_KEY`, and `CRON_SECRET`.
+   *Expected:* five new variables listed for Production and Preview. The existing ones also show Preview enabled.
+   Values are hidden.
 
-9. **Deploy the branch** (after you OK the merge of `feat/r2-media`). Vercel builds it automatically. If you added the
-   variables after the last deploy: Deployments -> latest -> **⋯ -> Redeploy**.
-   *Expected:* deployment "Ready". The site looks the same. Flyers still load from the old places for now.
+9. **Redeploy the Preview of `feat/r2-media`.** Vercel -> project -> **Deployments**, filter by branch `feat/r2-media`.
+   If you added variables after the last deploy: that row -> **⋯ -> Redeploy**. The stable branch alias is
+   `https://highenergygrok-git-feat-r2-media-<team>.vercel.app` (`<team>` is the slug in the Vercel dashboard URL
+   `vercel.com/<team>/highenergygrok`, or the last segment of any preview URL before `.vercel.app`). If Deployment
+   Protection is on, a Vercel login before the site is normal. Production deploy still waits for your OK to merge.
+   *Expected:* a Ready preview that loads the site. Flyers still load from the old places for now.
 
 ## C. Database and copy
 
@@ -86,7 +96,14 @@ the 2026-12-05 release), so it goes after the release paste steps you've already
     [supabase/migrations/20261210000000_r2_media.sql](https://github.com/realdjthinman-prog/highenergygrok/blob/feat/r2-media/supabase/migrations/20261210000000_r2_media.sql) -> Run.
     *Expected:* one row `r2 media ready | 0 | NULL`. (Nothing on the site changes.)
 
-11. **Copy the files.** Sign in on https://highenergygrok.vercel.app with your admin account -> **Profile** -> card
+    Before you copy anything, finish
+    [password sign-in](https://github.com/realdjthinman-prog/highenergygrok/blob/feat/r2-media/docs/auth-password/STEPS.md)
+    (steps 3–7 there): set a password on the existing admin account in the SQL editor if the email link isn’t working,
+    confirm the `app_admins` row, then sign in on the **preview URL** with email and password. *Expected:* signed in,
+    **“Copy media to R2”** visible on `/profile`, and the browser offered to save the password.
+
+11. **Copy the files.** Sign in on the preview URL (or https://highenergygrok.vercel.app after this branch is in
+    production) with your admin account -> **Profile** -> card
     **"Move media to Cloudflare R2"** -> **Copy media to R2**. Keep the page open. It lists the files, copies them,
     then reads every copy back from R2 and compares its checksum.
     *Expected:* after a few minutes the card shows **"Verified: N of M (0.6 GB) · 1 not copied"** with M ≈ 340-350 and
