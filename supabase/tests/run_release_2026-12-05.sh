@@ -96,4 +96,58 @@ run_pastes "$db"
 got=$(q -At -c "select public::text || '|' || coalesce(file_size_limit::text, 'null') || '|' || coalesce(allowed_mime_types::text, 'null') from storage.buckets where id = 'flyers'")
 [ "$got" = "true|null|null" ] || { echo "FAIL: expected created flyers bucket public|null|null, got $got"; exit 1; }
 echo "OK (no-bucket)"
+
+# ── Live-only quirks (live had failures the test copy did not). Both must leave a clear message and never block the merge unnecessarily.
+paste2_row() { # $1 = db; prints the paste2 summary row (first 8 columns)
+  psql -v ON_ERROR_STOP=1 -q -d "$1" -1 -At -f $R/paste2_fingerprints_dedup_merge.sql 2>&1 | grep -v '^NOTICE\|^psql:.*NOTICE' | tail -1 | cut -d'|' -f1-7
+}
+diag_row() { # $1 = db; the diagnostic is read only and returns exactly one row
+  local n; n=$(psql -v ON_ERROR_STOP=1 -q -d "$1" -At -f $R/diag_merge_skips.sql | grep -c .)
+  [ "$n" = 1 ] || { echo "FAIL: diag returned $n lines"; exit 1; }
+  psql -v ON_ERROR_STOP=1 -q -d "$1" -At -f $R/diag_merge_skips.sql
+}
+
+# 1. a link table with its own rule: the link cannot move, but the group must still merge (it used to FAIL the group)
+db=hee_release_20261205_quirklink
+echo "======== quirk: a link table that refuses to move rows ========"
+setup_live "$db"
+q() { psql -v ON_ERROR_STOP=1 -q -d "$db" "$@"; }
+q -1 -f $R/paste1_database_update.sql >/dev/null 2>&1
+q <<'SQL'
+create table public.live_extra_links (id serial primary key, event_id uuid references public.events(id), note text);
+insert into public.live_extra_links (event_id, note) values ('58f4369c-d1f5-467c-87be-1f05f196d282', 'x');
+create function public.live_extra_guard() returns trigger language plpgsql as $f$ begin raise exception 'links are locked by a live-only rule'; end $f$;
+create trigger live_extra_guard before update on public.live_extra_links for each row execute function public.live_extra_guard();
+SQL
+got=$(paste2_row "$db"); echo "   paste2: $got"
+[ "$got" = "35|0|35|0|0|283|ok" ] || { echo "FAIL: expected 35|0|35|0|0|283|ok"; exit 1; }
+[ "$(q -At -c "select count(*) from he_private.event_merge_runs where result like '%left on the copy%'")" = 1 ] || { echo "FAIL: stuck link not reported"; exit 1; }
+d=$(diag_row "$db"); echo "   diag ok ($(echo "$d" | cut -c1-80)...)"
+q -1 -f $T/../deploy/legacy_duplicate_merge_undo.sql >/dev/null 2>&1
+[ "$(q -At -c "select count(*) from public.events where not coalesce(is_hidden,false)")" = 293 ] || { echo "FAIL: undo did not restore 293 visible"; exit 1; }
+echo "   undo restores 293 visible"
+echo "OK (quirk link)"
+
+# 2. every group fails (a rule on events that rejects the hide), then is fixed and re-run
+db=hee_release_20261205_quirkall
+echo "======== quirk: every group fails, then a re-run ========"
+setup_live "$db"
+q() { psql -v ON_ERROR_STOP=1 -q -d "$db" "$@"; }
+q -1 -f $R/paste1_database_update.sql >/dev/null 2>&1
+q <<'SQL'
+create function public.live_extra_events_guard() returns trigger language plpgsql as $f$ begin
+  if new.status = 'removed' and old.status is distinct from 'removed' then raise exception 'events may not be removed right now (live-only rule)'; end if; return new; end $f$;
+create trigger live_extra_events_guard before update on public.events for each row execute function public.live_extra_events_guard();
+SQL
+got=$(paste2_row "$db"); echo "   paste2, rule in place: $got"
+[ "$got" = "0|0|0|37|0|266|ok" ] || { echo "FAIL: expected 0|0|0|37|0|266|ok"; exit 1; }
+d=$(diag_row "$db")
+echo "$d" | grep -q 'live-only rule' || { echo "FAIL: diag does not show the error"; exit 1; }
+echo "$d" | grep -q '34 groups: pass 34' || { echo "FAIL: diag guards_now"; exit 1; }
+echo "$d" | grep -q 'FAILED' || { echo "FAIL: diag shows no FAILED reason"; exit 1; }
+echo "   diag shows: $(echo "$d" | cut -d'|' -f2 | cut -c1-200)"
+q -c "drop trigger live_extra_events_guard on public.events"
+got=$(paste2_row "$db"); echo "   paste2, rule gone: $got"
+[ "$got" = "35|0|35|0|0|283|ok" ] || { echo "FAIL: expected 35|0|35|0|0|283|ok after the rule is gone (earlier failed runs must not be counted)"; exit 1; }
+echo "OK (every group fails, then fixed)"
 echo "RELEASE DEPLOY SIM OK"

@@ -1176,7 +1176,7 @@ declare
   ids uuid[] := array[p_keeper] || p_copies;
   i uuid; cp uuid; kj jsonb; cj jsonb; j jsonb; srcs jsonb[] := '{}'; src jsonb; srcname uuid[] := '{}';
   patch jsonb; cols text; rcols text; key text; kv jsonb; sv jsonb; hide jsonb; tbl text; rw record; n_moved int := 0; n_drop int := 0;
-  v_moved jsonb; v_filled jsonb; day0 text; has_fp boolean; fp_keys text[] := array['flyer_hash','flyer_phash','flyer_width','flyer_height','flyer_bytes','flyer_mime','flyer_fp_version','flyer_fp_verified','flyer_storage_paths'];
+  v_moved jsonb; v_filled jsonb; n_stuck int := 0; day0 text; has_fp boolean; fp_keys text[] := array['flyer_hash','flyer_phash','flyer_width','flyer_height','flyer_bytes','flyer_mime','flyer_fp_version','flyer_fp_verified','flyer_storage_paths'];
   skip_keys text[] := array['id','slug','legacy_id','created_at','updated_at','created_by','legacy_created_by','legacy_created_at','status','is_hidden','main_page_status','import_notes','legacy_extra',
                              'share_count','event_date','flyer_url','is_discontinued','status_changed_at','ticketing_mode','is_featured','needs_review','parent_legacy_id','event_tz','flyer_media_type','flyer_media_url',
                              'owner_id','removed_at','removed_by','status_before_removed','hidden_before_removed','hidden_reason','hidden_at','hidden_batch','media_count','inserted_via','primary_extracted','primary_added_by'];
@@ -1276,6 +1276,10 @@ begin
           execute format('delete from public.%I where ctid = $1::tid', tbl) using rw.ct;
           v_moved := jsonb_set(v_moved, '{dropped}', (v_moved->'dropped') || jsonb_build_array(jsonb_build_object('t', tbl, 'row', rw.row)));
           n_drop := n_drop + 1;
+        when others then
+          -- a link this merge cannot move (a table with its own rule or trigger): it stays on the hidden copy, the group still merges
+          n_stuck := n_stuck + 1;
+          raise notice 'link in % stays on the copy %: %', tbl, cp, sqlerrm;
         end;
       end loop;
     end loop;
@@ -1289,22 +1293,26 @@ begin
     update he_private.event_merges set moved = v_moved where merged_id = cp;
   end loop;
 
-  return format('merged %s into %s (filled %s field(s), moved %s link(s), dropped %s duplicate link(s))', array_to_string(p_copies, ','), p_keeper,
-                (select count(*) from jsonb_object_keys(patch)), n_moved, n_drop);
+  return format('merged %s into %s (filled %s field(s), moved %s link(s), dropped %s duplicate link(s)%s)', array_to_string(p_copies, ','), p_keeper,
+                (select count(*) from jsonb_object_keys(patch)), n_moved, n_drop, case when n_stuck > 0 then format(', %s link(s) left on the copy', n_stuck) else '' end);
 end $$;
 revoke all on function he_private.merge_duplicate_events(uuid, uuid[], jsonb, jsonb, text) from public, anon, authenticated;
 
 -- one group; a failure rolls that group back and the run goes on
 create or replace function he_private.merge_group_safe(p_keeper uuid, p_copies uuid[], p_guards jsonb, p_fp jsonb, p_batch text, p_label text)
 returns void language plpgsql security definer set search_path = public, he_private, pg_temp as $$
-declare r text;
+declare r text; v_state text; v_tbl text; v_con text; v_ctx text;
 begin
   r := he_private.merge_duplicate_events(p_keeper, p_copies, p_guards, p_fp, p_batch);
   insert into he_private.event_merge_runs (batch, label, result) values (p_batch, p_label, r);
   raise notice '% -> %', p_label, r;
 exception when others then
-  insert into he_private.event_merge_runs (batch, label, result) values (p_batch, p_label, 'FAILED, group left unchanged: ' || sqlerrm);
-  raise notice '% -> FAILED, group left unchanged: %', p_label, sqlerrm;
+  -- keep what went wrong: the error code, the table / constraint it names, and where in the merge it happened
+  get stacked diagnostics v_state = returned_sqlstate, v_tbl = table_name, v_con = constraint_name, v_ctx = pg_exception_context;
+  r := 'FAILED, group left unchanged: ' || sqlerrm || ' [' || v_state || coalesce(', table ' || nullif(v_tbl, ''), '') || coalesce(', constraint ' || nullif(v_con, ''), '')
+       || '] at ' || left(regexp_replace(coalesce(v_ctx, ''), '\s+', ' ', 'g'), 160);
+  insert into he_private.event_merge_runs (batch, label, result) values (p_batch, p_label, r);
+  raise notice '% -> %', p_label, r;
 end $$;
 revoke all on function he_private.merge_group_safe(uuid, uuid[], jsonb, jsonb, text, text) from public, anon, authenticated;
 
@@ -1402,7 +1410,7 @@ select
   (select count(*) from he_private.event_merges m join public.events e on e.id = m.merged_id where m.undone_at is null and not coalesce(e.is_hidden, false)) as copies_still_visible,
   (select count(*) from he_private.event_merges m join public.event_people p on p.event_id = m.merged_id where m.undone_at is null) as copies_with_lineup_left,
   (select count(*) from he_private.event_merges m where m.undone_at is null and public.resolve_event_id(m.merged_id) = m.keeper_id) as redirects_ok,
-  (select count(*) from he_private.event_merge_runs where result like 'FAILED%' or result like 'skipped%') as groups_skipped_or_failed,
+  (select count(*) from he_private.event_merge_runs where id > coalesce((select max(id) from he_private.event_merge_runs where label = '--start--'), 0) and (result like 'FAILED%' or result like 'skipped%')) as groups_skipped_or_failed,
   (select count(*) from he_private.event_merges m join public.events e on e.id = m.keeper_id where m.undone_at is null and m.filled ? 'start_time' and e.start_time is not null) as keepers_that_should_have_no_start_but_still_do;
 
 -- ════════ check supabase/deploy/check_auth_ownership.sql (first statement, as temp table _rel_auth) ════════
