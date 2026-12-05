@@ -32,6 +32,8 @@ setup_live() { # $1 = db
   q -f $M/20261203090000_he_people_venues_schema.sql -f $M/20261203000000_events_legacy_columns.sql -f $M/20261204000000_flyer_history.sql
   q -f $M/20261205000000_matching_on_he_schema.sql -f $M/20261206000000_restrict_anon_publish.sql -f $M/20261207000000_original_feed_rules.sql
   q -f $W/load_real.sql >/dev/null
+  # Live events.status check (omits postponed and removed). paste1 must widen it; without that, paste2 fails.
+  q -c "alter table public.events add constraint events_status_check check (status = any (array['draft'::text, 'active'::text, 'cancelled'::text, 'hidden'::text]))"
   echo "live-like start: $(q -At -c "select count(*) || ' events, ' || count(*) filter (where not coalesce(is_hidden,false)) || ' visible' from public.events")"
 }
 
@@ -64,6 +66,9 @@ run_pastes() { # $1 = db
   local sch; sch=$(trgm_schema "$db")
   [ "$sch" = extensions ] || { echo "FAIL: pg_trgm ended in $sch, expected extensions"; exit 1; }
   echo "   pg_trgm after paste1: $sch"
+  local chk; chk=$(q -At -c "select pg_get_constraintdef(oid) from pg_constraint where conname = 'events_status_check' and conrelid = 'public.events'::regclass")
+  echo "   events_status_check after paste1: $chk"
+  echo "$chk" | grep -q postponed && echo "$chk" | grep -q removed || { echo "FAIL: events_status_check should allow postponed and removed, got $chk"; exit 1; }
   k1=$(q -At -c "select value from he_private.settings where key = 'fingerprint_hmac_key'")
   [ ${#k1} = 64 ] || { echo "FAIL: key length ${#k1}"; exit 1; }
   for i in 1 2; do
@@ -150,4 +155,27 @@ q -c "drop trigger live_extra_events_guard on public.events"
 got=$(paste2_row "$db"); echo "   paste2, rule gone: $got"
 [ "$got" = "35|0|35|0|0|283|ok" ] || { echo "FAIL: expected 35|0|35|0|0|283|ok after the rule is gone (earlier failed runs must not be counted)"; exit 1; }
 echo "OK (every group fails, then fixed)"
+
+# 3. Live events_status_check omits 'removed' and 'postponed'. Without paste1's widening, paste2 fails
+#    the way live did; after paste1 widens the check, paste2 succeeds.
+db=hee_release_20261205_statuscheck
+echo "======== live events_status_check (no removed/postponed) ========"
+setup_live "$db"
+q() { psql -v ON_ERROR_STOP=1 -q -d "$db" "$@"; }
+got=$(q -At -c "select pg_get_constraintdef(oid) from pg_constraint where conname = 'events_status_check' and conrelid = 'public.events'::regclass")
+echo "   baseline check: $got"
+echo "$got" | grep -q hidden && ! echo "$got" | grep -q removed || { echo "FAIL: baseline should be the live check, got $got"; exit 1; }
+q -1 -f $R/paste1_database_update.sql >/dev/null 2>&1
+got=$(q -At -c "select pg_get_constraintdef(oid) from pg_constraint where conname = 'events_status_check' and conrelid = 'public.events'::regclass")
+echo "   after paste1: $got"
+echo "$got" | grep -q removed && echo "$got" | grep -q postponed || { echo "FAIL: paste1 did not widen events_status_check: $got"; exit 1; }
+# Re-install the live (narrow) check: this is paste2 as it ran on live, before the widening
+q -c "alter table public.events drop constraint events_status_check; alter table public.events add constraint events_status_check check (status = any (array['draft'::text, 'active'::text, 'cancelled'::text, 'hidden'::text]))"
+got=$(paste2_row "$db"); echo "   paste2, live check still in place: $got"
+[ "$got" = "0|0|0|37|0|266|ok" ] || { echo "FAIL: expected 0|0|0|37|0|266|ok"; exit 1; }
+q -At -c "select result from he_private.event_merge_runs where result like 'FAILED%' limit 1" | grep -q events_status_check || { echo "FAIL: expected events_status_check in the failure"; exit 1; }
+q -1 -f $R/paste1_database_update.sql >/dev/null 2>&1
+got=$(paste2_row "$db"); echo "   paste2, after paste1 widens the check: $got"
+[ "$got" = "35|0|35|0|0|283|ok" ] || { echo "FAIL: expected 35|0|35|0|0|283|ok after the check is widened"; exit 1; }
+echo "OK (status check)"
 echo "RELEASE DEPLOY SIM OK"

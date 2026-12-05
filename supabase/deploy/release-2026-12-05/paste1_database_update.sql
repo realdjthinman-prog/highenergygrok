@@ -1181,6 +1181,38 @@ create table if not exists public.app_admins (
 alter table public.app_admins enable row level security;
 revoke all on public.app_admins from anon, authenticated;
 
+-- Live events.status may already have a check listing the allowed values. On the live project it was
+-- draft/active/cancelled/hidden, which rejects 'removed' (remove_event and the legacy merge) and
+-- 'postponed' (update_event). If that check exists and is missing either value, replace it with the
+-- union of its current list plus those two. If there is no check, leave the table alone.
+do $status$
+declare
+  def text;
+  allowed text[];
+  need constant text[] := array['postponed', 'removed'];
+  extra text[];
+  new_list text;
+begin
+  select pg_get_constraintdef(oid) into def
+    from pg_constraint
+   where conrelid = 'public.events'::regclass and conname = 'events_status_check';
+  if def is null then
+    return;
+  end if;
+  select coalesce(array_agg(m[1]), '{}') into allowed
+    from regexp_matches(def, $re$'([^']+)'$re$, 'g') m;
+  if allowed = '{}' then
+    raise exception 'events_status_check exists but its allowed values could not be read from %', def;
+  end if;
+  if allowed @> need then
+    return;
+  end if;
+  select array_agg(v) into extra from unnest(need) v where not (v = any (allowed));
+  new_list := (select string_agg(quote_literal(v), ', ') from unnest(allowed || extra) v);
+  alter table public.events drop constraint events_status_check;
+  execute format('alter table public.events add constraint events_status_check check (status = any (array[%s]::text[]))', new_list);
+end $status$;
+
 -- ───────────── 2. helpers ─────────────
 -- True for the SQL editor (no JWT), service_role, and signed-in users listed in app_admins.
 create or replace function public.he_session_is_admin() returns boolean
