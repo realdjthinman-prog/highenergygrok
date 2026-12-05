@@ -152,6 +152,20 @@ export function formatPrice(p) {
   return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`
 }
 
+// The price to show on a card: the MINIMUM price whenever the event has one, with or without a ticket link.
+//   one price -> "$20"   several tiers -> "From $20"   all free -> "Free"   a free tier plus paid ones -> "Free–$40"
+export function minPriceLabel(ev) {
+  const tiers = Array.isArray(ev?.ticket_pricing_tiers)
+    ? ev.ticket_pricing_tiers.map(t => Number(t?.price)).filter(n => Number.isFinite(n) && n >= 0)
+    : []
+  const prices = tiers.length ? tiers : (ev?.ticket_price != null && ev.ticket_price !== '' && Number.isFinite(Number(ev.ticket_price)) && Number(ev.ticket_price) >= 0 ? [Number(ev.ticket_price)] : [])
+  if (!prices.length) return ''
+  const lo = Math.min(...prices), hi = Math.max(...prices)
+  if (hi === 0) return 'Free'
+  if (lo === 0) return `Free–${formatPrice(hi)}`
+  return lo === hi ? formatPrice(lo) : `From ${formatPrice(lo)}`
+}
+
 export function mapsUrl(venue, address, city, state) {
   const q = [venue, address, city, state].filter(Boolean).join(', ')
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`

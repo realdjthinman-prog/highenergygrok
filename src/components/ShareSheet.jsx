@@ -1,14 +1,16 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { ShareIcon, CalendarPlusIcon } from './Icons'
 
 const I = { width: 18, height: 18 }
-const DownloadIcon = (p) => (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...I} {...p}><path d="M12 4v11M8 11l4 4 4-4" /><path d="M5 19h14" /></svg>)
-const LinkIcon = (p) => (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...I} {...p}><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1" /></svg>)
+const svg = (d) => (p) => (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...I} {...p}>{d}</svg>)
+const SendIcon = svg(<><path d="M21 3 10.5 13.5" /><path d="M21 3l-6.5 18-4-7.5L3 9.5 21 3Z" /></>)
+const StoryIcon = svg(<><rect x="3.5" y="3.5" width="17" height="17" rx="5" /><circle cx="12" cy="12" r="3.8" /><path d="M17.2 6.9h.01" strokeWidth="2.4" /></>)
+const DownloadIcon = svg(<><path d="M12 4v11M8 11l4 4 4-4" /><path d="M5 19h14" /></>)
+const LinkIcon = svg(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1" /></>)
 
-// One menu for everything you can do with an event: Share, Save image, Copy link, Add to calendar.
-// A bottom sheet (thumb reach); tap outside, Cancel or Escape closes it.
-export default function ShareSheet({ title, sub, thumb, canSave, canCalendar, onShare, onSave, onCopy, onCalendar, onClose }) {
+// Everything for sending this event out: Send to a friend, Share to Instagram Story, Save flyer, Copy link.
+// A bottom sheet (thumb reach); tap outside, Cancel or Escape closes it. (Add to calendar and Tickets are buttons on the card.)
+export default function ShareSheet({ title, sub, thumb, hasFlyer, onFriend, onStory, onSave, onCopy, onClose }) {
   const first = useRef(null)
   useEffect(() => {
     const prev = document.activeElement
@@ -19,10 +21,10 @@ export default function ShareSheet({ title, sub, thumb, canSave, canCalendar, on
   }, [onClose])
 
   const rows = [
-    { key: 'share', icon: <ShareIcon {...I} />, label: 'Share…', hint: 'Messages, WhatsApp, Instagram, contacts', run: onShare },
-    canSave && { key: 'save', icon: <DownloadIcon />, label: 'Save image', hint: 'The flyer to Photos or Files', run: onSave },
+    { key: 'friend', icon: <SendIcon />, label: 'Send to a friend', hint: 'Messages, WhatsApp or any app', run: onFriend },
+    hasFlyer && { key: 'story', icon: <StoryIcon />, label: 'Share to Instagram Story', hint: 'A ready-to-post picture of the flyer', run: onStory },
+    hasFlyer && { key: 'save', icon: <DownloadIcon />, label: 'Save flyer', hint: 'The flyer as a picture file', run: onSave },
     { key: 'copy', icon: <LinkIcon />, label: 'Copy link', hint: 'Paste it anywhere', run: onCopy },
-    canCalendar && { key: 'cal', icon: <CalendarPlusIcon {...I} />, label: 'Add to calendar', hint: 'Downloads a calendar file', run: onCalendar },
   ].filter(Boolean)
 
   return createPortal(
