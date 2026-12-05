@@ -1,15 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import { useAuth } from '../lib/auth'
 import { rolloutItems, downloads } from '../lib/rollout'
 import { flyerSrc } from '../lib/flyer'
 import { FlyerLightboxMedia } from './FlyerMotion'
 
-// The flyer lightbox with the promo rollout: main flyer + every promo flyer (strip), live / recap media for signed-in
-// users, and downloads of approved audio / video for signed-in users.
+// The flyer lightbox with the promo rollout: main flyer + every promo flyer (strip), plus the approved live / recap
+// media and downloads of approved audio / video. All approved media is public (decision 2026-12-05).
 export default function PromoRollout({ ev }) {
-  const { user } = useAuth()
   const [media, setMedia] = useState([])
   const [sel, setSel] = useState('primary')
   useEffect(() => {
@@ -18,18 +15,15 @@ export default function PromoRollout({ ev }) {
     if (!ev?.id || !(ev.media_count > 0)) return
     supabase.rpc('list_event_media', { p_event_id: ev.id }).then(({ data }) => { if (live && Array.isArray(data)) setMedia(data) }, () => {})
     return () => { live = false }
-  }, [ev?.id, ev?.media_count, user?.id])
-  const items = rolloutItems(ev, media, { signedIn: !!user })
+  }, [ev?.id, ev?.media_count])
+  const items = rolloutItems(ev, media)
   const cur = items.find(i => i.key === sel) || items[0]
-  const dl = downloads(media, !!user)
+  const dl = downloads(media)
   const stop = (e) => e.stopPropagation()
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-3">
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
-        {cur.gated
-          ? <div className="card p-6 text-center text-sm" onClick={stop}><p className="mb-3">Live and recap videos are for signed-in users.</p>
-              <Link to={`/signin?next=${encodeURIComponent(`/?focus=${ev.id}`)}`} className="touch rounded-control bg-brand px-4 font-bold text-brand-fg">Sign in to watch</Link></div>
-          : <FlyerLightboxMedia key={cur.key} ev={cur.ev} />}
+        <FlyerLightboxMedia key={cur.key} ev={cur.ev} />
       </div>
       {items.length > 1 && (
         <div className="flex max-w-full gap-2 overflow-x-auto px-2 pb-1" onClick={stop} role="tablist" aria-label="Flyers and media" data-testid="promo-rollout">

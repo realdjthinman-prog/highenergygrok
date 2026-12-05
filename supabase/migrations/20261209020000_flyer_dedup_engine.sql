@@ -717,12 +717,12 @@ create function public.list_event_media(p_event_id uuid)
 returns table (id uuid, media_type text, category text, url text, poster_url text, thumbnail_url text, caption text, title text,
                sort_order integer, duration integer, gated boolean, is_flyer boolean, width integer, height integer, created_at timestamptz)
 language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare signed_in boolean := auth.uid() is not null or public.he_session_is_admin();
 begin
+  -- approved media only, urls for everyone (videos are public by decision 2026-12-05); pending / rejected never leave here
   if not exists (select 1 from public.events e where e.id = p_event_id and e.removed_at is null) then return; end if;
   return query
     select m.id, m.media_type, m.category,
-           case when public.he_media_gated(m.media_type, m.category) and not m.is_flyer and not signed_in then null else m.url end,
+           m.url,
            m.poster_url, m.thumbnail_url, m.caption, m.title, m.sort_order, m.duration,
            public.he_media_gated(m.media_type, m.category) and not m.is_flyer, m.is_flyer, m.width, m.height, m.created_at
       from public.event_media m

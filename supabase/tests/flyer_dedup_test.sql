@@ -177,6 +177,22 @@ do $$ begin
   assert (select count(*) from public.list_pending_media(null, true)) = 0, 'admin global queue (empty now)';
 end $$;
 reset role;
+-- ── videos are public: anon sees every APPROVED video (promo / live / recap) with its url; never pending or rejected ──
+insert into public.event_media (event_id, media_type, url, poster_url, category, status, is_flyer) select e, 'video', v.url, 'https://x.test/p.jpg', v.cat, v.st, false
+  from (values ('https://x.test/dd-promo.mp4', 'promo', 'approved'), ('https://x.test/dd-live.mp4', 'live', 'approved'), ('https://x.test/dd-recap.mp4', 'recap', 'approved'),
+               ('https://x.test/dd-pending.mp4', 'live', 'pending'), ('https://x.test/dd-rejected.mp4', 'recap', 'rejected')) v(url, cat, st),
+       (select (v #>> '{}')::uuid as e from r where k = 'e') ev;
+select set_config('he.test_event', (select (v #>> '{}') from r where k = 'e'), true);
+select pg_temp.as_user('anon'); set local role anon;
+do $$ declare e uuid := current_setting('he.test_event')::uuid; begin
+  assert (select count(*) from public.list_event_media(e) where url like '%dd-%') = 3, 'anon sees exactly the three approved videos';
+  assert (select count(*) from public.list_event_media(e) where url in ('https://x.test/dd-promo.mp4', 'https://x.test/dd-live.mp4', 'https://x.test/dd-recap.mp4') and not gated) = 3, 'promo, live and recap video urls are public';
+  assert not exists (select 1 from public.list_event_media(e) where url like '%pending%' or url like '%rejected%'), 'anon never sees pending or rejected media';
+  assert not exists (select 1 from public.list_event_media(e) where url is null), 'no url is hidden from anon';
+end $$;
+reset role;
+delete from public.event_media where url like 'https://x.test/dd-%';
+
 select pg_temp.as_user('service_role'); set local role service_role;
 do $$ declare n int; begin
   assert (select count(*) from public.storage_cleanup_due(100)) = 0, 'nothing due before 24 h';

@@ -123,23 +123,28 @@ do $$ begin
                         and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%')), 'definer functions pin search_path';
   assert not has_function_privilege('anon', 'public.he_can_manage(uuid)', 'execute'), 'anon cannot probe he_can_manage';
 end $$;
--- event_media: anon reads only through list_event_media, which hides gated (live/recap video, audio) URLs
+-- event_media: anon reads only through list_event_media; every APPROVED item (promo, live, recap video) is public, pending / rejected never are
 insert into public.event_media (event_id, media_type, url, category, status) values
   ((select id from public.events where legacy_id = 'L-1'), 'video', 'https://x.test/live.mp4', 'live', 'approved'),
   ((select id from public.events where legacy_id = 'L-1'), 'image', 'https://x.test/promo.jpg', 'promo', 'approved'),
-  ((select id from public.events where legacy_id = 'L-1'), 'image', 'https://x.test/pending.jpg', 'promo', 'pending');
+  ((select id from public.events where legacy_id = 'L-1'), 'image', 'https://x.test/pending.jpg', 'promo', 'pending'),
+  ((select id from public.events where legacy_id = 'L-1'), 'video', 'https://x.test/recap.mp4', 'recap', 'approved'),
+  ((select id from public.events where legacy_id = 'L-1'), 'video', 'https://x.test/pending-live.mp4', 'live', 'pending'),
+  ((select id from public.events where legacy_id = 'L-1'), 'video', 'https://x.test/rejected.mp4', 'live', 'rejected');
 select pg_temp.as_user('anon'); set local role anon;
 do $$ declare e uuid := (select id from public.events where legacy_id = 'L-1'); begin
   assert pg_temp.denied($q$select count(*) from public.event_media$q$), 'anon cannot read event_media directly';
-  assert (select count(*) from public.list_event_media(e)) = 2, 'only approved media listed';
-  assert (select url is null and gated from public.list_event_media(e) where media_type = 'video'), 'live video url hidden from anon';
+  assert (select count(*) from public.list_event_media(e)) = 3, 'only approved media listed (promo image, live video, recap video)';
+  assert (select url = 'https://x.test/live.mp4' and not gated from public.list_event_media(e) where category = 'live'), 'anon sees the approved live video';
+  assert (select url = 'https://x.test/recap.mp4' and not gated from public.list_event_media(e) where category = 'recap'), 'anon sees the approved recap video';
+  assert not exists (select 1 from public.list_event_media(e) where url like '%pending%' or url like '%rejected%'), 'anon never sees pending or rejected media';
   assert (select url = 'https://x.test/promo.jpg' from public.list_event_media(e) where media_type = 'image'), 'promo image public';
 end $$;
 reset role;
 select pg_temp.as_user('authenticated', '00000000-0000-4000-a000-000000000002'); set local role authenticated;
 do $$ declare e uuid := (select id from public.events where legacy_id = 'L-1'); begin
-  assert (select url = 'https://x.test/live.mp4' from public.list_event_media(e) where media_type = 'video'), 'signed-in users get the live video';
-  assert (select count(*) from public.event_media) = 2, 'signed-in direct reads see approved rows only';
+  assert (select url = 'https://x.test/live.mp4' from public.list_event_media(e) where category = 'live'), 'signed-in users get the live video';
+  assert (select count(*) from public.event_media) = 3, 'signed-in direct reads see approved rows only';
 end $$;
 reset role;
 

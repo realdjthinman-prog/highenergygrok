@@ -325,8 +325,9 @@ begin
 end $$;
 
 -- ───────────── 8. event_media: no direct anonymous reads ─────────────
--- Live / recap video and audio are for signed-in users (as on the original). Anonymous visitors read media through
--- list_event_media(), which leaves the url of gated items null. Signed-in users may read approved rows directly.
+-- Decision 2026-12-05: every APPROVED photo, video and audio (promo, live, recap) is public, because promo is good.
+-- Anonymous visitors read media through list_event_media() (approved rows only, urls included); the table itself is not
+-- readable by anon, so pending and rejected rows never leave the database. Signed-in users may read approved rows directly.
 do $$ begin
   if to_regclass('public.event_media') is null then return; end if;
   execute 'drop policy if exists event_media_read on public.event_media';
@@ -334,10 +335,10 @@ do $$ begin
   execute 'revoke select on public.event_media from anon';
 end $$;
 
--- Gated = video or audio that isn't a promo / flyer item.
+-- Nothing is gated any more (kept so list_event_media's `gated` column and older callers keep working).
 create or replace function public.he_media_gated(p_media_type text, p_category text) returns boolean
 language sql immutable set search_path = public, pg_temp as $$
-  select coalesce(p_media_type, '') in ('video', 'audio') and coalesce(p_category, '') not in ('promo', 'flyer')
+  select false
 $$;
 
 do $x$ begin
@@ -347,13 +348,12 @@ create or replace function public.list_event_media(p_event_id uuid)
 returns table (id uuid, media_type text, category text, url text, thumbnail_url text, caption text, title text,
                sort_order integer, duration integer, gated boolean, created_at timestamptz)
 language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare signed_in boolean := auth.uid() is not null or public.he_session_is_admin();
 begin
   if to_regclass('public.event_media') is null then return; end if;
   if not exists (select 1 from public.events e where e.id = p_event_id and e.removed_at is null) then return; end if;
   return query
     select m.id, m.media_type, m.category,
-           case when public.he_media_gated(m.media_type, m.category) and not signed_in then null else m.url end,
+           m.url,
            m.thumbnail_url, m.caption, m.title, m.sort_order, m.duration,
            public.he_media_gated(m.media_type, m.category), m.created_at
       from public.event_media m

@@ -90,7 +90,7 @@ link." Email works on its own.
 
 | # | File | What it does |
 |---|------|--------------|
-| 2.1 | `supabase/migrations/20261209000000_auth_ownership.sql` | events.owner_id; app_admins; anon read-only (table writes revoked, RLS on events); `submit_flyer` (signed-in); `update_event` / `remove_event` / `restore_event`; anon can no longer call publish_event, set_event_flyer_media or link/unlink_event_series; storage: uploads only into `u/<your user id>/`, no client deletes; event_media no longer readable by anon (use `list_event_media`) |
+| 2.1 | `supabase/migrations/20261209000000_auth_ownership.sql` | events.owner_id; app_admins; anon read-only (table writes revoked, RLS on events); `submit_flyer` (signed-in); `update_event` / `remove_event` / `restore_event`; anon can no longer call publish_event, set_event_flyer_media or link/unlink_event_series; storage: uploads only into `u/<your user id>/`, no client deletes; event_media no longer readable by anon (anon reads approved media, videos included, through `list_event_media`; pending and rejected are never returned) |
 | 2.2 | `supabase/deploy/check_auth_ownership.sql` | read only; expect `result = ok` |
 | 2.3 | `supabase/deploy/check_anon_restricted.sql` | read only; expect `signed-in only: …` |
 
@@ -191,3 +191,7 @@ Push or merge the branch the way you normally deploy.
 10. My events → **Re-read flyer**: the app reads the main flyer again and shows what would change. **Apply these changes** updates the event.
 11. Sign in as a second user and post a flyer for the first user's event: it shows "Sent to the event's owner". The first user sees it under **Waiting for you (1)**, and can approve (optionally applying the changes) or decline it.
 12. My events → **Add or replace flyer** opens `/create?event=<id>` with a choice: let the app decide, add to the promo flyers, or replace the main flyer (the last one is shown to owners and admins only).
+
+### Videos are public (decision 2026-12-05)
+Every approved video (promo, live, recap) and approved audio is visible and downloadable by signed-out visitors, because promo is good. Pending and rejected media are never returned to the public. There is no private bucket and no "sign in to watch" step.
+Check: signed out, open an event that has an approved live or recap video: it plays.
