@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { eventStatus, minPriceLabel, cardDateLine, proximityTone } from '../lib/eventTime'
 import { directionsUrl } from '../lib/maps'
 import { knownFlyerSize, rememberFlyerSize } from '../lib/flyerRatio'
@@ -78,6 +78,8 @@ function EventSlide({
   const [broken, setBroken] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [followBurst, setFollowBurst] = useState(0)
+  // A drag that starts on the flyer is a scroll, not a tap: don't open full screen.
+  const flyerPress = useRef(null)
 
   const allFollowed = entertainers.length > 0 && followedN === entertainers.length
   const followLabel = allFollowed
@@ -109,10 +111,22 @@ function EventSlide({
       {byline && <p className="mb-1.5 truncate px-1 text-[11px] leading-none text-muted-foreground/80" data-testid="slide-byline">by <span className="font-semibold text-muted-foreground">{byline}</span></p>}
       <button
         type="button"
-        onClick={(e) => ev.flyer_url && onOpenFlyer(ev, e.currentTarget.querySelector('img')?.currentSrc || '')}
-        onPointerDown={() => ev.flyer_url && prefetchFlyer(flyerSrc(ev.flyer_url, { w: viewerWidth() }))}
+        onPointerDown={(e) => {
+          flyerPress.current = { x: e.clientX, y: e.clientY, moved: false }
+          ev.flyer_url && prefetchFlyer(flyerSrc(ev.flyer_url, { w: viewerWidth() }))
+        }}
+        onPointerMove={(e) => {
+          const s = flyerPress.current
+          if (!s || s.moved) return
+          if (Math.abs(e.clientX - s.x) > 10 || Math.abs(e.clientY - s.y) > 10) s.moved = true
+        }}
+        onPointerCancel={() => { if (flyerPress.current) flyerPress.current.moved = true }}
+        onClick={(e) => {
+          if (flyerPress.current?.moved) return
+          ev.flyer_url && onOpenFlyer(ev, e.currentTarget.querySelector('img')?.currentSrc || '')
+        }}
         style={{ aspectRatio: size.ratio }}
-        className="relative mx-auto block w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted"
+        className="no-press relative mx-auto block w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted"
         aria-label={`View flyer for ${title}`}
       >
         {ev.media_count > 0 && (
