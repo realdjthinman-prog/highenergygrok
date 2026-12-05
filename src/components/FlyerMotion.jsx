@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { eventMedia } from '../lib/flyerMedia'
-import { flyerSrc, FLYER_FULLSCREEN_W } from '../lib/flyer'
+import { flyerSrc } from '../lib/flyer'
 
 // True while `ref` is on screen (always true where IntersectionObserver is missing).
 function useInView(ref, rootMargin = '0px') {
@@ -75,34 +75,4 @@ export default function FlyerMotion({ ev, active = true, className = 'absolute i
       )}
     </span>
   )
-}
-
-// Full-screen viewer content: the moving flyer with controls (muted, loops), or the plain image.
-export function FlyerLightboxMedia({ ev }) {
-  const media = eventMedia(ev)
-  const [failed, setFailed] = useState(false)
-  const poster = flyerSrc(media.posterUrl, { w: FLYER_FULLSCREEN_W })
-  const cls = 'max-h-full max-w-full rounded-2xl object-contain'
-  if (media.type === 'video' && !failed) {
-    return (
-      <video
-        src={media.mediaUrl}
-        poster={poster}
-        muted
-        loop
-        autoPlay={!reducedMotion()}
-        playsInline
-        controls
-        preload="auto"
-        onClick={(e) => e.stopPropagation()}
-        onError={() => setFailed(true)}
-        className={cls}
-        aria-label={ev.title}
-      />
-    )
-  }
-  if (media.type === 'gif' && !failed) {
-    return <img src={media.mediaUrl} alt={ev.title} onError={() => setFailed(true)} className={cls} />
-  }
-  return <img src={poster} alt={ev.title} className={cls} />
 }

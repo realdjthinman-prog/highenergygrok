@@ -50,8 +50,9 @@ function TabBar() {
             <NavLink to={to} end={end} className="flex flex-1 flex-col items-center justify-center gap-0.5 min-h-[44px] press" aria-label={label}>
               {({ isActive }) => accent ? (
                 <>
-                  <span className={`flex h-11 w-11 -mt-3 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_6px_18px_hsl(var(--brand)/0.35)] ring-4 ring-ink`}>
-                    <Icon width="24" height="24" />
+                  {/* Fully inside the 56px bar (no longer raised above it) so it never covers the floating card actions. */}
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_4px_14px_hsl(var(--brand)/0.35)]">
+                    <Icon width="20" height="20" />
                   </span>
                   <span className={`text-[10px] font-semibold ${isActive ? 'text-brand' : 'text-gray-400'}`}>{label}</span>
                 </>
