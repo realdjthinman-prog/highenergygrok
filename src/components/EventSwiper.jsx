@@ -16,6 +16,12 @@ import { buildTabs, tabForIndex } from '../lib/timelineTabs'
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, duration 20, one
 // full-width slide at a time) under a Then / date tabs / Now strip.
+// Embla's snap is a spring. `duration` only applies to arrow / tab jumps: after a finger release Embla 8 uses its own
+// hard-coded speed 25 (slower than 20), so a swipe took ~0.75s to reach the card edge and kept creeping sub-pixels for
+// another ~0.5s. We re-apply our own release speed on pointerUp and finish the last half-pixel in one step.
+const SNAP_DURATION = 20
+const RELEASE_DURATION = 16
+
 export default function EventSwiper({ events, focusId }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
@@ -25,7 +31,7 @@ export default function EventSwiper({ events, focusId }) {
   // Reduced-motion users get a near-instant snap instead of the slide animation.
   const [reduced] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   const [emblaRef, embla] = useEmblaCarousel({
-    loop: false, align: 'start', containScroll: 'trimSnaps', slidesToScroll: 1, duration: reduced ? 4 : 20, startIndex: home,
+    loop: false, align: 'start', containScroll: 'trimSnaps', slidesToScroll: 1, duration: reduced ? 4 : SNAP_DURATION, startIndex: home,
   })
   const [selected, setSelected] = useState(home)
   const scrollRef = useRef(null)
@@ -60,10 +66,20 @@ export default function EventSwiper({ events, focusId }) {
     if (!embla) return
     // A transition: React may yield to the slide animation instead of blocking it while it updates the header and slides.
     const onSelect = () => startTransition(() => setSelected(embla.selectedScrollSnap()))
+    // Finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets).
+    const engine = embla.internalEngine()
+    const onScroll = () => {
+      if (engine.dragHandler.pointerDown()) return
+      const gap = engine.target.get() - engine.location.get()
+      if (gap !== 0 && Math.abs(gap) < 0.5) embla.scrollTo(embla.selectedScrollSnap(), true)
+    }
+    const onRelease = () => { engine.scrollBody.useDuration(reduced ? 4 : RELEASE_DURATION).useBaseFriction() }
     embla.on('select', onSelect)
+    embla.on('scroll', onScroll)
+    embla.on('pointerUp', onRelease)
     onSelect()
-    return () => embla.off('select', onSelect)
-  }, [embla])
+    return () => { embla.off('select', onSelect); embla.off('scroll', onScroll); embla.off('pointerUp', onRelease) }
+  }, [embla, reduced])
 
   const prev = useCallback(() => embla?.scrollPrev(), [embla])
   const next = useCallback(() => embla?.scrollNext(), [embla])
