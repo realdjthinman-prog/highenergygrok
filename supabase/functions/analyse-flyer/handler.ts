@@ -10,7 +10,10 @@
  *   GOOGLE_MAPS_API_KEY             optional; if set Google Geocoding is used, otherwise Nominatim
  *   NOMINATIM_USER_AGENT            optional; set to "AppName/1.0 (contact@email)" per Nominatim policy
  *   DEFAULT_TZ                      optional, default "America/New_York"
- *   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   set automatically by Supabase; used for the match_entities RPC
+ *   ORGANIZER_AUTOFILL_MIN          optional, default 0.7; organizers/entertainers read from text or logos below this confidence
+ *                                   are returned as `suggestions` for the user to confirm instead of being filled in
+ *   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   set automatically by Supabase; used for the match_entities RPC and the
+ *                                   known-names roster (people table) given to the model as a spelling/identity aid
  *
  * After the AI call the venue and people are matched against the database (match_entities RPC). The response keeps
  * every existing field and adds `matches` ({venue, people[]}, each with decision / candidates / reason) and `match_error`.
@@ -19,6 +22,7 @@ import { buildGrokRequestBody } from "../_shared/analyse-flyer-prompt.ts";
 import { type Geocoder, googleGeocoder, nominatimGeocoder, processDateInfo, type TzCache } from "../_shared/dateTz.ts";
 import { buildAnalyseResponse } from "../_shared/flyerResponse.ts";
 import { matchEntities } from "../_shared/matchEntities.ts";
+import { autofillMin, loadRoster, peopleFromFlyer, type Roster } from "../_shared/organizerMarks.ts";
 
 export const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -49,6 +53,18 @@ export function pickGeocoder(deps: Pick<Deps, "fetch" | "env">): Geocoder {
   });
 }
 
+// Known-names roster (people table), cached per warm instance so a flyer upload does not pay for it every time.
+let rosterCache: { at: number; roster: Roster | null } | null = null;
+const ROSTER_TTL_MS = 10 * 60_000;
+export function clearRosterCache() { rosterCache = null; }
+async function cachedRoster(deps: Pick<Deps, "fetch" | "env" | "now">): Promise<Roster | null> {
+  const t = deps.now().getTime();
+  if (rosterCache && t - rosterCache.at < ROSTER_TTL_MS) return rosterCache.roster;
+  const roster = await loadRoster(deps);
+  if (roster) rosterCache = { at: t, roster };
+  return roster;
+}
+
 export function createHandler(deps: Deps) {
   return async (req: Request): Promise<Response> => {
     if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
@@ -68,13 +84,15 @@ export function createHandler(deps: Deps) {
       ? body.imageBase64
       : `data:${body.mimeType || "image/jpeg"};base64,${body.imageBase64}`;
 
+    const roster = await cachedRoster(deps);
+
     // ---- single Grok vision call ----
     let flyer;
     try {
       const res = await deps.fetch("https://api.x.ai/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify(buildGrokRequestBody({ imageUrl, model: deps.env("GROK_MODEL") ?? "grok-4.3" })),
+        body: JSON.stringify(buildGrokRequestBody({ imageUrl, model: deps.env("GROK_MODEL") ?? "grok-4.3", hints: { knownNames: roster?.list } })),
         signal: AbortSignal.timeout(90_000),
       });
       const text = await res.text();
@@ -86,6 +104,10 @@ export function createHandler(deps: Deps) {
       return json({ error: `Flyer analysis failed: ${(e as Error).message}` }, 502);
     }
 
+    // ---- organizers / entertainers from text AND logos: confidence gate + roster canonicalization ----
+    const people = peopleFromFlyer(flyer, roster, autofillMin(deps.env));
+    const flyerForMatch = { ...flyer, promoters: people.promoters, entertainers: people.entertainers, hosts: people.hosts, sponsors: people.sponsors };
+
     // ---- dates + timezone (deterministic post-processing) and venue/people matching, in parallel ----
     const [dates, match] = await Promise.all([
       processDateInfo(flyer, {
@@ -94,9 +116,9 @@ export function createHandler(deps: Deps) {
         geocoder: deps.geocoder ?? pickGeocoder(deps),
         cache: deps.cache,
       }),
-      matchEntities(flyer, deps),
+      matchEntities(flyerForMatch, deps),
     ]);
 
-    return json({ ...buildAnalyseResponse(flyer, dates), matches: match.matches, match_error: match.match_error });
+    return json({ ...buildAnalyseResponse(flyer, dates, people), matches: match.matches, match_error: match.match_error });
   };
 }

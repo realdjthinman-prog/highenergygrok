@@ -6,6 +6,7 @@
  * date/timezone fields (date_info, occurrences, tz, tz_source, needs_review, warnings, confidence).
  */
 import type { ProcessedDateInfo } from "./dateTz.ts";
+import type { PeopleResult } from "./organizerMarks.ts";
 
 // deno-lint-ignore no-explicit-any
 type Flyer = Record<string, any>;
@@ -15,7 +16,7 @@ export const DEFAULT_TIER_QUANTITY = 100;
 
 const timePart = (local: string | null | undefined) => (local ? local.slice(11, 16) : "");
 
-export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo) {
+export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo, people?: PeopleResult) {
   const first = dates.occurrences[0] ?? null;
   const tiers = Array.isArray(flyer.ticket_pricing_tiers) ? flyer.ticket_pricing_tiers : [];
 
@@ -35,10 +36,11 @@ export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo) {
     dress_code: flyer.dress_code ?? "",
     category: flyer.category ?? "",
     ticket_pricing_tiers: tiers.map((t: Flyer) => ({ ...t, quantity: t.quantity ?? DEFAULT_TIER_QUANTITY, price: t.price ?? 0 })),
-    entertainers: flyer.entertainers ?? [],
-    promoters: flyer.promoters ?? [],
-    hosts: flyer.hosts ?? [],
-    sponsors: flyer.sponsors ?? [],
+    // Auto-filled people: organizers/entertainers/hosts/sponsors read from text AND logos that cleared the confidence bar.
+    entertainers: people?.entertainers ?? flyer.entertainers ?? [],
+    promoters: people?.promoters ?? flyer.promoters ?? [],
+    hosts: people?.hosts ?? flyer.hosts ?? [],
+    sponsors: people?.sponsors ?? flyer.sponsors ?? [],
     // The form renders '@' + tag, so hand it handles without the leading "@".
     ig_tags: (flyer.ig_tags ?? []).map((t: string) => String(t).replace(/^@+/, "")),
     genre_tags: flyer.genre_tags ?? [],
@@ -55,7 +57,12 @@ export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo) {
     tz_source: dates.tzSource,
     year_inferred: dates.occurrences.some((o) => o.yearInferred),
     needs_review: dates.needsReview,
-    warnings: [...dates.warnings, ...dates.occurrences.flatMap((o) => o.warnings)],
-    confidence: flyer.confidence ?? null,
+    warnings: [...dates.warnings, ...dates.occurrences.flatMap((o) => o.warnings), ...(people?.review_notes ?? [])],
+    confidence: flyer.confidence || people ? { ...(flyer.confidence ?? {}), ...(people?.confidence ?? {}) } : null,
+
+    // ---- organizer / entertainer detail (text vs logo, confidence, what was seen) ----
+    entity_details: people?.entity_details ?? [],
+    suggestions: people?.suggestions ?? { promoters: [], entertainers: [], hosts: [], sponsors: [] },
+    unresolved_marks: people?.unresolved_marks ?? [],
   };
 }
