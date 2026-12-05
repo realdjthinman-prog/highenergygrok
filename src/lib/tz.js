@@ -1,10 +1,11 @@
 // Convert a venue-local date + time to a UTC ISO string without extra dependencies.
 // localToUtcIso('2026-12-11', '22:00', 'America/Chicago') -> '2026-12-12T04:00:00.000Z'
 
+// A missing or unparseable time is date-only: do not invent midnight.
 export function localToUtcIso(dateStr, timeStr, tz) {
-  if (!dateStr || !tz) return null
+  if (!dateStr || !tz || !timeStr || !String(timeStr).trim()) return null
   const [y, m, d] = dateStr.split('-').map(Number)
-  const [hh, mm] = (timeStr || '00:00').split(':').map(Number)
+  const [hh, mm] = String(timeStr).trim().split(':').map(Number)
   if ([y, m, d, hh, mm].some(Number.isNaN)) return null
   try {
     const fmt = new Intl.DateTimeFormat('en-US', {

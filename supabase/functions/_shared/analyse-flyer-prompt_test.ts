@@ -34,6 +34,11 @@ Deno.test("request body + prompt pieces", () => {
   const b = buildGrokRequestBody({ imageUrl: "https://x/y.jpg" });
   assertEquals(b.response_format.type, "json_schema");
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("NEVER infer the year"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("free before 10pm"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("start_time MUST be null"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("never default to 9 PM"));
+  assert(buildUserPrompt().includes("free before 10pm"));
+
   assert(buildUserPrompt({ venueHint: "Nova" }).includes("Nova"));
   // every schema property is required (strict mode)
   const s = ANALYSE_FLYER_JSON_SCHEMA;

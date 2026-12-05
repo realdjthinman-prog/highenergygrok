@@ -191,3 +191,42 @@ exception when others then
   raise notice '% -> FAILED, group left unchanged: %', p_label, sqlerrm;
 end $$;
 revoke all on function he_private.merge_group_safe(uuid, uuid[], jsonb, jsonb, text, text) from public, anon, authenticated;
+
+-- After a merge: clear listed columns on the keeper (e.g. start_time when the flyer prints none). The old values
+-- are added to filled on every merge row for this keeper so undo puts them back. Copies already keep their own
+-- times in snapshot. Idempotent: a second run reports "already cleared".
+create or replace function he_private.clear_keeper_fields(p_keeper uuid, p_fields text[], p_batch text, p_label text default null)
+returns text language plpgsql security definer set search_path = public, he_private, pg_temp as $$
+declare kj jsonb; patch jsonb := '{}'; add jsonb := '{}'; key text; cols text; rcols text; r text;
+begin
+  if not exists (select 1 from he_private.event_merges where keeper_id = p_keeper and batch = p_batch and undone_at is null) then
+    r := 'skipped: keeper was not merged in this batch';
+    insert into he_private.event_merge_runs (batch, label, result) values (p_batch, coalesce(p_label, 'clear ' || p_keeper::text), r);
+    return r;
+  end if;
+  select to_jsonb(e) into kj from public.events e where e.id = p_keeper;
+  if kj is null then
+    r := 'skipped: keeper no longer exists';
+    insert into he_private.event_merge_runs (batch, label, result) values (p_batch, coalesce(p_label, 'clear ' || p_keeper::text), r);
+    return r;
+  end if;
+  foreach key in array p_fields loop
+    continue when not (kj ? key);
+    continue when he_private.he_val_empty(kj->key);
+    patch := patch || jsonb_build_object(key, 'null'::jsonb);
+    add := add || jsonb_build_object(key, jsonb_build_object('old', kj->key, 'new', null));
+  end loop;
+  if patch = '{}'::jsonb then
+    r := 'already cleared';
+    insert into he_private.event_merge_runs (batch, label, result) values (p_batch, coalesce(p_label, 'clear ' || p_keeper::text), r);
+    return r;
+  end if;
+  select string_agg(quote_ident(k), ', '), string_agg('r.' || quote_ident(k), ', ') into cols, rcols from jsonb_object_keys(patch) k;
+  execute format('update public.events e set (%s) = (select %s from jsonb_populate_record(null::public.events, $1) r) where e.id = $2', cols, rcols) using patch, p_keeper;
+  update he_private.event_merges set filled = coalesce(filled, '{}') || add
+   where keeper_id = p_keeper and batch = p_batch and undone_at is null;
+  r := format('cleared %s on %s', (select string_agg(k, ', ') from jsonb_object_keys(add) k), p_keeper);
+  insert into he_private.event_merge_runs (batch, label, result) values (p_batch, coalesce(p_label, 'clear ' || p_keeper::text), r);
+  return r;
+end $$;
+revoke all on function he_private.clear_keeper_fields(uuid, text[], text, text) from public, anon, authenticated;
