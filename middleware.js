@@ -12,6 +12,7 @@ import { formatDay, formatTimeRange } from './src/lib/eventTime.js'
 import { eventTitle } from './src/lib/text.js'
 import { entertainersOf } from './src/lib/entertainers.js'
 import { flyerAbsolute } from './src/lib/flyer.js'
+import { ogVideoUrl } from './src/lib/flyerMedia.js'
 
 // Path-only matcher (Vercel matchers don't take query conditions). Scoped to /e/* so normal page loads never
 // invoke it.
@@ -58,7 +59,9 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
   const description = found ? describeEvent(ev, now) || TAGLINE : TAGLINE
   // Legacy rows hold a site-relative path that lives on highenergy.app; flyerAbsolute makes it absolute.
   const flyer = found ? flyerAbsolute(ev.flyer_url) : ''
+  // For a video flyer flyer_url is its poster JPEG, so og:image is already the poster. og:video is added for MP4 only.
   const image = flyer || `${origin}/og-default.png`
+  const video = found ? ogVideoUrl(ev) : ''
   const url = found ? `${origin}/e/${encodeURIComponent(id)}` : origin + '/'
   const imageAlt = flyer ? `Flyer for ${title}` : SITE
   const open = found ? `/?focus=${encodeURIComponent(id)}&app=1` : '/?app=1'
@@ -78,7 +81,10 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${esc(url)}">
 <meta property="og:image" content="${esc(image)}">
-<meta property="og:image:alt" content="${esc(imageAlt)}">
+<meta property="og:image:alt" content="${esc(imageAlt)}">${video ? `
+<meta property="og:video" content="${esc(video)}">
+<meta property="og:video:secure_url" content="${esc(video)}">
+<meta property="og:video:type" content="video/mp4">` : ''}
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${esc(title)}">

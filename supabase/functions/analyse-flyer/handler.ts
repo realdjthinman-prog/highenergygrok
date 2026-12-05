@@ -2,6 +2,9 @@
  * analyse-flyer request handler (kept separate from index.ts so it can be tested with mocks).
  *
  * POST { imageBase64, mimeType }  ->  one xAI Grok vision call (structured JSON output)
+ * POST { images: [{ imageBase64, mimeType }, ...], mediaKind }  -> same, for 2-8 frames of ONE promo video / animated
+ *   flyer (the browser extracts the frames). The text is merged across frames; a clip with no event info comes back
+ *   with `no_event_info: true` and low confidence so the form is filled in by hand.
  *   -> processDateInfo() (year inference + venue timezone + UTC instants) -> JSON for the React form.
  *
  * Env vars:
@@ -19,6 +22,7 @@ import { buildGrokRequestBody } from "../_shared/analyse-flyer-prompt.ts";
 import { type Geocoder, googleGeocoder, nominatimGeocoder, processDateInfo, type TzCache } from "../_shared/dateTz.ts";
 import { buildAnalyseResponse } from "../_shared/flyerResponse.ts";
 import { matchEntities } from "../_shared/matchEntities.ts";
+import { parseAnalyseRequest } from "../_shared/analyseRequest.ts";
 
 export const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -57,16 +61,16 @@ export function createHandler(deps: Deps) {
     const apiKey = deps.env("XAI_API_KEY") ?? deps.env("GROK_API_KEY");
     if (!apiKey) return json({ error: "Server misconfigured: XAI_API_KEY is not set" }, 500);
 
-    let body: { imageBase64?: string; mimeType?: string };
+    // deno-lint-ignore no-explicit-any
+    let body: any;
     try {
       body = await req.json();
     } catch {
       return json({ error: "Invalid JSON body" }, 400);
     }
-    if (!body?.imageBase64) return json({ error: "imageBase64 is required" }, 400);
-    const imageUrl = body.imageBase64.startsWith("data:")
-      ? body.imageBase64
-      : `data:${body.mimeType || "image/jpeg"};base64,${body.imageBase64}`;
+    const parsed = parseAnalyseRequest(body);
+    if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+    const { imageUrls, mediaKind } = parsed.value;
 
     // ---- single Grok vision call ----
     let flyer;
@@ -74,8 +78,8 @@ export function createHandler(deps: Deps) {
       const res = await deps.fetch("https://api.x.ai/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify(buildGrokRequestBody({ imageUrl, model: deps.env("GROK_MODEL") ?? "grok-4.3" })),
-        signal: AbortSignal.timeout(90_000),
+        body: JSON.stringify(buildGrokRequestBody({ imageUrls, model: deps.env("GROK_MODEL") ?? "grok-4.3" })),
+        signal: AbortSignal.timeout(imageUrls.length > 1 ? 120_000 : 90_000),
       });
       const text = await res.text();
       if (!res.ok) return json({ error: `Grok API error ${res.status}: ${text.slice(0, 500)}` }, 502);
@@ -97,6 +101,6 @@ export function createHandler(deps: Deps) {
       matchEntities(flyer, deps),
     ]);
 
-    return json({ ...buildAnalyseResponse(flyer, dates), matches: match.matches, match_error: match.match_error });
+    return json({ ...buildAnalyseResponse(flyer, dates, { frames: imageUrls.length, mediaKind }), matches: match.matches, match_error: match.match_error });
   };
 }

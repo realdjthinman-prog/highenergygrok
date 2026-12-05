@@ -1,6 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import Ajv from "npm:ajv@8";
-import { ANALYSE_FLYER_JSON_SCHEMA, ANALYSE_FLYER_SYSTEM_PROMPT, buildGrokRequestBody, buildUserPrompt } from "./analyse-flyer-prompt.ts";
+import { ANALYSE_FLYER_JSON_SCHEMA, ANALYSE_FLYER_SYSTEM_PROMPT, buildFramesUserPrompt, buildGrokRequestBody, buildUserPrompt, MAX_FRAMES } from "./analyse-flyer-prompt.ts";
 import { processDateInfo } from "./dateTz.ts";
 
 const sample = {
@@ -46,5 +46,27 @@ Deno.test("prompt never hard-codes today's date or a year to default to", () => 
   for (const text of [ANALYSE_FLYER_SYSTEM_PROMPT, buildUserPrompt()]) {
     assert(!/(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+20\d\d/i.test(text), "month + year found");
     assert(!/today\s+is|default\s+to\s+20\d\d/i.test(text), "hard-coded 'today'");
+  }
+});
+
+// deno-lint-ignore no-explicit-any
+const sys = (b: any): string => String(b.messages[0].content);
+// deno-lint-ignore no-explicit-any
+const parts = (b: any): { type: string }[] => b.messages[1].content;
+Deno.test("frames request body: N image parts, addendum only for several frames", () => {
+  const one = buildGrokRequestBody({ imageUrl: "https://x/y.jpg" });
+  assertEquals(parts(one).filter((p) => p.type === "image_url").length, 1);
+  assert(!sys(one).includes("VIDEO / ANIMATED"));
+  const many = buildGrokRequestBody({ imageUrls: ["data:a", "data:b", "data:c"] });
+  assertEquals(parts(many).filter((p) => p.type === "image_url").length, 3);
+  assert(sys(many).startsWith(ANALYSE_FLYER_SYSTEM_PROMPT));
+  assert(sys(many).includes("prefer the frame where that text is largest"));
+  assert(sys(many).includes("at most 0.2"));
+  assertEquals(parts(buildGrokRequestBody({ imageUrls: Array.from({ length: 20 }, (_, i) => `data:${i}`) })).length, MAX_FRAMES + 1);
+  let threw = false;
+  try { buildGrokRequestBody({}); } catch { threw = true; }
+  assert(threw);
+  for (const t of [sys(many), buildFramesUserPrompt(4)]) {
+    assert(!/(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+20\d\d/i.test(t));
   }
 });

@@ -182,3 +182,74 @@ Deno.test("analyse-flyer: without SUPABASE_URL matching is skipped, not an error
   assert(String(out.match_error).includes("matching skipped"));
   assertEquals(out.title, "Neon Nights");
 });
+
+// ---- video / animated flyers: several frames of one clip ----
+function capture(content: unknown) {
+  const sent: { body: any }[] = [];
+  const d = deps({
+    fetch: ((url: string, init: RequestInit) => {
+      if (String(url).includes("api.x.ai")) {
+        sent.push({ body: JSON.parse(String(init.body)) });
+        return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] })));
+      }
+      return Promise.resolve(new Response(JSON.stringify([{ lat: "30.2672", lon: "-97.7431" }])));
+    }) as unknown as typeof fetch,
+  });
+  return { d, sent };
+}
+
+Deno.test("analyse-flyer: frames of one video go to Grok as several images with the frames prompt", async () => {
+  const { d, sent } = capture(flyer);
+  const frames = ["F1", "F2", "F3", "F4"].map((f) => ({ imageBase64: f, mimeType: "image/jpeg" }));
+  const res = await createHandler(d)(post({ images: frames, mediaKind: "video", imageBase64: "F2", mimeType: "image/jpeg" }));
+  assertEquals(res.status, 200);
+  const out = await res.json();
+  assertEquals(sent.length, 1, "exactly one Grok call for the whole clip");
+  const msgs = sent[0].body.messages;
+  const parts = msgs[1].content;
+  assertEquals(parts.filter((p: any) => p.type === "image_url").map((p: any) => p.image_url.url),
+    ["F1", "F2", "F3", "F4"].map((f) => `data:image/jpeg;base64,${f}`));
+  assert(msgs[0].content.includes("VIDEO / ANIMATED FLYER INPUT"));
+  assert(parts.at(-1).text.includes("4 images"));
+  // same output contract + the additive fields
+  assertEquals(out.title, "Neon Nights");
+  assertEquals(out.event_date, "2026-12-11");
+  assertEquals(out.frames_analysed, 4);
+  assertEquals(out.media_kind, "video");
+  assertEquals(out.no_event_info, false);
+  assertEquals(out.confidence.title, 0.9);
+});
+
+Deno.test("analyse-flyer: single image keeps the single-image prompt and the old behaviour", async () => {
+  const { d, sent } = capture(flyer);
+  const out = await (await createHandler(d)(post({ imageBase64: "AAAA", mimeType: "image/png" }))).json();
+  const msgs = sent[0].body.messages;
+  assertEquals(msgs[1].content.filter((p: any) => p.type === "image_url").length, 1);
+  assert(!msgs[0].content.includes("VIDEO / ANIMATED FLYER INPUT"));
+  assertEquals(out.frames_analysed, 1);
+  assertEquals(out.media_kind, "image");
+});
+
+Deno.test("analyse-flyer: a pure promo clip returns no_event_info and low confidence", async () => {
+  const promo = {
+    ...flyer, title: null, venue: null, address: null, city: null, state: null, country: null, entertainers: [], promoters: [],
+    ig_tags: [], ticket_pricing_tiers: [], ticket_price_raw: null, category: "other", genre_tags: [],
+    description: "The clip has no readable event details.",
+    date_info: { raw_date_text: null, dates: [], is_range: false, year_explicit: false, recurring: null, start_time: null, end_time: null },
+    confidence: { title: 0.9, date_info: 0.6, venue: 0 },
+  };
+  const { d } = capture(promo);
+  const out = await (await createHandler(d)(post({ images: [{ imageBase64: "A" }, { imageBase64: "B" }], mediaKind: "video" }))).json();
+  assertEquals(out.no_event_info, true);
+  assertEquals(out._partial, true);
+  assert(Object.values(out.confidence as Record<string, number>).every((v) => v <= 0.2), JSON.stringify(out.confidence));
+  assertEquals(out.title, "");
+});
+
+Deno.test("analyse-flyer: bad frame requests are rejected before any Grok call", async () => {
+  const { d, sent } = capture(flyer);
+  const h = createHandler(d);
+  assertEquals((await h(post({ images: [] }))).status, 400);
+  assertEquals((await h(post({ images: Array.from({ length: 9 }, () => ({ imageBase64: "A" })) }))).status, 400);
+  assertEquals(sent.length, 0);
+});

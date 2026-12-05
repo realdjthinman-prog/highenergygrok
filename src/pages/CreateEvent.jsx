@@ -5,6 +5,8 @@ import { formInstants } from '../lib/tz'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
 import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, seriesName } from '../lib/series'
+import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MAX_SECONDS, buildAnalyseRequest, formatBytes, formatDuration, validateFlyerFile } from '../lib/flyerMedia'
+import { attachFlyerMedia, prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
 
 // Small badge shown next to the date when the analysis inferred the year or wants a second look
 function DateBadge({ meta }) {
@@ -100,10 +102,14 @@ function Field({ id, label, children }) {
   )
 }
 
-function isImageFile(f) {
-  if (f.type && f.type.startsWith('image/')) return true
-  return /\.(jpe?g|png|gif|webp|heic|heif|avif)$/i.test(f.name || '')
+// Preview of the chosen flyer: an image, or a muted looping <video> for a video flyer.
+function FlyerPreview({ src, isVideo, className }) {
+  if (isVideo) return <video src={src} muted loop autoPlay playsInline controls className={className} aria-label="Flyer preview" />
+  return <img src={src} alt="Flyer preview" className={className} />
 }
+
+// Problems with the file itself (type, size, length) send the user back to the picker instead of the retry screen.
+const FILE_PROBLEMS = new Set(['type', 'size', 'duration', 'empty', 'none'])
 
 const inputClass = 'w-full bg-raised rounded-control px-4 py-3 text-white placeholder:text-gray-500 [color-scheme:dark]'
 
@@ -131,6 +137,9 @@ export default function CreateEvent() {
   const [step, setStep] = useState(1)
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
+  const [previewIsVideo, setPreviewIsVideo] = useState(false)
+  const [analyzeNote, setAnalyzeNote] = useState('')
+  const [noEventInfo, setNoEventInfo] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [form, setForm] = useState({
@@ -160,6 +169,7 @@ export default function CreateEvent() {
   const [original, setOriginal] = useState(null)
   const [matchedVenueKey, setMatchedVenueKey] = useState('')
   const previewRef = useRef(null)
+  const preparedRef = useRef(null) // { file, prepared } from prepareFlyerMedia (poster + frames), reused by Try again and publish
   const libraryRef = useRef(null)
   const cameraRef = useRef(null)
 
@@ -175,15 +185,19 @@ export default function CreateEvent() {
 
   async function handleFile(f) {
     if (!f) return
-    if (!isImageFile(f)) {
-      setError('Please choose an image file (photo or flyer).')
+    const check = validateFlyerFile(f)
+    if (!check.ok) {
+      setError(check.message)
       return
     }
+    setError('')
+    preparedRef.current = null
     if (previewRef.current) URL.revokeObjectURL(previewRef.current)
     const url = URL.createObjectURL(f)
     previewRef.current = url
     setFile(f)
     setPreview(url)
+    setPreviewIsVideo(check.kind === 'video')
     setStep(2)
     await analyzeFlyer(f)
   }
@@ -205,17 +219,23 @@ export default function CreateEvent() {
     setAnalyzing(true)
     setError('')
     setPartial(false)
+    setNoEventInfo(false)
     setDateMeta(null)
     setSelections({ venue: null, people: [] })
     setMatchStatus('idle')
     setOriginal(null)
     try {
-      const base64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(reader.result.split(',')[1])
-        reader.onerror = reject
-        reader.readAsDataURL(imageFile)
-      })
+      // Images go as they always did; videos / animated flyers are reduced to a few frames in the browser first.
+      let prepared = preparedRef.current?.file === imageFile ? preparedRef.current.prepared : null
+      if (!prepared) {
+        setAnalyzeNote('')
+        prepared = await prepareFlyerMedia(imageFile, {
+          onStep: (what, i, n) => setAnalyzeNote(what === 'frames' ? `Reading frame ${i} of ${n}` : 'Preparing the poster'),
+        })
+        preparedRef.current = { file: imageFile, prepared }
+      }
+      setAnalyzeNote('')
+      const requestBody = buildAnalyseRequest(prepared.frames, { kind: prepared.analyseKind, durationSeconds: prepared.duration })
 
       const url = 'https://amcigukirevotwxzjlxq.supabase.co/functions/v1/analyse-flyer'
       const res = await fetch(url, {
@@ -225,7 +245,7 @@ export default function CreateEvent() {
           'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA',
           'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
         },
-        body: JSON.stringify({ imageBase64: base64, mimeType: imageFile.type || 'image/jpeg' })
+        body: JSON.stringify(requestBody)
       })
 
       const text = await res.text()
@@ -276,10 +296,13 @@ export default function CreateEvent() {
       })
       setPartial(!!data._partial)
       await applyMatches(data, nextForm)
+      // A promo clip with no readable event details: low confidence, so the user fills the form in by hand.
+      setNoEventInfo(!!data.no_event_info && (data.frames_analysed || 1) > 1)
       // Review-first: skip the long form so the user can confirm and publish immediately
-      setStep(4)
+      setStep(data.no_event_info && (data.frames_analysed || 1) > 1 ? 3 : 4)
     } catch (err) {
       setError(err.message || 'Analysis failed')
+      if (FILE_PROBLEMS.has(err?.code)) setStep(1) // too big / too long / unsupported: pick another file
       // Stay on the analyze step with retry — do not dump an empty form
     } finally {
       setAnalyzing(false)
@@ -375,18 +398,21 @@ export default function CreateEvent() {
     setLoading(true)
     setError('')
     try {
-      const ext = file.name.split('.').pop()
-      const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
-      const { error: upErr } = await supabase.storage.from('flyers').upload(path, file)
-      if (upErr) throw upErr
-      const { data: urlData } = supabase.storage.from('flyers').getPublicUrl(path)
+      // Images upload as before. A video / animated flyer uploads its original plus a JPEG poster; flyer_url is the
+      // poster (always a static image), the original is attached after publish (see attachFlyerMedia).
+      let prepared = preparedRef.current?.file === file ? preparedRef.current.prepared : null
+      if (!prepared) {
+        prepared = await prepareFlyerMedia(file)
+        preparedRef.current = { file, prepared }
+      }
+      const media = await uploadFlyerMedia(supabase, file, prepared)
 
       const { startsAt, endsAt } = formInstants(form.event_date, form.start_time, form.end_time, dateMeta?.tz)
 
       const event = {
         title: form.title,
         description: form.description || null,
-        flyer_url: urlData.publicUrl,
+        flyer_url: media.flyer_url,
         venue: form.venue,
         venue_address: form.venue_address || null,
         event_date: form.event_date,
@@ -428,6 +454,7 @@ export default function CreateEvent() {
       const newId = published?.event_id
       if (newId && linkTo) await linkEventSeries(newId, linkTo).catch(() => {}) // the event is saved either way
       if (newId && seriesMatch?.band === 'auto' && seriesChoice === 'none') await unlinkEventSeries(newId).catch(() => {}) // belt and braces
+      await attachFlyerMedia(supabase, published?.event_id, media) // the event is saved either way; the poster is its flyer
       nav(published?.event_id ? `/?focus=${encodeURIComponent(published.event_id)}` : '/')
     } catch (err) {
       setError(err.message || 'Failed to create event')
@@ -473,7 +500,7 @@ export default function CreateEvent() {
         ref={libraryRef}
         id="flyer-library"
         type="file"
-        accept="image/*,.heic,.heif"
+        accept={FLYER_ACCEPT}
         className="sr-only"
         onChange={onFile}
       />
@@ -502,7 +529,8 @@ export default function CreateEvent() {
             }`}
           >
             <p className="text-xl">Drop a flyer here, or tap to choose one</p>
-            <p className="text-gray-400 mt-2 text-sm">JPG, PNG, WEBP, or HEIC. Portrait 4:5 looks best.</p>
+            <p className="text-gray-400 mt-2 text-sm">{FLYER_ACCEPT_LABEL}. Portrait 4:5 looks best.</p>
+            <p className="text-gray-500 mt-1 text-xs">Videos: up to {formatDuration(FLYER_VIDEO_MAX_SECONDS)} and {formatBytes(FLYER_MEDIA_MAX_BYTES)}.</p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -517,7 +545,7 @@ export default function CreateEvent() {
               onClick={() => libraryRef.current?.click()}
               className="px-4 min-h-[48px] bg-brand text-brand-fg rounded-control text-sm font-bold"
             >
-              Choose photo
+              Choose photo or video
             </button>
           </div>
           {error && <p className="text-red-400 text-sm">{error}</p>}
@@ -526,12 +554,12 @@ export default function CreateEvent() {
 
       {step === 2 && (
         <div className="text-center py-12">
-          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-control bg-surface mb-6" />}
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-64 object-contain rounded-control bg-surface mb-6" />}
           {analyzing ? (
             <>
               <div className="mx-auto mb-4 w-10 h-10 rounded-full border-2 border-brand border-t-transparent animate-spin" aria-hidden="true" />
-              <p className="text-xl">Reading your flyer…</p>
-              <p className="text-gray-400 mt-2 text-sm">Extracting title, tiers, people, venue and details</p>
+              <p className="text-xl">{previewIsVideo ? 'Reading your video…' : 'Reading your flyer…'}</p>
+              <p className="text-gray-400 mt-2 text-sm">{analyzeNote || (previewIsVideo ? 'Grabbing frames and reading the text on them' : 'Extracting title, tiers, people, venue and details')}</p>
               <p className="mt-4 text-brand animate-pulse">Analyzing with Grok…</p>
             </>
           ) : (
@@ -556,8 +584,9 @@ export default function CreateEvent() {
 
       {step === 3 && (
         <div className="space-y-5">
-          {partial && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
-          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-80 object-contain rounded-control bg-surface" />}
+          {noEventInfo && <p className="text-amber-400 text-sm" data-testid="no-event-info">We could not find event details in this clip (it looks like a promo). Fill in the details below and publish; the video is kept as the event&apos;s flyer.</p>}
+          {partial && !noEventInfo && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-80 object-contain rounded-control bg-surface" />}
 
           <Field id="title" label="Event title *">
             <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" className={`${inputClass} ${hl(lowConf('title'))}`} />
@@ -670,7 +699,7 @@ export default function CreateEvent() {
 
       {step === 4 && (
         <div className="space-y-6">
-          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-control" />}
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-64 object-contain rounded-control" />}
           <div className="bg-surface rounded-card p-5 space-y-2 text-sm">
             <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
             <p>
