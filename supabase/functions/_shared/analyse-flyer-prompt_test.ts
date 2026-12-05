@@ -44,6 +44,7 @@ Deno.test("request body + prompt pieces", () => {
   const s = ANALYSE_FLYER_JSON_SCHEMA;
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("WORD-FOR-WORD"));
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("ticket_price_raw"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("MIMIC THE FLYER"));
   assertEquals([...s.required].sort(), Object.keys(s.properties).sort());
 });
 

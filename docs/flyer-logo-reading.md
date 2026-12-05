@@ -2,6 +2,8 @@
 
 `supabase/functions/analyse-flyer` now treats logos, wordmarks and badges as printed text and classifies every name it finds.
 
+**Go-to rule: mimic the flyer.** A brand is the organizer only when this flyer presents it as such (top slot, "presents", "hosted by", and so on), and an entertainer only when this flyer lists it in the lineup. It can be both if the flyer shows both. A lineup-only logo is never treated as the organizer just because the people list marks that brand as a promoter.
+
 ## What the model returns
 `entities[]` (replaces the old `promoters/hosts/entertainers/sponsors` string arrays in the model schema):
 `{ name, role, source, placement, confidence, evidence, known_match }`

@@ -51,6 +51,24 @@ const ROLE_TO_FIELD: Partial<Record<EntityRole, FieldKey>> = {
 export const norm = (s: unknown) =>
   String(s ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
 
+/** Letters only, so "HIGHENERGYSOUND" matches "High Energy Sound". */
+export const compact = (s: unknown) => norm(s).replace(/ /g, "");
+
+/** Drop " (sound_system)" / " (promoter; also …)" the model sometimes copies from the roster list. */
+export const stripRosterAnnotation = (s: string) => s.replace(/\s*\([^)]*\)\s*$/g, "").trim();
+
+const STOP = new Set(["and", "the", "of", "for", "a", "an", "in", "at", "to"]);
+/** Initials of significant words: "Caribbean Cultural & Carnival Organization" -> "ccco". */
+export const initials = (s: unknown) =>
+  norm(s).split(" ").filter((w) => w && !STOP.has(w)).map((w) => w[0]).join("");
+
+/** True when two strings are the same name, smashed or one is a longer form of the other (BUJU MENTAL SUPERSONIC ~ BUJU MENTAL). */
+export function namesAlign(a: string, b: string): boolean {
+  if (norm(a) === norm(b) || compact(a) === compact(b)) return true;
+  const ca = compact(a), cb = compact(b);
+  return ca.length >= 6 && cb.length >= 6 && (ca.includes(cb) || cb.includes(ca));
+}
+
 export function autofillMin(env: (n: string) => string | undefined): number {
   const n = Number(env("ORGANIZER_AUTOFILL_MIN"));
   return Number.isFinite(n) && n > 0 && n <= 1 ? n : DEFAULT_AUTOFILL_MIN;
@@ -98,6 +116,43 @@ export async function loadRoster(
 const clamp01 = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
 const ROLES = new Set(["organizer", "entertainer", "host", "sponsor", "venue", "designer", "ticketing", "other"]);
 
+/** Look up a name or alias in the roster, stripping annotations and allowing smashed lettering. */
+export function rosterLookup(roster: Roster, raw: string): string | null {
+  const cleaned = stripRosterAnnotation(raw);
+  if (!cleaned) return null;
+  const exact = roster.names.get(norm(cleaned));
+  if (exact) return exact;
+  const c = compact(cleaned);
+  if (c.length < 8) return null; // short compact keys are too collision-prone
+  for (const [key, canon] of roster.names) {
+    if (compact(key) === c) return canon;
+  }
+  return null;
+}
+
+/**
+ * Drop a short all-caps acronym (CCCO) when the same role already has a longer name whose initials match it.
+ * The acronym is the logo of that organization, not a second organizer.
+ */
+export function dropAcronymDuplicates(entities: ResolvedEntity[], min = DEFAULT_AUTOFILL_MIN): ResolvedEntity[] {
+  const out: ResolvedEntity[] = [];
+  for (const e of entities) {
+    const c = compact(e.name);
+    const isAcronym = /^[A-Z]{2,6}$/.test(e.name.trim());
+    if (isAcronym) {
+      const host = entities.find((o) => o !== e && o.role === e.role && initials(o.name) === c && compact(o.name).length > c.length);
+      if (host) {
+        if (e.source !== "text" && host.source === "text") host.source = "both";
+        if (e.confidence > host.confidence) host.confidence = e.confidence;
+        host.auto = host.confidence >= min;
+        continue;
+      }
+    }
+    out.push(e);
+  }
+  return out;
+}
+
 /** Clean, validate and score the model's entities. Never throws on odd model output. */
 export function resolveEntities(flyer: Flyer, roster: Roster | null, min = DEFAULT_AUTOFILL_MIN): ResolvedEntity[] {
   const raw = Array.isArray(flyer?.entities) ? flyer.entities : [];
@@ -111,23 +166,24 @@ export function resolveEntities(flyer: Flyer, roster: Roster | null, min = DEFAU
     const source = e?.source === "logo" || e?.source === "both" ? e.source : "text";
     let confidence = clamp01(e?.confidence);
 
-    // known_match is trusted only if the roster really holds it (and it is plausibly the same name for text reads)
+    // known_match is trusted only if the roster really holds it (ignore trailing "(type)" annotations)
     let matched: string | null = null;
     const km = typeof e?.known_match === "string" ? e.known_match.trim() : "";
-    if (km && roster) {
-      const canon = roster.names.get(norm(km));
-      if (canon) matched = canon;
-    }
-    if (!matched && roster) {
-      // an exact (normalized) hit on the printed/read name is a free canonicalization
-      const canon = roster.names.get(norm(name));
-      if (canon) matched = canon;
-    }
+    if (km && roster) matched = rosterLookup(roster, km);
+    if (!matched && roster) matched = rosterLookup(roster, name);
     // Looks-only match: the read name is NOT the roster name, so the model identified a graphic by appearance.
-    const lookOnly = !!matched && source === "logo" && norm(matched) !== norm(name) && !roster!.names.has(norm(name));
+    const lookOnly = !!matched && source === "logo" && !namesAlign(name, matched) && !(roster && rosterLookup(roster, name));
     if (lookOnly) confidence = Math.min(confidence, LOGO_ONLY_KNOWN_MATCH_CAP);
 
-    const finalName = matched && source !== "text" ? matched : name; // logos adopt the roster spelling; printed text stays as printed
+    // Logos (and smashed lettering like HIGHENERGYSOUND) adopt the roster spelling when it is the SAME name.
+    // A longer flyer form is kept as printed ("BUJU MENTAL SUPERSONIC"). Aliases with different wording stay as printed ("ONE TRAXTION").
+    let finalName = name;
+    if (matched && source !== "text") {
+      if (lookOnly) finalName = matched; // no lettering: roster name is the only usable name
+      else if (norm(name) === norm(matched) || compact(name) === compact(matched)) finalName = matched;
+    } else if (matched && compact(name) === compact(matched) && norm(name) !== norm(matched)) {
+      finalName = matched; // text with no spaces still gets the roster spelling
+    }
     const key = `${role}|${norm(finalName)}`;
     if (seen.has(key)) {
       // same entity twice in the same role: keep the more confident one
@@ -142,7 +198,7 @@ export function resolveEntities(flyer: Flyer, roster: Roster | null, min = DEFAU
       matched_name: matched, auto: confidence >= min,
     });
   }
-  return out;
+  return dropAcronymDuplicates(out, min);
 }
 
 export interface PeopleResult {
