@@ -9,7 +9,8 @@ import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { copyText } from '../lib/clipboard'
-import { saveFlyer } from '../lib/saveFlyer'
+import { saveFlyer } from '../lib/shareFlyer'
+import { shareStory } from '../lib/storyImage'
 import { eventTitle } from '../lib/text'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import FlyerViewer from './FlyerViewer'
@@ -175,8 +176,18 @@ export default function EventSwiper({ events, focusId }) {
   const saveImage = useCallback(async (ev) => {
     say('Preparing the flyer…')
     const r = await saveFlyer(ev)
-    if (r === 'saved') say('Flyer saved to your downloads')
+    if (r === 'downloaded') say('Flyer saved to your downloads')
+    else if (r === 'shared') setNotice('')
     else if (r === 'failed') say('Couldn’t save this flyer')
+    else setNotice('')
+  }, [say])
+
+  const storyImage = useCallback(async (ev) => {
+    say('Making your Story image…')
+    const r = await shareStory(ev, { copy: copyText })
+    if (r === 'downloaded') say('Story image saved. Post it from your photos')
+    else if (r === 'shared') say('Event link copied. Paste it in a link sticker')
+    else if (r === 'failed') say('Couldn’t make the Story image')
     else setNotice('')
   }, [say])
 
@@ -230,7 +241,7 @@ export default function EventSwiper({ events, focusId }) {
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onSaveImage={saveImage} onCopyLink={copyLink} onCalendar={addToCalendar} onOpenFlyer={openFlyer} />
+                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onSaveImage={saveImage} onShareStory={storyImage} onCopyLink={copyLink} onCalendar={addToCalendar} onOpenFlyer={openFlyer} />
                   </div>
                 ))}
               </div>
