@@ -188,6 +188,8 @@ export default function CreateEvent() {
   const [sponsors, setSponsors] = useState([])
   const [igTags, setIgTags] = useState([])
   const [genreTags, setGenreTags] = useState([])
+  // Organizers/entertainers the flyer analysis saw (text or logo) but was not sure enough to fill in: one tap to add.
+  const [suggestions, setSuggestions] = useState({ promoters: [], entertainers: [], hosts: [], sponsors: [] })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [dupHits, setDupHits] = useState([])
@@ -332,6 +334,7 @@ export default function CreateEvent() {
       if (Array.isArray(data.sponsors)) setSponsors(data.sponsors)
       if (Array.isArray(data.ig_tags)) setIgTags(data.ig_tags)
       if (Array.isArray(data.genre_tags)) setGenreTags(data.genre_tags)
+      setSuggestions({ promoters: [], entertainers: [], hosts: [], sponsors: [], ...(data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : {}) })
 
       setDateMeta({
         raw_date_text: data.raw_date_text || '',
@@ -401,6 +404,34 @@ export default function CreateEvent() {
   async function goToReview() {
     setStep(4)
     await recheckVenue()
+  }
+
+  // Add a suggested name (organizer / entertainer) the user confirmed. People are matched again so the new one gets
+  // the same link-or-new choice as the rest; earlier choices are kept.
+  async function addSuggestion(field, name) {
+    const lists = { promoters, entertainers, hosts }
+    if (field === 'sponsors') {
+      setSponsors(prev => (prev.includes(name) ? prev : [...prev, name]))
+    } else {
+      const next = { ...lists, [field]: lists[field].includes(name) ? lists[field] : [...lists[field], name] }
+      if (field === 'promoters') { setPromoters(next.promoters); if (!form.promoter) updateField('promoter', name) }
+      if (field === 'entertainers') setEntertainers(next.entertainers)
+      if (field === 'hosts') setHosts(next.hosts)
+      const people = flyerPeople(next)
+      const prior = selections.people
+      let matches = null
+      const { data: m, error: mErr } = await supabase.rpc('match_entities', {
+        p_venue: null,
+        p_people: people.map(p => (p.type ? { name: p.name, role: p.role, type: p.type } : { name: p.name, role: p.role }))
+      })
+      if (!mErr && m) matches = m
+      const fresh = initialSelections(matches, people).people
+      setSelections(s => ({
+        ...s,
+        people: fresh.map(f => prior.find(o => o.name === f.name && o.role === f.role) || f)
+      }))
+    }
+    setSuggestions(prev => ({ ...prev, [field]: (prev[field] || []).filter(x => x.name !== name) }))
   }
 
   const setVenueSel = (next) => setSelections(s => ({ ...s, venue: next }))
@@ -588,8 +619,29 @@ export default function CreateEvent() {
     )
   }
 
+  const suggestionRows = [['promoters', 'Organizer?'], ['entertainers', 'Entertainer?'], ['hosts', 'Host?'], ['sponsors', 'Sponsor?']]
+    .flatMap(([field, label]) => (suggestions[field] || []).map(sg => ({ field, label, sg })))
   const peopleLines = (
     <>
+      {suggestionRows.length > 0 && (
+        <div className="space-y-1.5" data-testid="people-suggestions">
+          <p className="text-xs text-gray-400">Spotted on the flyer, not sure enough to fill in:</p>
+          <div className="flex flex-wrap gap-2">
+            {suggestionRows.map(({ field, label, sg }) => (
+              <button
+                key={`${field}:${sg.name}`}
+                type="button"
+                onClick={() => addSuggestion(field, sg.name)}
+                title={sg.evidence || ''}
+                className="min-h-[40px] px-3 rounded-control bg-raised text-sm text-left"
+              >
+                <span className="text-gray-400">{label} </span>{sg.name}
+                <span className="text-gray-500"> · {sg.source === 'logo' ? 'logo' : sg.source === 'both' ? 'text + logo' : 'text'} · + Add</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {matchPanel}
       {sponsors.length > 0 && <div className="text-sm"><span className="text-gray-400">Sponsors: </span>{sponsors.join(', ')}</div>}
       {igTags.length > 0 && <div className="text-sm"><span className="text-gray-400">IG: </span>{igTags.map(t => '@' + t).join(' ')}</div>}

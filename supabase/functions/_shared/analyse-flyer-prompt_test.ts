@@ -7,13 +7,18 @@ const sample = {
   title: "Neon Nights", venue: "Club Nova", address: "100 Main St", city: "Austin", state: "TX", country: "US",
   description: null, ticket_url: null, ticket_price_raw: "GA $20",
   ticket_pricing_tiers: [{ name: "GA", price: 20, currency: "USD", notes: null }],
-  promoters: [], hosts: [], entertainers: ["DJ A"], sponsors: [], ig_tags: ["@clubnova"],
+  entities: [
+    { name: "Nova Crew", role: "organizer", source: "logo", placement: "top", confidence: 0.85, evidence: "wordmark above the title", known_match: null },
+    { name: "DJ A", role: "entertainer", source: "text", placement: "lineup", confidence: 0.95, evidence: "first name in the bill", known_match: null },
+  ],
+  unresolved_marks: [{ description: "small red crest, bottom left", placement: "corner", likely_role: "unknown" }],
+  ig_tags: ["@clubnova"],
   age_restriction: "21+", dress_code: null, category: "nightlife", genre_tags: ["house"], table_reservation_info: null,
   date_info: {
     raw_date_text: "FRI DEC 11", dates: [{ month: 12, day: 11, year: null, weekday: "FRI" }], is_range: false,
     year_explicit: false, recurring: null, start_time: "22:00", end_time: "03:00",
   },
-  confidence: Object.fromEntries(["title","date_info","venue","address","ticket_url","ticket_pricing_tiers","entertainers","hosts","promoters","sponsors","ig_tags","age_restriction","dress_code","category","table_reservation_info"].map((k) => [k, 0.9])),
+  confidence: Object.fromEntries(["title","date_info","venue","address","ticket_url","ticket_pricing_tiers","ig_tags","age_restriction","dress_code","category","table_reservation_info"].map((k) => [k, 0.9])),
 };
 
 Deno.test("schema validates a sample, rejects bad ones", () => {
@@ -39,6 +44,7 @@ Deno.test("request body + prompt pieces", () => {
   const s = ANALYSE_FLYER_JSON_SCHEMA;
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("WORD-FOR-WORD"));
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("ticket_price_raw"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("MIMIC THE FLYER"));
   assertEquals([...s.required].sort(), Object.keys(s.properties).sort());
 });
 
