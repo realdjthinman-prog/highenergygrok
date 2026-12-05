@@ -132,9 +132,10 @@ the 2026-12-05 release), so it goes after the release paste steps you've already
 
 17. **Wait about a week** with everything on R2. Then run step 12 once more.
     *Expected:* `still_legacy_refs` 0-1 (only the dead thumbnail), `failed 0`.
-    **Before shutting Replit down, check one thing:** the Profile page still says "Ticket purchases are still on
-    highenergy.app". If tickets are still sold on the old Replit site, shutting it down stops ticket sales, so keep
-    it running until ticketing has moved.
+    Tickets: confirmed 2026-12-05 that nothing sells tickets on the old highenergy.app (Replit) site, so shutting
+    Replit down does not stop ticket sales.
+    Possible cleanup (needs your OK; not done here): the Profile page still says "Ticket purchases are still on
+    highenergy.app", which now looks stale.
     Then stop the Replit deployment (Replit -> the event-horizon repl -> Deployments -> **Shut down**). Don't delete the
     repl or its object storage yet: wait another week, then delete.
     *Expected:* the feed, old flyers, videos and link previews all still work with Replit stopped.
@@ -162,9 +163,21 @@ bought through Replit.
 19. **Move DNS to Cloudflare and connect the domain.**
     a. Cloudflare -> **Add a domain** -> `highenergy.app` -> **Free** plan -> let it scan existing DNS records.
        *Expected:* a list of imported records. **It must include everything Name.com/Replit has today**, especially
-       Replit's **A** record(s) for `highenergy.app` and the **TXT** verification record (`replit-verify=…`), plus any
-       MX/email records. Compare with the list in step 18 and add anything missing. Set the Replit A record to
-       **DNS only** (grey cloud) so the old site keeps working until it's retired.
+       Replit's **A** record(s) for `highenergy.app` and `www`, the **TXT** verification record (`replit-verify=…`),
+       and the Resend email records (the original site used Resend). A public lookup on 2026-12-05 found these
+       Resend records (compare each against Name.com's DNS list or Resend -> **Domains**):
+       - **DKIM TXT** at `resend._domainkey.highenergy.app` (on the root, not the send subdomain; value starts
+         `p=MIGfMA0G…` and ends `…IDAQAB`).
+       - **SPF TXT** at `send.highenergy.app`: `v=spf1 include:amazonses.com ~all`.
+       - **MX** at `send.highenergy.app`: priority 10, `feedback-smtp.us-east-1.amazonses.com`.
+       - **DMARC:** none published then (`_dmarc.highenergy.app` and `_dmarc.send.highenergy.app` had no record).
+         If Name.com or Resend now shows a `_dmarc` TXT, it must be imported too.
+       If any of those are missing in Cloudflare, add them from Name.com / Resend **before** switching nameservers
+       in (c). Set every Resend record, and the Replit A records, to **DNS only** (grey cloud). Grey cloud is
+       required for TXT and MX anyway; the A records stay grey so the old site keeps working until it's retired.
+       *Expected (before the nameserver switch):* every Resend record is present in Cloudflare with identical
+       values and set to DNS only. *Expected (after the switch in (c)):* Resend -> **Domains** still shows
+       highenergy.app as **Verified**.
     b. If **DNSSEC** is on at the registrar, turn it off first.
     c. At the registrar from step 18, replace the four Name.com nameservers with the two Cloudflare shows (e.g.
        `xxx.ns.cloudflare.com`). *Expected:* within minutes to 24 h Cloudflare shows highenergy.app as **Active**, and
