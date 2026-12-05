@@ -15,7 +15,7 @@ assert.equal(flyerAbsolute('/storage/flyers/a.jpeg'), 'https://highenergy.app/st
 assert.equal(flyerAbsolute('https://x.supabase.co/a.png'), 'https://x.supabase.co/a.png')
 // proxy only fetches known legacy paths
 const { parseRequest } = await import('../../api/flyer.js')
-assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { url: 'https://highenergy.app/storage/flyers/a.jpeg', key: '/storage/flyers/a.jpeg', w: 960, download: false, name: 'flyer' })
+assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { url: 'https://highenergy.app/storage/flyers/a.jpeg', key: '/storage/flyers/a.jpeg', w: 960, download: false, name: 'flyer', raw: false })
 assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=99999').w, 1920)
 // widths snap up to 320/480/640/960/1280/1920; the source is always the original, never a thumbnail
 for (const [ask, got] of [[1, 320], [400, 480], [480, 480], [481, 640], [900, 960], [1000, 1280], [1600, 1920]]) assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=' + ask).w, got, String(ask))
@@ -121,5 +121,14 @@ console.log('og tests OK')
   assert.equal(parseRequest('/api/flyer?u=%2Fetc%2Fpasswd&download=1'), null)
   assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa-thumb.webp&download=1'), null)
   assert.match(CACHE, /immutable/)
+  // media redirect mode (promo / live / recap video + audio)
+  assert.equal(parseRequest('/api/flyer?u=%2Fobjects%2Freels%2Fa.mp4&raw=1').raw, true)
+  assert.equal(parseRequest('/api/flyer?u=%2Fobjects%2Fuploads%2Fa.mov&raw=1').url, 'https://highenergy.app/objects/uploads/a.mov')
+  assert.equal(parseRequest('/api/flyer?s=me%2Fv.mp4&raw=1').url, 'https://amcigukirevotwxzjlxq.supabase.co/storage/v1/object/public/flyers/me/v.mp4', 'raw: no poster swap')
+  assert.equal(parseRequest('/api/flyer?s=me%2Fv.mp4').key, 'me/v-poster.jpg')
+  assert.equal(parseRequest('/api/flyer?u=%2Fobjects%2Fprivate%2Fa.mp4&raw=1'), null)
+  const { RAW_TARGET } = await import('../../api/flyer.js')
+  assert.ok(RAW_TARGET.test('https://storage.googleapis.com/b/.private/reels/a.mp4?X-Goog-Signature=1'))
+  for (const bad of ['http://storage.googleapis.com/x', 'https://storage.googleapis.com.evil.example/x', 'https://evil.example/storage.googleapis.com/x', '//storage.googleapis.com/x']) assert.ok(!RAW_TARGET.test(bad), bad)
   console.log('flyer viewer/download OK')
 }

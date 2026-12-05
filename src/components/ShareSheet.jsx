@@ -8,8 +8,8 @@ const StoryIcon = svg(<><rect x="3.5" y="3.5" width="17" height="17" rx="5" /><c
 const DownloadIcon = svg(<><path d="M12 4v11M8 11l4 4 4-4" /><path d="M5 19h14" /></>)
 const LinkIcon = svg(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1" /></>)
 
-// Everything for sending this event out: Send to a friend, Share to Instagram Story, Save flyer, Copy link.
-// A bottom sheet (thumb reach); tap outside, Cancel or Escape closes it. (Add to calendar and Tickets are buttons on the card.)
+// Everything for sending this event out: Send to a friend, Instagram Story, Save to Photos (the original file), Copy link.
+// A bottom sheet (thumb reach); tap outside, Cancel or Escape closes it. (Calendar / Recap and Tickets float above the tab bar.)
 export default function ShareSheet({ title, sub, thumb, hasFlyer, onFriend, onStory, onSave, onCopy, onClose }) {
   const first = useRef(null)
   useEffect(() => {
@@ -22,8 +22,8 @@ export default function ShareSheet({ title, sub, thumb, hasFlyer, onFriend, onSt
 
   const rows = [
     { key: 'friend', icon: <SendIcon />, label: 'Send to a friend', hint: 'Messages, WhatsApp or any app', run: onFriend },
-    hasFlyer && { key: 'story', icon: <StoryIcon />, label: 'Share to Instagram Story', hint: 'A ready-to-post picture of the flyer', run: onStory },
-    hasFlyer && { key: 'save', icon: <DownloadIcon />, label: 'Save flyer', hint: 'The flyer as a picture file', run: onSave },
+    hasFlyer && { key: 'story', icon: <StoryIcon />, label: 'Instagram Story', hint: 'A ready-to-post picture of the flyer', run: onStory },
+    hasFlyer && { key: 'save', icon: <DownloadIcon />, label: 'Save to Photos', hint: 'The original flyer file', run: onSave },
     { key: 'copy', icon: <LinkIcon />, label: 'Copy link', hint: 'Paste it anywhere', run: onCopy },
   ].filter(Boolean)
 

@@ -1,18 +1,16 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { eventStatus, minPriceLabel, cardDateLine, proximityTone } from '../lib/eventTime'
 import { directionsUrl } from '../lib/maps'
 import { knownFlyerSize, rememberFlyerSize } from '../lib/flyerRatio'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
 import { flyerSrc, flyerSrcSet, prefetchFlyer, viewerWidth } from '../lib/flyer'
-import { externalUrl } from '../lib/url'
 import { entertainersOf } from '../lib/follow'
 import { useFlyerAccent } from '../lib/useAccent'
 import EntertainerChip from './EntertainerChip'
-import ShareSheet from './ShareSheet'
 import FlyerMotion from './FlyerMotion'
 import SeriesNav, { useSeriesOccurrence } from './SeriesNav'
 import { organizerByline } from '../lib/organizer'
-import { MapPinIcon, TicketIcon, CalendarIcon, CalendarPlusIcon, ShareIcon, StarIcon, StarOutlineIcon, CheckIcon } from './Icons'
+import { MapPinIcon, CalendarIcon, StarIcon, StarOutlineIcon } from './Icons'
 
 // getProximityColor from the original (event-card.tsx 501-514): only the date line is coloured.
 const TONE = {
@@ -25,14 +23,6 @@ const TONE = {
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
-function useFlash(ms = 1800) {
-  const [on, setOn] = useState(false)
-  const [burst, setBurst] = useState(0)
-  const t = useRef(0)
-  useEffect(() => () => clearTimeout(t.current), [])
-  return [on, burst, () => { setOn(true); setBurst(b => b + 1); clearTimeout(t.current); t.current = setTimeout(() => setOn(false), ms) }]
-}
-
 // The WHOLE flyer at its natural proportions and the full card width: the box reserves exactly the flyer's own aspect
 // ratio (from the blur preview's header, a ratio remembered from an earlier load, else 4:5 until it loads - see
 // lib/flyerRatio.js), so nothing moves while images load and nothing is cropped. Slides within 1 of the one on screen
@@ -40,11 +30,12 @@ function useFlash(ms = 1800) {
 // sizes = real box width: 100vw - 8px container - 8px slide gutters - 8px = 100vw - 24px on phones; 528px max.
 const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 
-// Flyer-first card (a deliberate change from the original's flyer + 48px side rail):
-// byline, full uncropped flyer, labelled action row (Share, Calendar, Tickets, Follow), title, venue (tap for directions),
-// date/time, price, entertainers, clamped description.
+// Flyer-first card (a deliberate change from the original's flyer + 48px side rail), on its own blurred copy of the flyer:
+// byline, full uncropped flyer, title, venue, address (tap = directions), date/time + price, entertainers, age / dress
+// code, and the description LAST. The actions (Share, Calendar or Recap, Tickets) are not in the card: they float above
+// the tab bar for the card on screen (EventSwiper), and the page scrolls until the description clears them.
 function EventSlide({
-  ev: baseEv, now, index, total, eager, withImage, selected, follows, shareCue, onToggleFollow, onToggleAll, onShare, onSaveImage, onShareStory, onCopyLink, onCalendar, onOpenFlyer,
+  ev: baseEv, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -57,7 +48,6 @@ function EventSlide({
   // of slides only and memo() skips the other ~280. The accent is sampled for the slide on screen, after it settles.
   const accent = useFlyerAccent(selected ? flyerSrc(ev.flyer_url, { w: 320 }) : '')
   const minPrice = minPriceLabel(ev)
-  const ticketUrl = externalUrl(ev.ticket_url)
   const upcoming = status !== 'past'
 
   const venueName = ev.venue ? calmTitle(ev.venue) : ''
@@ -76,7 +66,6 @@ function EventSlide({
   const livePulse = status === 'live'
 
   const byline = organizerByline(ev)
-  const [menuOpen, setMenuOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [size, setSize] = useState(() => knownFlyerSize(ev))
   useEffect(() => { const k = knownFlyerSize(ev); setSize(prev => (Math.abs(prev.ratio - k.ratio) > 0.002 ? k : prev)) }, [ev.flyer_url]) // eslint-disable-line react-hooks/exhaustive-deps -- a series card can switch to another date's flyer
@@ -88,24 +77,20 @@ function EventSlide({
   }
   const [broken, setBroken] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const [shareDone, shareBurst, flashShare] = useFlash()
-  const [calDone, , flashCal] = useFlash()
   const [followBurst, setFollowBurst] = useState(0)
 
-  async function share() {
-    const r = await onShare(ev)
-    if (r === 'shared' || r === 'copied') flashShare()
-  }
   const allFollowed = entertainers.length > 0 && followedN === entertainers.length
   const followLabel = allFollowed
     ? `Following ${entertainers.length === 1 ? entertainers[0].name : `${entertainers.length} entertainers`}. Tap to unfollow`
     : `Follow ${entertainers.length === 1 ? entertainers[0].name : `all ${entertainers.length} entertainers`}`
 
-  const closeMenu = () => setMenuOpen(false)
-  const sub = [cardDateLine(ev, now), venueName && !venueIsAddress ? venueName : ''].filter(Boolean).join(' · ')
-  // 36px tall bars; the ::before extends the touch area to 44px without taking layout space.
-  const actBtn = 'relative flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border/70 bg-transparent px-2 text-xs font-semibold text-foreground/80 transition-colors before:absolute before:inset-x-0 before:-inset-y-1 before:content-[\'\'] hover:bg-muted/50 active:scale-[0.98]'
-  const iconBtn = 'relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/70 text-foreground/70 transition-colors before:absolute before:-inset-1 before:content-[\'\'] hover:bg-muted/50 active:scale-95'
+  // The floating action bar follows the occurrence on screen (a series card can step to another date).
+  useEffect(() => { if (selected) onActive?.(ev, index) }, [selected, ev, index, onActive])
+  // Small follow-all star beside the Entertainers label; the ::before gives it a 44px touch area.
+  const iconBtn = 'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors before:absolute before:-inset-2.5 before:content-[\'\'] active:scale-95'
+  // Per-card backdrop: the event's own tiny blur preview stretched over the card (the browser's upscaling does the
+  // blurring, so there is no CSS filter), darkened for legibility. Only the card on screen and its neighbours paint it.
+  // Without a preview, a soft wash of the flyer's sampled accent colour.
 
   return (
     <article
@@ -113,7 +98,14 @@ function EventSlide({
       data-status={status}
       data-testid="event-slide"
       style={{ '--accent': `${accent.h} ${accent.s}% ${accent.l}%` }}
+      className="relative isolate overflow-hidden rounded-[20px] px-3 pb-3.5 pt-2.5"
     >
+      {eager && (ev.blur_data_url ? (
+        <span aria-hidden="true" data-testid="card-backdrop" className="absolute -inset-[15%] -z-20 bg-cover bg-center" style={{ backgroundImage: `url("${ev.blur_data_url}")` }} />
+      ) : (
+        <span aria-hidden="true" data-testid="card-backdrop" className="absolute inset-0 -z-20" style={{ background: 'radial-gradient(120% 80% at 50% 20%, hsl(var(--accent) / 0.45), hsl(var(--accent) / 0.12) 60%, transparent)' }} />
+      ))}
+      <span aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-b from-black/45 via-black/55 to-black/75" />
       {byline && <p className="mb-1.5 truncate px-1 text-[11px] leading-none text-muted-foreground/80" data-testid="slide-byline">by <span className="font-semibold text-muted-foreground">{byline}</span></p>}
       <button
         type="button"
@@ -194,38 +186,18 @@ function EventSlide({
         </div>
       </div>
 
-      {/* Action row: slim, low-profile (36px bars, each with a 44px touch area), labelled. Share (opens the sharing menu) is
-          the primary one; Calendar for upcoming events; Tickets only with a ticket link; Follow when the lineup is known. */}
-      <div className="mt-2.5 flex gap-1.5 px-1" role="group" aria-label={`Actions for ${title}`}>
-        <button type="button" onClick={() => setMenuOpen(true)} data-testid="share-bar" aria-haspopup="dialog" aria-label={`Share ${title}`}
-          className={`${actBtn} border-primary/30 bg-primary/10 text-primary ${shareCue ? 'anim-share-cue' : ''}`}>
-          {shareDone ? <CheckIcon width="15" height="15" /> : <ShareIcon width="15" height="15" />}
-          <span>{shareDone ? 'Shared' : 'Share'}</span>
-        </button>
-        {upcoming && (
-          <button type="button" onClick={() => { onCalendar(ev); flashCal() }} data-testid="rail-calendar" aria-label="Add to calendar" className={actBtn}>
-            {calDone ? <CheckIcon width="15" height="15" className="text-primary" /> : <CalendarPlusIcon width="15" height="15" />}
-            <span>{calDone ? 'Added' : 'Calendar'}</span>
-          </button>
-        )}
-        {upcoming && ticketUrl && (
-          <a href={ticketUrl} target="_blank" rel="noopener noreferrer" aria-label={minPrice ? `Tickets, ${minPrice}` : 'Tickets'} data-testid="rail-tickets" className={actBtn}>
-            <TicketIcon width="15" height="15" />
-            <span>Tickets</span>
-          </a>
-        )}
-        {entertainers.length > 0 && (
-          <button type="button" onClick={() => { onToggleAll(ev, entertainers); setFollowBurst(b => b + 1) }} aria-label={followLabel} title={followLabel} aria-pressed={allFollowed} data-testid="rail-follow"
-            className={`${iconBtn} ${allFollowed ? 'border-primary/50 bg-primary/10 text-primary' : ''} ${followBurst > 0 && allFollowed ? 'anim-pop' : ''}`}>
-            {allFollowed ? <StarIcon width="16" height="16" /> : followedN > 0 ? <StarIcon width="16" height="16" className="opacity-50" /> : <StarOutlineIcon width="16" height="16" />}
-          </button>
-        )}
-      </div>
-
-      <div className="mt-1 space-y-1.5 px-3 pt-1.5">
-        {withImage && entertainers.length > 0 && (
+      {/* Lineup, then age / dress code, then the description LAST (the page scrolls until its end clears the floating
+          actions). Chips only render on the card on screen and its neighbours. */}
+      <div className="mt-2 space-y-2 px-3">
+        {eager && entertainers.length > 0 && (
           <div data-testid="entertainers">
-            <p className="mb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">Entertainers</p>
+            <div className="mb-1 flex items-center gap-1.5">
+              <p className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">Entertainers</p>
+              <button type="button" onClick={() => { onToggleAll(ev, entertainers); setFollowBurst(b => b + 1) }} aria-label={followLabel} title={followLabel} aria-pressed={allFollowed} data-testid="rail-follow"
+                className={`${iconBtn} ${allFollowed ? 'text-primary' : ''} ${followBurst > 0 && allFollowed ? 'anim-pop' : ''}`}>
+                {allFollowed ? <StarIcon width="13" height="13" /> : followedN > 0 ? <StarIcon width="13" height="13" className="opacity-50" /> : <StarOutlineIcon width="13" height="13" />}
+              </button>
+            </div>
             <div className="flex flex-wrap gap-1">
               {entertainers.map(e => (
                 <EntertainerChip key={e.key} name={e.name} following={follows.has(e.key)} onToggle={() => onToggleFollow(e)} />
@@ -233,28 +205,15 @@ function EventSlide({
             </div>
           </div>
         )}
-        {fine && <p className="text-[10px] text-muted-foreground">{fine}</p>}
-        {ev.description && (
-          <button type="button" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} className="block w-full text-left">
-            <span className={`text-xs text-muted-foreground ${expanded ? 'block' : 'line-clamp-3'}`}>{ev.description}</span>
+        {fine && <p className="text-[11px] text-muted-foreground" data-testid="slide-fine">{fine}</p>}
+        {(ev.description || ev.special_details) && (
+          <button type="button" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} className="block w-full text-left" data-testid="slide-description">
+            <span className={`text-xs leading-relaxed text-muted-foreground ${expanded ? 'block whitespace-pre-line' : 'line-clamp-3'}`}>{ev.description || ev.special_details}</span>
+            {expanded && ev.description && ev.special_details && <span className="mt-1.5 block whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{ev.special_details}</span>}
           </button>
         )}
-        {expanded && ev.special_details && <p className="text-xs text-muted-foreground">{ev.special_details}</p>}
       </div>
       <p className="sr-only">Event {index + 1} of {total}</p>
-      {menuOpen && (
-        <ShareSheet
-          title={title}
-          sub={sub}
-          thumb={src ? flyerSrc(ev.flyer_url, { w: 320 }) : ''}
-          hasFlyer={!!ev.flyer_url}
-          onFriend={share}
-          onStory={() => onShareStory(ev)}
-          onSave={() => onSaveImage(ev)}
-          onCopy={() => onCopyLink(ev)}
-          onClose={closeMenu}
-        />
-      )}
     </article>
   )
 }

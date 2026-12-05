@@ -16,6 +16,12 @@
 //   GET /api/flyer?u=...&download=1&name=best-of-the-best-2026-2026-12-12
 //       -> the original bytes (or a full-size JPEG when the original is too big for a function response), sent as an
 //          attachment named <name>.<ext>. Same allow-list as above.
+//   GET /api/flyer?u=/objects/uploads/x.mov&raw=1
+//       -> 302 to the file itself, for promo / live / recap video and audio (too big for a function response).
+//          highenergy.app answers its media with CORP same-origin plus a 302 to a signed, 1-hour Google Cloud Storage
+//          url (CORS *, byte ranges); we hand the browser a fresh copy of that redirect, so <video> plays it and
+//          Save can fetch the bytes. Only a storage.googleapis.com target is followed (no open redirect).
+//          ?s=...&raw=1 redirects to the public Supabase file (no poster substitution).
 //
 // Always fetches the FULL-SIZE original (never the old app's "-thumb.webp" 800px thumbnail), then builds a WebP at
 // the requested width with sharp. The width snaps up to one of WIDTHS and is never larger than the source (no
@@ -26,7 +32,7 @@ import { isSafeKey } from '../src/lib/mediaKeys.js'
 
 const ORIGIN = 'https://highenergy.app'
 const SUPABASE_FLYERS = 'https://amcigukirevotwxzjlxq.supabase.co/storage/v1/object/public/flyers/'
-const ALLOWED = /^\/(storage\/flyers|objects\/(uploads|instagram))\/[A-Za-z0-9._~%@+\-\/]{1,200}$/
+const ALLOWED = /^\/(storage\/flyers|objects\/(uploads|instagram|reels))\/[A-Za-z0-9._~%@+\-\/]{1,200}$/
 const SB_FILE = /^[A-Za-z0-9._~%@+\-]{1,200}(\/[A-Za-z0-9._~%@+\-]{1,200}){0,3}$/
 const THUMB = /-thumb\.\w+$/i
 export const WIDTHS = [320, 480, 640, 960, 1280, 1920]
@@ -61,11 +67,12 @@ export function parseRequest(reqUrl) {
   const q = new URL(reqUrl, 'http://local').searchParams
   const w = snapWidth(q.get('w'))
   const download = q.get('download') === '1'
+  const raw = q.get('raw') === '1'
   const name = (q.get('name') || 'flyer').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'flyer'
   const u = q.get('u')
   if (u != null) {
     if (!ALLOWED.test(u) || u.includes('..') || u.includes('//') || THUMB.test(u)) return null
-    return { url: ORIGIN + u, key: u, w, download, name }
+    return { url: ORIGIN + u, key: u, w, download, name, raw }
   }
   const r = q.get('r')
   if (r != null) {
@@ -80,8 +87,8 @@ export function parseRequest(reqUrl) {
     if (!SB_FILE.test(s) || s.includes('..') || THUMB.test(s)) return null
     // A video flyer is stored as <stem>.mp4 plus <stem>-poster.jpg; asking the proxy for the video gives the poster.
     // (An animated GIF / WebP is resized by sharp as its first frame, i.e. also a still poster.)
-    const key = posterKeyForVideo(s)
-    return { url: SUPABASE_FLYERS + key, key, w, download, name }
+    const key = raw ? s : posterKeyForVideo(s)
+    return { url: SUPABASE_FLYERS + key, key, w, download, name, raw }
   }
   return null
 }
@@ -89,12 +96,27 @@ export function parseRequest(reqUrl) {
 // Flyer files never change in place (a new flyer is a new file name), so every response is cacheable for a year on
 // the CDN and in the browser; repeat opens never touch the function.
 export const CACHE = 'public, max-age=31536000, s-maxage=31536000, stale-while-revalidate=86400, immutable'
+// Media redirects: a fresh signed url is good for an hour, so the redirect itself is cached for at most 40 minutes.
+export const RAW_CACHE = 'public, max-age=600, s-maxage=1800'
+export const RAW_TARGET = /^https:\/\/storage\.googleapis\.com\/[^\s]+$/
 const EXT = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' }
 
 export default async function handler(req, res) {
   const parsed = parseRequest(req.url)
   const send = (code, body, headers = {}) => { res.statusCode = code; for (const [k, v] of Object.entries(headers)) res.setHeader(k, v); res.end(body) }
   if (!parsed) return send(400, 'Bad flyer path', { 'content-type': 'text/plain', 'cache-control': 'public, s-maxage=3600' })
+
+  if (parsed.raw) {
+    if (parsed.url.startsWith(SUPABASE_FLYERS)) return send(302, '', { location: parsed.url, 'cache-control': CACHE })
+    try {
+      const up = await fetch(parsed.url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(9000), headers: { 'user-agent': 'HighEnergyFlyerProxy/1.0' } })
+      const loc = up.headers.get('location') || ''
+      if (up.status >= 300 && up.status < 400 && RAW_TARGET.test(loc)) return send(302, '', { location: loc, 'cache-control': RAW_CACHE, 'referrer-policy': 'no-referrer' })
+      return send(up.status === 404 ? 404 : 502, 'Media not available', { 'content-type': 'text/plain', 'cache-control': 'public, s-maxage=60' })
+    } catch {
+      return send(502, 'Media fetch failed', { 'content-type': 'text/plain', 'cache-control': 'public, s-maxage=60' })
+    }
+  }
 
   try {
     let up, type = ''

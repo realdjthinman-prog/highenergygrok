@@ -1,22 +1,26 @@
-import PromoRollout from './PromoRollout'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
-import { downloadIcs } from '../lib/calendar'
-import { initialIndex, eventStatus, dateKey, todayKey } from '../lib/eventTime'
+import { initialIndex, eventStatus, dateKey, todayKey, cardDateLine, minPriceLabel } from '../lib/eventTime'
 import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { copyText } from '../lib/clipboard'
 import { saveFlyer } from '../lib/shareFlyer'
 import { shareStory } from '../lib/storyImage'
-import { eventTitle } from '../lib/text'
+import { eventTitle, calmTitle, looksLikeAddress } from '../lib/text'
+import { externalUrl } from '../lib/url'
+import { useAuth } from '../lib/auth'
+import { supabase } from '../lib/supabase'
+import { loadSavedIds, toggleSaved, withSaved, missingTable } from '../lib/savedEvents'
+import ShareSheet from './ShareSheet'
+import SignInPanel from './SignInPanel'
+import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon, CloseIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
-import FlyerViewer from './FlyerViewer'
-import { eventMedia } from '../lib/flyerMedia'
+import MediaViewer from './MediaViewer'
 import TimelineTabs from './TimelineTabs'
-import SaveFlyerButton from './SaveFlyerButton'
 import { buildTabs, tabForIndex } from '../lib/timelineTabs'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
@@ -41,11 +45,26 @@ export default function EventSwiper({ events, focusId }) {
   })
   const [selected, setSelected] = useState(home)
   const scrollRef = useRef(null)
+  const trackRef = useRef(null)
+  const [slideH, setSlideH] = useState(0)
   const stripRef = useRef(null)
   const [flyer, setFlyer] = useState(null)
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
   const follows = useFollows()
+  const { user } = useAuth()
+  const uid = user?.id || null
+  // The occurrence on screen (a series card can step to another date); the floating actions act on it.
+  const [activeEv, setActiveEv] = useState(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [signInFor, setSignInFor] = useState(null)
+  const [saved, setSaved] = useState(() => new Set())
+  useEffect(() => {
+    if (!uid) { setSaved(new Set()); return undefined }
+    let live = true
+    loadSavedIds(supabase, uid).then(({ ids }) => { if (live) setSaved(ids) })
+    return () => { live = false }
+  }, [uid])
   // A one-time nudge on Share the first time anyone opens the app (remembered per device).
   const [cueSeen, setCueSeen] = useState(() => { try { return !!localStorage.getItem('he-share-cue-seen') } catch { return true } })
   const markCueSeen = useCallback(() => { setCueSeen(true); try { localStorage.setItem('he-share-cue-seen', '1') } catch { /* private mode */ } }, [])
@@ -92,7 +111,7 @@ export default function EventSwiper({ events, focusId }) {
 
   useEffect(() => {
     function onKey(e) {
-      if (flyer) { if (e.key === 'Escape') setFlyer(null); return } // the promo lightbox has no Esc handler of its own
+      if (flyer) return // the media viewer owns the keys (Esc, arrows) while it is open
       const tag = (e.target?.tagName || '').toLowerCase()
       if (['input', 'textarea', 'select'].includes(tag) || e.target?.isContentEditable) return
       if (e.key === 'ArrowLeft') { e.preventDefault(); prev() }
@@ -129,6 +148,19 @@ export default function EventSwiper({ events, focusId }) {
     return () => clearTimeout(t)
   }, [highlightedTab])
 
+  // The carousel is as tall as the card on screen (not the tallest of ~280 cards), so scrolling stops right after
+  // its description clears the floating actions instead of running on into empty space.
+  useEffect(() => {
+    const el = trackRef.current?.children[selected]
+    if (!el) return undefined
+    const set = () => setSlideH(el.offsetHeight)
+    set()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const ro = new ResizeObserver(set)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [selected, events])
+
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0 }, [selected])
 
@@ -143,6 +175,7 @@ export default function EventSwiper({ events, focusId }) {
     const t = setTimeout(() => { id = ric(() => prefetchFlyer(src), { timeout: 3000 }) }, 900)
     return () => { clearTimeout(t); cic(id) }
   }, [events, selected])
+  const reportActive = useCallback((ev, index) => setActiveEv({ ev, index }), [])
   const openFlyer = useCallback((ev, placeholder) => setFlyer({ ev, placeholder }), [])
   const closeFlyer = useCallback(() => setFlyer(null), [])
 
@@ -196,10 +229,31 @@ export default function EventSwiper({ events, focusId }) {
     say(ok ? 'Link copied. Paste it anywhere' : 'Couldn’t copy the link')
   }, [say])
 
-  const addToCalendar = useCallback((ev) => {
-    downloadIcs(ev)
-    say('Calendar file ready. Open it to add the event')
-  }, [say])
+  // Calendar = save the event to the user's own in-app calendar (user_calendar_entries), not an .ics file.
+  // Signed out: a sign-in prompt that comes back to this event. Optimistic, rolled back on error.
+  const toggleCalendar = useCallback(async (ev) => {
+    if (!uid) { setSignInFor(ev); return }
+    const was = saved.has(ev.id)
+    setSaved(s => withSaved(s, ev.id, !was))
+    const r = await toggleSaved(supabase, { userId: uid, eventId: ev.id, saved: was })
+    if (r.error) {
+      setSaved(s => withSaved(s, ev.id, was))
+      say(missingTable(r.error) ? 'Saving events isn’t switched on yet' : 'Couldn’t update your calendar')
+      return
+    }
+    say(was ? 'Removed from your calendar' : 'Saved to your calendar')
+  }, [uid, saved, say])
+
+  // The floating bar acts on the occurrence on screen (falls back to the selected event until the slide reports in).
+  const actEv = activeEv && activeEv.index === selected ? activeEv.ev : cur
+  const actUpcoming = actEv ? eventStatus(actEv, now) !== 'past' : false
+  const actSaved = actEv ? saved.has(actEv.id) : false
+  const actTickets = actEv ? externalUrl(actEv.ticket_url) : ''
+  const actPrice = actEv ? minPriceLabel(actEv) : ''
+  const actVenue = actEv?.venue ? calmTitle(actEv.venue) : ''
+  const actSub = actEv ? [cardDateLine(actEv, now), actVenue && !looksLikeAddress(actVenue) ? actVenue : ''].filter(Boolean).join(' · ') : ''
+  const pill = 'pointer-events-auto relative flex h-14 min-w-0 flex-1 items-center justify-center rounded-2xl border border-white/20 bg-black/65 text-white/95 shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl backdrop-saturate-150 transition-transform active:scale-[0.97]'
+  const pillGold = '!border-primary/50 !bg-primary/40 !text-primary'
 
   const jumpFollowed = useCallback(() => {
     const i = nextFollowedIndex(events, follows.keys, selected, eventStatus, new Date())
@@ -207,7 +261,7 @@ export default function EventSwiper({ events, focusId }) {
   }, [events, follows.keys, selected, embla])
 
   return (
-    <section aria-roledescription="carousel" aria-label="Events in date order" className="flex h-full min-h-0 flex-col">
+    <section aria-roledescription="carousel" aria-label="Events in date order" className="relative flex h-full min-h-0 flex-col" style={{ '--actions-h': '76px' }}>
       {/* Vertical scroll is this page scroller (the original's PullToRefresh wrapper), not each slide. The tab strip
           scrolls away with the page, as in the original. The Embla viewport is overflow-hidden only; the track is flex. */}
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
@@ -224,15 +278,15 @@ export default function EventSwiper({ events, focusId }) {
           onFollowing={jumpFollowed}
         />
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
-        <div className="border-t border-border pb-6 sm:pb-12" style={{ scrollSnapAlign: 'start' }}>
+        <div className="border-t border-border pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">
           <div className="mx-auto w-full max-w-xl px-2 sm:px-4">
             {/* The original's (empty-titled) header row: it is where the desktop chevrons live. */}
             <div className="mb-2 flex items-center justify-end gap-2 sm:mb-6">
               <button type="button" className={`${arrow} hidden sm:flex`} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
               <button type="button" className={`${arrow} hidden sm:flex`} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
             </div>
-            <div className="overflow-hidden" ref={emblaRef}>
-              <div className="flex">
+            <div className="overflow-hidden transition-[height] duration-200" ref={emblaRef} style={slideH ? { height: slideH } : undefined}>
+              <div className="flex items-start" ref={trackRef}>
                 {events.map((ev, i) => (
                   <div
                     key={ev.id}
@@ -241,7 +295,7 @@ export default function EventSwiper({ events, focusId }) {
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onSaveImage={saveImage} onShareStory={storyImage} onCopyLink={copyLink} onCalendar={addToCalendar} onOpenFlyer={openFlyer} />
+                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} />
                   </div>
                 ))}
               </div>
@@ -250,26 +304,68 @@ export default function EventSwiper({ events, focusId }) {
         </div>
       </div>
 
+      {/* Floating actions for the card on screen: icon-only, 56px frosted pills hovering just above the tab bar (no solid
+          band). The card scrolls up behind them; the page's bottom padding lets its last line clear them. */}
+      {actEv && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-3.5 py-2.5" data-testid="card-actions">
+          <div className="mx-auto flex w-full max-w-xl gap-2.5" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}>
+            <button type="button" onClick={() => { markCueSeen(); setMenuOpen(true) }} aria-haspopup="dialog" aria-label="Share" data-testid="share-bar"
+              className={`${pill} ${pillGold} ${!cueSeen ? 'anim-share-cue' : ''}`}>
+              <ShareIcon width="28" height="28" />
+            </button>
+            {actUpcoming ? (
+              <button type="button" onClick={() => toggleCalendar(actEv)} aria-pressed={actSaved} aria-label={actSaved ? 'Saved to your calendar' : 'Save to your calendar'} data-testid="rail-calendar"
+                className={`${pill} ${actSaved ? pillGold : ''}`}>
+                {actSaved ? <CalendarCheckIcon width="28" height="28" /> : <CalendarPlusIcon width="28" height="28" />}
+              </button>
+            ) : (
+              <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={pill}>
+                <ClapperboardIcon width="28" height="28" />
+              </Link>
+            )}
+            {actUpcoming && actTickets && (
+              <a href={actTickets} target="_blank" rel="noopener noreferrer" aria-label={actPrice ? `Tickets, ${actPrice}` : 'Tickets'} data-testid="rail-tickets" className={pill}>
+                <TicketIcon width="28" height="28" />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
+      {menuOpen && actEv && (
+        <ShareSheet
+          title={eventTitle(actEv)}
+          sub={actSub}
+          thumb={actEv.flyer_url ? flyerSrc(actEv.flyer_url, { w: 320 }) : ''}
+          hasFlyer={!!actEv.flyer_url}
+          onFriend={() => share(actEv)}
+          onStory={() => storyImage(actEv)}
+          onSave={() => saveImage(actEv)}
+          onCopy={() => copyLink(actEv)}
+          onClose={() => setMenuOpen(false)}
+        />
+      )}
+
+      {signInFor && createPortal(
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" onClick={() => setSignInFor(null)} role="dialog" aria-modal="true" aria-label="Sign in to save events" data-testid="calendar-signin">
+          <div className="relative max-h-[90dvh] w-full max-w-md animate-sheet-in overflow-y-auto rounded-t-2xl pb-[env(safe-area-inset-bottom)]" onClick={(e) => e.stopPropagation()}>
+            <button type="button" onClick={() => setSignInFor(null)} aria-label="Close" className="absolute right-2 top-2 z-10 flex h-11 w-11 items-center justify-center text-muted-foreground"><CloseIcon width="18" height="18" /></button>
+            <SignInPanel next={`/?focus=${encodeURIComponent(signInFor.id)}`} title="Sign in to save events" blurb="Saved events go to your own calendar in High Energy." />
+          </div>
+        </div>,
+        document.body,
+      )}
+
       {notice && createPortal(
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar)+1rem)] z-40 flex justify-center px-4" role="status" data-testid="notice">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar)+76px+0.5rem)] z-40 flex justify-center px-4" role="status" data-testid="notice">
           <span className="animate-sheet-in rounded-full bg-surface/95 px-4 py-2 text-sm ring-1 ring-white/15 backdrop-blur-xl">{notice}</span>
         </div>,
         document.body,
       )}
 
-      {/* Still flyer with no promo / live media: the fast viewer (instant open, pinch, Download). Video / animated flyers
-          and events with promo flyers or media: the promo rollout lightbox (plays the video, strip of flyers, Save flyer). */}
-      {flyer && (eventMedia(flyer.ev).type === 'image' && !(flyer.ev.media_count > 0)
-        ? <FlyerViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} onNotice={say} />
-        : (
-          <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={closeFlyer} role="dialog" aria-modal="true" aria-label={`${eventTitle(flyer.ev)} flyer`}>
-            <PromoRollout ev={flyer.ev} />
-            <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={closeFlyer} aria-label="Close flyer">✕</button>
-            <div className="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-0 right-0 flex justify-center" onClick={(e) => e.stopPropagation()}>
-              <SaveFlyerButton ev={flyer.ev} variant="sheet" />
-            </div>
-          </div>
-        ))}
+      {/* One viewer for every flyer: the main flyer first, then the event's approved extra flyers and promo / live /
+          recap media (swipe), each with one Save. */}
+      {flyer && <MediaViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} />}
     </section>
   )
 }

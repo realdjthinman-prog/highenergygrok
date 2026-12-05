@@ -11,6 +11,7 @@ import SignIn from './pages/SignIn'
 import ResetPassword from './pages/ResetPassword'
 import MyEvents from './pages/MyEvents'
 import RequireAuth from './components/RequireAuth'
+import EventRecap from './pages/EventRecap'
 
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
@@ -34,6 +35,7 @@ export default function App() {
         <Route path="/me/events" element={<RequireAuth title="Sign in to see your events" blurb=""><MyEvents /></RequireAuth>} />
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/events/:id/recap" element={<EventRecap />} />
       </Routes>
     </AppShell>
   )
