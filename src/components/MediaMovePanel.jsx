@@ -7,15 +7,21 @@ import { runMediaMove, summarize } from '../lib/mediaMove'
 export default function MediaMovePanel() {
   const [busy, setBusy] = useState(false)
   const [line, setLine] = useState('')
+  const [keysLine, setKeysLine] = useState('')
+  const [keysOk, setKeysOk] = useState(null)
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
 
   async function start() {
-    setBusy(true); setError(''); setResult(null)
+    setBusy(true); setError(''); setResult(null); setKeysLine(''); setKeysOk(null)
     try {
       const token = (await supabase.auth.getSession())?.data?.session?.access_token
       if (!token) throw new Error('Sign in again first')
       const status = await runMediaMove({ token, onProgress: (step, j) => {
+        if (step === 'check') {
+          if (j.ok) { setKeysLine('R2 keys OK'); setKeysOk(true) }
+          return
+        }
         const s = summarize(j.status)
         setLine(step === 'listed' ? `Listed ${s.total} files` : step === 'copy' ? `Copying… ${s.copied + s.verified} of ${s.total} copied` : `Checking… ${s.verified} of ${s.total} verified`)
       } })
@@ -33,6 +39,7 @@ export default function MediaMovePanel() {
       <button type="button" disabled={busy} onClick={start} className="min-h-[44px] w-full rounded-control bg-brand px-4 text-sm font-bold text-brand-fg disabled:opacity-60">
         {busy ? 'Working… keep this page open' : result ? 'Run again' : 'Copy media to R2'}
       </button>
+      {keysLine && <p className={`text-sm ${keysOk ? 'text-green-400' : 'text-red-400'}`}>{keysLine}</p>}
       {busy && line && <p className="text-sm text-gray-300">{line}</p>}
       {result && (
         <div className="text-sm">

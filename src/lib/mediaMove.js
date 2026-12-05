@@ -1,5 +1,6 @@
-// Drives api/media-migrate.js from the admin button on /profile: seed, then copy until nothing is left, then verify
-// until nothing is left. Each call works for ~40 s; the loop stops when a call processes nothing.
+// Drives api/media-migrate.js from the admin button on /profile: seed, then a keys preflight, then copy until
+// nothing is left, then verify until nothing is left. Each call works for ~40 s; the loop stops when a call
+// processes nothing. A failed preflight throws and never starts the copy.
 export async function runMediaMove({ token, fetchImpl = fetch, onProgress = () => {}, maxCalls = 200 }) {
   const call = async (action) => {
     const r = await fetchImpl('/api/media-migrate', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action }) })
@@ -9,6 +10,8 @@ export async function runMediaMove({ token, fetchImpl = fetch, onProgress = () =
   }
   let last = await call('seed'); onProgress('listed', last)
   let calls = 1
+  last = await call('check'); onProgress('check', last); calls++
+  if (!last.ok) throw new Error(last.error || last.keys || 'R2 keys are not working')
   for (const action of ['copy', 'verify']) {
     for (;;) {
       if (++calls > maxCalls) throw new Error('Stopped after too many calls; press the button again to continue')

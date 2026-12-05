@@ -130,7 +130,7 @@ const authFetch = async (url, init) => {
   if (String(url).endsWith('/rpc/he_is_admin')) return new Response(JSON.stringify(init.headers.Authorization === 'Bearer admin-jwt'), { status: 200 })
   return new Response('', { status: 404 })
 }
-const call = async (auth, body, env = ENV) => { const o = res(); await handler({ method: 'POST', headers: auth ? { authorization: auth } : {}, body }, o, { env, rpc: rpcOk, fetch: authFetch }); return o }
+const call = async (auth, body, env = ENV, extra = {}) => { const o = res(); await handler({ method: 'POST', headers: auth ? { authorization: auth } : {}, body }, o, { env, rpc: rpcOk, fetch: authFetch, ...extra }); return o }
 assert.equal((await call('', { action: 'status' })).statusCode, 401)
 assert.equal((await call('Bearer wrong', { action: 'status' })).statusCode, 401)
 assert.equal((await call('Bearer user-jwt', { action: 'status' })).statusCode, 401, 'signed in but not an admin')
@@ -140,4 +140,38 @@ o = await call('Bearer migrate-secret-123', { action: 'nuke' }); assert.equal(o.
 o = await call('Bearer migrate-secret-123', { action: 'status' }, { ...ENV, R2_SECRET_ACCESS_KEY: '' }); assert.equal(o.statusCode, 500); assert.match(o.body.error, /R2_SECRET_ACCESS_KEY/)
 assert.ok(!JSON.stringify(o.body).includes('SECRET"') && !JSON.stringify(o.body).includes('AKID'), 'no key values in responses')
 o = await call('Bearer migrate-secret-123', { action: 'status' }, { ...ENV, MIGRATE_SECRET: '' }); assert.equal(o.statusCode, 401, 'no MIGRATE_SECRET set -> the secret path is closed')
+
+// check: preflight + shape. Short test keys still report "R2 keys OK" when the PUT+DELETE works.
+o = await call('Bearer migrate-secret-123', { action: 'check' }, ENV, { preflight: async () => ({ ok: true }) })
+assert.equal(o.statusCode, 200)
+assert.equal(o.body.ok, true)
+assert.equal(o.body.keys, 'R2 keys OK')
+assert.equal(o.body.shape.ok, false, 'test keys are not 32/64 hex')
+assert.ok(o.body.shape.issues.some(s => /R2_ACCESS_KEY_ID length is 4/.test(s)))
+assert.ok(!JSON.stringify(o.body).includes('SECRET"') && !JSON.stringify(o.body).includes('AKID'), 'no key values in check')
+
+o = await call('Bearer migrate-secret-123', { action: 'check' }, { ...ENV, R2_ACCESS_KEY_ID: 'x'.repeat(40), R2_SECRET_ACCESS_KEY: 'y'.repeat(40) }, {
+  preflight: async () => ({ ok: false, error: 'R2 PUT 400 InvalidArgument: Credential access key has length 40, should be 32' }),
+})
+assert.equal(o.statusCode, 200)
+assert.equal(o.body.ok, false)
+assert.match(o.body.error, /R2_ACCESS_KEY_ID length is 40 \(non-hex\), should be 32 hex characters/)
+assert.match(o.body.error, /R2_SECRET_ACCESS_KEY length is 40 \(non-hex\), should be 64 hex characters/)
+assert.match(o.body.error, /R2 PUT 400 InvalidArgument: Credential access key has length 40, should be 32/)
+assert.ok(!JSON.stringify(o.body).includes('x'.repeat(40)) && !JSON.stringify(o.body).includes('y'.repeat(40)))
+
+// copyOne surfaces the parsed R2 XML error in the manifest error string
+const boom = async (input, init = {}) => {
+  const req = input instanceof Request ? input : new Request(input, init)
+  if (req.url.startsWith('https://acct.r2.cloudflarestorage.com/')) {
+    return new Response('<Error><Code>InvalidArgument</Code><Message>Credential access key has length 40, should be 32</Message></Error>', { status: 400 })
+  }
+  const headers = { 'content-type': 'image/jpeg', 'content-length': String(IMG.length) }
+  return new Response(IMG, { status: 200, headers })
+}
+const r2boom = makeR2(r2Config(ENV), boom)
+out = await copyOne({ key: 'legacy/storage/flyers/img_7128.jpg', src: 'https://highenergy.app/storage/flyers/a.jpeg' }, r2boom, boom)
+assert.equal(out.ok, false)
+assert.equal(out.info.error, 'R2 PUT 400 InvalidArgument: Credential access key has length 40, should be 32')
+
 console.log('media-migrate tests passed')
