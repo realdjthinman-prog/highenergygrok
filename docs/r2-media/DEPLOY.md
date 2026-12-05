@@ -134,8 +134,7 @@ the 2026-12-05 release), so it goes after the release paste steps you've already
     *Expected:* `still_legacy_refs` 0-1 (only the dead thumbnail), `failed 0`.
     Tickets: confirmed 2026-12-05 that nothing sells tickets on the old highenergy.app (Replit) site, so shutting
     Replit down does not stop ticket sales.
-    Possible cleanup (needs your OK; not done here): the Profile page still says "Ticket purchases are still on
-    highenergy.app", which now looks stale.
+    The stale Profile line "Ticket purchases are still on highenergy.app" was removed on this branch (OKed 2026-12-05).
     Then stop the Replit deployment (Replit -> the event-horizon repl -> Deployments -> **Shut down**). Don't delete the
     repl or its object storage yet: wait another week, then delete.
     *Expected:* the feed, old flyers, videos and link previews all still work with Replit stopped.

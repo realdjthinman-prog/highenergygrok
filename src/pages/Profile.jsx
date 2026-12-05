@@ -92,7 +92,6 @@ export default function Profile() {
       ) : (
         <Link to="/signin?next=%2Fprofile" className="flex min-h-[48px] items-center justify-center rounded-control bg-brand font-bold text-brand-fg">Sign in</Link>
       )}
-      <p className="px-1 text-xs text-gray-500">Ticket purchases are still on <a href="https://highenergy.app" target="_blank" rel="noopener noreferrer" className="underline">highenergy.app</a>.</p>
 
       <Entertainers />
 
