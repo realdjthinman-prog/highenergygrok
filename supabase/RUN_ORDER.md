@@ -1,5 +1,7 @@
 # Run order for the user (Supabase SQL editor). One list, in order. Each step says what you should see; only report a mismatch or an error.
 
+> **Release 2026-12-05:** the next deploy (series detection, video flyers, sign-in, flyer dedup, duplicate merge, UI) is one list in [DEPLOY_2026-12-05.md](https://github.com/realdjthinman-prog/highenergygrok/blob/release/2026-12-05/supabase/DEPLOY_2026-12-05.md). It replaces section C below. Sections A and B are already done.
+
 Base = https://github.com/realdjthinman-prog/highenergygrok/blob/main/ (open a file, press "Copy raw file", paste in the SQL editor, Run).
 These main-branch links work after the matching PR is merged (PR #11 for section A, the series-detection PR for section C). Until then, the same paths are on `original-feed-rules` (A/B) and `feat/series-auto-detect` (C).
 
