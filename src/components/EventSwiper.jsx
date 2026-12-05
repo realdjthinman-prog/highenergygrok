@@ -7,6 +7,8 @@ import { initialIndex, eventStatus, dateKey, todayKey } from '../lib/eventTime'
 import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
+import { copyText } from '../lib/clipboard'
+import { saveFlyer } from '../lib/saveFlyer'
 import { eventTitle } from '../lib/text'
 import { flyerSrc, FLYER_FULLSCREEN_W } from '../lib/flyer'
 import TimelineTabs from './TimelineTabs'
@@ -136,6 +138,19 @@ export default function EventSwiper({ events, focusId }) {
     return r
   }, [markCueSeen, say])
 
+  const saveImage = useCallback(async (ev) => {
+    say('Preparing the flyer…')
+    const r = await saveFlyer(ev)
+    if (r === 'saved') say('Flyer saved to your downloads')
+    else if (r === 'failed') say('Couldn’t save this flyer')
+    else setNotice('')
+  }, [say])
+
+  const copyLink = useCallback(async (ev) => {
+    const ok = await copyText(buildEventShare(ev, new Date()).copyText)
+    say(ok ? 'Link copied. Paste it anywhere' : 'Couldn’t copy the link')
+  }, [say])
+
   const addToCalendar = useCallback((ev) => {
     downloadIcs(ev)
     say('Calendar file ready. Open it to add the event')
@@ -165,9 +180,9 @@ export default function EventSwiper({ events, focusId }) {
         />
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="border-t border-border pb-6 sm:pb-12" style={{ scrollSnapAlign: 'start' }}>
-          <div className="mx-auto w-full max-w-xl px-4">
+          <div className="mx-auto w-full max-w-xl px-2 sm:px-4">
             {/* The original's (empty-titled) header row: it is where the desktop chevrons live. */}
-            <div className="mb-4 flex items-center justify-end gap-2 sm:mb-6">
+            <div className="mb-2 flex items-center justify-end gap-2 sm:mb-6">
               <button type="button" className={`${arrow} hidden sm:flex`} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
               <button type="button" className={`${arrow} hidden sm:flex`} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
             </div>
@@ -181,7 +196,7 @@ export default function EventSwiper({ events, focusId }) {
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
+                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onSaveImage={saveImage} onCopyLink={copyLink} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
                   </div>
                 ))}
               </div>
