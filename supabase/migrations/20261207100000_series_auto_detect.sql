@@ -31,12 +31,21 @@
 -- HARD RULE (continued): end_series / reopen_series / unhide_series_batch only set is_hidden; they never delete.
 -- Generated-copy removal (archive then delete) is owned by branch original-feed-rules, not this file.
 --
--- Idempotent. Needs pg_trgm (installed in schema "extensions", as Supabase does). Independent of the feed on
--- original-feed-rules (PR #11, migration 20261207000000): this file does not create or replace events_feed,
--- main_page_status, or any feed object. Both only read/write recurring_group_id (uuid stored as text).
--- Run AFTER 20261207000000_original_feed_rules.sql.
+-- Idempotent. Needs pg_trgm in schema "extensions" (this file uses extensions.gin_trgm_ops and
+-- extensions.similarity). "create extension if not exists ... with schema extensions" is a no-op when
+-- pg_trgm is already installed in another schema (often public), so the block below moves it if needed.
+-- Independent of the feed on original-feed-rules (PR #11, migration 20261207000000): this file does not
+-- create or replace events_feed, main_page_status, or any feed object. Both only read/write
+-- recurring_group_id (uuid stored as text). Run AFTER 20261207000000_original_feed_rules.sql.
 
-create extension if not exists pg_trgm with schema extensions;
+create schema if not exists extensions;
+do $$ begin
+  if exists (select 1 from pg_extension where extname='pg_trgm') then
+    alter extension pg_trgm set schema extensions;
+  else
+    create extension pg_trgm with schema extensions;
+  end if;
+end $$;
 
 do $$ begin
   if to_regclass('public.people') is null or to_regclass('public.event_people') is null then
