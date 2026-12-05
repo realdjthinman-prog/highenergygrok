@@ -1,9 +1,22 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
+import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, seriesName } from '../lib/series'
+import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MAX_SECONDS, buildAnalyseRequest, formatBytes, formatDuration, validateFlyerFile } from '../lib/flyerMedia'
+import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
+import { useAuth } from '../lib/auth'
+import { friendlyAuthError } from '../lib/authCore'
+import SubmitResult from '../components/SubmitResult'
+import { describeResult, discardsUpload } from '../lib/submitResult'
+import { showToast } from '../lib/toast'
+import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
+import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
+
+// Public anon key (same one as src/lib/supabase.js); not a secret.
+const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
 
 // Small badge shown next to the date when the analysis inferred the year or wants a second look
 function DateBadge({ meta }) {
@@ -13,6 +26,59 @@ function DateBadge({ meta }) {
     <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-raised text-gray-300'}`}>
       {check ? 'Check date' : 'Year inferred'}
     </span>
+  )
+}
+
+// Series detection result for the event being created. Non-blocking: 'auto' matches are linked unless the user says
+// otherwise, 'suggest' matches are linked only if the user taps "Link it", 'duplicate' is a heads-up.
+export function SeriesControl({ match, choice, onChoice, eventDate, venue }) {
+  if (!match) return null
+  const name = seriesName(match, venue)
+  const cadence = cadenceLabel({ frequency: match.frequency, day_of_week: match.day_of_week, monthly_ordinal: match.monthly_ordinal, date: eventDate })
+  const facts = [match.occurrences > 1 ? cadence : null, `${match.occurrences} ${match.occurrences === 1 ? 'date' : 'dates'}`].filter(Boolean).join(' · ')
+  const linked = choice === 'link' || (match.band === 'auto' && choice !== 'none')
+  const btn = 'underline decoration-white/30 underline-offset-2 text-gray-300 hover:text-white'
+  if (match.band === 'duplicate') {
+    return (
+      <p className="text-xs text-amber-300" data-testid="series-duplicate">
+        {name} already has an event on this date. Is this the same flyer uploaded twice?
+      </p>
+    )
+  }
+  return (
+    <div className="text-xs rounded-control bg-raised/60 px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="series-control" data-linked={linked}>
+      {linked ? (
+        <>
+          <span className="text-gray-200">🔁 Part of series: <span className="font-medium text-white">{name}</span></span>
+          <span className="text-gray-400">{facts}</span>
+          <button type="button" className={btn} onClick={() => onChoice(match.band === 'auto' ? 'none' : 'auto')}>
+            {match.band === 'auto' ? 'Not part of a series?' : 'Undo'}
+          </button>
+          <span className="basis-full text-gray-500">This date keeps its own flyer, lineup, hosts, tickets and times.</span>
+        </>
+      ) : match.band === 'suggest' ? (
+        <>
+          <span className="text-gray-300">Looks like part of <span className="font-medium text-white">{name}</span> ({facts})</span>
+          <button type="button" className={btn} onClick={() => onChoice('link')}>Link it</button>
+        </>
+      ) : (
+        <>
+          <span className="text-gray-400">Not linked to {name}.</span>
+          <button type="button" className={btn} onClick={() => onChoice('auto')}>Undo</button>
+        </>
+      )}
+    </div>
+  )
+}
+
+// Early warning from the browser's SHA-256: never blocks; submit_flyer makes the real decision.
+function DupNotice({ hits, date }) {
+  const m = precheckMessage(hits, date)
+  if (!m) return null
+  return (
+    <div data-testid="dup-notice" role="status" className={`rounded-control border p-3 text-xs ${m.level === 'dup' ? 'border-amber-500/50 bg-amber-500/10 text-amber-200' : 'border-white/10 bg-raised text-gray-300'}`}>
+      {m.text} <a href={`/?focus=${encodeURIComponent(m.eventId)}`} className="underline">Open it</a>
+    </div>
   )
 }
 
@@ -57,10 +123,14 @@ function Field({ id, label, children }) {
   )
 }
 
-function isImageFile(f) {
-  if (f.type && f.type.startsWith('image/')) return true
-  return /\.(jpe?g|png|gif|webp|heic|heif|avif)$/i.test(f.name || '')
+// Preview of the chosen flyer: an image, or a muted looping <video> for a video flyer.
+function FlyerPreview({ src, isVideo, className }) {
+  if (isVideo) return <video src={src} muted loop autoPlay playsInline controls className={className} aria-label="Flyer preview" />
+  return <img src={src} alt="Flyer preview" className={className} />
 }
+
+// Problems with the file itself (type, size, length) send the user back to the picker instead of the retry screen.
+const FILE_PROBLEMS = new Set(['type', 'size', 'duration', 'empty', 'none'])
 
 const inputClass = 'w-full bg-raised rounded-control px-4 py-3 text-white placeholder:text-gray-500 [color-scheme:dark]'
 
@@ -85,9 +155,24 @@ const LOW_CONF = 0.7
 
 export default function CreateEvent() {
   const nav = useNavigate()
+  const auth = useAuth()
+  // /create?event=<id> (from My events, "Add or replace flyer"): this flyer is for that event.
+  const [params] = useSearchParams()
+  const targetId = params.get('event')
+  const [target, setTarget] = useState(null)
+  const [targetMode, setTargetMode] = useState('auto')
+  useEffect(() => {
+    if (!targetId) return
+    let live = true
+    supabase.from('events').select('id, title, event_date, owner_id').eq('id', targetId).maybeSingle().then(({ data }) => { if (live) setTarget(data || null) }, () => {})
+    return () => { live = false }
+  }, [targetId])
   const [step, setStep] = useState(1)
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
+  const [previewIsVideo, setPreviewIsVideo] = useState(false)
+  const [analyzeNote, setAnalyzeNote] = useState('')
+  const [noEventInfo, setNoEventInfo] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [form, setForm] = useState({
@@ -103,10 +188,19 @@ export default function CreateEvent() {
   const [sponsors, setSponsors] = useState([])
   const [igTags, setIgTags] = useState([])
   const [genreTags, setGenreTags] = useState([])
+  // Organizers/entertainers the flyer analysis saw (text or logo) but was not sure enough to fill in: one tap to add.
+  const [suggestions, setSuggestions] = useState({ promoters: [], entertainers: [], hosts: [], sponsors: [] })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [dupHits, setDupHits] = useState([])
+  const [result, setResult] = useState(null) // submit_flyer answer that needs the user (duplicate / ask / pending)
+  const submitRef = useRef(null) // { args, media } of the last upload, reused for the follow-up choice (no re-upload)
+  const shaRef = useRef(null) // { file, sha } browser SHA-256 of the picked file (warning only)
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
+  const [seriesMatch, setSeriesMatch] = useState(null)
+  const [seriesChoice, setSeriesChoice] = useState('auto') // 'auto' = follow the matcher, 'none' = not a series, 'link' = accepted suggestion
+  const seriesKeyRef = useRef(null)
   // Venue / people matching (match_entities): selections the user can override, the AI values (for flyer_corrections),
   // and the venue fields the current venue match was made for (re-checked when the user edits them).
   const [matchStatus, setMatchStatus] = useState('idle') // idle | loading | ready | unavailable
@@ -114,6 +208,7 @@ export default function CreateEvent() {
   const [original, setOriginal] = useState(null)
   const [matchedVenueKey, setMatchedVenueKey] = useState('')
   const previewRef = useRef(null)
+  const preparedRef = useRef(null) // { file, prepared } from prepareFlyerMedia (poster + frames), reused by Try again and publish
   const libraryRef = useRef(null)
   const cameraRef = useRef(null)
 
@@ -129,18 +224,38 @@ export default function CreateEvent() {
 
   async function handleFile(f) {
     if (!f) return
-    if (!isImageFile(f)) {
-      setError('Please choose an image file (photo or flyer).')
+    const check = validateFlyerFile(f)
+    if (!check.ok) {
+      setError(check.message)
       return
     }
+    setError('')
+    preparedRef.current = null
     if (previewRef.current) URL.revokeObjectURL(previewRef.current)
     const url = URL.createObjectURL(f)
     previewRef.current = url
     setFile(f)
     setPreview(url)
+    setPreviewIsVideo(check.kind === 'video')
     setStep(2)
+    setDupHits([])
+    shaRef.current = null
+    sha256OfBlob(f).then(sha => {
+      if (!sha) return
+      shaRef.current = { file: f, sha }
+      return precheckDuplicate(supabase, sha).then(h => { if (shaRef.current?.file === f) setDupHits(h) })
+    }).catch(() => {})
     await analyzeFlyer(f)
   }
+
+  // once the date is known, re-check: the same file on the same date is "already posted"; on another date it's fine
+  useEffect(() => {
+    const cur = shaRef.current
+    if (!cur?.sha || !form.event_date) return
+    let live = true
+    precheckDuplicate(supabase, cur.sha, form.event_date).then(h => { if (live && shaRef.current === cur) setDupHits(h) })
+    return () => { live = false }
+  }, [form.event_date])
 
   function onFile(e) {
     const f = e.target.files?.[0]
@@ -159,27 +274,33 @@ export default function CreateEvent() {
     setAnalyzing(true)
     setError('')
     setPartial(false)
+    setNoEventInfo(false)
     setDateMeta(null)
     setSelections({ venue: null, people: [] })
     setMatchStatus('idle')
     setOriginal(null)
     try {
-      const base64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(reader.result.split(',')[1])
-        reader.onerror = reject
-        reader.readAsDataURL(imageFile)
-      })
+      // Images go as they always did; videos / animated flyers are reduced to a few frames in the browser first.
+      let prepared = preparedRef.current?.file === imageFile ? preparedRef.current.prepared : null
+      if (!prepared) {
+        setAnalyzeNote('')
+        prepared = await prepareFlyerMedia(imageFile, {
+          onStep: (what, i, n) => setAnalyzeNote(what === 'frames' ? `Reading frame ${i} of ${n}` : 'Preparing the poster'),
+        })
+        preparedRef.current = { file: imageFile, prepared }
+      }
+      setAnalyzeNote('')
+      const requestBody = buildAnalyseRequest(prepared.frames, { kind: prepared.analyseKind, durationSeconds: prepared.duration })
 
       const url = 'https://amcigukirevotwxzjlxq.supabase.co/functions/v1/analyse-flyer'
       const res = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA',
-          'apikey': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
+          'Authorization': `Bearer ${auth.accessToken || ANON_KEY}`, // the user's JWT (analyse-flyer can require it)
+          'apikey': ANON_KEY
         },
-        body: JSON.stringify({ imageBase64: base64, mimeType: imageFile.type || 'image/jpeg' })
+        body: JSON.stringify(requestBody)
       })
 
       const text = await res.text()
@@ -213,6 +334,7 @@ export default function CreateEvent() {
       if (Array.isArray(data.sponsors)) setSponsors(data.sponsors)
       if (Array.isArray(data.ig_tags)) setIgTags(data.ig_tags)
       if (Array.isArray(data.genre_tags)) setGenreTags(data.genre_tags)
+      setSuggestions({ promoters: [], entertainers: [], hosts: [], sponsors: [], ...(data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : {}) })
 
       setDateMeta({
         raw_date_text: data.raw_date_text || '',
@@ -230,10 +352,13 @@ export default function CreateEvent() {
       })
       setPartial(!!data._partial)
       await applyMatches(data, nextForm)
+      // A promo clip with no readable event details: low confidence, so the user fills the form in by hand.
+      setNoEventInfo(!!data.no_event_info && (data.frames_analysed || 1) > 1)
       // Review-first: skip the long form so the user can confirm and publish immediately
-      setStep(4)
+      setStep(data.no_event_info && (data.frames_analysed || 1) > 1 ? 3 : 4)
     } catch (err) {
       setError(err.message || 'Analysis failed')
+      if (FILE_PROBLEMS.has(err?.code)) setStep(1) // too big / too long / unsupported: pick another file
       // Stay on the analyze step with retry — do not dump an empty form
     } finally {
       setAnalyzing(false)
@@ -281,11 +406,58 @@ export default function CreateEvent() {
     await recheckVenue()
   }
 
+  // Add a suggested name (organizer / entertainer) the user confirmed. People are matched again so the new one gets
+  // the same link-or-new choice as the rest; earlier choices are kept.
+  async function addSuggestion(field, name) {
+    const lists = { promoters, entertainers, hosts }
+    if (field === 'sponsors') {
+      setSponsors(prev => (prev.includes(name) ? prev : [...prev, name]))
+    } else {
+      const next = { ...lists, [field]: lists[field].includes(name) ? lists[field] : [...lists[field], name] }
+      if (field === 'promoters') { setPromoters(next.promoters); if (!form.promoter) updateField('promoter', name) }
+      if (field === 'entertainers') setEntertainers(next.entertainers)
+      if (field === 'hosts') setHosts(next.hosts)
+      const people = flyerPeople(next)
+      const prior = selections.people
+      let matches = null
+      const { data: m, error: mErr } = await supabase.rpc('match_entities', {
+        p_venue: null,
+        p_people: people.map(p => (p.type ? { name: p.name, role: p.role, type: p.type } : { name: p.name, role: p.role }))
+      })
+      if (!mErr && m) matches = m
+      const fresh = initialSelections(matches, people).people
+      setSelections(s => ({
+        ...s,
+        people: fresh.map(f => prior.find(o => o.name === f.name && o.role === f.role) || f)
+      }))
+    }
+    setSuggestions(prev => ({ ...prev, [field]: (prev[field] || []).filter(x => x.name !== name) }))
+  }
+
   const setVenueSel = (next) => setSelections(s => ({ ...s, venue: next }))
   const setPersonSel = (i, next) => setSelections(s => ({ ...s, people: s.people.map((p, j) => (j === i ? next : p)) }))
   const matchPanel = (
     <MatchPanel status={matchStatus} selections={selections} venueLabel={form.venue || form.venue_address} onVenue={setVenueSel} onPerson={setPersonSel} />
   )
+
+  // Ask the series matcher whenever the fields it uses change (debounced). Never blocks publishing.
+  const matchedVenueId = /^[0-9a-f-]{36}$/i.test(String(selections.venue?.choice || '')) ? selections.venue.choice : null
+  useEffect(() => {
+    if (step < 3 || !form.title || !form.event_date) { setSeriesMatch(null); return }
+    let cancelled = false
+    const t = setTimeout(async () => {
+      const m = await previewSeriesMatch({
+        title: form.title, event_date: form.event_date, start_time: form.start_time,
+        venue_id: matchedVenueId, venue: form.venue, venue_address: form.venue_address,
+        promoters: [form.promoter, ...promoters, ...hosts],
+      }).catch(() => null)
+      if (cancelled) return
+      if ((seriesKeyRef.current || null) !== (m?.group_key || null)) setSeriesChoice('auto') // a different series: reset the choice
+      seriesKeyRef.current = m?.group_key || null
+      setSeriesMatch(m)
+    }, 400)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [step, form.title, form.event_date, form.start_time, form.venue, form.venue_address, form.promoter, promoters, hosts, matchedVenueId])
 
   const flags = reviewFlags(dateMeta, tiers)
   const lowConf = (key) => typeof dateMeta?.confidence?.[key] === 'number' && dateMeta.confidence[key] < LOW_CONF
@@ -310,18 +482,30 @@ export default function CreateEvent() {
     setLoading(true)
     setError('')
     try {
-      const ext = file.name.split('.').pop()
-      const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
-      const { error: upErr } = await supabase.storage.from('flyers').upload(path, file)
-      if (upErr) throw upErr
-      const { data: urlData } = supabase.storage.from('flyers').getPublicUrl(path)
+      // Images upload as before. A video / animated flyer uploads its original plus a JPEG poster; flyer_url is the
+      // poster (always a static image), the original is attached after publish (see attachFlyerMedia).
+      let prepared = preparedRef.current?.file === file ? preparedRef.current.prepared : null
+      if (!prepared) {
+        prepared = await prepareFlyerMedia(file)
+        preparedRef.current = { file, prepared }
+      }
+      if (!auth.user) throw new Error('Sign in to post')
+      const uploadFile = prepared.uploadFile || file // HEIC is uploaded as the browser-made JPEG
+      const media = await uploadFlyerMedia(supabase, uploadFile, prepared, { userId: auth.user.id })
+      // fingerprint of the bytes as stored (signed by the server); if the function is unavailable, the browser SHA is
+      // sent unverified and the event is still created
+      const animated = media.flyer_media_type && media.flyer_media_type !== 'image'
+      const serverFp = await serverFingerprint({
+        url: animated ? media.flyer_media_url : media.flyer_url, posterUrl: animated ? media.flyer_url : null, token: auth.accessToken,
+      }).catch(() => null)
+      const browserSha = shaRef.current?.file === file && uploadFile === file ? shaRef.current.sha : null
 
       const { startsAt, endsAt } = formInstants(form.event_date, form.start_time, form.end_time, dateMeta?.tz)
 
       const event = {
         title: form.title,
         description: form.description || null,
-        flyer_url: urlData.publicUrl,
+        flyer_url: media.flyer_url,
         venue: form.venue,
         venue_address: form.venue_address || null,
         event_date: form.event_date,
@@ -350,16 +534,71 @@ export default function CreateEvent() {
       }
 
       // One transaction: venue (linked or new), event, people + event_people, and the AI-vs-form corrections.
+      // Series: the database links 'auto' matches itself when the event is saved. "Not part of a series" opts this
+      // event out (publish_event passes the column through once the series migration is applied); an accepted
+      // suggestion is linked right after publishing.
+      if (seriesMatch?.band === 'auto' && seriesChoice === 'none') event.series_opt_out = true
+      const linkTo = seriesMatch?.band === 'suggest' && seriesChoice === 'link' ? seriesMatch.group_key : null
+
       const people = flyerPeople({ entertainers, hosts, promoters })
       const args = publishPayload({ event, form, tz: dateMeta?.tz, selections, people, original })
-      const { data: published, error: pubErr } = await supabase.rpc('publish_event', args)
-      if (pubErr) throw pubErr
-      nav(published?.event_id ? `/?focus=${encodeURIComponent(published.event_id)}` : '/')
+      // submit_flyer (signed-in only) decides: new event, already posted, promo flyer for an existing event, or a
+      // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
+      submitRef.current = {
+        media,
+        series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
+        args: { ...args, p_fp: fpForSubmit(media, serverFp, browserSha),
+                p_extracted: { event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null } },
+      }
+      await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {
-      setError(err.message || 'Failed to create event')
+      setError(/sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
     } finally {
       setLoading(false)
     }
+  }
+
+  async function sendSubmit(choice) {
+    const cur = submitRef.current
+    if (!cur) return
+    const { data: res, error: err } = await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
+    if (err) throw err
+    const d = describeResult(res)
+    if (discardsUpload(res)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    if (d.navigate) {
+      submitRef.current = null
+      setResult(null)
+      if (d.toast) {
+        showToast({
+          text: d.title + (d.body ? `. ${d.body}` : ''),
+          ...(d.undo && res.media_id ? { actionLabel: 'Undo', onAction: () => supabase.rpc('remove_event_media', { p_media_id: res.media_id })
+            .then(({ error: e }) => showToast({ text: e ? `Couldn’t undo: ${e.message}` : 'Removed that flyer and what it added.' })) } : {}),
+        })
+      }
+      // Series: an accepted suggestion is linked once the new event exists; "Not part of a series" is unlinked as belt and braces.
+      if (res?.action === 'created' && res.event_id && cur.series) {
+        if (cur.series.linkTo) await linkEventSeries(res.event_id, cur.series.linkTo).catch(() => {}) // the event is saved either way
+        if (cur.series.optOut) await unlinkEventSeries(res.event_id).catch(() => {})
+      }
+      nav(res?.event_id ? `/?focus=${encodeURIComponent(res.event_id)}` : '/')
+      return
+    }
+    setResult(res)
+  }
+
+  async function chooseResult(choice) {
+    setLoading(true); setError('')
+    try { await sendSubmit({ action: choice, event_id: result?.event_id, media_id: result?.flyer?.media_id || null }) }
+    catch (err) { setError(err.message || 'Could not save') }
+    finally { setLoading(false) }
+  }
+
+  function closeResult() {
+    // cancelled / done without saving: give the uploaded files back (the sweep removes them if nothing uses them)
+    const cur = submitRef.current
+    if (cur && result && !['pending'].includes(result.action)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    submitRef.current = null
+    setResult(null)
   }
 
   function ReviewFlagsBanner({ compact }) {
@@ -380,8 +619,29 @@ export default function CreateEvent() {
     )
   }
 
+  const suggestionRows = [['promoters', 'Organizer?'], ['entertainers', 'Entertainer?'], ['hosts', 'Host?'], ['sponsors', 'Sponsor?']]
+    .flatMap(([field, label]) => (suggestions[field] || []).map(sg => ({ field, label, sg })))
   const peopleLines = (
     <>
+      {suggestionRows.length > 0 && (
+        <div className="space-y-1.5" data-testid="people-suggestions">
+          <p className="text-xs text-gray-400">Spotted on the flyer, not sure enough to fill in:</p>
+          <div className="flex flex-wrap gap-2">
+            {suggestionRows.map(({ field, label, sg }) => (
+              <button
+                key={`${field}:${sg.name}`}
+                type="button"
+                onClick={() => addSuggestion(field, sg.name)}
+                title={sg.evidence || ''}
+                className="min-h-[40px] px-3 rounded-control bg-raised text-sm text-left"
+              >
+                <span className="text-gray-400">{label} </span>{sg.name}
+                <span className="text-gray-500"> · {sg.source === 'logo' ? 'logo' : sg.source === 'both' ? 'text + logo' : 'text'} · + Add</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {matchPanel}
       {sponsors.length > 0 && <div className="text-sm"><span className="text-gray-400">Sponsors: </span>{sponsors.join(', ')}</div>}
       {igTags.length > 0 && <div className="text-sm"><span className="text-gray-400">IG: </span>{igTags.map(t => '@' + t).join(' ')}</div>}
@@ -393,13 +653,24 @@ export default function CreateEvent() {
     <div className="max-w-2xl mx-auto pb-8">
       <h1 className="text-2xl sm:text-3xl font-bold text-brand mb-1">Create Event</h1>
       <p className="text-gray-400 mb-4 text-sm">Upload a flyer and we&apos;ll extract the event details.</p>
+      {target && (
+        <fieldset className="card mb-4 space-y-2 p-3 text-sm" data-testid="target-event">
+          <legend className="px-1 font-semibold">Flyer for “{target.title}”</legend>
+          {TARGET_CHOICES.filter(c => c.value !== 'replace_primary' || target.owner_id === auth.user?.id || auth.isAdmin).map(c => (
+            <label key={c.value} className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-control px-3 ${targetMode === c.value ? 'bg-brand/15 ring-1 ring-brand' : 'bg-raised'}`}>
+              <input type="radio" name="target-mode" value={c.value} checked={targetMode === c.value} onChange={() => setTargetMode(c.value)} />
+              <span>{c.label}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <Stepper current={step} />
 
       <input
         ref={libraryRef}
         id="flyer-library"
         type="file"
-        accept="image/*,.heic,.heif"
+        accept={FLYER_ACCEPT}
         className="sr-only"
         onChange={onFile}
       />
@@ -428,7 +699,8 @@ export default function CreateEvent() {
             }`}
           >
             <p className="text-xl">Drop a flyer here, or tap to choose one</p>
-            <p className="text-gray-400 mt-2 text-sm">JPG, PNG, WEBP, or HEIC. Portrait 4:5 looks best.</p>
+            <p className="text-gray-400 mt-2 text-sm">{FLYER_ACCEPT_LABEL}. Portrait 4:5 looks best.</p>
+            <p className="text-gray-500 mt-1 text-xs">Videos: up to {formatDuration(FLYER_VIDEO_MAX_SECONDS)} and {formatBytes(FLYER_MEDIA_MAX_BYTES)}.</p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -443,7 +715,7 @@ export default function CreateEvent() {
               onClick={() => libraryRef.current?.click()}
               className="px-4 min-h-[48px] bg-brand text-brand-fg rounded-control text-sm font-bold"
             >
-              Choose photo
+              Choose photo or video
             </button>
           </div>
           {error && <p className="text-red-400 text-sm">{error}</p>}
@@ -452,12 +724,12 @@ export default function CreateEvent() {
 
       {step === 2 && (
         <div className="text-center py-12">
-          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-control bg-surface mb-6" />}
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-64 object-contain rounded-control bg-surface mb-6" />}
           {analyzing ? (
             <>
               <div className="mx-auto mb-4 w-10 h-10 rounded-full border-2 border-brand border-t-transparent animate-spin" aria-hidden="true" />
-              <p className="text-xl">Reading your flyer…</p>
-              <p className="text-gray-400 mt-2 text-sm">Extracting title, tiers, people, venue and details</p>
+              <p className="text-xl">{previewIsVideo ? 'Reading your video…' : 'Reading your flyer…'}</p>
+              <p className="text-gray-400 mt-2 text-sm">{analyzeNote || (previewIsVideo ? 'Grabbing frames and reading the text on them' : 'Extracting title, tiers, people, venue and details')}</p>
               <p className="mt-4 text-brand animate-pulse">Analyzing with Grok…</p>
             </>
           ) : (
@@ -482,8 +754,9 @@ export default function CreateEvent() {
 
       {step === 3 && (
         <div className="space-y-5">
-          {partial && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
-          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-80 object-contain rounded-control bg-surface" />}
+          {noEventInfo && <p className="text-amber-400 text-sm" data-testid="no-event-info">We could not find event details in this clip (it looks like a promo). Fill in the details below and publish; the video is kept as the event&apos;s flyer.</p>}
+          {partial && !noEventInfo && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-80 object-contain rounded-control bg-surface" />}
 
           <Field id="title" label="Event title *">
             <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" className={`${inputClass} ${hl(lowConf('title'))}`} />
@@ -596,7 +869,7 @@ export default function CreateEvent() {
 
       {step === 4 && (
         <div className="space-y-6">
-          {preview && <img src={preview} alt="Flyer preview" className="w-full max-h-64 object-contain rounded-control" />}
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-64 object-contain rounded-control" />}
           <div className="bg-surface rounded-card p-5 space-y-2 text-sm">
             <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
             <p>
@@ -607,8 +880,16 @@ export default function CreateEvent() {
               {dateMeta?.raw_date_text && <span className="block text-xs text-gray-400">Flyer says: {dateMeta.raw_date_text}</span>}
             </p>
             <ReviewFlagsBanner compact />
+            <DupNotice hits={dupHits} date={form.event_date} />
+            {result && (
+              <SubmitResult key={JSON.stringify([result.action, result.kind, result.event_id])} result={result} busy={loading}
+                onChoose={chooseResult} onCancel={closeResult}
+                onOpen={(id) => { closeResult(); nav(`/?focus=${encodeURIComponent(id)}`) }}
+                onReread={(id) => { closeResult(); nav(`/me/events?reread=${encodeURIComponent(id)}`) }} />
+            )}
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
+            <SeriesControl match={seriesMatch} choice={seriesChoice} onChoice={setSeriesChoice} eventDate={form.event_date} venue={form.venue} />
             {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}
             <p><span className="text-gray-400">Tiers:</span> {tiers.map(t => `${t.name} ($${t.price})`).join(', ')}</p>
             {form.ticket_url && <p><span className="text-gray-400">Tickets:</span> {form.ticket_url}</p>}

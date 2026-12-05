@@ -5,6 +5,7 @@ import EventSwiper from '../components/EventSwiper'
 import { SearchIcon, CloseIcon } from '../components/Icons'
 import { eventTitle } from '../lib/text'
 import { entertainersOf } from '../lib/follow'
+import { organizersOf } from '../lib/organizer'
 
 // The original's page shell: fixed inset-0 with 64px (+ notch) above for the header and the bottom tab bar below,
 // overflow hidden, a flex column of [compact search | tab strip + scrolling card]. (Deviation: the bottom reserve is
@@ -38,7 +39,7 @@ function SearchBar({ value, onChange }) {
 }
 
 const matches = (ev, q) => {
-  const hay = [eventTitle(ev), ev.venue, ev.venue_address, ev.city, ev.promoter, ev.description, ...entertainersOf(ev).map(e => e.name)].filter(Boolean).join(' ').toLowerCase()
+  const hay = [eventTitle(ev), ev.venue, ev.venue_address, ev.city, ...organizersOf(ev), ev.description, ...entertainersOf(ev).map(e => e.name)].filter(Boolean).join(' ').toLowerCase()
   return q.split(/\s+/).every(w => hay.includes(w))
 }
 
@@ -62,7 +63,7 @@ export default function Events() {
     if (!quiet) { setLoading(true); setError('') }
     const r = await loadEvents({ focusId: focus })
     if (r.error) { if (!quiet) setError(r.error) }
-    else { setEvents(r.events); if (quiet) setEpoch(n => n + 1) }
+    else { setEvents(r.events); if (r.focusId && r.focusId !== focus) setFocusId(r.focusId); if (quiet) setEpoch(n => n + 1) }
     loadedAt.current = Date.now()
     if (!quiet) setLoading(false)
   }, [])

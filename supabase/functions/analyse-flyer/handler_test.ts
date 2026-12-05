@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { createHandler, type Deps } from "./handler.ts";
+import { clearRosterCache, createHandler, type Deps } from "./handler.ts";
 
 const REF = new Date("2026-12-02T12:00:00Z");
 
@@ -7,7 +7,12 @@ const flyer = {
   title: "Neon Nights", venue: "Club Nova", address: "100 Main St", city: "Austin", state: "TX", country: "US",
   description: null, ticket_url: null, ticket_price_raw: "GA $20",
   ticket_pricing_tiers: [{ name: "GA", price: 20, currency: "USD", notes: null }],
-  promoters: ["Nova Crew"], hosts: [], entertainers: ["DJ A"], sponsors: [], ig_tags: ["@clubnova"],
+  entities: [
+    { name: "Nova Crew", role: "organizer", source: "text", placement: "top", confidence: 0.95, evidence: "Nova Crew presents", known_match: null },
+    { name: "DJ A", role: "entertainer", source: "text", placement: "lineup", confidence: 0.95, evidence: "bill", known_match: null },
+  ],
+  unresolved_marks: [],
+  ig_tags: ["@clubnova"],
   age_restriction: "21+", dress_code: null, category: "nightlife", genre_tags: ["house"], table_reservation_info: null,
   date_info: {
     raw_date_text: "FRI DEC 11 | 10PM-3AM", dates: [{ month: 12, day: 11, year: null, weekday: "FRI" }], is_range: false,
@@ -181,4 +186,114 @@ Deno.test("analyse-flyer: without SUPABASE_URL matching is skipped, not an error
   assertEquals(out.matches, null);
   assert(String(out.match_error).includes("matching skipped"));
   assertEquals(out.title, "Neon Nights");
+});
+
+// ---- video / animated flyers: several frames of one clip ----
+function capture(content: unknown) {
+  const sent: { body: any }[] = [];
+  const d = deps({
+    fetch: ((url: string, init: RequestInit) => {
+      if (String(url).includes("api.x.ai")) {
+        sent.push({ body: JSON.parse(String(init.body)) });
+        return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] })));
+      }
+      return Promise.resolve(new Response(JSON.stringify([{ lat: "30.2672", lon: "-97.7431" }])));
+    }) as unknown as typeof fetch,
+  });
+  return { d, sent };
+}
+
+Deno.test("analyse-flyer: frames of one video go to Grok as several images with the frames prompt", async () => {
+  const { d, sent } = capture(flyer);
+  const frames = ["F1", "F2", "F3", "F4"].map((f) => ({ imageBase64: f, mimeType: "image/jpeg" }));
+  const res = await createHandler(d)(post({ images: frames, mediaKind: "video", imageBase64: "F2", mimeType: "image/jpeg" }));
+  assertEquals(res.status, 200);
+  const out = await res.json();
+  assertEquals(sent.length, 1, "exactly one Grok call for the whole clip");
+  const msgs = sent[0].body.messages;
+  const parts = msgs[1].content;
+  assertEquals(parts.filter((p: any) => p.type === "image_url").map((p: any) => p.image_url.url),
+    ["F1", "F2", "F3", "F4"].map((f) => `data:image/jpeg;base64,${f}`));
+  assert(msgs[0].content.includes("VIDEO / ANIMATED FLYER INPUT"));
+  assert(parts.at(-1).text.includes("4 images"));
+  // same output contract + the additive fields
+  assertEquals(out.title, "Neon Nights");
+  assertEquals(out.event_date, "2026-12-11");
+  assertEquals(out.frames_analysed, 4);
+  assertEquals(out.media_kind, "video");
+  assertEquals(out.no_event_info, false);
+  assertEquals(out.confidence.title, 0.9);
+});
+
+Deno.test("analyse-flyer: single image keeps the single-image prompt and the old behaviour", async () => {
+  const { d, sent } = capture(flyer);
+  const out = await (await createHandler(d)(post({ imageBase64: "AAAA", mimeType: "image/png" }))).json();
+  const msgs = sent[0].body.messages;
+  assertEquals(msgs[1].content.filter((p: any) => p.type === "image_url").length, 1);
+  assert(!msgs[0].content.includes("VIDEO / ANIMATED FLYER INPUT"));
+  assertEquals(out.frames_analysed, 1);
+  assertEquals(out.media_kind, "image");
+});
+
+Deno.test("analyse-flyer: a pure promo clip returns no_event_info and low confidence", async () => {
+  const promo = {
+    ...flyer, title: null, venue: null, address: null, city: null, state: null, country: null, entertainers: [], promoters: [],
+    ig_tags: [], ticket_pricing_tiers: [], ticket_price_raw: null, category: "other", genre_tags: [],
+    description: "The clip has no readable event details.",
+    date_info: { raw_date_text: null, dates: [], is_range: false, year_explicit: false, recurring: null, start_time: null, end_time: null },
+    confidence: { title: 0.9, date_info: 0.6, venue: 0 },
+  };
+  const { d } = capture(promo);
+  const out = await (await createHandler(d)(post({ images: [{ imageBase64: "A" }, { imageBase64: "B" }], mediaKind: "video" }))).json();
+  assertEquals(out.no_event_info, true);
+  assertEquals(out._partial, true);
+  assert(Object.values(out.confidence as Record<string, number>).every((v) => v <= 0.2), JSON.stringify(out.confidence));
+  assertEquals(out.title, "");
+});
+
+Deno.test("analyse-flyer: bad frame requests are rejected before any Grok call", async () => {
+  const { d, sent } = capture(flyer);
+  const h = createHandler(d);
+  assertEquals((await h(post({ images: [] }))).status, 400);
+  assertEquals((await h(post({ images: Array.from({ length: 9 }, () => ({ imageBase64: "A" })) }))).status, 400);
+  assertEquals(sent.length, 0);
+});
+
+Deno.test("analyse-flyer: organizer read from a logo is auto-filled, canonicalized from the people roster, and matched; weak ones are suggestions", async () => {
+  const modelFlyer = { ...flyer, entities: [
+    { name: "HIGH ENERGY SOUND", role: "organizer", source: "logo", placement: "top", confidence: 0.9, evidence: "wordmark above title", known_match: "High Energy Sound" },
+    { name: "Jerk X Jollof", role: "organizer", source: "logo", placement: "footer", confidence: 0.5, evidence: "small crest", known_match: null },
+    { name: "DJ A", role: "entertainer", source: "text", placement: "lineup", confidence: 0.95, evidence: "bill", known_match: null },
+  ], unresolved_marks: [] };
+  let grokBody = "";
+  let matchBody = "";
+  const d = deps({
+    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "svc" } as Record<string, string>)[n],
+    fetch: ((url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("api.x.ai")) {
+        grokBody = String(init?.body);
+        return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(modelFlyer) } }] })));
+      }
+      if (u.includes("/rest/v1/people")) {
+        return Promise.resolve(new Response(JSON.stringify([{ name: "High Energy Sound", aliases: ["High Energy"], primary_type: "sound_system", roles: ["promoter"] }])));
+      }
+      if (u.includes("rpc/match_entities")) {
+        matchBody = String(init?.body);
+        return Promise.resolve(new Response(JSON.stringify({ venue: null, people: [] })));
+      }
+      return Promise.resolve(new Response(JSON.stringify([{ lat: "30.2672", lon: "-97.7431" }])));
+    }) as unknown as typeof fetch,
+  });
+  clearRosterCache();
+  const out = await (await createHandler(d)(post({ imageBase64: "AAAA" }))).json();
+  assert(grokBody.includes("Known names in our database"));
+  assert(grokBody.includes("- High Energy Sound (sound_system; also High Energy)"));
+  assertEquals(out.promoters, ["High Energy Sound"]);
+  assertEquals(out.entertainers, ["DJ A"]);
+  assertEquals(out.suggestions.promoters.map((s: { name: string }) => s.name), ["Jerk X Jollof"]);
+  assertEquals(out.entity_details[0].source, "logo");
+  // only auto-filled people are matched against the database
+  assertEquals(JSON.parse(matchBody).p_people.map((p: { name: string; role: string }) => `${p.role}:${p.name}`), ["entertainer:DJ A", "promoter:High Energy Sound"]);
+  clearRosterCache();
 });

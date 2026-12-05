@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { flyerSrc, flyerAbsolute } from './flyer.js'
 const mod = await import('../../middleware.js')
-const { default: middleware, isCrawler, describeEvent, renderPreviewHtml, fetchEvent, config } = mod
+const { default: middleware, isCrawler, describeEvent, renderPreviewHtml, fetchEvent, resolveMergedId, config } = mod
 
 // flyer URLs: legacy highenergy.app paths go through our same-origin proxy, full URLs are untouched
 assert.equal(flyerSrc('/storage/flyers/a.jpeg'), '/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg')
@@ -15,7 +15,7 @@ assert.equal(flyerAbsolute('/storage/flyers/a.jpeg'), 'https://highenergy.app/st
 assert.equal(flyerAbsolute('https://x.supabase.co/a.png'), 'https://x.supabase.co/a.png')
 // proxy only fetches known legacy paths
 const { parseRequest } = await import('../../api/flyer.js')
-assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { url: 'https://highenergy.app/storage/flyers/a.jpeg', key: '/storage/flyers/a.jpeg', w: 960 })
+assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { url: 'https://highenergy.app/storage/flyers/a.jpeg', key: '/storage/flyers/a.jpeg', w: 960, download: false, name: 'flyer' })
 assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=99999').w, 1920)
 // widths snap up to 320/480/640/960/1280/1920; the source is always the original, never a thumbnail
 for (const [ask, got] of [[1, 320], [400, 480], [480, 480], [481, 640], [900, 960], [1000, 1280], [1600, 1920]]) assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=' + ask).w, got, String(ask))
@@ -77,7 +77,49 @@ calls = []
 r = await middleware(req('/e/..%2F..%2Fetc', FB)); assert.equal(r.status, 200); assert.equal(calls.length, 0)
 r = await middleware(req('/e/boom', FB)); assert.equal(r.status, 200); assert.ok((await r.text()).includes('og-default.png'))
 assert.equal(await fetchEvent('boom'), null)
+// an event its owner removed previews like a missing one
+const fakeRows = (row) => async () => ({ ok: true, json: async () => [row] })
+assert.equal(await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Gone', status: 'removed' })), null)
+assert.equal(await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Gone', removed_at: '2026-12-01T00:00:00Z' })), null)
+assert.equal((await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Here', status: 'active' }))).title, 'Here')
+// merged duplicates: the old link 301s to the kept event for crawlers; everything else keeps working
+{
+  const OLD = '11111111-1111-4111-8111-111111111111', KEEP = '22222222-2222-4222-8222-222222222222', FREE = '33333333-3333-4333-8333-333333333333'
+  const rpc = async (url, init) => {
+    assert.ok(String(url).endsWith('/rest/v1/rpc/resolve_event_id') && init.method === 'POST')
+    const id = JSON.parse(init.body).p_id
+    return new Response(JSON.stringify(id === OLD ? KEEP : id), { status: 200 })
+  }
+  assert.equal(await resolveMergedId(OLD, rpc), KEEP)
+  assert.equal(await resolveMergedId(FREE, rpc), FREE, 'not merged -> same id')
+  assert.equal(await resolveMergedId('abc-1', async () => { throw new Error('must not be called') }), 'abc-1', 'non-uuid ids are never looked up')
+  assert.equal(await resolveMergedId(OLD, async () => { throw new Error('network') }), OLD, 'fails open')
+  assert.equal(await resolveMergedId(OLD, async () => new Response('nope', { status: 404 })), OLD, 'function missing -> no redirect')
+  const keep = globalThis.fetch
+  globalThis.fetch = async (url, init) => String(url).includes('/rpc/resolve_event_id') ? rpc(url, init) : new Response(JSON.stringify([{ ...ev, id: KEEP }]), { status: 200 })
+  let res = await middleware(req('/e/' + OLD, FB))
+  assert.equal(res.status, 301); assert.equal(res.headers.get('location'), 'https://hes.example/e/' + KEEP)
+  res = await middleware(req('/e/' + KEEP, FB)); assert.equal(res.status, 200, 'a kept event previews normally')
+  res = await middleware(req('/e/' + OLD, 'Mozilla/5.0 Safari')); assert.equal(res.headers.get('x-middleware-next'), '1', 'browsers pass through (the app redirects)')
+  globalThis.fetch = keep
+}
 globalThis.fetch = real
 
 assert.deepEqual(config.matcher, ['/e/:id'])
 console.log('og tests OK')
+
+// viewer + download helpers
+{
+  const { flyerDownloadUrl, viewerWidth } = await import('./flyer.js')
+  const { parseRequest, CACHE } = await import('../../api/flyer.js')
+  assert.equal(flyerDownloadUrl('/storage/flyers/a.jpeg', 'best-of-2026-12-12'), '/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&download=1&name=best-of-2026-12-12')
+  assert.equal(flyerDownloadUrl('https://cdn.example/a.png', 'x'), '')
+  assert.equal(viewerWidth({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3 }), 1920)
+  assert.equal(viewerWidth({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 1 }), 640)
+  const d = parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpg&download=1&name=Best%20Of%20%22x%22%2F..%2F')
+  assert.equal(d.download, true); assert.equal(d.name, 'best-of-x')
+  assert.equal(parseRequest('/api/flyer?u=%2Fetc%2Fpasswd&download=1'), null)
+  assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa-thumb.webp&download=1'), null)
+  assert.match(CACHE, /immutable/)
+  console.log('flyer viewer/download OK')
+}

@@ -1,3 +1,4 @@
+import PromoRollout from './PromoRollout'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import useEmblaCarousel from 'embla-carousel-react'
@@ -7,14 +8,25 @@ import { initialIndex, eventStatus, dateKey, todayKey } from '../lib/eventTime'
 import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
+import { copyText } from '../lib/clipboard'
+import { saveFlyer } from '../lib/saveFlyer'
 import { eventTitle } from '../lib/text'
-import { flyerSrc, FLYER_FULLSCREEN_W } from '../lib/flyer'
+import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
+import FlyerViewer from './FlyerViewer'
+import { eventMedia } from '../lib/flyerMedia'
 import TimelineTabs from './TimelineTabs'
+import SaveFlyerButton from './SaveFlyerButton'
 import { buildTabs, tabForIndex } from '../lib/timelineTabs'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, duration 20, one
 // full-width slide at a time) under a Then / date tabs / Now strip.
+// Embla's snap is a spring. `duration` only applies to arrow / tab jumps: after a finger release Embla 8 uses its own
+// hard-coded speed 25 (slower than 20), so a swipe took ~0.75s to reach the card edge and kept creeping sub-pixels for
+// another ~0.5s. We re-apply our own release speed on pointerUp and finish the last half-pixel in one step.
+const SNAP_DURATION = 20
+const RELEASE_DURATION = 16
+
 export default function EventSwiper({ events, focusId }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
@@ -24,7 +36,7 @@ export default function EventSwiper({ events, focusId }) {
   // Reduced-motion users get a near-instant snap instead of the slide animation.
   const [reduced] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   const [emblaRef, embla] = useEmblaCarousel({
-    loop: false, align: 'start', containScroll: 'trimSnaps', slidesToScroll: 1, duration: reduced ? 4 : 20, startIndex: home,
+    loop: false, align: 'start', containScroll: 'trimSnaps', slidesToScroll: 1, duration: reduced ? 4 : SNAP_DURATION, startIndex: home,
   })
   const [selected, setSelected] = useState(home)
   const scrollRef = useRef(null)
@@ -59,17 +71,27 @@ export default function EventSwiper({ events, focusId }) {
     if (!embla) return
     // A transition: React may yield to the slide animation instead of blocking it while it updates the header and slides.
     const onSelect = () => startTransition(() => setSelected(embla.selectedScrollSnap()))
+    // Finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets).
+    const engine = embla.internalEngine()
+    const onScroll = () => {
+      if (engine.dragHandler.pointerDown()) return
+      const gap = engine.target.get() - engine.location.get()
+      if (gap !== 0 && Math.abs(gap) < 0.5) embla.scrollTo(embla.selectedScrollSnap(), true)
+    }
+    const onRelease = () => { engine.scrollBody.useDuration(reduced ? 4 : RELEASE_DURATION).useBaseFriction() }
     embla.on('select', onSelect)
+    embla.on('scroll', onScroll)
+    embla.on('pointerUp', onRelease)
     onSelect()
-    return () => embla.off('select', onSelect)
-  }, [embla])
+    return () => { embla.off('select', onSelect); embla.off('scroll', onScroll); embla.off('pointerUp', onRelease) }
+  }, [embla, reduced])
 
   const prev = useCallback(() => embla?.scrollPrev(), [embla])
   const next = useCallback(() => embla?.scrollNext(), [embla])
 
   useEffect(() => {
     function onKey(e) {
-      if (flyer) { if (e.key === 'Escape') setFlyer(null); return }
+      if (flyer) { if (e.key === 'Escape') setFlyer(null); return } // the promo lightbox has no Esc handler of its own
       const tag = (e.target?.tagName || '').toLowerCase()
       if (['input', 'textarea', 'select'].includes(tag) || e.target?.isContentEditable) return
       if (e.key === 'ArrowLeft') { e.preventDefault(); prev() }
@@ -109,6 +131,20 @@ export default function EventSwiper({ events, focusId }) {
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0 }, [selected])
 
+  // Warm the viewer's high-res copy for the event on screen once the swipe has settled (idle, low priority).
+  useEffect(() => {
+    const ev = events[selected]
+    if (!ev?.flyer_url) return undefined
+    const src = flyerSrc(ev.flyer_url, { w: viewerWidth() })
+    const ric = window.requestIdleCallback || ((fn) => setTimeout(fn, 1))
+    const cic = window.cancelIdleCallback || clearTimeout
+    let id = 0
+    const t = setTimeout(() => { id = ric(() => prefetchFlyer(src), { timeout: 3000 }) }, 900)
+    return () => { clearTimeout(t); cic(id) }
+  }, [events, selected])
+  const openFlyer = useCallback((ev, placeholder) => setFlyer({ ev, placeholder }), [])
+  const closeFlyer = useCallback(() => setFlyer(null), [])
+
   const arrow = 'h-9 w-9 rounded-md border border-border/60 text-base flex items-center justify-center hover:bg-muted/80 disabled:opacity-30'
   const aheadCount = useMemo(() => events.filter(ev => eventStatus(ev, now) !== 'past' && followedOn(ev, follows.keys).length > 0).length, [events, now, follows.keys])
 
@@ -135,6 +171,19 @@ export default function EventSwiper({ events, focusId }) {
     else if (r === 'failed') say('Couldn’t share this event')
     return r
   }, [markCueSeen, say])
+
+  const saveImage = useCallback(async (ev) => {
+    say('Preparing the flyer…')
+    const r = await saveFlyer(ev)
+    if (r === 'saved') say('Flyer saved to your downloads')
+    else if (r === 'failed') say('Couldn’t save this flyer')
+    else setNotice('')
+  }, [say])
+
+  const copyLink = useCallback(async (ev) => {
+    const ok = await copyText(buildEventShare(ev, new Date()).copyText)
+    say(ok ? 'Link copied. Paste it anywhere' : 'Couldn’t copy the link')
+  }, [say])
 
   const addToCalendar = useCallback((ev) => {
     downloadIcs(ev)
@@ -165,9 +214,9 @@ export default function EventSwiper({ events, focusId }) {
         />
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="border-t border-border pb-6 sm:pb-12" style={{ scrollSnapAlign: 'start' }}>
-          <div className="mx-auto w-full max-w-xl px-4">
+          <div className="mx-auto w-full max-w-xl px-2 sm:px-4">
             {/* The original's (empty-titled) header row: it is where the desktop chevrons live. */}
-            <div className="mb-4 flex items-center justify-end gap-2 sm:mb-6">
+            <div className="mb-2 flex items-center justify-end gap-2 sm:mb-6">
               <button type="button" className={`${arrow} hidden sm:flex`} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
               <button type="button" className={`${arrow} hidden sm:flex`} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
             </div>
@@ -181,7 +230,7 @@ export default function EventSwiper({ events, focusId }) {
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onCalendar={addToCalendar} onOpenFlyer={setFlyer} />
+                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} shareCue={i === selected && !cueSeen} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onShare={share} onSaveImage={saveImage} onCopyLink={copyLink} onCalendar={addToCalendar} onOpenFlyer={openFlyer} />
                   </div>
                 ))}
               </div>
@@ -197,12 +246,19 @@ export default function EventSwiper({ events, focusId }) {
         document.body,
       )}
 
-      {flyer && (
-        <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={() => setFlyer(null)} role="dialog" aria-modal="true" aria-label={`${eventTitle(flyer)} flyer`}>
-          <img src={flyerSrc(flyer.flyer_url, { w: FLYER_FULLSCREEN_W })} alt={flyer.title} className="max-h-full max-w-full rounded-2xl object-contain" />
-          <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={() => setFlyer(null)} aria-label="Close flyer">✕</button>
-        </div>
-      )}
+      {/* Still flyer with no promo / live media: the fast viewer (instant open, pinch, Download). Video / animated flyers
+          and events with promo flyers or media: the promo rollout lightbox (plays the video, strip of flyers, Save flyer). */}
+      {flyer && (eventMedia(flyer.ev).type === 'image' && !(flyer.ev.media_count > 0)
+        ? <FlyerViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} onNotice={say} />
+        : (
+          <div className="fixed inset-0 z-50 flex animate-sheet-in items-center justify-center bg-black/90 p-4 backdrop-blur-sm" onClick={closeFlyer} role="dialog" aria-modal="true" aria-label={`${eventTitle(flyer.ev)} flyer`}>
+            <PromoRollout ev={flyer.ev} />
+            <button type="button" className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] h-11 w-11 rounded-full bg-raised text-xl" onClick={closeFlyer} aria-label="Close flyer">✕</button>
+            <div className="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-0 right-0 flex justify-center" onClick={(e) => e.stopPropagation()}>
+              <SaveFlyerButton ev={flyer.ev} variant="sheet" />
+            </div>
+          </div>
+        ))}
     </section>
   )
 }

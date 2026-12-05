@@ -1,19 +1,24 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import Ajv from "npm:ajv@8";
-import { ANALYSE_FLYER_JSON_SCHEMA, ANALYSE_FLYER_SYSTEM_PROMPT, buildGrokRequestBody, buildUserPrompt } from "./analyse-flyer-prompt.ts";
+import { ANALYSE_FLYER_JSON_SCHEMA, ANALYSE_FLYER_SYSTEM_PROMPT, buildFramesUserPrompt, buildGrokRequestBody, buildUserPrompt, MAX_FRAMES } from "./analyse-flyer-prompt.ts";
 import { processDateInfo } from "./dateTz.ts";
 
 const sample = {
   title: "Neon Nights", venue: "Club Nova", address: "100 Main St", city: "Austin", state: "TX", country: "US",
   description: null, ticket_url: null, ticket_price_raw: "GA $20",
   ticket_pricing_tiers: [{ name: "GA", price: 20, currency: "USD", notes: null }],
-  promoters: [], hosts: [], entertainers: ["DJ A"], sponsors: [], ig_tags: ["@clubnova"],
+  entities: [
+    { name: "Nova Crew", role: "organizer", source: "logo", placement: "top", confidence: 0.85, evidence: "wordmark above the title", known_match: null },
+    { name: "DJ A", role: "entertainer", source: "text", placement: "lineup", confidence: 0.95, evidence: "first name in the bill", known_match: null },
+  ],
+  unresolved_marks: [{ description: "small red crest, bottom left", placement: "corner", likely_role: "unknown" }],
+  ig_tags: ["@clubnova"],
   age_restriction: "21+", dress_code: null, category: "nightlife", genre_tags: ["house"], table_reservation_info: null,
   date_info: {
     raw_date_text: "FRI DEC 11", dates: [{ month: 12, day: 11, year: null, weekday: "FRI" }], is_range: false,
     year_explicit: false, recurring: null, start_time: "22:00", end_time: "03:00",
   },
-  confidence: Object.fromEntries(["title","date_info","venue","address","ticket_url","ticket_pricing_tiers","entertainers","hosts","promoters","sponsors","ig_tags","age_restriction","dress_code","category","table_reservation_info"].map((k) => [k, 0.9])),
+  confidence: Object.fromEntries(["title","date_info","venue","address","ticket_url","ticket_pricing_tiers","ig_tags","age_restriction","dress_code","category","table_reservation_info"].map((k) => [k, 0.9])),
 };
 
 Deno.test("schema validates a sample, rejects bad ones", () => {
@@ -34,11 +39,17 @@ Deno.test("request body + prompt pieces", () => {
   const b = buildGrokRequestBody({ imageUrl: "https://x/y.jpg" });
   assertEquals(b.response_format.type, "json_schema");
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("NEVER infer the year"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("free before 10pm"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("start_time MUST be null"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("never default to 9 PM"));
+  assert(buildUserPrompt().includes("free before 10pm"));
+
   assert(buildUserPrompt({ venueHint: "Nova" }).includes("Nova"));
   // every schema property is required (strict mode)
   const s = ANALYSE_FLYER_JSON_SCHEMA;
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("WORD-FOR-WORD"));
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("ticket_price_raw"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("MIMIC THE FLYER"));
   assertEquals([...s.required].sort(), Object.keys(s.properties).sort());
 });
 
@@ -46,5 +57,27 @@ Deno.test("prompt never hard-codes today's date or a year to default to", () => 
   for (const text of [ANALYSE_FLYER_SYSTEM_PROMPT, buildUserPrompt()]) {
     assert(!/(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+20\d\d/i.test(text), "month + year found");
     assert(!/today\s+is|default\s+to\s+20\d\d/i.test(text), "hard-coded 'today'");
+  }
+});
+
+// deno-lint-ignore no-explicit-any
+const sys = (b: any): string => String(b.messages[0].content);
+// deno-lint-ignore no-explicit-any
+const parts = (b: any): { type: string }[] => b.messages[1].content;
+Deno.test("frames request body: N image parts, addendum only for several frames", () => {
+  const one = buildGrokRequestBody({ imageUrl: "https://x/y.jpg" });
+  assertEquals(parts(one).filter((p) => p.type === "image_url").length, 1);
+  assert(!sys(one).includes("VIDEO / ANIMATED"));
+  const many = buildGrokRequestBody({ imageUrls: ["data:a", "data:b", "data:c"] });
+  assertEquals(parts(many).filter((p) => p.type === "image_url").length, 3);
+  assert(sys(many).startsWith(ANALYSE_FLYER_SYSTEM_PROMPT));
+  assert(sys(many).includes("prefer the frame where that text is largest"));
+  assert(sys(many).includes("at most 0.2"));
+  assertEquals(parts(buildGrokRequestBody({ imageUrls: Array.from({ length: 20 }, (_, i) => `data:${i}`) })).length, MAX_FRAMES + 1);
+  let threw = false;
+  try { buildGrokRequestBody({}); } catch { threw = true; }
+  assert(threw);
+  for (const t of [sys(many), buildFramesUserPrompt(4)]) {
+    assert(!/(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+20\d\d/i.test(t));
   }
 });
