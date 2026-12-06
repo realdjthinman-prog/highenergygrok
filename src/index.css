@@ -89,6 +89,75 @@
 }
 .fill-pill-open { --f: 1; --fill: 1; }
 
+/* ---- Share pop-out: icons bubble out of the Share pill along a shallow arc ---------------------- */
+/* Transform + opacity only. --from-x / --from-y are the vector back to the Share centre, set by
+   ShareFloat from layoutShareArc. Duration and stagger are inline so the 250ms total
+   (160ms + 30ms × 3) lives next to the layout maths in shareArc.js.
+   68% of the enter is a slight overshoot (scale 1.08) before it settles. */
+@keyframes share-arc-in {
+  0%   { transform: translate(var(--from-x), var(--from-y)) scale(0.28); opacity: 0 }
+  68%  { transform: translate(0, 0) scale(1.08); opacity: 1 }
+  100% { transform: translate(0, 0) scale(1); opacity: 1 }
+}
+@keyframes share-arc-out {
+  0%   { transform: translate(0, 0) scale(1); opacity: 1 }
+  100% { transform: translate(var(--from-x), var(--from-y)) scale(0.28); opacity: 0 }
+}
+@keyframes share-scrim-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes share-scrim-out { from { opacity: 1 } to { opacity: 0 } }
+
+.share-arc-item {
+  width: 52px;
+  height: 52px;
+  transform-origin: 50% 50%;
+  animation-fill-mode: both;
+  animation-timing-function: cubic-bezier(0.22, 1.15, 0.36, 1);
+}
+[data-state="in"] .share-arc-item { animation-name: share-arc-in; }
+[data-state="out"] .share-arc-item {
+  animation-name: share-arc-out;
+  animation-timing-function: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* Frosted glass with a thin gold rim, a soft gold glow, and a drop shadow. Press is a short scale. */
+.share-arc-btn {
+  display: flex;
+  width: 52px;
+  height: 52px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: hsl(var(--brand));
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(18 14 6 / 0.55) 46%, rgb(8 7 5 / 0.62));
+  border: 1px solid rgb(232 186 48 / 0.45);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    inset 0 0 0 1px rgb(232 186 48 / 0.08),
+    0 8px 22px rgb(0 0 0 / 0.48),
+    0 0 18px rgb(232 186 48 / 0.25);
+  -webkit-backdrop-filter: blur(18px) saturate(1.55);
+  backdrop-filter: blur(18px) saturate(1.55);
+  transition: transform 90ms ease-out;
+}
+.share-arc-btn:active { transform: scale(0.9); }
+
+/* ~60% dark + a light blur over the card, flyer, backdrop and neighbouring slides. */
+.share-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgb(0 0 0 / 0.6);
+  -webkit-backdrop-filter: blur(8px) saturate(0.85);
+  backdrop-filter: blur(8px) saturate(0.85);
+  animation: share-scrim-in 180ms ease-out forwards;
+  touch-action: none;
+}
+.share-scrim.is-off { animation: share-scrim-out 160ms ease-in forwards; }
+
+/* Calendar / Tickets / Recap recede with the scrim; Share stays bright. */
+.action-side { transition: transform 100ms ease-out, opacity 180ms ease; }
+.share-recess { opacity: 0.28; pointer-events: none; }
+
 /* Respect the OS "reduce motion" setting everywhere. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -98,6 +167,24 @@
     scroll-behavior: auto !important;
   }
   button:active, [role='button']:active, .press:active { transform: none !important; }
+}
+
+/* The 0.01ms duration above would leave the share icons frozen at their 0% keyframe
+   (piled on the Share pill, scaled down). With reduced motion they should just appear
+   in place, and the scrim should snap on and off. */
+@media (prefers-reduced-motion: reduce) {
+  .share-arc-item {
+    animation: none !important;
+    animation-duration: 0s !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .share-scrim {
+    animation: none !important;
+    animation-duration: 0s !important;
+    opacity: 1 !important;
+  }
+  .share-scrim.is-off { opacity: 0 !important; }
 }
 
 /* Fallback accent (brand gold) when a chip/button is rendered outside an event card */

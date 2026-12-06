@@ -1,4 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  layoutShareArc,
+  shareArcExitMs,
+  SHARE_ARC_IN_MS,
+  SHARE_ARC_OUT_MS,
+  SHARE_ARC_STAGGER_MS,
+  SHARE_ARC_OUT_STAGGER_MS,
+} from '../lib/shareArc'
 
 const svg = (d) => (p) => (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" width="26" height="26" aria-hidden="true" {...p}>{d}</svg>)
 const SendIcon = svg(<><path d="M21 3 10.5 13.5" /><path d="M21 3l-6.5 18-4-7.5L3 9.5 21 3Z" /></>)
@@ -6,24 +14,29 @@ const StoryIcon = svg(<><rect x="3.5" y="3.5" width="17" height="17" rx="5" /><c
 const DownloadIcon = svg(<><path d="M12 4v11M8 11l4 4 4-4" /><path d="M5 19h14" /></>)
 const LinkIcon = svg(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1" /></>)
 
-const circle = 'flex h-[52px] w-[52px] items-center justify-center rounded-full border border-white/20 bg-black/60 text-primary shadow-[0_10px_24px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl backdrop-saturate-150 transition-transform active:scale-95'
-
-// The four ways to send an event out, as icon-only frosted circles stacked in a column directly above the Share pill
-// (replaces the old bottom sheet). Rendered inside the Share pill's wrapper so it is anchored to it; the first action
-// (Send to a friend) is the one nearest the pill. The caller owns the dim layer behind it and the open state.
+// The four ways to send an event out, as 52px glassy circles on a shallow arc that
+// bubbles out of the Share pill (replaces the old bottom sheet and the vertical stack).
+// Anchored inside the Share wrap; positions are measured from the pill and clamped
+// to the viewport with a 12px margin. The caller owns the scrim and the open flag;
+// we play the exit animation before calling onExited so the icons collapse back into Share.
 // Escape closes it and focus returns to the Share pill.
-export default function ShareFloat({ hasFlyer, onFriend, onStory, onSave, onCopy, onClose, returnFocusRef }) {
+export default function ShareFloat({
+  open,
+  hasFlyer,
+  originRef,
+  onFriend,
+  onStory,
+  onSave,
+  onCopy,
+  onClose,
+  onExited,
+  returnFocusRef,
+}) {
   const first = useRef(null)
-  useEffect(() => {
-    first.current?.focus({ preventScroll: true })
-    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
-    window.addEventListener('keydown', onKey, true)
-    return () => {
-      window.removeEventListener('keydown', onKey, true)
-      returnFocusRef?.current?.focus?.({ preventScroll: true })
-    }
-  }, [onClose, returnFocusRef])
-
+  const wrapRef = useRef(null)
+  const [phase, setPhase] = useState('in') // 'in' | 'out'
+  const [spots, setSpots] = useState([])
+  const reduced = useRef(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   const items = [
     { key: 'friend', label: 'Send to a friend', Icon: SendIcon, run: onFriend },
     hasFlyer && { key: 'story', label: 'Instagram Story', Icon: StoryIcon, run: onStory },
@@ -31,15 +44,119 @@ export default function ShareFloat({ hasFlyer, onFriend, onStory, onSave, onCopy
     { key: 'copy', label: 'Copy link', Icon: LinkIcon, run: onCopy },
   ].filter(Boolean)
 
+  const measure = () => {
+    const originEl = originRef?.current
+    const wrapEl = wrapRef.current
+    if (!originEl || !wrapEl) return
+    const origin = originEl.getBoundingClientRect()
+    const wrap = wrapEl.getBoundingClientRect()
+    const header = document.querySelector('header')
+    const topMin = Math.max(12, Math.round((header?.getBoundingClientRect().bottom ?? 0) + 8))
+    const pts = layoutShareArc({
+      count: items.length,
+      origin: { left: origin.left, top: origin.top, width: origin.width, height: origin.height },
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      topMin,
+    })
+    setSpots(pts.map((p) => ({
+      left: p.x - wrap.left,
+      top: p.y - wrap.top,
+      fromX: p.fromX,
+      fromY: p.fromY,
+    })))
+  }
+
+  useLayoutEffect(() => { measure() }, [items.length, open])
+
+  useEffect(() => {
+    const onWin = () => measure()
+    window.addEventListener('resize', onWin)
+    window.visualViewport?.addEventListener('resize', onWin)
+    return () => {
+      window.removeEventListener('resize', onWin)
+      window.visualViewport?.removeEventListener('resize', onWin)
+    }
+  }, [items.length])
+
+  // Play the collapse when the caller asks us to close, then tell it we are gone.
+  useEffect(() => {
+    if (open) { setPhase('in'); return undefined }
+    setPhase('out')
+    if (reduced.current) {
+      onExited?.()
+      return undefined
+    }
+    const t = setTimeout(() => onExited?.(), shareArcExitMs(items.length) + 40)
+    return () => clearTimeout(t)
+  }, [open, items.length, onExited])
+
+  // Focus the first icon once the arc has been measured and the buttons exist.
+  // The Share pill still holds focus from the tap that opened us, so we take it
+  // in layout (before paint) and again on a microtask in case that click settles later.
+  useLayoutEffect(() => {
+    if (!spots.length) return undefined
+    first.current?.focus({ preventScroll: true })
+    queueMicrotask(() => first.current?.focus({ preventScroll: true }))
+  }, [spots.length])
+  useEffect(() => {
+    if (!spots.length) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      returnFocusRef?.current?.focus?.({ preventScroll: true })
+    }
+  }, [spots.length, onClose, returnFocusRef])
+
+  const n = items.length
+  const inMs = SHARE_ARC_IN_MS
+  const outMs = SHARE_ARC_OUT_MS
+  const inStagger = SHARE_ARC_STAGGER_MS
+  const outStagger = SHARE_ARC_OUT_STAGGER_MS
+
   return (
-    <div id="share-float" role="group" aria-label="Share options" data-testid="share-float"
-      className="pointer-events-auto absolute bottom-full left-1/2 z-10 mb-2.5 flex -translate-x-1/2 flex-col-reverse gap-2">
-      {items.map((it, i) => (
-        <button key={it.key} ref={i === 0 ? first : undefined} type="button" aria-label={it.label} title={it.label} data-testid={`float-${it.key}`}
-          onClick={() => { it.run(); onClose() }} className={circle}>
-          <it.Icon />
-        </button>
-      ))}
+    <div
+      id="share-float"
+      ref={wrapRef}
+      role="group"
+      aria-label="Share options"
+      data-testid="share-float"
+      data-state={phase}
+      className="pointer-events-none absolute left-0 top-0 z-10"
+    >
+      {spots.map((s, i) => {
+        const it = items[i]
+        if (!it) return null
+        const delay = phase === 'out' ? (n - 1 - i) * outStagger : i * inStagger
+        const duration = phase === 'out' ? outMs : inMs
+        return (
+          <div
+            key={it.key}
+            className="share-arc-item pointer-events-auto absolute"
+            style={{
+              left: s.left,
+              top: s.top,
+              '--from-x': `${s.fromX}px`,
+              '--from-y': `${s.fromY}px`,
+              animationDuration: `${duration}ms`,
+              animationDelay: `${delay}ms`,
+            }}
+          >
+            <button
+              ref={i === 0 ? first : undefined}
+              type="button"
+              aria-label={it.label}
+              title={it.label}
+              data-testid={`float-${it.key}`}
+              onClick={() => { it.run(); onClose() }}
+              className="share-arc-btn no-press"
+            >
+              <it.Icon />
+            </button>
+          </div>
+        )
+      })}
     </div>
   )
 }
+

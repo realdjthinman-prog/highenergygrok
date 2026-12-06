@@ -58,6 +58,7 @@ export default function EventSwiper({ events, focusId }) {
   // The occurrence on screen (a series card can step to another date); the floating actions act on it.
   const [activeEv, setActiveEv] = useState(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [shareMounted, setShareMounted] = useState(false)
   const actionsRef = useRef(null)
   const shareBtnRef = useRef(null)
   const [signInFor, setSignInFor] = useState(null)
@@ -165,7 +166,7 @@ export default function EventSwiper({ events, focusId }) {
   }, [selected, events])
 
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setMenuOpen(false) }, [selected])
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setMenuOpen(false); setShareMounted(false) }, [selected])
 
   // The action pills fill in with the card's scroll: one passive, rAF-throttled listener writes --fill (0..1) on the bar,
   // CSS does the rest (index.css .fill-pill), so scrolling never re-renders React. The one page scroller is reset and
@@ -274,6 +275,12 @@ export default function EventSwiper({ events, focusId }) {
   const pill = 'fill-pill pointer-events-auto relative flex h-14 min-w-0 flex-1 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
   const pillGold = '!border-primary/50 !bg-primary/40 !text-primary' // calendar saved
   const closeShare = useCallback(() => setMenuOpen(false), [])
+  const onShareExited = useCallback(() => setShareMounted(false), [])
+  const toggleShare = useCallback(() => {
+    markCueSeen()
+    if (menuOpen) setMenuOpen(false)
+    else { setShareMounted(true); setMenuOpen(true) }
+  }, [markCueSeen, menuOpen])
 
   const jumpFollowed = useCallback(() => {
     const i = nextFollowedIndex(events, follows.keys, selected, eventStatus, new Date())
@@ -326,42 +333,45 @@ export default function EventSwiper({ events, focusId }) {
 
       {/* Floating actions for the card on screen: icon-only, 56px frosted pills hovering just above the tab bar (no solid
           band). The card scrolls up behind them; the page's bottom padding lets its last line clear them. */}
-      {actEv && menuOpen && (
-        <div className="absolute inset-0 z-20 bg-black/[0.22]" onClick={closeShare} aria-hidden="true" data-testid="share-dim" style={{ touchAction: 'none' }} />
+      {actEv && shareMounted && (
+        <div className={`share-scrim ${menuOpen ? '' : 'is-off'}`} onClick={closeShare} aria-hidden="true" data-testid="share-dim" />
       )}
       {actEv && (
-        <div ref={actionsRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-3.5 py-2.5" data-testid="card-actions">
+        <div ref={actionsRef} className={`pointer-events-none absolute inset-x-0 bottom-0 px-3.5 py-2.5 ${shareMounted ? 'z-50' : 'z-30'}`} data-testid="card-actions">
           <div className="mx-auto flex w-full max-w-xl gap-2.5" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
-            onClickCapture={(e) => { if (menuOpen && !e.target.closest?.('[data-share-wrap]')) setMenuOpen(false) }}>
+            onClickCapture={(e) => { if (menuOpen && !e.target.closest?.('[data-share-wrap]')) closeShare() }}>
             <div className="relative flex min-w-0 flex-1" data-share-wrap="">
-              <button ref={shareBtnRef} type="button" onClick={() => { markCueSeen(); setMenuOpen(o => !o) }} aria-expanded={menuOpen} aria-controls={menuOpen ? 'share-float' : undefined} aria-label="Share" data-testid="share-bar"
-                className={`${pill} fill-pill-gold w-full ${menuOpen ? 'fill-pill-open' : ''} ${!cueSeen ? 'anim-share-cue' : ''}`}>
+              <button ref={shareBtnRef} type="button" onPointerDown={(e) => { if (!menuOpen) e.preventDefault() }} onClick={toggleShare} aria-expanded={menuOpen} aria-controls={shareMounted ? 'share-float' : undefined} aria-label="Share" data-testid="share-bar"
+                className={`${pill} fill-pill-gold w-full ${shareMounted ? 'fill-pill-open' : ''} ${!cueSeen ? 'anim-share-cue' : ''}`}>
                 <ShareIcon width="28" height="28" />
               </button>
-              {menuOpen && (
+              {shareMounted && (
                 <ShareFloat
+                  open={menuOpen}
                   hasFlyer={!!actEv.flyer_url}
+                  originRef={shareBtnRef}
                   onFriend={() => share(actEv)}
                   onStory={() => storyImage(actEv)}
                   onSave={() => saveImage(actEv)}
                   onCopy={() => copyLink(actEv)}
                   onClose={closeShare}
+                  onExited={onShareExited}
                   returnFocusRef={shareBtnRef}
                 />
               )}
             </div>
             {actUpcoming ? (
               <button type="button" onClick={() => toggleCalendar(actEv)} aria-pressed={actSaved} aria-label={actSaved ? 'Saved to your calendar' : 'Save to your calendar'} data-testid="rail-calendar"
-                className={`${pill} ${actSaved ? pillGold : ''}`}>
+                className={`${pill} action-side ${actSaved ? pillGold : ''} ${shareMounted ? 'share-recess' : ''}`}>
                 {actSaved ? <CalendarCheckIcon width="28" height="28" /> : <CalendarPlusIcon width="28" height="28" />}
               </button>
             ) : (
-              <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={pill}>
+              <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`${pill} action-side ${shareMounted ? 'share-recess' : ''}`}>
                 <ClapperboardIcon width="28" height="28" />
               </Link>
             )}
             {actUpcoming && actTickets && (
-              <a href={actTickets} target="_blank" rel="noopener noreferrer" aria-label={actPrice ? `Tickets, ${actPrice}` : 'Tickets'} data-testid="rail-tickets" className={pill}>
+              <a href={actTickets} target="_blank" rel="noopener noreferrer" aria-label={actPrice ? `Tickets, ${actPrice}` : 'Tickets'} data-testid="rail-tickets" className={`${pill} action-side ${shareMounted ? 'share-recess' : ''}`}>
                 <TicketIcon width="28" height="28" />
               </a>
             )}
