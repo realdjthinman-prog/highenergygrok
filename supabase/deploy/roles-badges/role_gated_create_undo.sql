@@ -21,6 +21,7 @@ drop function if exists public.set_my_badges(jsonb);
 drop function if exists public.my_badges();
 drop function if exists public.badges_for_user(uuid);
 drop function if exists public.badges_for_users(uuid[]);
+drop function if exists public.public_roles_for_people(uuid[]);
 drop function if exists public.he_public_badges(uuid);
 drop function if exists public.he_public_roles(uuid);
 drop function if exists public.he_events_require_creator();

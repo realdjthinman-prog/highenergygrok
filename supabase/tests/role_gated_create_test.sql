@@ -309,6 +309,61 @@ do $$ begin
 end $$;
 reset role;
 
+-- ── D2. public_roles_for_people (event cards: person ids, not user ids) ──
+select pg_temp.as_user(null);
+insert into public.people (id, name, auth_user_id, roles, aliases) values
+  ('dddddddd-0000-4000-8000-000000000004', 'Venue Four', '00000000-0000-4000-a000-000000000004', array['promoter','entertainer'], array['Four']),
+  ('dddddddd-0000-4000-8000-000000000014', 'Venue Four spelling', '00000000-0000-4000-a000-000000000004', '{}', '{}'),
+  ('dddddddd-0000-4000-8000-000000000002', 'Promoter Two', '00000000-0000-4000-a000-000000000002', '{}', '{}'),
+  ('dddddddd-0000-4000-8000-000000000003', 'Admin Person', '00000000-0000-4000-a000-000000000003', '{}', '{}'),
+  ('dddddddd-0000-4000-8000-000000000099', 'Unlinked DJ', null, array['promoter'], '{}');
+insert into public.people (id, name)
+select ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid, 'Cap ' || i from generate_series(1, 501) i;
+
+select pg_temp.as_user('anon'); set local role anon;
+do $$
+declare r record; n int; payload text;
+        ids uuid[] := array['dddddddd-0000-4000-8000-000000000004', 'dddddddd-0000-4000-8000-000000000014',
+                            'dddddddd-0000-4000-8000-000000000002', 'dddddddd-0000-4000-8000-000000000003',
+                            'dddddddd-0000-4000-8000-000000000099', 'dddddddd-0000-4000-8000-000000000004',
+                            'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', null]::uuid[];
+begin
+  assert (select count(*) from public.public_roles_for_people(ids)) = 5, 'one row per existing person, unknown and null omitted, dupes collapsed';
+  select * into r from public.public_roles_for_people(array['dddddddd-0000-4000-8000-000000000004']::uuid[]);
+  assert r.person_id = 'dddddddd-0000-4000-8000-000000000004' and r.roles = array['promoter','venue']::text[] and r.badges = '[]'::jsonb,
+    'linked person: verified roles, empty badges: ' || to_jsonb(r);
+  assert (select roles from public.public_roles_for_people(array['dddddddd-0000-4000-8000-000000000014']::uuid[]))
+         = array['promoter','venue']::text[], 'two people rows sharing an account both show that account''s roles';
+  assert (select roles from public.public_roles_for_people(array['dddddddd-0000-4000-8000-000000000099']::uuid[])) = '{}'::text[]
+     and (select badges from public.public_roles_for_people(array['dddddddd-0000-4000-8000-000000000099']::uuid[])) = '[]'::jsonb,
+    'unlinked person is empty (people.roles is not a verified mark)';
+  assert (select roles from public.public_roles_for_people(array['dddddddd-0000-4000-8000-000000000003']::uuid[])) = '{}'::text[],
+    'admin is not a public role';
+  assert (select roles from public.public_roles_for_people(array['dddddddd-0000-4000-8000-000000000002']::uuid[])) = '{}'::text[]
+     and (select badges from public.public_roles_for_people(array['dddddddd-0000-4000-8000-000000000002']::uuid[]))
+         = '[{"label":"MC","kind":"standard","sort":0}]'::jsonb, 'revoked promoter: no role, badges still public';
+  assert (select count(*) from public.public_roles_for_people(null)) = 0, 'null list';
+  assert (select count(*) from public.public_roles_for_people('{}'::uuid[])) = 0, 'empty list';
+  payload := (select string_agg(to_jsonb(t)::text, ',') from public.public_roles_for_people(ids) t);
+  assert payload !~* 'auth_user_id|granted_by|granted_at|source_request|ig_handle|review_note|reviewed|example\.test|00000000-0000-4000-a000|is_admin|role_request',
+    'private fields or user id leaked: ' || payload;
+  assert (select array_agg(k order by k) from jsonb_object_keys(to_jsonb((select t from public.public_roles_for_people(array['dddddddd-0000-4000-8000-000000000004']::uuid[]) t))) k)
+         = array['badges','person_id','roles']::text[], 'row columns';
+  select count(*) into n from public.public_roles_for_people((select array_agg(id) from public.people where name like 'Cap %'));
+  assert n = 500, 'cap of 500: ' || n;
+end $$;
+reset role;
+-- revocation disappears for the person-keyed lookup too
+select pg_temp.as_user('authenticated', '00000000-0000-4000-a000-000000000003'); set local role authenticated;
+do $$ begin perform public.admin_set_user_role('00000000-0000-4000-a000-000000000004', 'venue', false); end $$;
+reset role;
+select pg_temp.as_user('anon'); set local role anon;
+do $$ begin
+  assert (select roles from public.public_roles_for_people(array['dddddddd-0000-4000-8000-000000000004']::uuid[]))
+         = array['promoter']::text[], 'revoked venue disappears immediately; promoter remains';
+end $$;
+reset role;
+
 -- ── E. follows ──
 select pg_temp.as_user('authenticated', '00000000-0000-4000-a000-000000000001'); set local role authenticated;
 do $$ begin

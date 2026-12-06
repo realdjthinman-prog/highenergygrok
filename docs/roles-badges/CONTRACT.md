@@ -70,7 +70,7 @@ Errors reach supabase-js as `error.code` (SQLSTATE), `error.message` (readable t
 | `my_badges()` → table `id, label, kind, sort` | The caller's badges, in order. |
 | `set_my_badges(p_badges jsonb)` → same as `my_badges()` | **Replaces all** of the caller's badges in the given order. Items are `{label, kind?}` or plain strings. A standard name in any case (`"dj"`) becomes the standard badge (`"DJ"`). Repeats (any case) are dropped silently. `[]` clears. All or nothing: on error the old badges stay. |
 | `badges_for_user(p_user_id uuid)` → `jsonb` | anon + authenticated. See shape below. |
-| `badges_for_users(p_user_ids uuid[])` → table `user_id, badges jsonb, roles text[]` | anon + authenticated. One row per distinct requested id, even when both arrays are empty. Up to 500 ids per call. Nulls and repeats are ignored. Ordered by `user_id`. **Event cards: one call per page of cards.** |
+| `badges_for_users(p_user_ids uuid[])` → table `user_id, badges jsonb, roles text[]` | anon + authenticated. One row per distinct requested id, even when both arrays are empty. Up to 500 ids per call. Nulls and repeats are ignored. Ordered by `user_id`. Use this when you already have user ids (a profile page). **Event cards should use `public_roles_for_people`**, because lineup rows are person ids and `people.auth_user_id` is not public. |
 | `he_badge_standard()` → `text[]` | `DJ, Artist, MC, Singer, Poet, Dancer, Photographer, Host` (for the picker). |
 
 **Breaking change after `b24c8fb`:** these two RPCs no longer return a flat table of badge rows. The UI building against `b24c8fb` must switch to the shape below (same function names and arguments).
@@ -96,6 +96,18 @@ Errors reach supabase-js as `error.code` (SQLSTATE), `error.message` (readable t
 ```
 
 `badges` is `[]` and `roles` is `{}` (empty `text[]`) when that user has none. supabase-js gives you an array of those rows.
+
+`public_roles_for_people(p_person_ids uuid[])` → table `person_id uuid, roles text[], badges jsonb` (anon + authenticated). **This is the call for event cards.** Send every `person_id` on the page (from `event_people`) in one request, up to 500 distinct ids. Nulls and repeats are ignored. Unknown or deleted ids are omitted (unlike `badges_for_users`, which emits an empty row for any uuid). Rows are ordered by `person_id`.
+
+```json
+{ "person_id": "…", "roles": ["promoter", "venue"], "badges": [ { "label": "MC", "kind": "standard", "sort": 0 } ] }
+```
+
+`roles` and `badges` follow the same rules as `badges_for_users`, looked up through `people.auth_user_id`. That column is never returned, nor is anything else private (`granted_by`, emails, request data, notes). A person with no linked account, or a linked account with no role or badges, gets `roles: {}` and `badges: []`. `people.roles` (flyer types such as entertainer/promoter) is **not** a verified mark and is ignored.
+
+`badges` is included in the same row (cheap, same helpers as `badges_for_users`) so a card can show both the verified mark and cosmetic badges without a second call.
+
+People merges: `public.people` has no `merged_into`, `canonical_id` or `removed_at`. A merge is recorded on the keeper as `aliases` (names) and `legacy_user_ids` (old app user ids); `event_people` is expected to point at the keeper. A requested id is resolved as itself. Two people rows that share an `auth_user_id` both return that account's roles. A person id that no longer exists (deleted after a merge) is omitted.
 
 `my_badges` / `set_my_badges` are unchanged (the caller's badges only; no roles).
 
@@ -167,6 +179,7 @@ Undo: `user_follows_undo.sql` and `role_gated_create_undo.sql` restore the open 
   - `he_may_analyse`;
   - badge cleaning, the limit, length, characters, reserved words and profanity (no false positives on bass/classic/therapist/cocktail/grape);
   - public and batch reads of badges **and** verified roles (revoked roles disappear, admin is not public, nothing private leaks, clients still cannot write roles);
+  - `public_roles_for_people` (person-keyed; unlinked people; shared-account rows; 500-id cap; no user id leak; revocation);
   - follows RLS;
   - grants;
   - undo then redo.
