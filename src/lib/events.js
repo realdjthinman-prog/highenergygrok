@@ -3,6 +3,7 @@ import { sortChronological, todayKey } from './eventTime'
 import { collapseSeries, visibilityFilters } from './feed'
 import { resolveEventId } from './eventMerge'
 import { calmTitle } from './text'
+import { buildLineupMap, withLineup } from './lineup'
 
 // People on each event, from event_people (confirmed), joined to people.name, best-billed first. ONE small query for the
 // whole feed covers both roles:
@@ -11,34 +12,24 @@ import { calmTitle } from './text'
 // The spelling on this flyer (raw_name) wins over the shared people.name, so the card mimics the flyer. If the query
 // fails, cards simply use events.promoter / events.performers.
 async function peopleMap() {
-  const map = new Map()
+  const rows = []
   try {
     for (let from = 0; from < 20000; from += 1000) {
       const { data, error } = await supabase
         .from('event_people')
         .select('event_id, role, person_id, billing_order, raw_name, people(name)')
         .in('role', ['promoter', 'entertainer']).eq('status', 'confirmed')
-        .order('billing_order', { ascending: true, nullsFirst: false })
+        // id is the tie-break: most migrated rows have no billing_order, and paging over ties can repeat or skip rows
+        .order('billing_order', { ascending: true, nullsFirst: false }).order('id', { ascending: true })
         .range(from, from + 999)
-      if (error) return map
-      for (const r of data || []) {
-        const name = String(r.raw_name || r.people?.name || '').trim()
-        if (!name) continue
-        const e = map.get(r.event_id) || { organizers: [], performers: [] }
-        if (r.role === 'promoter') e.organizers.push(name)
-        else e.performers.push(r.person_id ? { id: r.person_id, name: calmTitle(name) } : { name: calmTitle(name) })
-        map.set(r.event_id, e)
-      }
+      if (error) break
+      rows.push(...(data || []))
       if (!data || data.length < 1000) break
     }
   } catch { /* cards fall back to the events columns */ }
-  return map
+  return buildLineupMap(rows, calmTitle)
 }
-const withPeople = (rows, map) => rows.map(e => {
-  const p = map.get(e.id)
-  if (!p) return e
-  return { ...e, ...(p.organizers.length ? { organizers: p.organizers } : {}), ...(p.performers.length ? { performers: p.performers } : {}) }
-})
+const withPeople = withLineup
 
 // Feed = the original site's rules (see src/lib/feed.js): visible events only, each recurring series collapsed to one
 // card (next upcoming date, else its latest past date), upcoming = date >= today in America/Detroit.
