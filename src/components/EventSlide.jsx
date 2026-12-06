@@ -106,7 +106,6 @@ function EventSlide({
         <span aria-hidden="true" data-testid="card-backdrop" className="absolute inset-0 -z-20" style={{ background: 'radial-gradient(120% 80% at 50% 20%, hsl(var(--accent) / 0.45), hsl(var(--accent) / 0.12) 60%, transparent)' }} />
       ))}
       <span aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-b from-black/45 via-black/55 to-black/75" />
-      {byline && <p className="mb-1.5 truncate px-1 text-[11px] leading-none text-muted-foreground/80" data-testid="slide-byline">by <span className="font-semibold text-muted-foreground">{byline}</span></p>}
       <button
         type="button"
         onClick={(e) => ev.flyer_url && onOpenFlyer(ev, e.currentTarget.querySelector('img')?.currentSrc || '')}
@@ -158,6 +157,7 @@ function EventSlide({
           time, price. The action row follows it (slim, so it never pushes the info down); lineup and description come last. */}
       <div className="mt-2 px-1">
         <h2 className="line-clamp-2 rounded bg-muted/30 px-2 py-0.5 font-display text-lg font-bold uppercase tracking-wide" data-testid="slide-title">{title}</h2>
+        {byline && <p className="mt-0.5 truncate px-2 text-[10px] text-muted-foreground/70" data-testid="slide-byline">Presented by {byline}</p>}
         {series.isSeries && <div className="mt-1 px-2"><SeriesNav ev={ev} list={series.list} prev={series.prev} next={series.next} go={series.go} info={series.info} now={now} /></div>}
         <div className="px-2 pt-1" data-testid="info-panel">
           {showName && <p className="text-base font-semibold leading-snug text-foreground" data-testid="slide-venue">{venueName}</p>}
@@ -187,9 +187,9 @@ function EventSlide({
       </div>
 
       {/* Lineup, then age / dress code, then the description LAST (the page scrolls until its end clears the floating
-          actions). Chips only render on the card on screen and its neighbours. */}
+          actions). The lineup is tiny text, so it renders on every card (not only the ones near the one on screen). */}
       <div className="mt-2 space-y-2 px-3">
-        {eager && entertainers.length > 0 && (
+        {entertainers.length > 0 && (
           <div data-testid="entertainers">
             <div className="mb-1 flex items-center gap-1.5">
               <p className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">Entertainers</p>

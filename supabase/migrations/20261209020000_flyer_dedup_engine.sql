@@ -32,14 +32,68 @@ language sql immutable set search_path = public, pg_temp as $$
     from jsonb_array_elements(case when jsonb_typeof(p) = 'array' then p else '[]'::jsonb end) t
    where (t->>'price') ~ '^\d+(\.\d+)?$'
 $$;
--- names of a jsonb array of strings or {name} objects
+-- LIVE-SCHEMA NOTE: on the live database events.performers is TEXT ("Yung D, High Energy Sound, Chike", or JSON text such as
+-- '["DJ A","DJ B"]' for events posted through publish_event), and there are no hosts / sponsors / genre_tags / ig_tags / age_restriction /
+-- dress_code / city / state columns. Nothing below may assume jsonb or array columns: names are read from to_jsonb(events row) through
+-- he_names / he_items, and written back with he_list_edit, which follows the column's own type (or does nothing if the column is absent).
+--
+-- the items (strings or {name} objects) of any list-like value: a jsonb array, a text[] (as jsonb), JSON text, or comma / semicolon / | / newline text
+create or replace function public.he_items(p jsonb) returns jsonb
+language plpgsql immutable set search_path = public, pg_temp as $$
+declare s text; j jsonb;
+begin
+  if p is null or jsonb_typeof(p) <> 'string' then return case when jsonb_typeof(p) = 'array' then p else '[]'::jsonb end; end if;
+  s := btrim(p #>> '{}');
+  if s = '' then return '[]'::jsonb; end if;
+  if left(s, 1) = '[' then
+    begin j := s::jsonb; if jsonb_typeof(j) = 'array' then return j; end if; exception when others then null; end;   -- not JSON: plain text below
+  end if;
+  return coalesce((select jsonb_agg(btrim(x)) from regexp_split_to_table(s, '[,;|\n]+') x where btrim(x) <> ''), '[]'::jsonb);
+end $$;
+-- names of a jsonb array of strings or {name} objects, or of a string (JSON text / comma list)
 create or replace function public.he_names(p jsonb) returns text[]
 language sql immutable set search_path = public, pg_temp as $$
   select coalesce(array_agg(n), '{}') from (
-    select btrim(coalesce(x->>'name', x #>> '{}')) n
-      from jsonb_array_elements(case when jsonb_typeof(p) = 'array' then p else '[]'::jsonb end) x) s
+    select btrim(coalesce(x->>'name', x #>> '{}')) n from jsonb_array_elements(public.he_items(p)) x) s
    where n <> ''
 $$;
+-- the same for a TEXT column value (events.performers on the live database). Overload kept so he_names(e.performers) also works.
+create or replace function public.he_names(p text) returns text[]
+language sql immutable set search_path = public, pg_temp as $$ select public.he_names(to_jsonb(p)) $$;
+grant execute on function public.he_items(jsonb), public.he_names(jsonb), public.he_names(text) to anon, authenticated, service_role;
+-- Add and/or drop ONE name in an events list column, in whatever type that column has: jsonb / json array, text[], or TEXT
+-- (plain comma text stays comma text, JSON text stays JSON text). A column that does not exist is skipped.
+-- p_kind: how names are compared: person (normalize_person_name) | text (norm_text) | tag (lower).
+create or replace function public.he_list_edit(p_event_id uuid, p_col text, p_add text default null, p_drop text default null, p_kind text default 'person') returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare typ text; cur jsonb; x jsonb; k text; kv text; out jsonb := '[]'; seen text[] := '{}'; json_text boolean; nm text[];
+begin
+  select c.udt_name into typ from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'events' and c.column_name = p_col;
+  if typ is null then return; end if;
+  execute format('select to_jsonb(e) -> %L from public.events e where e.id = $1', p_col) into cur using p_event_id;
+  json_text := jsonb_typeof(cur) = 'string' and left(btrim(cur #>> '{}'), 1) = '[';
+  for x in select * from jsonb_array_elements(public.he_items(cur)) loop
+    k := btrim(coalesce(x->>'name', x #>> '{}', ''));
+    continue when k = '';
+    kv := case p_kind when 'tag' then lower(k) when 'text' then public.norm_text(k) else public.normalize_person_name(k) end;
+    continue when p_drop is not null and kv is not distinct from p_drop;
+    out := out || jsonb_build_array(x); seen := seen || kv;
+  end loop;
+  if nullif(btrim(coalesce(p_add, '')), '') is not null then
+    kv := case p_kind when 'tag' then lower(btrim(p_add)) when 'text' then public.norm_text(p_add) else public.normalize_person_name(p_add) end;
+    if not (kv = any (seen)) then out := out || to_jsonb(btrim(p_add)); end if;
+  end if;
+  select coalesce(array_agg(btrim(coalesce(i->>'name', i #>> '{}'))), '{}') into nm from jsonb_array_elements(out) i;
+  if typ in ('jsonb', 'json') then
+    execute format('update public.events set %I = $1::%s where id = $2', p_col, typ) using out, p_event_id;
+  elsif typ = '_text' then
+    execute format('update public.events set %I = $1 where id = $2', p_col) using nm, p_event_id;
+  elsif typ in ('text', 'varchar', 'bpchar') then
+    execute format('update public.events set %I = $1 where id = $2', p_col)
+      using case when json_text then out::text when cardinality(nm) = 0 then null else array_to_string(nm, ', ') end, p_event_id;
+  end if;
+end $$;
+revoke all on function public.he_list_edit(uuid, text, text, text, text) from public, anon, authenticated;
 create or replace function public.he_status_hint(p_event jsonb, p_extracted jsonb) returns text
 language sql immutable set search_path = public, pg_temp as $$
   select case
@@ -96,11 +150,12 @@ begin
   if hint is not null and coalesce(e->>'status', 'active') <> hint then mat := mat || jsonb_build_object('field', 'status', 'before', coalesce(e->>'status', 'active'), 'after', hint); end if;
   -- age
   a := public.he_norm_age(e->>'age_restriction'); b := public.he_norm_age(p_event->>'age_restriction');
-  if a is not null and b is not null and a <> b then mat := mat || jsonb_build_object('field', 'age_restriction', 'before', e->>'age_restriction', 'after', p_event->>'age_restriction');
+  if not (e ? 'age_restriction') then null;   -- no such column on this database: nothing to compare or fill
+  elsif a is not null and b is not null and a <> b then mat := mat || jsonb_build_object('field', 'age_restriction', 'before', e->>'age_restriction', 'after', p_event->>'age_restriction');
   elsif a is null and b is not null then add := add || jsonb_build_object('field', 'age_restriction', 'before', null, 'after', p_event->>'age_restriction'); end if;
   -- fill-ins
   foreach f in array array['ticket_url', 'dress_code', 'promoter', 'city', 'state', 'description'] loop
-    if nullif(btrim(coalesce(e->>f, '')), '') is null and nullif(btrim(coalesce(p_event->>f, '')), '') is not null then
+    if e ? f and nullif(btrim(coalesce(e->>f, '')), '') is null and nullif(btrim(coalesce(p_event->>f, '')), '') is not null then   -- only columns this database has
       add := add || jsonb_build_object('field', f, 'before', null, 'after', p_event->>f);
     end if;
   end loop;
@@ -121,12 +176,12 @@ begin
   end loop;
   -- sponsors (names on events.sponsors only) and tags
   select coalesce(array_agg(distinct n), '{}') into names from unnest(public.he_names(p_event->'sponsors')) n
-   where not (public.norm_text(n) = any (select public.norm_text(x) from unnest(public.he_names(e->'sponsors')) x));
+   where e ? 'sponsors' and not (public.norm_text(n) = any (select public.norm_text(x) from unnest(public.he_names(e->'sponsors')) x));
   if cardinality(names) > 0 then add := add || jsonb_build_object('field', 'sponsors', 'add', to_jsonb(names)); end if;
   foreach f in array array['genre_tags', 'ig_tags'] loop
     select coalesce(array_agg(distinct t), '{}') into tags
       from jsonb_array_elements_text(case when jsonb_typeof(p_event->f) = 'array' then p_event->f else '[]' end) t
-     where btrim(t) <> '' and not (lower(btrim(t)) = any (select lower(x) from jsonb_array_elements_text(case when jsonb_typeof(e->f) = 'array' then e->f else '[]' end) x));
+     where e ? f and btrim(t) <> '' and not (lower(btrim(t)) = any (select lower(x) from unnest(public.he_names(e->f)) x));
     if cardinality(tags) > 0 then add := add || jsonb_build_object('field', f, 'add', to_jsonb(tags)); end if;
   end loop;
   return jsonb_build_object('material', mat, 'additive', add);
@@ -217,20 +272,20 @@ begin
         select x->>'type' into ty from jsonb_array_elements(case when jsonb_typeof(p_people) = 'array' then p_people else '[]' end) x
          where public.normalize_person_name(x->>'name') = public.normalize_person_name(n) limit 1;
         perform public.he_link_person(p_event_id, n, f, ty, src_media);
-        if f = 'entertainer' then update public.events set performers = coalesce(performers, '[]'::jsonb) || to_jsonb(n) where id = p_event_id;
-        elsif f = 'host' then update public.events set hosts = coalesce(hosts, '[]'::jsonb) || to_jsonb(n) where id = p_event_id;
+        if f = 'entertainer' then perform public.he_list_edit(p_event_id, 'performers', n);
+        elsif f = 'host' then perform public.he_list_edit(p_event_id, 'hosts', n);
         else update public.events set promoter = coalesce(promoter, n) where id = p_event_id; end if;
         perform public.he_set_source(p_event_id, f || ':' || public.normalize_person_name(n), p_src);
         cnt := cnt + 1;
       end loop;
     elsif f = 'sponsors' then
       for n in select jsonb_array_elements_text(it->'add') loop
-        update public.events set sponsors = coalesce(sponsors, '[]'::jsonb) || to_jsonb(n) where id = p_event_id;
+        perform public.he_list_edit(p_event_id, 'sponsors', n, null, 'text');
         perform public.he_set_source(p_event_id, 'sponsors:' || public.norm_text(n), p_src); cnt := cnt + 1;
       end loop;
     elsif f in ('genre_tags', 'ig_tags') then
       for n in select jsonb_array_elements_text(it->'add') loop
-        execute format('update public.events set %1$I = coalesce(%1$I, ''{}'') || array[$1] where id = $2', f) using n, p_event_id;
+        perform public.he_list_edit(p_event_id, f, n, null, 'tag');
         perform public.he_set_source(p_event_id, f || ':' || lower(n), p_src); cnt := cnt + 1;
       end loop;
     else
@@ -343,7 +398,7 @@ begin
      and ((tnorm is not null and public.norm_text(e.title) = tnorm)
           or exists (select 1 from public.event_people ep join public.people p on p.id = ep.person_id
                       where ep.event_id = e.id and public.normalize_person_name(p.name) = any (names))
-          or exists (select 1 from unnest(public.he_names(e.performers) || public.he_names(e.hosts)) n where public.normalize_person_name(n) = any (names)))
+          or exists (select 1 from unnest(public.he_names(to_jsonb(e) -> 'performers') || public.he_names(to_jsonb(e) -> 'hosts')) n where public.normalize_person_name(n) = any (names)))
    order by (public.norm_text(e.title) = tnorm) desc nulls last, e.created_at limit 1;
   if found then return jsonb_build_object('kind', 'content', 'event_id', r.id, 'day_gap', 0); end if;
   return jsonb_build_object('kind', 'none');
@@ -573,18 +628,11 @@ begin
     end if;
     if fld in ('entertainer', 'host', 'promoter') then
       delete from public.event_people where event_id = p_event_id and source_media_id = p_media_id and role = fld and public.normalize_person_name(raw_name) = val;
-      if fld = 'entertainer' then
-        update public.events set performers = (select coalesce(jsonb_agg(x), '[]') from jsonb_array_elements(coalesce(performers, '[]')) x
-                                               where public.normalize_person_name(coalesce(x->>'name', x #>> '{}')) is distinct from val) where id = p_event_id;
-      elsif fld = 'host' then
-        update public.events set hosts = (select coalesce(jsonb_agg(x), '[]') from jsonb_array_elements(coalesce(hosts, '[]')) x
-                                          where public.normalize_person_name(coalesce(x->>'name', x #>> '{}')) is distinct from val) where id = p_event_id;
+      if fld = 'entertainer' then perform public.he_list_edit(p_event_id, 'performers', null, val);
+      elsif fld = 'host' then perform public.he_list_edit(p_event_id, 'hosts', null, val);
       else update public.events set promoter = null where id = p_event_id and public.normalize_person_name(promoter) = val; end if;
-    elsif fld = 'sponsors' then
-      update public.events set sponsors = (select coalesce(jsonb_agg(x), '[]') from jsonb_array_elements(coalesce(sponsors, '[]')) x
-                                           where public.norm_text(coalesce(x->>'name', x #>> '{}')) is distinct from val) where id = p_event_id;
-    elsif fld in ('genre_tags', 'ig_tags') then
-      execute format('update public.events set %1$I = array(select t from unnest(%1$I) t where lower(t) <> $1) where id = $2', fld) using val, p_event_id;
+    elsif fld = 'sponsors' then perform public.he_list_edit(p_event_id, 'sponsors', null, val, 'text');
+    elsif fld in ('genre_tags', 'ig_tags') then perform public.he_list_edit(p_event_id, fld, null, val, 'tag');
     else
       -- a field it filled in or changed: back to the value before it (null for fill-ins)
       select x into it from jsonb_array_elements(coalesce(d->'material', '[]') || coalesce(d->'additive', '[]')) x where x->>'field' = fld limit 1;

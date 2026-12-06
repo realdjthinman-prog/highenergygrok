@@ -1,3 +1,4 @@
+import { priceOf } from './tiers.js'
 // Event date/time helpers for the chronological swipe view.
 //
 // Why this exists: `event_date` is a calendar date (YYYY-MM-DD, or midnight-UTC ISO from older rows).
@@ -146,19 +147,29 @@ export function relativeLabel(ev, status, now = new Date()) {
 }
 
 export function formatPrice(p) {
+  if (p === null || p === undefined || p === '' || typeof p === 'boolean') return '' // no price is not "Free"
   const n = Number(p)
   if (!Number.isFinite(n)) return ''
   if (n === 0) return 'Free'
   return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`
 }
 
-// The price to show on a card: the MINIMUM price whenever the event has one, with or without a ticket link.
+// Prices an event prints: tier prices (null = none printed, never 0), else the single ticket_price column. A bare 0 in the
+// single column is the old site's default for "no price", so it counts only when the flyer's own text says FREE.
+function printedPrices(ev) {
+  const tiers = Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers.map(priceOf).filter(n => n !== null) : []
+  if (tiers.length) return tiers
+  const raw = ev?.ticket_price
+  if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean' || !Number.isFinite(Number(raw)) || Number(raw) < 0) return []
+  if (Number(raw) === 0) return /\bfree\b/i.test(String(ev?.ticket_price_raw || '')) ? [0] : []
+  return [Number(raw)]
+}
+
+// The price to show on a card: the MINIMUM price whenever the event has one, with or without a ticket link. Nothing at all
+// when the flyer printed no price (never "Free" for a missing price).
 //   one price -> "$20"   several tiers -> "From $20"   all free -> "Free"   a free tier plus paid ones -> "Free–$40"
 export function minPriceLabel(ev) {
-  const tiers = Array.isArray(ev?.ticket_pricing_tiers)
-    ? ev.ticket_pricing_tiers.map(t => Number(t?.price)).filter(n => Number.isFinite(n) && n >= 0)
-    : []
-  const prices = tiers.length ? tiers : (ev?.ticket_price != null && ev.ticket_price !== '' && Number.isFinite(Number(ev.ticket_price)) && Number(ev.ticket_price) >= 0 ? [Number(ev.ticket_price)] : [])
+  const prices = printedPrices(ev)
   if (!prices.length) return ''
   const lo = Math.min(...prices), hi = Math.max(...prices)
   if (hi === 0) return 'Free'
@@ -187,19 +198,14 @@ export function minutesUntilStart(ev, now = new Date()) {
 
 // A compact price for a glance: "Free", "$10", or a tier range "$20–40".
 export function ticketPriceLabel(ev) {
-  const tiers = Array.isArray(ev?.ticket_pricing_tiers)
-    ? ev.ticket_pricing_tiers.map(t => Number(t?.price)).filter(n => Number.isFinite(n))
-    : []
-  if (tiers.length) {
-    const lo = Math.min(...tiers), hi = Math.max(...tiers)
-    if (lo === 0 && hi === 0) return 'Free'
-    if (lo === hi) return formatPrice(lo)
-    const top = formatPrice(hi)
-    if (lo === 0) return `Free–${top}`
-    return `${formatPrice(lo)}–${top.replace(/^\$/, '')}`
-  }
-  if (ev?.ticket_price != null && ev.ticket_price !== '') return formatPrice(ev.ticket_price)
-  return ''
+  const prices = printedPrices(ev)
+  if (!prices.length) return ''
+  const lo = Math.min(...prices), hi = Math.max(...prices)
+  if (lo === 0 && hi === 0) return 'Free'
+  if (lo === hi) return formatPrice(lo)
+  const top = formatPrice(hi)
+  if (lo === 0) return `Free–${top}`
+  return `${formatPrice(lo)}–${top.replace(/^\$/, '')}`
 }
 
 // The date line on a card: prefer Tonight/Tomorrow/Today/Yesterday (or Happening now / Starting soon)
