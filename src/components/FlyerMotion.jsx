@@ -62,7 +62,7 @@ export default function FlyerMotion({ ev, active = true, className = 'absolute i
           muted
           loop
           playsInline
-          preload="auto"
+          preload={want ? "auto" : "metadata"}
           disablePictureInPicture
           draggable="false"
           onPlaying={() => setPlaying(true)}

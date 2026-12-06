@@ -26,13 +26,13 @@ import StickyHeadingBar from './StickyHeadingBar'
 import { buildTabs } from '../lib/timelineTabs'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
-// Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, duration 20, one
-// full-width slide at a time) under a Then / date tabs / Now strip.
-// Embla's snap is a spring. `duration` only applies to arrow / tab jumps: after a finger release Embla 8 uses its own
-// hard-coded speed 25 (slower than 20), so a swipe took ~0.75s to reach the card edge and kept creeping sub-pixels for
-// another ~0.5s. We re-apply our own release speed on pointerUp and finish the last half-pixel in one step.
-const SNAP_DURATION = 20
-const RELEASE_DURATION = 16
+// Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, one full-width
+// slide at a time). Embla's snap is a spring. `duration` only applies to arrow / heading jumps; after a finger
+// release Embla 8 uses its own hard-coded speed 25. We used to force 16 on release, which felt rigid. 30 is a
+// touch softer than that default so the card eases into place; the last half-pixel still snaps in one step so
+// text does not creep.
+const SNAP_DURATION = 28
+const RELEASE_DURATION = 30
 
 export default function EventSwiper({ events, focusId, onEventChanged }) {
   const [now, setNow] = useState(() => new Date())
@@ -43,7 +43,14 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   // Reduced-motion users get a near-instant snap instead of the slide animation.
   const [reduced] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   const [emblaRef, embla] = useEmblaCarousel({
-    loop: false, align: 'start', containScroll: 'trimSnaps', slidesToScroll: 1, duration: reduced ? 4 : SNAP_DURATION, startIndex: home,
+    loop: false,
+    align: 'start',
+    containScroll: 'trimSnaps',
+    slidesToScroll: 1,
+    skipSnaps: false,
+    dragFree: false,
+    duration: reduced ? 4 : SNAP_DURATION,
+    startIndex: home,
   })
   const [selected, setSelected] = useState(home)
   const scrollRef = useRef(null)
@@ -102,10 +109,11 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
 
   useEffect(() => {
     if (!embla) return
-    // A transition: React may yield to the slide animation instead of blocking it while it updates the header and slides.
-    const onSelect = () => startTransition(() => setSelected(embla.selectedScrollSnap()))
-    // Finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets).
     const engine = embla.internalEngine()
+    // Do not update React mid-drag (heading, video, height). Wait until the finger is up / the spring has settled.
+    const applySelect = () => startTransition(() => setSelected(embla.selectedScrollSnap()))
+    const onSelect = () => { if (!engine.dragHandler.pointerDown()) applySelect() }
+    // Finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets).
     const onScroll = () => {
       if (engine.dragHandler.pointerDown()) return
       const gap = engine.target.get() - engine.location.get()
@@ -113,10 +121,16 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
     }
     const onRelease = () => { engine.scrollBody.useDuration(reduced ? 4 : RELEASE_DURATION).useBaseFriction() }
     embla.on('select', onSelect)
+    embla.on('settle', applySelect)
     embla.on('scroll', onScroll)
     embla.on('pointerUp', onRelease)
-    onSelect()
-    return () => { embla.off('select', onSelect); embla.off('scroll', onScroll); embla.off('pointerUp', onRelease) }
+    applySelect()
+    return () => {
+      embla.off('select', onSelect)
+      embla.off('settle', applySelect)
+      embla.off('scroll', onScroll)
+      embla.off('pointerUp', onRelease)
+    }
   }, [embla, reduced])
 
   const prev = useCallback(() => embla?.scrollPrev(), [embla])
@@ -292,7 +306,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
         onPrev={(t) => embla?.scrollTo(t.first)}
         onNext={(t) => embla?.scrollTo(t.first)}
       />
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
+      <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">
           <div className="mx-auto w-full max-w-xl px-2 sm:px-4">
@@ -301,8 +315,8 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
               <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
               <button type="button" className={arrow} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
             </div>
-            <div className="overflow-hidden transition-[height] duration-200" ref={emblaRef} style={slideH ? { height: slideH } : undefined}>
-              <div className="flex items-start" ref={trackRef}>
+            <div className="embla-viewport overflow-hidden" ref={emblaRef} style={slideH ? { height: slideH } : undefined}>
+              <div className="embla-track flex items-start" ref={trackRef} data-testid="embla-track">
                 {events.map((ev, i) => (
                   <div
                     key={ev.id}

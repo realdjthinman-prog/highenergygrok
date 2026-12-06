@@ -43,6 +43,11 @@
   h1, h2, h3 { @apply font-display; }
   button, [role='button'], a { -webkit-touch-callout: none; }
   button, [role='button'] { touch-action: manipulation; }
+
+  /* Vertical card scroll stays native; Embla handles the horizontal swipe. The flyer is a <button>,
+     so it must opt out of the rule above or the browser fights Embla on every drag. */
+  .card-scroll, .embla-viewport, .flyer-hit { touch-action: pan-y; }
+  .embla-track { will-change: transform; }
   img { -webkit-user-drag: none; }
   /* Never let a focused input zoom iOS Safari (needs >= 16px). */
   input, select, textarea { font-size: max(16px, 1em); }
