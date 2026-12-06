@@ -91,8 +91,8 @@
 
 /* ---- Share pop-out: icons bubble out of the Share pill along a shallow arc ---------------------- */
 /* Transform + opacity only. --from-x / --from-y are the vector back to the Share centre, set by
-   ShareFloat from layoutShareArc. Duration and stagger are inline so the 250ms total
-   (160ms + 30ms × 3) lives next to the layout maths in shareArc.js.
+   ShareFloat from layoutShareArc. Duration and stagger are inline so the 220ms total
+   (160ms + 30ms × 2) lives next to the layout maths in shareArc.js.
    68% of the enter is a slight overshoot (scale 1.08) before it settles. */
 @keyframes share-arc-in {
   0%   { transform: translate(var(--from-x), var(--from-y)) scale(0.28); opacity: 0 }
@@ -254,7 +254,10 @@
   pointer-events: none;
   padding-top: 4px;
   background: linear-gradient(to bottom, rgb(0 0 0 / 0.5) 0%, rgb(0 0 0 / 0.22) 48%, transparent 100%);
+  /* --heading-fade is 1 at rest and 0 once the card has scrolled ~120px (EventSwiper, same listener as --fill). */
+  opacity: var(--heading-fade, 1);
 }
+.sticky-day.is-faded .sticky-heading-arrow { pointer-events: none; }
 @keyframes sticky-day-in {
   from { opacity: 0; }
   to { opacity: 1; }

@@ -2,16 +2,47 @@
 // Tapping a tab scrolls the carousel to that group's first event; the highlighted tab follows the event on screen.
 // Ported from events-page.tsx (dynamicTabs, formatTabDateRange, isBeforeEveningCutoff) onto our day-key helpers,
 // so it is Detroit-calendar based and has no UTC off-by-one. "Past" is date-only (an event stays current until
-// midnight Detroit), matching the original and eventStatus. Labels and buckets match the original exactly
-// (Last Week, Last Weekend, This Weekend, Next Week, Next Weekend, every past month); `maxPastMonths` is an opt-in cap only.
+// midnight Detroit), matching the original and eventStatus. Buckets match the original (Last Week, Last Weekend, This Weekend, Next Week, Next Weekend, every past month);
+// `maxPastMonths` is an opt-in cap only. A bucket whose events all fall on one calendar day is labelled with
+// that day ("Monday", or "Mon, Dec 14" beyond a week). Weekend buckets keep their group names.
 import { addDays, dateKey, eventStatus, todayKey } from './eventTime.js'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const split = (k) => k.split('-').map(Number)
 const dowOf = (k) => { const [y, m, d] = split(k); return new Date(Date.UTC(y, m - 1, d)).getUTCDay() }
 const diff = (a, b) => { const [ay, am, ad] = split(a), [by, bm, bd] = split(b); return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000) }
 const monthLabel = (ym, thisYear) => { const [y, m] = ym.split('-').map(Number); return y === thisYear ? MONTHS[m - 1] : `${MONTHS[m - 1]} ${y}` }
+
+// Weekend group names stay even if every event in the bucket happens to fall on one day.
+const WEEKEND_TAB = new Set(['weekend', 'next-weekend', 'past-last-weekend'])
+// These already name a single day (or a fold / placeholder) and should not be rewritten.
+const FIXED_TAB = new Set(['today', 'tonight', 'tomorrow', 'past-yesterday', 'upcoming', 'more'])
+
+// When every event in a heading falls on one calendar day, use the weekday within the next
+// (or last) 7 days ("Monday"), or a short date beyond that ("Mon, Dec 14"). Today / Tomorrow
+// keep those words. Weekend buckets keep "This Weekend" / "Next Weekend" / "Last Weekend".
+export function dayHeadingLabel(date, today) {
+  const k = String(date || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !today) return ''
+  const d = diff(today, k)
+  const dow = dowOf(k)
+  if (d === 0) return 'Today'
+  if (d === 1) return 'Tomorrow'
+  if (d === -1) return 'Yesterday'
+  if (d >= -7 && d <= 7) return WEEKDAYS[dow]
+  const [, m, day] = split(k)
+  return `${SHORT_WEEKDAYS[dow]}, ${SHORT[m - 1]} ${day}`
+}
+
+export function refineTabLabel(id, label, dateKeys, today) {
+  if (WEEKEND_TAB.has(id) || FIXED_TAB.has(id)) return label
+  const keys = [...new Set((dateKeys || []).map(k => String(k || '').slice(0, 10)))].filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k))
+  if (keys.length !== 1) return label
+  return dayHeadingLabel(keys[0], today) || label
+}
 
 // 'Dec 14–20', 'Dec 28 – Jan 3', or a single 'Dec 14'.
 export function formatTabDateRange(keys) {
@@ -50,7 +81,10 @@ export function buildTabs(events, now = new Date(), { tz = 'America/Detroit', ma
   const past = rows.filter(r => r.past)
   const up = rows.filter(r => !r.past)
   const tabs = []
-  const add = (id, label, section, list) => { if (list.length) tabs.push({ id, label, section, count: list.length, first: list[0].i, items: list.map(r => r.i) }) }
+  const add = (id, label, section, list) => {
+    if (!list.length) return
+    tabs.push({ id, label: refineTabLabel(id, label, list.map(r => r.k), today), section, count: list.length, first: list[0].i, items: list.map(r => r.i) })
+  }
   const inRange = (r, a, b) => r.k >= a && r.k <= b
 
   // ---- then ----

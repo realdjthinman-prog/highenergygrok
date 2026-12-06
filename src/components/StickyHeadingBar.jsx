@@ -1,3 +1,4 @@
+import { forwardRef } from 'react'
 import { proximityTone } from '../lib/eventTime'
 import { headingNeighbors } from '../lib/headingNav'
 
@@ -17,13 +18,13 @@ const Chevron = ({ dir, ...p }) => (
 
 // Heading title and chevrons float over the top of the flyer (no bar, border, or reserved height).
 // The arrows still jump to the first flyer of the neighbouring heading; a swipe still moves one flyer.
-export default function StickyHeadingBar({ ev, now, tabs, selectedIndex, onPrev, onNext }) {
+const StickyHeadingBar = forwardRef(function StickyHeadingBar({ ev, now, tabs, selectedIndex, onPrev, onNext }, ref) {
   const { current, prev, next } = headingNeighbors(tabs, selectedIndex)
   const label = current?.label || ''
   const tone = ev ? proximityTone(ev, now) : 'later'
 
   return (
-    <div className="sticky-day" data-testid="sticky-heading" aria-label="Event headings">
+    <div ref={ref} className="sticky-day" data-testid="sticky-heading" aria-label="Event headings">
       <div className="mx-auto flex h-11 max-w-xl items-center px-5 sm:px-8">
         <button
           type="button"
@@ -59,4 +60,6 @@ export default function StickyHeadingBar({ ev, now, tabs, selectedIndex, onPrev,
       </div>
     </div>
   )
-}
+})
+
+export default StickyHeadingBar
