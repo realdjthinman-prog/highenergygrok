@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { resolveEventId } from './lib/eventMerge'
@@ -12,6 +12,7 @@ import ResetPassword from './pages/ResetPassword'
 import MyEvents from './pages/MyEvents'
 import RequireAuth from './components/RequireAuth'
 import EventRecap from './pages/EventRecap'
+const AdminShare = lazy(() => import('./pages/AdminShare'))
 
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
@@ -35,6 +36,7 @@ export default function App() {
         <Route path="/me/events" element={<RequireAuth title="Sign in to see your events" blurb=""><MyEvents /></RequireAuth>} />
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/admin/share" element={<RequireAuth title="Sign in to share flyers" blurb=""><Suspense fallback={null}><AdminShare /></Suspense></RequireAuth>} />
         <Route path="/events/:id/recap" element={<EventRecap />} />
       </Routes>
     </AppShell>

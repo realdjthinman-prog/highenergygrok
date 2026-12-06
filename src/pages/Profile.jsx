@@ -95,6 +95,13 @@ export default function Profile() {
 
       <Entertainers />
 
+      {auth.isAdmin && (
+        <Link to="/admin/share" className="card flex min-h-[56px] items-center justify-between gap-3 px-4 py-3" data-testid="admin-share-link">
+          <span><span className="block font-medium">Share flyers</span><span className="block text-xs text-gray-400">Group flyers and post to Facebook and Instagram · admin</span></span>
+          <span className="text-brand" aria-hidden="true">→</span>
+        </Link>
+      )}
+
       {auth.isAdmin && <MediaMovePanel />}
 
       <section className="card overflow-hidden" aria-label="App">

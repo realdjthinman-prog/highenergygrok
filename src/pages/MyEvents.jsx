@@ -89,7 +89,10 @@ export default function MyEvents() {
     <div className="mx-auto max-w-xl space-y-4">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">My events</h1>
-        <Link to="/create" className="touch rounded-control bg-brand px-4 text-sm font-bold text-brand-fg">Post an event</Link>
+        <div className="flex gap-2">
+          {isAdmin && <Link to="/admin/share" className="touch rounded-control bg-raised px-3 text-sm ring-1 ring-brand/40">Share flyers</Link>}
+          <Link to="/create" className="touch rounded-control bg-brand px-4 text-sm font-bold text-brand-fg">Post an event</Link>
+        </div>
       </div>
       <div className="flex flex-wrap gap-2 text-sm" role="tablist" aria-label="Which events">
         {tabs.map(([v, l]) => (
