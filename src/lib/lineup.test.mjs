@@ -28,7 +28,7 @@ const rows = [
   { event_id: 'e2', role: 'promoter', person_id: 'p6', raw_name: null, people: null },
 ]
 const map = buildLineupMap(rows)
-assert.deepEqual(map.get('e1'), { organizers: ['High Energy Sound'], performers: [{ id: 'p1', name: 'MookeyBadazzz' }, { id: 'p2', name: 'DJ Spelled This Way' }] })
+assert.deepEqual(map.get('e1'), { organizers: ['High Energy Sound'], organizer_people: [{ id: 'p3', name: 'High Energy Sound' }], performers: [{ id: 'p1', name: 'MookeyBadazzz' }, { id: 'p2', name: 'DJ Spelled This Way' }] })
 assert.equal(map.has('e2'), false)
 const merged = withLineup([{ id: 'e1', performers: 'old text' }, { id: 'e2', performers: 'Kept, Text' }, { id: 'e3' }], map)
 assert.equal(merged[0].performers.length, 2)

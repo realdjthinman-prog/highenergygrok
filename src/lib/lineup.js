@@ -26,14 +26,15 @@ export function parseNames(value) {
   return out
 }
 
-// event_people rows (already best-billed first) -> Map(event_id -> { organizers: [name], performers: [{ id?, name }] })
+// event_people rows (already best-billed first) -> Map(event_id -> { organizers: [name], performers: [{ id?, name }], organizer_people: [{ id, name }] })
+// organizer_people keeps the promoters' person ids (for the verified mark on the byline).
 export function buildLineupMap(rows, tidy = (s) => s) {
   const map = new Map()
   for (const r of rows || []) {
     const name = String(r.raw_name || r.people?.name || '').trim()
     if (!name || isPlaceholderName(name)) continue
-    const e = map.get(r.event_id) || { organizers: [], performers: [] }
-    if (r.role === 'promoter') e.organizers.push(name)
+    const e = map.get(r.event_id) || { organizers: [], performers: [], organizer_people: [] }
+    if (r.role === 'promoter') { e.organizers.push(name); if (r.person_id) e.organizer_people.push({ id: r.person_id, name }) }
     else if (r.role === 'entertainer') e.performers.push(r.person_id ? { id: r.person_id, name: tidy(name) } : { name: tidy(name) })
     map.set(r.event_id, e)
   }
@@ -45,6 +46,6 @@ export function withLineup(rows, map) {
   return rows.map(e => {
     const p = map.get(e.id)
     if (!p) return e
-    return { ...e, ...(p.organizers.length ? { organizers: p.organizers } : {}), ...(p.performers.length ? { performers: p.performers } : {}) }
+    return { ...e, ...(p.organizers.length ? { organizers: p.organizers, organizer_people: p.organizer_people || [] } : {}), ...(p.performers.length ? { performers: p.performers } : {}) }
   })
 }

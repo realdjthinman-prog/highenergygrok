@@ -4,12 +4,14 @@ import { useAuth } from '../lib/auth'
 import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
 import Toaster from './Toaster'
+import RolesMockBar from './RolesMockBar'
 import { SearchButton, SearchField } from './HeaderSearch'
 import { useEventSearch } from '../lib/eventSearch'
 
-// Create Event is not in the main menu for regular users (they don't post yet). The centre tab is My calendar.
-// There is no /calendar page on main yet, so this links to /me/events (events the user posted). Admins still get
-// Create Event in the desktop nav; /create stays available at the direct URL for anyone signed in.
+// Create Event is not in the main menu for regular users. The centre tab is My calendar.
+// There is no /calendar page on main yet, so this links to /me/events (events the user posted). Admins and approved
+// promoters / venues (my_access().can_create) get Create Event in the desktop nav; /create shows everyone else the
+// request-access screen.
 const TABS = [
   { to: '/', label: 'Events', Icon: EventsIcon, end: true },
   { to: '/me/events', label: 'My calendar', Icon: CalendarIcon },
@@ -19,7 +21,7 @@ const TABS = [
 
 function TopBar() {
   const { pathname } = useLocation()
-  const { isAdmin } = useAuth()
+  const { canCreate } = useAuth()
   const { open: searching } = useEventSearch()
   const onEvents = pathname === '/'
   if (onEvents && searching) {
@@ -47,7 +49,7 @@ function TopBar() {
               {label}
             </NavLink>
           ))}
-          {isAdmin && (
+          {canCreate && (
             <NavLink to="/create" className="ml-2 px-5 min-h-[44px] inline-flex items-center gap-1.5 rounded-control bg-brand text-brand-fg text-sm font-bold">
               <PlusIcon width="18" height="18" /> Create Event
             </NavLink>
@@ -96,6 +98,7 @@ export default function AppShell({ children }) {
       <InstallPrompt />
       <UpdateToast />
       <Toaster />
+      <RolesMockBar />
       <TabBar />
     </div>
   )

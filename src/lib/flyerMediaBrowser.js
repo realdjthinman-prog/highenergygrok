@@ -267,7 +267,12 @@ export async function r2Put(supabase, files, { fetchImpl = fetch } = {}) {
   } catch { return null }
   if (r.status === 503 || r.status === 404) { r2Off = true; return null }
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(`Could not upload the ${files[0].what}: ${j.error || r.status}`)
+  if (!r.ok) {
+    // role gate: 403 he_cannot_create / 502 gate_unavailable (see docs/roles-badges/CONTRACT.md)
+    if (j.code === 'he_cannot_create') throw Object.assign(new Error('Posting events is open to approved promoters and venues.'), { details: 'he_cannot_create' })
+    if (j.code === 'gate_unavailable') throw Object.assign(new Error('We couldn’t check your access just now. Try again in a minute.'), { details: 'gate_unavailable' })
+    throw new Error(`Could not upload the ${files[0].what}: ${j.error || j.code || r.status}`)
+  }
   const out = {}
   for (const [i, f] of files.entries()) {
     const slot = j.files[i]

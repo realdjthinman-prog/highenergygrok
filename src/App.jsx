@@ -4,7 +4,8 @@ import { supabase } from './lib/supabase'
 import { resolveEventId } from './lib/eventMerge'
 import AppShell from './components/AppShell'
 import Events from './pages/Events'
-import CreateEvent from './pages/CreateEvent'
+import CreateGate from './pages/CreateGate'
+import AdminAccess from './pages/AdminAccess'
 import MyTickets from './pages/MyTickets'
 import Profile from './pages/Profile'
 import SignIn from './pages/SignIn'
@@ -30,7 +31,8 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Events />} />
         <Route path="/e/:id" element={<ShareRedirect />} />
-        <Route path="/create" element={<RequireAuth><CreateEvent /></RequireAuth>} />
+        <Route path="/create" element={<CreateGate />} />
+        <Route path="/admin/access" element={<RequireAuth title="Sign in" blurb=""><AdminAccess /></RequireAuth>} />
         <Route path="/signin" element={<SignIn />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/me/events" element={<RequireAuth title="Sign in to see your events" blurb=""><MyEvents /></RequireAuth>} />

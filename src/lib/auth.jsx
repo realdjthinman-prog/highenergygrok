@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabase'
 import {
   authRedirectUrl, friendlyAuthError,
@@ -7,6 +7,7 @@ import {
   requestPasswordReset as requestPasswordResetCall,
   updatePassword as updatePasswordCall,
 } from './authCore'
+import { myAccess, FORCE_MOCK, mockState, MOCK_USER } from './rolesApi'
 
 const AuthContext = createContext(null)
 
@@ -24,19 +25,50 @@ export function AuthProvider({ children }) {
     return () => { live = false; sub?.subscription?.unsubscribe() }
   }, [])
 
-  const uid = session?.user?.id || null
+  // ?rolesMock=1: a fake session for the role screens (signed-out / no-access / pending / denied / promoter / admin).
+  const mock = FORCE_MOCK ? mockState() : null
+  const user = mock ? (mock === 'signed-out' ? null : MOCK_USER) : (session?.user || null)
+  const uid = user?.id || null
   useEffect(() => {
+    if (mock) return
     if (!uid) { setIsAdmin(false); return }
     let live = true
     supabase.rpc('he_is_admin').then(({ data }) => { if (live) setIsAdmin(data === true) }, () => {})
     return () => { live = false }
+  }, [uid, mock])
+
+  // my_access(): who may create, roles, pending / latest request. Loaded once per sign-in; refreshAccess() after a
+  // request, a cancel or a review. null before the migration is live -> the old rule (admins only) stays in force.
+  const [access, setAccess] = useState(null)
+  const [accessReady, setAccessReady] = useState(false)
+  const [accessError, setAccessError] = useState('')
+  const refreshAccess = useCallback(async () => {
+    if (!uid) { setAccess(null); setAccessReady(true); setAccessError(''); return null }
+    try {
+      const a = await myAccess()
+      setAccess(a); setAccessError('')
+      return a
+    } catch (e) {
+      setAccessError(e?.code || 'gate_unavailable')
+      return null
+    } finally { setAccessReady(true) }
   }, [uid])
+  useEffect(() => { setAccessReady(false); refreshAccess() }, [refreshAccess])
+
+  const admin = mock ? mock === 'admin' : (isAdmin || access?.is_admin === true)
+  const canCreate = access ? access.can_create === true : admin
 
   const value = useMemo(() => ({
-    ready,
+    ready: mock ? true : ready,
     session,
-    user: session?.user || null,
-    isAdmin,
+    user,
+    isAdmin: admin,
+    access,
+    accessReady,
+    accessError,
+    canCreate,
+    roles: access?.roles || [],
+    refreshAccess,
     accessToken: session?.access_token || null,
     async signInWithPassword(email, password) {
       await signInWithPasswordCall(supabase, email, password)
@@ -59,7 +91,7 @@ export function AuthProvider({ children }) {
       if (error) throw new Error(friendlyAuthError(error))
     },
     async signOut() { await supabase.auth.signOut() },
-  }), [ready, session, isAdmin])
+  }), [ready, session, user, admin, access, accessReady, accessError, canCreate, refreshAccess, mock])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
