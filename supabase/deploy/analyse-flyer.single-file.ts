@@ -1093,6 +1093,41 @@ function parseAnalyseRequest(body) {
   return { ok: true, value: { imageUrls: [url], mediaKind: "image" } };
 }
 
+// supabase/functions/_shared/creatorGate.ts
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function bearerToken(req) {
+  const m = /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "");
+  return m ? m[1].trim() : "";
+}
+async function checkCreator(req, body, deps) {
+  if ((deps.env("ANALYSE_GATE") ?? "").toLowerCase() === "off") return null;
+  const url = (deps.env("SUPABASE_URL") ?? "").replace(/\/+$/, "");
+  const anon = deps.env("SUPABASE_ANON_KEY") ?? "";
+  if (!url || !anon) return { status: 503, body: { error: "Posting access can't be checked right now", code: "gate_unavailable" } };
+  const token = bearerToken(req);
+  if (!token || token === anon) return { status: 401, body: { error: "Sign in to read a flyer", code: "sign_in" } };
+  const eventId = typeof body?.event_id === "string" && UUID.test(body.event_id) ? body.event_id : null;
+  let res;
+  try {
+    res = await deps.fetch(`${url}/rest/v1/rpc/he_may_analyse`, {
+      method: "POST",
+      headers: { apikey: anon, Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_event_id: eventId }),
+      signal: AbortSignal.timeout(8e3)
+    });
+  } catch {
+    return { status: 503, body: { error: "Posting access can't be checked right now", code: "gate_unavailable" } };
+  }
+  if (res.status === 401 || res.status === 403) return { status: 401, body: { error: "Sign in to read a flyer", code: "sign_in" } };
+  if (!res.ok) return { status: 503, body: { error: "Posting access can't be checked right now", code: "gate_unavailable" } };
+  const ok = await res.json().catch(() => null);
+  if (ok === true) return null;
+  return {
+    status: 403,
+    body: { error: "Only admins and approved promoters or venues can post events. Ask for access from your profile.", code: "he_cannot_create" }
+  };
+}
+
 // supabase/functions/_shared/organizerMarks.ts
 var DEFAULT_AUTOFILL_MIN = 0.7;
 var SUGGEST_FLOOR = 0.4;
@@ -1310,6 +1345,8 @@ function createHandler(deps) {
     } catch {
       return json({ error: "Invalid JSON body" }, 400);
     }
+    const denied = await checkCreator(req, body, deps);
+    if (denied) return json(denied.body, denied.status);
     const parsed = parseAnalyseRequest(body);
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
     const { imageUrls, mediaKind } = parsed.value;
