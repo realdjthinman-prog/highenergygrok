@@ -12,6 +12,13 @@ assert.deepEqual(webpSize('data:image/webp;base64,' + vp8l.toString('base64')), 
 assert.equal(webpSize('data:image/png;base64,AAAA'), null)
 assert.equal(webpSize(null), null)
 assert.equal(webpSize('data:image/webp;base64,UklGRg=='), null)
+// stored size on the event row (no blur preview): exact ratio before the image loads; wins over the 4:5 default,
+// loses to nothing but a ratio remembered from a real load; a half-filled pair is ignored
+assert.equal(knownFlyerSize({ flyer_width: 1200, flyer_height: 1800 }).ratio, 1200 / 1800)
+assert.equal(knownFlyerSize({ flyer_width: '1325', flyer_height: '2048' }).ratio, 1325 / 2048)
+assert.equal(knownFlyerSize({ flyer_width: 1200, flyer_height: null }).ratio, DEFAULT_RATIO)
+assert.equal(knownFlyerSize({ flyer_width: 0, flyer_height: 0, blur_data_url: best }).ratio, 0.8)
+assert.equal(knownFlyerSize({ flyer_width: 100, flyer_height: 1 }).ratio, 2.2) // clamped like every other source
 // no information: 4:5, until the image loads
 assert.equal(knownFlyerSize({}).ratio, DEFAULT_RATIO)
 assert.equal(clampRatio(0.1), 0.4)

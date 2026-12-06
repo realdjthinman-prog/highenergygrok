@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
@@ -56,6 +56,13 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const scrollRef = useRef(null)
   const trackRef = useRef(null)
   const [slideH, setSlideH] = useState(0)
+  // The viewport is as tall as the card on screen, and eases between two cards' heights as you drag between them
+  // (written straight to the element, never through React state). Without this the height popped by up to ~90px the
+  // moment you let go, and the incoming card was clipped at the old card's height while it slid in.
+  const viewportRef = useRef(null)
+  const heightsRef = useRef(new Map())
+  const lastH = useRef(0)
+  const setViewport = useCallback((node) => { viewportRef.current = node; emblaRef(node) }, [emblaRef])
   const [flyer, setFlyer] = useState(null)
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
@@ -107,6 +114,25 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
     return () => clearInterval(t)
   }, [])
 
+  // The carousel is as tall as the card on screen (not the tallest of ~280 cards), so scrolling stops right after
+  // its description clears the floating actions instead of running on into empty space.
+  const applyHeight = useCallback(() => {
+    const vp = viewportRef.current
+    const hs = heightsRef.current
+    if (!vp || !embla) return
+    const n = embla.scrollSnapList().length
+    const at = embla.selectedScrollSnap()
+    const base = hs.get(at)
+    if (!base) return
+    const f = n > 1 ? Math.min(n - 1, Math.max(0, embla.scrollProgress() * (n - 1))) : 0
+    const lo = Math.floor(f), hi = Math.min(n - 1, lo + 1), k = f - lo
+    const a = hs.get(lo) || base, b = hs.get(hi) || base
+    const h = Math.round(a + (b - a) * k)
+    // A jump across several cards (heading arrows) has no measured heights in between: ease instead of popping.
+    vp.style.transition = hs.has(lo) && hs.has(hi) ? 'none' : 'height 200ms ease'
+    if (h !== lastH.current) { lastH.current = h; vp.style.height = `${h}px` }
+  }, [embla])
+
   useEffect(() => {
     if (!embla) return
     const engine = embla.internalEngine()
@@ -115,6 +141,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
     const onSelect = () => { if (!engine.dragHandler.pointerDown()) applySelect() }
     // Finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets).
     const onScroll = () => {
+      applyHeight()
       if (engine.dragHandler.pointerDown()) return
       const gap = engine.target.get() - engine.location.get()
       if (gap !== 0 && Math.abs(gap) < 0.5) embla.scrollTo(embla.selectedScrollSnap(), true)
@@ -131,7 +158,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
       embla.off('scroll', onScroll)
       embla.off('pointerUp', onRelease)
     }
-  }, [embla, reduced])
+  }, [embla, reduced, applyHeight])
 
   const prev = useCallback(() => embla?.scrollPrev(), [embla])
   const next = useCallback(() => embla?.scrollNext(), [embla])
@@ -156,16 +183,25 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
 
   // The carousel is as tall as the card on screen (not the tallest of ~280 cards), so scrolling stops right after
   // its description clears the floating actions instead of running on into empty space.
-  useEffect(() => {
-    const el = trackRef.current?.children[selected]
-    if (!el) return undefined
-    const set = () => setSlideH(el.offsetHeight)
-    set()
+
+  useLayoutEffect(() => {
+    const track = trackRef.current
+    if (!track || !embla) return undefined
+    const hs = heightsRef.current
+    const slides = [...track.children]
+    const from = Math.max(0, selected - 2), to = Math.min(slides.length - 1, selected + 2)
+    for (let i = from; i <= to; i++) hs.set(i, slides[i].offsetHeight)
+    setSlideH(hs.get(selected) || 0)
+    applyHeight()
     if (typeof ResizeObserver === 'undefined') return undefined
-    const ro = new ResizeObserver(set)
-    ro.observe(el)
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) { const i = slides.indexOf(e.target); if (i >= 0) hs.set(i, e.target.offsetHeight) }
+      setSlideH(hs.get(selected) || 0)
+      applyHeight()
+    })
+    for (let i = from; i <= to; i++) ro.observe(slides[i])
     return () => ro.disconnect()
-  }, [selected, events])
+  }, [selected, events, embla, applyHeight])
 
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setMenuOpen(false); setShareMounted(false); setTicketOpen(false) }, [selected])
@@ -315,7 +351,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
               <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
               <button type="button" className={arrow} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
             </div>
-            <div className="embla-viewport overflow-hidden" ref={emblaRef} style={slideH ? { height: slideH } : undefined}>
+            <div className="embla-viewport overflow-hidden" ref={setViewport}>
               <div className="embla-track flex items-start" ref={trackRef} data-testid="embla-track">
                 {events.map((ev, i) => (
                   <div

@@ -1,5 +1,8 @@
 // Natural aspect ratio of a flyer, so the card can show the WHOLE flyer (no crop) and still reserve exactly the right
 // space before the image arrives (no layout shift).
+//   0. The flyer's stored pixel size (flyer_width x flyer_height on the event row), when the upload recorded it. Exact,
+//      and there before any byte of the flyer is fetched, so a flyer without a blur preview does not grow from 4:5 to
+//      its real shape while you swipe to it.
 //   1. blur_data_url: its tiny WebP keeps the flyer's proportions (20x25 for a 1200x1500 flyer), so its header tells us
 //      the ratio before any flyer byte is fetched.
 //   2. A ratio remembered from an earlier load of this flyer (localStorage).
@@ -59,6 +62,8 @@ export function knownFlyerSize(ev) {
   load()
   const hit = mem.get(ev?.flyer_url)
   if (hit) return { ratio: clampRatio(hit.w / hit.h), width: hit.w, exact: true }
+  const sw = Number(ev?.flyer_width), sh = Number(ev?.flyer_height)
+  if (sw > 0 && sh > 0) return { ratio: clampRatio(sw / sh), width: 0, exact: false }
   const b = webpSize(ev?.blur_data_url)
   if (b && b.w > 0 && b.h > 0) return { ratio: clampRatio(b.w / b.h), width: 0, exact: false }
   return { ratio: DEFAULT_RATIO, width: 0, exact: false }

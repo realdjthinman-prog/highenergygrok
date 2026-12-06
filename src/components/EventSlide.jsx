@@ -73,6 +73,8 @@ function EventSlide({
   // Once the image is in, its real proportions replace the estimate (exact for the next visit too).
   const noteLoaded = (el) => {
     setLoaded(true)
+    // Decode now, off the main thread, so the first paint of a neighbour card during a swipe does not pay for it.
+    if (eager && typeof el.decode === 'function') el.decode().catch(() => {})
     const w = el.naturalWidth, h = el.naturalHeight
     if (w > 0 && h > 0) { rememberFlyerSize(ev.flyer_url, w, h); const k = knownFlyerSize(ev); setSize(prev => (Math.abs(prev.ratio - k.ratio) > 0.002 ? k : prev)) }
   }
@@ -151,7 +153,7 @@ function EventSlide({
                 onLoad={(e) => noteLoaded(e.currentTarget)}
                 onError={() => setBroken(true)}
                 ref={(el) => { if (el?.complete && el.naturalWidth && !loaded) noteLoaded(el) }}
-                className={`h-full w-full rounded-xl object-cover transition-opacity duration-300 ${loaded || !ev.blur_data_url ? 'opacity-100' : 'opacity-0'} ${status === 'past' ? 'brightness-90' : ''}`}
+                className={`h-full w-full rounded-xl object-cover transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'} ${status === 'past' ? 'brightness-90' : ''}`}
               />
             )}
             {withImage && <FlyerMotion ev={ev} active={!!selected} />}
