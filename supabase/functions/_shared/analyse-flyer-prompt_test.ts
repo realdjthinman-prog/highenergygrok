@@ -15,7 +15,7 @@ const sample = {
   ig_tags: ["@clubnova"],
   age_restriction: "21+", dress_code: null, category: "nightlife", genre_tags: ["house"], table_reservation_info: null,
   date_info: {
-    raw_date_text: "FRI DEC 11", dates: [{ month: 12, day: 11, year: null, weekday: "FRI" }], is_range: false,
+    raw_date_text: "FRI DEC 11", dates: [{ month: 12, day: 11, year: null, weekday: "FRI", start_time: "22:00", end_time: "03:00", label: null }], is_range: false,
     year_explicit: false, recurring: null, start_time: "22:00", end_time: "03:00",
   },
   confidence: Object.fromEntries(["title","date_info","venue","address","ticket_url","ticket_pricing_tiers","ig_tags","age_restriction","dress_code","category","table_reservation_info"].map((k) => [k, 0.9])),
@@ -28,6 +28,24 @@ Deno.test("schema validates a sample, rejects bad ones", () => {
   assert(!validate({ ...sample, date_info: { ...sample.date_info, start_time: "10pm" } }));
   const { title: _t, ...missing } = sample;
   assert(!validate(missing));
+  // each date carries its own times and printed label
+  const funeral = { ...sample, date_info: { ...sample.date_info, raw_date_text: "Monday, December 7th | Sunday, December 6th", dates: [
+    { month: 12, day: 7, year: null, weekday: "Monday", start_time: "11:00", end_time: null, label: "Service" },
+    { month: 12, day: 6, year: null, weekday: "Sunday", start_time: "16:00", end_time: "19:00", label: "Viewing" },
+  ], start_time: "16:00", end_time: "19:00" } };
+  assert(validate(funeral), JSON.stringify(validate.errors));
+  assert(!validate({ ...funeral, date_info: { ...funeral.date_info, dates: [{ month: 12, day: 6, year: null, weekday: null }] } }), "a date without start_time / end_time / label is rejected (strict schema)");
+  assert(!validate({ ...funeral, date_info: { ...funeral.date_info, dates: [{ ...funeral.date_info.dates[0], start_time: "11am" }] } }));
+});
+
+Deno.test("prompt: every date carries its own times and a printed-only label; the earliest date is the event's", () => {
+  const t = ANALYSE_FLYER_SYSTEM_PROMPT;
+  assert(t.includes("one object per printed OCCASION"));
+  assert(t.includes("NEVER copy a time from another date"));
+  assert(t.includes("NEVER invent a label"));
+  assert(t.includes("EARLIEST date"));
+  assert(t.includes("never mix one date's time with another date"));
+  assert(!t.includes("use the main event's times"), "the old 'main event' rule that mixed dates is gone");
 });
 
 Deno.test("sample output flows through processDateInfo", async () => {

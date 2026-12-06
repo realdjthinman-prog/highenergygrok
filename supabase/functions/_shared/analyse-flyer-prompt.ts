@@ -77,16 +77,19 @@ Report only what is visibly printed on the image. If a value is not clearly prin
 
 DATES AND TIMES (most important section, follow exactly):
 1. raw_date_text: copy the date text EXACTLY as printed, character for character (keep the original casing, punctuation, ordinals, and separators), e.g. "SAT DEC 6TH", "12.06", "Dec 5 - 7", "Fridays in March". If date text appears in several places, include all pieces separated by " | ". If no date is printed, use null.
-2. dates: one object per distinct calendar date the flyer advertises. List EVERY date; do not summarize, merge, or drop any. Each object has:
+2. dates: one object per printed OCCASION: a calendar date together with the time and label printed for it. List EVERY date; do not summarize, merge, or drop any. When the flyer prints several parts on the SAME calendar day with different times or labels (e.g. "Family Hour 10AM" and "Service 11AM" on one Monday), give each part its own object with the same month and day. Each object has:
    - month: integer 1-12.
    - day: integer 1-31.
    - year: the 4-digit year ONLY if a year is printed next to or clearly belonging to that date (e.g. "2027", "'27"). Otherwise null. NEVER infer the year from the current date, the weekday, the season, copyright lines, or anything else. A copyright or "established" year is NOT an event year.
    - weekday: the weekday ONLY if printed for that date (e.g. "SAT", "Saturday"), as printed; otherwise null. Never compute a weekday yourself.
+   - start_time / end_time: the start and end time printed for THIS date only, in 24-hour "HH:mm" (same conversion rules as rule 7). null when no time is printed for this date. NEVER copy a time from another date onto this one, and never pair one date's time with another date.
+   - label: the words printed for this date or part, exactly as printed ("Viewing", "Service", "Family Hour", "Nine Night"), keeping the printed casing. null when no label is printed for it. NEVER invent a label ("Day 1", "Part 2", "Main Event" are not labels unless printed).
+   List the dates in the order they are printed; the application sorts them. The event's own date is the EARLIEST one; the application takes it from the earliest entry, so never drop an earlier date because a later one looks more important.
 3. Date format disambiguation: month names/abbreviations are unambiguous. For all-numeric dates like "6/12" or "12.06", decide month vs day using the flyer's own context (a number above 12 must be the day; US venue/addresses imply month-first; a non-US venue address implies day-first). If it is still genuinely ambiguous, use your best reading of the venue country's convention and lower the date_info confidence to 0.5 or below.
 4. is_range: true only when the flyer advertises one continuous span such as "Dec 5-7" or "Dec 30 - Jan 2". In that case dates contains exactly two objects: the first and last day. A list of separate dates ("Dec 5, Dec 12 & Dec 19") is NOT a range: is_range=false and every date gets its own object.
 5. year_explicit: true only if at least one printed year belongs to the event date(s); otherwise false. If year_explicit is false, every year field in dates MUST be null.
 6. recurring: if the flyer describes a repeating schedule ("every Friday", "first Saturday of the month", "Thursdays"), copy that wording verbatim; otherwise null. Do not invent concrete dates for a recurring pattern. If only a recurring pattern is printed, dates may be an empty array.
-7. start_time / end_time: the event's start or end as printed on the flyer, converted to 24-hour "HH:mm" (e.g. "10PM" -> "22:00", "9:30 pm" -> "21:30", "12AM" -> "00:00", "noon" -> "12:00"). Use a printed "starts at", "showtime", or "doors" time as start_time (if it was doors, mention "Doors" in description). If no start, show, or doors time is printed, start_time MUST be null: never guess, and never default to 9 PM, 10 PM, or midnight. Ticket windows, cover charges, and entry deals are NOT start or end times — "free before 10pm", "$5 after 11", "RSVP by 9", "last entry 1am", "happy hour 5-8" belong in description (and in ticket fields if they are prices), never in start_time or end_time. end_time may be null ("till late", "TIL", or nothing printed means null). If a single start/show/doors time is printed, it is start_time and end_time is null. If multiple different start times are printed for different dates, use the main event's times and put the rest into description. Do NOT attach a timezone, UTC offset, or "Z". Do NOT shift times. Do NOT change an end time to the next day, just copy it.
+7. start_time / end_time: the event's start or end as printed on the flyer, converted to 24-hour "HH:mm" (e.g. "10PM" -> "22:00", "9:30 pm" -> "21:30", "12AM" -> "00:00", "noon" -> "12:00"). Use a printed "starts at", "showtime", or "doors" time as start_time (if it was doors, mention "Doors" in description). If no start, show, or doors time is printed, start_time MUST be null: never guess, and never default to 9 PM, 10 PM, or midnight. Ticket windows, cover charges, and entry deals are NOT start or end times — "free before 10pm", "$5 after 11", "RSVP by 9", "last entry 1am", "happy hour 5-8" belong in description (and in ticket fields if they are prices), never in start_time or end_time. end_time may be null ("till late", "TIL", or nothing printed means null). If a single start/show/doors time is printed, it is start_time and end_time is null. If different start times are printed for different dates, each date entry in dates carries its own times, and the top-level start_time / end_time are the times of the EARLIEST date's entry (they must match that entry exactly; never mix one date's time with another date). If ONE time is printed for the whole flyer and it applies to every date ("Dec 5, 12 & 19 at 10PM"), put it on every date entry and at the top level. Do NOT attach a timezone, UTC offset, or "Z". Do NOT shift times. Do NOT change an end time to the next day, just copy it.
 8. TIMEZONE: never infer, guess, convert, or output a timezone for any field. The application determines it from the venue address later.
 
 LOCATION:
@@ -248,12 +251,15 @@ export const ANALYSE_FLYER_JSON_SCHEMA = {
           items: {
             type: "object",
             additionalProperties: false,
-            required: ["month", "day", "year", "weekday"],
+            required: ["month", "day", "year", "weekday", "start_time", "end_time", "label"],
             properties: {
               month: { type: "integer", minimum: 1, maximum: 12 },
               day: { type: "integer", minimum: 1, maximum: 31 },
               year: nullable({ type: "integer", minimum: 1900, maximum: 2100 }),
               weekday: nstr,
+              start_time: nullable(HHMM),
+              end_time: nullable(HHMM),
+              label: nstr,
             },
           },
         },

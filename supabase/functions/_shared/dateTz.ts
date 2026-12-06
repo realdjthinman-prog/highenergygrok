@@ -73,6 +73,10 @@ export interface RawDateEntry {
   day: number; // 1-31
   year: number | null;
   weekday: string | null; // "SAT", "Saturday", ...
+  /** This date's OWN times / label as printed (optional: older model output has none). */
+  start_time?: string | null;
+  end_time?: string | null;
+  label?: string | null;
 }
 
 /** The `date_info` object the model returns (see analyse-flyer-prompt.ts). */
@@ -121,12 +125,26 @@ export interface DateOccurrence {
   yearMethod: YearMethod;
   /** True when no start_time was printed (startLocal is 00:00 as a placeholder). */
   allDay: boolean;
+  /** The label printed for this date / part ("Viewing", "Service"), exactly as printed. Only present when printed. */
+  label?: string;
   needsReview: boolean;
   warnings: string[];
 }
 
+/** One printed date of a multi-date flyer: its own times and label (never another date's). */
+export interface DatePart {
+  date: string; // YYYY-MM-DD at the venue
+  start_time: string | null; // HH:mm
+  end_time: string | null;
+  label: string | null;
+}
+
 export interface ProcessedDateInfo {
   rawDateText: string | null;
+  /** Last calendar date when the flyer prints a span or several dates (event_date is the earliest); null for one date. */
+  endDate?: string | null;
+  /** Every printed date / part, earliest first, when the flyer prints more than one; [] for a single date or a plain span. */
+  dateList?: DatePart[];
   isRange: boolean;
   recurring: string | null;
   tz: string;
@@ -737,7 +755,7 @@ export async function processDateInfo(modelOutput: FlyerModelOutput, opts: Proce
   if (di.end_time && !endTime) globalWarnings.push(`Unparseable end_time "${di.end_time}" ignored.`);
 
   // --- sanitise dates ---
-  interface D { month: number; day: number; year: number | null; weekday: string | null; warnings: string[] }
+  interface D { month: number; day: number; year: number | null; weekday: string | null; start: string | null; end: string | null; label: string | null; warnings: string[] }
   const dates: D[] = [];
   for (const raw of di.dates) {
     const w: string[] = [];
@@ -755,9 +773,16 @@ export async function processDateInfo(modelOutput: FlyerModelOutput, opts: Proce
       w.push(`Year ${year} ignored: model reported year_explicit=false.`);
       year = null;
     }
-    dates.push({ month, day, year, weekday: raw.weekday ?? null, warnings: w });
+    const dStart = normalizeTime(raw.start_time), dEnd = normalizeTime(raw.end_time);
+    if (raw.start_time && !dStart) w.push(`Unparseable start_time "${raw.start_time}" on ${month}/${day} ignored.`);
+    if (raw.end_time && !dEnd) w.push(`Unparseable end_time "${raw.end_time}" on ${month}/${day} ignored.`);
+    const label = typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : null; // printed words only; blank = none
+    dates.push({ month, day, year, weekday: raw.weekday ?? null, start: dStart, end: dEnd, label, warnings: w });
   }
   if (dates.length === 0) return fail("No valid dates after validation.");
+  // When any date carries its OWN time, every date uses only its own (a date never borrows another's time). A flyer whose dates
+  // carry no times of their own keeps the old behaviour: the one top-level time applies to every date.
+  const perDateTimes = dates.some((d) => d.start != null || d.end != null);
 
   // --- year resolution ---
   interface R { year: number; month: number; day: number; method: YearMethod; weekdayMatched: boolean | null; warnings: string[] }
@@ -795,6 +820,7 @@ export async function processDateInfo(modelOutput: FlyerModelOutput, opts: Proce
     stTime: string | null,
     enTime: string | null,
     extraWarnings: string[],
+    label: string | null = null,
   ): DateOccurrence | null => {
     let inst;
     try {
@@ -843,12 +869,14 @@ export async function processDateInfo(modelOutput: FlyerModelOutput, opts: Proce
       yearInferred,
       yearMethod: start.method,
       allDay: inst.allDay,
+      ...(label ? { label } : {}),
       needsReview: review,
       warnings,
     };
   };
 
   const occurrences: DateOccurrence[] = [];
+  let rangeEnd: string | null = null;
 
   if (isRange) {
     // Anchor on the first date; the end is resolved relative to it so Dec 30 – Jan 2 crosses the year.
@@ -884,21 +912,46 @@ export async function processDateInfo(modelOutput: FlyerModelOutput, opts: Proce
       if (opts.expandRanges && spanDays > maxDays) globalWarnings.push(`Range spans ${spanDays} days (> ${maxDays}); not expanded.`);
       const occ = mkOcc(s, e, startTime, endTime, [...s.warnings, ...e.warnings]);
       if (occ) occurrences.push(occ);
+      rangeEnd = ymd(e.year, e.month, e.day);
     }
   } else {
     for (const d of dates) {
       const r = resolve(d);
       if (!r) continue;
-      const occ = mkOcc(r, null, startTime, endTime, r.warnings);
+      const occ = mkOcc(r, null, perDateTimes ? d.start : startTime, perDateTimes ? d.end : endTime, r.warnings, d.label);
       if (occ) occurrences.push(occ);
+    }
+    // Earliest date first (then earliest time): the event's own date and time are the first entry's, never mixed across dates.
+    occurrences.sort((a, b) => (a.localDate === b.localDate ? a.startLocal.localeCompare(b.startLocal) : a.localDate.localeCompare(b.localDate)));
+    if (!perDateTimes && occurrences.length > 1 && startTime) {
+      globalWarnings.push("One time was printed for several dates; it is applied to every date.");
     }
   }
 
   if (occurrences.length === 0) return fail("No dates could be converted.");
 
+  // Several printed dates / parts (or a span) -> the event spans earliest .. latest. A single date has neither.
+  const hhmm = (local: string | null) => (local ? local.slice(11, 16) : null);
+  const seen = new Set<string>();
+  const dateList: DatePart[] = [];
+  if (!isRange && occurrences.length > 1) {
+    for (const o of occurrences) {
+      const part = { date: o.localDate, start_time: o.allDay ? null : hhmm(o.startLocal), end_time: hhmm(o.endLocal), label: o.label ?? null };
+      const key = JSON.stringify(part);
+      if (seen.has(key)) continue; // the same printed part twice is one part
+      seen.add(key);
+      dateList.push(part);
+    }
+  }
+  const firstDay = occurrences[0].localDate;
+  const lastDay = rangeEnd ?? occurrences.reduce((m, o) => (o.localDate > m ? o.localDate : m), firstDay);
+  const endDate = lastDay > firstDay ? lastDay : null;
+
   return {
     ...base,
     isRange,
+    endDate,
+    dateList: dateList.length > 1 ? dateList : [],
     tz: tzRes.tz,
     tzSource: tzRes.source,
     occurrences,
