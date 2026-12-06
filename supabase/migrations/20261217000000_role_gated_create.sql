@@ -20,7 +20,7 @@
 --   4. Storage: he_flyers_insert (bucket flyers, own u/<uid>/ folder) now also requires he_can_create().
 --   5. he_may_analyse(event_id): what the analyse-flyer edge function and /api/media-upload ask before doing any work.
 --   6. RPCs: my_access, request_role, cancel_role_request, admin_list_role_requests, admin_review_role_request,
---      admin_set_user_role, my_badges, set_my_badges, badges_for_user, badges_for_users.
+--      admin_set_user_role, my_badges, set_my_badges, badges_for_user, badges_for_users, public_roles_for_people.
 
 -- ───────────── preconditions ─────────────
 do $$
@@ -441,6 +441,24 @@ language sql stable security definer set search_path = public, pg_temp as $$
    order by x
 $$;
 
+-- Event cards: lineup people come from event_people/people, and people.auth_user_id is not public, so the client
+-- cannot call badges_for_users for them. This RPC is keyed by person id.
+--   -> one row per distinct requested id that EXISTS in public.people (unknown / deleted ids are omitted), up to 500.
+--   roles / badges come from the linked account (people.auth_user_id) with the same rules as badges_for_users:
+--     current promoter/venue names only, alphabetical, revoked roles gone, admin never listed, nothing private.
+--   A person with no linked account, or a linked account with no role / badges, gets roles = '{}' and badges = '[]'.
+--   There is no merged_into / canonical_id / removed_at on people (aliases and legacy_user_ids are name / old-user
+--   history on the keeper row). A requested id is resolved as itself; two rows that share an auth_user_id both show
+--   that account's roles; a person deleted after a merge is simply omitted. people.roles (flyer types) is ignored.
+create or replace function public.public_roles_for_people(p_person_ids uuid[])
+returns table (person_id uuid, roles text[], badges jsonb)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select p.id, public.he_public_roles(p.auth_user_id), public.he_public_badges(p.auth_user_id)
+    from public.people p
+   where p.id in (select distinct x from unnest(coalesce(p_person_ids, '{}'::uuid[])) x where x is not null limit 500)
+   order by p.id
+$$;
+
 -- ───────────── 6. storage: only creators upload flyers ─────────────
 do $$
 begin
@@ -457,13 +475,14 @@ revoke all on function public.he_can_create(uuid), public.he_require_creator(), 
   public.cancel_role_request(uuid), public.admin_list_role_requests(text, int, int), public.admin_review_role_request(uuid, text, text),
   public.admin_set_user_role(uuid, text, boolean, text), public.he_badge_standard(), public.he_badge_reserved(), public.he_badge_blocked(text),
   public.he_user_badges_check(), public.he_public_roles(uuid), public.he_public_badges(uuid),
-  public.my_badges(), public.set_my_badges(jsonb), public.badges_for_user(uuid), public.badges_for_users(uuid[])
+  public.my_badges(), public.set_my_badges(jsonb), public.badges_for_user(uuid), public.badges_for_users(uuid[]),
+  public.public_roles_for_people(uuid[])
   from public, anon, authenticated;
 grant execute on function public.he_can_create(uuid), public.he_may_analyse(uuid), public.my_access(), public.request_role(text, text, text),
   public.cancel_role_request(uuid), public.admin_list_role_requests(text, int, int), public.admin_review_role_request(uuid, text, text),
   public.admin_set_user_role(uuid, text, boolean, text), public.my_badges(), public.set_my_badges(jsonb), public.he_badge_standard()
   to authenticated, service_role;
-grant execute on function public.badges_for_user(uuid), public.badges_for_users(uuid[]), public.he_badge_standard() to anon;
-grant execute on function public.badges_for_user(uuid), public.badges_for_users(uuid[]) to authenticated, service_role;
+grant execute on function public.badges_for_user(uuid), public.badges_for_users(uuid[]), public.public_roles_for_people(uuid[]), public.he_badge_standard() to anon;
+grant execute on function public.badges_for_user(uuid), public.badges_for_users(uuid[]), public.public_roles_for_people(uuid[]) to authenticated, service_role;
 -- policy / trigger helpers run inside RLS and triggers as the caller: they need EXECUTE but are harmless (boolean / no-op for others)
 grant execute on function public.he_require_creator() to authenticated, service_role;
