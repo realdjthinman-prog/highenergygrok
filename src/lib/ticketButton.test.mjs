@@ -74,6 +74,48 @@ const internalOnly = ticketAction({ ticket_url: '/tickets' })
 assert.equal(internalOnly.mode, 'link')
 assert.equal(internalOnly.link.kind, 'internal')
 
+// 0 tiers: never a sheet. A link goes straight there; otherwise a lone price is a no-op.
+const zeroTiersPrice = ticketAction({ ticket_price: 10, ticket_pricing_tiers: [] })
+assert.equal(zeroTiersPrice.mode, 'noop')
+assert.equal(zeroTiersPrice.label, '$10')
+assert.equal(zeroTiersPrice.tiers.length, 0)
+
+const emptyTiersButLink = ticketAction({ ticket_url: 'https://posh.vip', ticket_pricing_tiers: [] })
+assert.equal(emptyTiersButLink.mode, 'link', '0 tiers plus a link goes straight to the link')
+assert.equal(emptyTiersButLink.link.kind, 'external')
+
+const noPriceNoLink = ticketAction({ ticket_pricing_tiers: [{ name: '', price: null }] })
+assert.equal(noPriceNoLink.show, false)
+
+// 1 tier, labeled or not: never a sheet. Show the printed price; tap the link if there is one.
+const oneNamed = ticketAction({ ticket_pricing_tiers: [{ name: 'Admission', price: 20 }] })
+assert.equal(oneNamed.mode, 'noop', 'one printed tier with no link does not open a sheet')
+assert.equal(oneNamed.label, '$20')
+assert.equal(oneNamed.tiers.length, 1)
+
+const oneUnlabeled = ticketAction({ ticket_pricing_tiers: [{ name: '', price: 20 }] })
+assert.equal(oneUnlabeled.mode, 'noop')
+assert.equal(oneUnlabeled.label, '$20')
+
+const onePlusLink = ticketAction({ ticket_url: 'https://posh.vip', ticket_pricing_tiers: [{ name: '', price: 20 }] })
+assert.equal(onePlusLink.mode, 'link', 'one tier plus a link goes straight to the link, no sheet')
+assert.equal(onePlusLink.label, '$20')
+assert.equal(onePlusLink.link.kind, 'external')
+
+const oneNamedPlusInternal = ticketAction({ ticket_url: '/tickets', ticket_pricing_tiers: [{ name: 'Admission', price: 10 }] })
+assert.equal(oneNamedPlusInternal.mode, 'link')
+assert.equal(oneNamedPlusInternal.link.kind, 'internal')
+assert.equal(oneNamedPlusInternal.label, '$10')
+
+// 1 free tier (Slow Whine: "FREE RSVP" / 0, no link): pill says Free, tap does nothing.
+const slowWhine = ticketAction({ ticket_url: null, ticket_pricing_tiers: [{ label: 'FREE RSVP', price: 0 }] })
+assert.equal(slowWhine.show, true)
+assert.equal(slowWhine.label, 'Free')
+assert.equal(slowWhine.mode, 'noop')
+assert.equal(slowWhine.tiers.length, 1)
+assert.equal(slowWhine.tiers[0].name, 'FREE RSVP')
+
+// 2 or more tiers: the sheet lists them; a link is offered inside the sheet as Get tickets.
 const twoTiers = ticketAction({ ticket_pricing_tiers: [{ label: 'FREE BEFORE 10PM', price: 0 }, { label: '$10 AFTER', price: 10 }] })
 assert.equal(twoTiers.show, true)
 assert.equal(twoTiers.label, 'Free')
@@ -81,20 +123,12 @@ assert.equal(twoTiers.mode, 'sheet')
 assert.equal(twoTiers.tiers.length, 2)
 assert.equal(twoTiers.tiers[0].name, 'FREE BEFORE 10PM')
 
-const oneNamed = ticketAction({ ticket_pricing_tiers: [{ name: 'Admission', price: 20 }] })
-assert.equal(oneNamed.mode, 'sheet', 'one printed label is worth showing')
-assert.equal(oneNamed.label, '$20')
-
-const oneUnlabeled = ticketAction({ ticket_pricing_tiers: [{ name: '', price: 20 }] })
-assert.equal(oneUnlabeled.mode, 'noop', 'an unlabeled single price is just a price')
-
-const onePlusLink = ticketAction({ ticket_url: 'https://posh.vip', ticket_pricing_tiers: [{ name: '', price: 20 }] })
-assert.equal(onePlusLink.mode, 'sheet', 'one tier plus a link opens the sheet so Get tickets is available')
-
-const emptyTiersButLink = ticketAction({ ticket_url: 'https://posh.vip', ticket_pricing_tiers: [] })
-assert.equal(emptyTiersButLink.mode, 'link')
-
-const noPriceNoLink = ticketAction({ ticket_pricing_tiers: [{ name: '', price: null }] })
-assert.equal(noPriceNoLink.show, false)
+const twoTiersPlusLink = ticketAction({
+  ticket_url: 'https://posh.vip',
+  ticket_pricing_tiers: [{ name: 'Early', price: 15 }, { name: 'Door', price: 20 }],
+})
+assert.equal(twoTiersPlusLink.mode, 'sheet')
+assert.equal(twoTiersPlusLink.label, '$15')
+assert.equal(twoTiersPlusLink.link.kind, 'external')
 
 console.log('ticketButton tests passed')
