@@ -86,17 +86,14 @@ export function sameFlyer(a, b) {
   return !!ka && ka === kb
 }
 
-// A section's own flyer, or '' when there is none or it is the same file as the header photo (the program, or the
-// first part's flyer when the group has no photo of its own).
+// A section's flyer, or '' when it has none. Sections printed on the funeral program show the program as their thumbnail.
 export function partFlyer(part, group, parts = group?.parts) {
   const url = String(part?.flyer_url || '').trim()
   if (!url) return ''
-  const photo = memorialPhoto(group, parts)
-  if (photo && sameFlyer(url, photo)) return ''
   return url
 }
 
-// Unique section flyers in date / time order, skipping the program photo and any repeated file.
+// Unique section flyers in date / time order (a repeated file, like the program, appears once in the viewer).
 export function uniquePartFlyers(parts, group) {
   const seen = new Set()
   const out = []

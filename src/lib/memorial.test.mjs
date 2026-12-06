@@ -56,12 +56,12 @@ const viewingPhoto = { id: 'viewing', flyer_url: '/memorial/monica-program.jpg' 
 const servicesPhoto = { id: 'service', flyer_url: 'https://highenergygrok.vercel.app/memorial/monica-program.jpg' }
 const noFlyer = { id: 'legacy', title: 'Legacy' }
 assert.equal(partFlyer(nine, group, [nine, viewingPhoto, noFlyer]), nine.flyer_url)
-assert.equal(partFlyer(viewingPhoto, group, [nine, viewingPhoto, noFlyer]), '')
-assert.equal(partFlyer(servicesPhoto, group, [nine, viewingPhoto, servicesPhoto]), '')
+assert.equal(partFlyer(viewingPhoto, group, [nine, viewingPhoto, noFlyer]), viewingPhoto.flyer_url)
+assert.equal(partFlyer(servicesPhoto, group, [nine, viewingPhoto, servicesPhoto]), servicesPhoto.flyer_url)
 assert.equal(partFlyer(noFlyer, group, [nine, noFlyer]), '')
-assert.deepEqual(uniquePartFlyers([nine, viewingPhoto, noFlyer, { id: 'dup', flyer_url: nine.flyer_url }], group).map(p => p.id), ['nine'])
+assert.deepEqual(uniquePartFlyers([nine, viewingPhoto, noFlyer, { id: 'dup', flyer_url: nine.flyer_url }], group).map(p => p.id), ['nine', 'viewing'])
 // no group photo: the first part's flyer is the header image, so it is not also a thumb
-assert.deepEqual(uniquePartFlyers([nine, { id: 'other', flyer_url: 'https://pub-x.r2.dev/u/b.jpeg' }], {}).map(p => p.id), ['other'])
-assert.deepEqual(uniquePartFlyers([nine, viewingPhoto], {}).map(p => p.id), ['viewing'])  // first flyer is the header; the program is a different file
+assert.deepEqual(uniquePartFlyers([nine, { id: 'other', flyer_url: 'https://pub-x.r2.dev/u/b.jpeg' }], {}).map(p => p.id), ['nine', 'other'])
+assert.deepEqual(uniquePartFlyers([nine, viewingPhoto], {}).map(p => p.id), ['nine', 'viewing'])  // first flyer is the header; the program is a different file
 
 console.log('memorial tests passed')

@@ -16,7 +16,7 @@ const THUMB_W = 88
 
 // One memorial: the honoree as printed, then every part (nine night, viewing, service, repass ...) in date / time order,
 // each with its own date, time, place, directions, printed details and Add to calendar. No tickets, prices, promoters or DJ chips.
-// A section with its own flyer (not the program photo already in the header) shows a small thumbnail; tap opens a
+// Every section with a flyer (the program for sections printed on it) shows a small thumbnail; tap opens a
 // full-screen viewer you can swipe through the group's flyers in section order.
 export default function MemorialView() {
   const { id } = useParams()
