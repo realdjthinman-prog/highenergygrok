@@ -1,6 +1,7 @@
 # Admin event tools: deploy steps
 
 Branch `feat/admin-event-tools`. All pastes go in the Supabase SQL editor, in this order. Each one is safe to run twice.
+Before step 1: Web Dev's `20261212000000_event_edit.sql` (already on main) should be in; `20261210010000_user_calendar_entries.sql` is optional (saver notices start once it is in).
 
 | # | Paste | Expected |
 |---|---|---|
@@ -15,7 +16,7 @@ Then deploy the app (Vercel builds the branch once it is merged). Nothing else i
 
 ## What changes
 - **Ownership**: every new event gets `owner_id = auth.uid()` on insert (trigger, so every path). Existing null-owner events go to the admin (steps 2-3, one audit row each).
-- **Cancel / postpone**: a reason is required; `status_changed_at` is stamped on every status change (any path, including the flyer engine); the card banner shows the reason under CANCELLED / POSTPONED; people who saved the event (`user_calendar_entries`, if that table is live) get an in-app notice: "<title> has been cancelled" + the reason. Email/push is a marked hook in `he_notify_savers`, not built. Back to "On" clears the reason.
+- **Cancel / postpone**: a reason is required (in the Edit sheet too: `edit_event` goes through `update_event`); `status_changed_at` is stamped on every status change (any path, including the flyer engine); the card banner shows the reason under CANCELLED / POSTPONED; people who saved the event (`user_calendar_entries`, if that table is live) get an in-app notice: "<title> has been cancelled" + the reason. Email/push is a marked hook in `he_notify_savers`, not built. Back to "On" clears the reason.
 - **Hide / discontinue** (admins, checked against `app_admins` in the database): buttons on each row of My events -> All events. All events now has search (title, venue, address, or a date like 2026-12-19 or 12/19/2026), a filter (live, hidden, discontinued, cancelled, removed, no owner) and pages of 25 instead of the 200-row cap.
 - **Audit log** (`admin_audit_log`, admins read only): admin edits/removes/restores on someone else's event, hide/discontinue, owner changes, lineup changes, every SQL-editor action through these RPCs, merges and merge undos (the merges already run are backfilled once).
 - **Owner reassign**: All events -> Owner -> search by name or email -> pick.
