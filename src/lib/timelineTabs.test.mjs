@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { buildTabs, tabForIndex, formatTabDateRange } from './timelineTabs.js'
+import { buildTabs, tabForIndex, formatTabDateRange, dayHeadingLabel, refineTabLabel } from './timelineTabs.js'
 import { sortChronological, initialIndex } from './eventTime.js'
 
 const now = new Date('2026-12-03T17:00:00Z') // Thu 12:00 PM Detroit
@@ -21,8 +21,10 @@ assert.equal(ids(by.today), 'g', 'date only: an event stays "today" until midnig
 assert.equal(ids(by.tonight), 'h')
 assert.equal(ids(by.tomorrow), 'i'); assert.equal(ids(by.saturday), 'j'); assert.equal(ids(by.sunday), 'k')
 assert.equal(ids(by['next-week']), 'l'); assert.equal(ids(by['next-weekend']), 'm')
-assert.equal(by['week-0'].label, 'Dec 18')
-assert.equal(by['month-2027-02'].label, 'February 2027')
+assert.equal(by['next-week'].label, 'Thursday', 'single day in Next Week, within 7 days, uses the weekday')
+assert.equal(by['next-weekend'].label, 'Next Weekend', 'weekend buckets keep their group name')
+assert.equal(by['week-0'].label, 'Fri, Dec 18', 'single day beyond a week uses a short date')
+assert.equal(by['month-2027-02'].label, 'Fri, Feb 5')
 assert.equal(ids(by.more), 'qr', 'only two month tabs, the rest fold into More')
 // "Then" ends where the swiper opens
 const home = initialIndex(ev, now)
@@ -145,10 +147,45 @@ for (let dayN = 0; dayN < 7; dayN++) {
   // same-day events may differ in order only through our start-time sort; compare each tab's members as sets
   const norm = (rows) => rows.map(([id, label, ids]) => [id, label, ids.split(',').sort().join(',')])
   const want = refTabs(sorted, todayStr)
-  const sum = (rows) => norm(rows).map(([id, label, ids]) => `${id}|${label}|${ids.split(',').length}`)
-  assert.deepEqual(sum(got), sum(want), `tab ids/labels/counts differ from the original on ${todayStr}`)
-  assert.deepEqual(norm(got), norm(want), `tab members differ from the original on ${todayStr}`)
+  const sum = (rows) => norm(rows).map(([id, , ids]) => `${id}|${ids.split(',').length}`)
+  assert.deepEqual(sum(got), sum(want), `tab ids/counts differ from the original on ${todayStr}`)
+  const members = (rows) => norm(rows).map(([id, , ids]) => [id, ids])
+  assert.deepEqual(members(got), members(want), `tab members differ from the original on ${todayStr}`)
   checked++
 }
 assert.equal(checked, 7)
 console.log('timelineTabs ok (matches the original dynamicTabs on all 7 days of the week)')
+
+// ---- Single-day heading labels (a change from the original strip) ----
+assert.equal(dayHeadingLabel('2026-12-07', '2026-12-05'), 'Monday')
+assert.equal(dayHeadingLabel('2026-12-06', '2026-12-05'), 'Tomorrow')
+assert.equal(dayHeadingLabel('2026-12-05', '2026-12-05'), 'Today')
+assert.equal(dayHeadingLabel('2026-12-04', '2026-12-05'), 'Yesterday')
+assert.equal(dayHeadingLabel('2026-12-12', '2026-12-05'), 'Saturday') // 7 days
+assert.equal(dayHeadingLabel('2026-12-13', '2026-12-05'), 'Sun, Dec 13') // 8 days
+assert.equal(dayHeadingLabel('2026-12-14', '2026-12-03'), 'Mon, Dec 14')
+assert.equal(refineTabLabel('next-week', 'Next Week', ['2026-12-07'], '2026-12-05'), 'Monday')
+assert.equal(refineTabLabel('next-week', 'Next Week', ['2026-12-07', '2026-12-09'], '2026-12-05'), 'Next Week')
+assert.equal(refineTabLabel('next-weekend', 'Next Weekend', ['2026-12-12'], '2026-12-05'), 'Next Weekend')
+assert.equal(refineTabLabel('weekend', 'This Weekend', ['2026-12-11', '2026-12-12'], '2026-12-09'), 'This Weekend')
+assert.equal(refineTabLabel('week-0', 'Dec 18', ['2026-12-18'], '2026-12-05'), 'Fri, Dec 18')
+
+// Live-like fixture: Saturday 5 Dec 2026, one Monday event and a Saturday-only next weekend.
+const sat = new Date('2026-12-06T03:00:00Z') // Sat 10pm Detroit
+const satEv = sortChronological([
+  E('mon', '2026-12-07', '14:00', '18:00'),
+  E('sat1', '2026-12-12', '21:00'),
+  E('sat2', '2026-12-12', '22:00'),
+])
+const satTabs = Object.fromEntries(buildTabs(satEv, sat).map(t => [t.id, t]))
+assert.equal(satTabs['next-week']?.label, 'Monday')
+assert.equal(satTabs['next-week'].items.map(i => satEv[i].id).join(''), 'mon')
+assert.equal(satTabs['next-weekend']?.label, 'Next Weekend')
+assert.equal(satTabs['next-weekend'].items.map(i => satEv[i].id).join(''), 'sat1sat2')
+// Arrows walk Monday then Next Weekend (and not a combined week heading).
+const order = buildTabs(satEv, sat).filter(t => t.section === 'now').map(t => t.id)
+const iMon = order.indexOf('next-week')
+const iWe = order.indexOf('next-weekend')
+assert.ok(iMon >= 0 && iWe === iMon + 1, `Monday sits just before Next Weekend: ${order}`)
+
+console.log('timelineTabs single-day heading labels ok')
