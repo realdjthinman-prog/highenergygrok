@@ -4,6 +4,7 @@ import { applyFilter, facetOptions, matchesFilter, weekendRange, activeChips, re
 import { buildCaption, printedTicketLine } from './adminShareCaption.js'
 import { zipStore, crc32 } from './zip.js'
 import { slideLayout } from './adminShareSlides.js'
+import { explainError, parseErrorCode, publicSlideUrl } from './adminShareErrors.js'
 
 const C = (id, date, venue, promoters = [], djs = []) => ({ id, title: id.toUpperCase(), event_date: date, venue_id: venue && `v-${venue}`, venue,
   promoters: promoters.map(p => ({ id: `p-${p}`, name: p })), entertainers: djs.map(d => ({ id: `d-${d}`, name: d })) })
@@ -86,17 +87,32 @@ assert.equal(platformProblem([], 3), 'Pick Facebook, Instagram or both.')
 assert.match(platformProblem(['instagram'], 12), /up to 10/)
 assert.equal(platformProblem(['instagram', 'facebook'], 10), '')
 
-// Mock caption: flyer fields only, empty lines omitted, no invented Free, hashtags off by default.
+// Caption: flyer fields only, ticket_price_raw verbatim, no invented or appended "Free", hashtags off by default.
 const ev1 = { id: 'x1', title: 'Best of the Best', event_date: '2026-12-12', start_time: '21:00', end_time: '02:00', venue: 'Club Caribbean', city: 'Detroit',
   entertainers: [{ id: 'd1', name: 'DJ Pressure' }], promoters: [{ id: 'p1', name: 'High Energy Sound' }], ticket_pricing_tiers: [{ name: 'Early', price: 10 }, { name: '', price: 20 }] }
 const ev2 = { id: 'x2', title: 'Slow Whine', event_date: '2026-12-13', venue: '', entertainers: [], promoters: [], ticket_price: 0, ticket_price_raw: '' }
 const cap = buildCaption([ev1, ev2], { origin: 'https://he.test', now: new Date('2026-12-05T12:00:00Z') })
-assert.equal(cap, 'Best of the Best\nSat, Dec 12 at 9 PM – 2 AM\nClub Caribbean, Detroit\nWith DJ Pressure, High Energy Sound\nEarly ($10) · $20\nhttps://he.test/e/x1\n\nSlow Whine\nSun, Dec 13\nhttps://he.test/e/x2')
+assert.equal(cap, 'Best of the Best\nSat, Dec 12 at 9 PM – 2 AM\nClub Caribbean, Detroit\nWith DJ Pressure, High Energy Sound\nEarly $10 · $20\nhttps://he.test/e/x1\n\nSlow Whine\nSun, Dec 13\nhttps://he.test/e/x2')
 assert.ok(!/free/i.test(cap))
-assert.equal(printedTicketLine({ ticket_pricing_tiers: [{ name: 'RSVP', price: 0 }] }), 'RSVP (Free)')
-assert.equal(printedTicketLine({ ticket_pricing_tiers: [{ name: 'FREE BEFORE 10PM', price: 0 }, { name: '$10 AFTER', price: 10 }] }), 'FREE BEFORE 10PM · $10 AFTER')
-assert.equal(printedTicketLine({ ticket_price: 0, ticket_price_raw: 'FREE before 11' }), 'Free')
+assert.equal(printedTicketLine({ ticket_pricing_tiers: [{ name: 'RSVP', price: 0 }] }), 'RSVP')
+assert.equal(printedTicketLine({ ticket_price_raw: 'FREE BEFORE 10PM', ticket_pricing_tiers: [{ name: 'RSVP', price: 0 }] }), 'FREE BEFORE 10PM')
+assert.equal(printedTicketLine({ ticket_pricing_tiers: [{ name: 'General Admission', price: 0, quantity: 100 }] }), '')
+assert.equal(printedTicketLine({ ticket_price: 0, ticket_price_raw: 'FREE before 11' }), 'FREE before 11')
+assert.ok(!/\(Free\)/.test(printedTicketLine({ ticket_pricing_tiers: [{ name: 'RSVP', price: 0 }] })))
 assert.ok(buildCaption([ev1], { includeHashtags: true }).endsWith('#ClubCaribbean #DJPressure #HighEnergySound'))
+
+// Error mapping: 409 and 422 codes, plus a rejected slide URL.
+assert.equal(parseErrorCode('needs_review: hash drifted', 409), 'needs_review')
+assert.equal(parseErrorCode('', 409), 'conflict')
+assert.equal(parseErrorCode('', 422), 'no_flyer')
+assert.match(explainError('needs_review'), /changed since this was drafted/)
+assert.match(explainError('not_ready'), /Approve the roundup/)
+assert.match(explainError('no_flyer'), /no flyer/)
+assert.match(explainError('event_not_shareable'), /can’t be shared/)
+assert.match(explainError('conflict', '', 409), /already/)
+assert.equal(publicSlideUrl('https://pub.r2.dev/social/slides/a/ab-feed.jpg'), 'https://pub.r2.dev/social/slides/a/ab-feed.jpg')
+assert.equal(publicSlideUrl('/api/social/slide?event_id=a&size=feed'), null)
+assert.equal(publicSlideUrl(''), null)
 
 // ZIP: valid signatures and CRC.
 assert.equal(crc32(new TextEncoder().encode('hello')), 0x3610a686)
@@ -110,7 +126,7 @@ assert.equal(dv.getUint16(z.length - 12, true), 2)
 assert.deepEqual(slideLayout(1080, 1350), { x: 0, y: 0, w: 1080, h: 1350, scale: 1 })
 const tall = slideLayout(1080, 1920); assert.equal(tall.h, 1350); assert.ok(tall.w < 1080)
 const small = slideLayout(500, 500); assert.equal(small.w, 500); assert.equal(small.scale, 1)
-// Mock/UI window is Thu–Sun. (Live social_roundup_get is still Fri–Sun per the contract.)
+// Roundup window is Thu–Sun (weekend_end = start + 3).
 assert.deepEqual(roundupWeekend('2026-12-08'), { weekend_start: '2026-12-10', weekend_end: '2026-12-13', tuesday: '2026-12-08' })
 assert.deepEqual(roundupWeekend('2026-12-05'), { weekend_start: '2026-12-03', weekend_end: '2026-12-06', tuesday: '2026-12-01' })
 assert.equal(roundupWeekend('2026-12-07').weekend_start, '2026-12-03') // Monday still shows last Tuesday's weekend

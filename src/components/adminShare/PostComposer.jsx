@@ -2,6 +2,7 @@
 // Shared by "Build a post" (manual sets) and "Weekly roundup" (the Tuesday draft). All calls go through adminShareApi.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as api from '../../lib/adminShareApi'
+import { publicSlideUrl, explainError } from '../../lib/adminShareErrors'
 import { platformProblem, postKind, MAX_SET } from '../../lib/adminShareFilters'
 import { localToUtcIso } from '../../lib/tz'
 import { todayKey, addDays } from '../../lib/eventTime'
@@ -27,7 +28,7 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
   const [platforms, setPlatforms] = useState(roundup?.platforms?.length ? roundup.platforms : ['facebook', 'instagram'])
   const [size, setSize] = useState('feed')
   const [caption, setCaption] = useState(roundup?.caption || '')
-  const [edited, setEdited] = useState(Boolean(roundup))
+  const [edited, setEdited] = useState(Boolean(roundup?.caption_edited))
   const [hashtags, setHashtags] = useState(roundup?.include_hashtags || false)
   const [capLoading, setCapLoading] = useState(false)
   const [slides, setSlides] = useState({})
@@ -62,7 +63,7 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
     const t = setTimeout(() => {
       api.previewSlides(ids, ['feed', 'story']).then(r => {
         if (!live) return
-        setSlides(prev => ({ ...prev, ...Object.fromEntries((r?.slides || []).map(s => [s.event_id, { feed: s.feed?.url || null, story: s.story?.url || null }])) }))
+        setSlides(prev => ({ ...prev, ...Object.fromEntries((r?.slides || []).map(s => [s.event_id, { feed: publicSlideUrl(s.feed?.url), story: publicSlideUrl(s.story?.url) }])) }))
       }, () => {})
     }, 400)
     return () => { live = false; clearTimeout(t) }
@@ -86,16 +87,20 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
   function togglePlatform(p) { setPlatforms(ps => (ps.includes(p) ? ps.filter(x => x !== p) : [...ps, p])) }
 
   // Save (create or update) the set so post / schedule act on exactly what is on screen.
+  // Auto captions are stored as null (built at post time). A non-empty typed caption is an override.
+  const captionPatch = () => (edited ? { caption, includeHashtags: hashtags, captionAuto: false } : { caption: null, includeHashtags: hashtags, captionAuto: true })
   async function save() {
     let id = setId
     if (kind === 'roundup') {
-      if (roundup && ids.join(',') !== roundup.items.map(i => i.event_id).join(',') && ids.length === roundup.items.length) await api.reorderSet(id, ids)
-      else if (roundup && ids.length !== roundup.items.length) await api.updateSet(id, { eventIds: ids })
-      await api.updateSet(id, { caption, includeHashtags: hashtags })
+      if (roundup && ids.join(',') !== roundup.items.map(i => i.event_id).join(',') && ids.length === roundup.items.length) {
+        const set = await api.reorderSet(id, ids)
+        if (!set.caption_edited && edited) setEdited(false)
+      } else if (roundup && ids.length !== roundup.items.length) await api.updateSet(id, { eventIds: ids })
+      await api.updateSet(id, captionPatch())
       return id
     }
-    if (!id) { id = (await api.createSet({ name: setName || 'Admin set', eventIds: ids, filter, includeHashtags: hashtags })).id; setSetId(id) }
-    await api.updateSet(id, { eventIds: ids, caption, includeHashtags: hashtags, filter })
+    if (!id) { id = (await api.createSet({ name: setName || 'Admin set', eventIds: ids, filter, includeHashtags: hashtags, caption: edited ? caption : null })).id; setSetId(id) }
+    else await api.updateSet(id, { eventIds: ids, filter, ...captionPatch() })
     onSetSaved?.(id)
     return id
   }
@@ -108,18 +113,20 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
       if (confirm === 'now') {
         if (kind === 'roundup') await api.approveRoundup(id, platforms, 'now')
         r = await api.postNow(id, platforms)
-        setResult({ posts: r.posts, mock: r.mock || meta?.mock })
+        const rows = r.results || r.posts || []
+        setResult({ posts: rows, results: r.results, dry_run: r.dry_run, mock: r.mock || meta?.mock })
+        setSetStatus(r.set_status || r.set?.status || (rows.some(p => p.status === 'failed') && rows.some(p => p.status === 'posted') ? 'failed' : rows.every(p => p.status === 'posted') ? 'posted' : 'failed'))
       } else {
         const iso = localToUtcIso(slot.date, slot.time, 'America/Detroit')
         if (!iso || new Date(iso).getTime() <= Date.now() + 60000) throw new Error('Pick a time at least a minute from now.')
         r = kind === 'roundup' ? await api.approveRoundup(id, platforms, iso) : await api.scheduleSet(id, platforms, iso)
-        setResult({ posts: r.posts, scheduled_for: r.set?.scheduled_for || iso, mock: r.mock || meta?.mock })
+        setResult({ posts: r.posts || r.results || [], scheduled_for: r.set?.scheduled_for || iso, mock: r.mock || meta?.mock })
+        setSetStatus(r.set_status || r.set?.status || 'scheduled')
       }
-      setSetStatus(r.set?.status || (confirm === 'now' ? 'posted' : 'scheduled'))
       setConfirm(null); setShowSchedule(false)
       onFinished?.(r)
     } catch (e) {
-      setError(e.code === 'needs_review' ? 'A flyer or lineup changed since this was drafted. Check the order and caption, then approve again.' : e.message || 'Something went wrong')
+      setError(explainError(e.code, e.message, e.status) || e.message || 'Something went wrong')
       setConfirm(null)
     } finally { setBusy(false) }
   }
@@ -197,6 +204,10 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
           {result?.posts?.length > 0 && (
             <div className="mt-3 space-y-1.5" data-testid="as-results-status">
               {result.scheduled_for && setStatus === 'scheduled' && <p className="text-sm text-sky-200">Scheduled for {detroitTime(result.scheduled_for)}</p>}
+              {result.posts.some(p => p.status === 'posted') && result.posts.some(p => p.status === 'failed') && (
+                <Notice tone="warn">{result.posts.filter(p => p.status === 'posted').map(p => PLATFORM_LABEL[p.platform]).join(' and ')} went out, but {result.posts.filter(p => p.status === 'failed').map(p => PLATFORM_LABEL[p.platform]).join(' and ')} failed. You can retry the failed side without posting again to the one that worked.</Notice>
+              )}
+              {result.dry_run && <Notice tone="info">Dry run: nothing reached Facebook or Instagram. You can post for real when you’re ready.</Notice>}
               {result.posts.map(p => (
                 <div key={p.id} className="flex items-center gap-2 rounded-control bg-white/[0.04] px-3 py-2 text-sm ring-1 ring-white/10">
                   <span className="min-w-0 flex-1 truncate">{PLATFORM_LABEL[p.platform]} <span className="text-gray-500">· {KIND_LABEL[p.kind] || p.kind}</span></span>
@@ -204,8 +215,8 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
                   {p.permalink && <a href={p.permalink} target="_blank" rel="noopener noreferrer" className="text-xs text-brand underline">Open</a>}
                 </div>
               ))}
-              {result.posts.some(p => p.error) && result.posts.filter(p => p.error).map(p => <p key={`e-${p.id}`} className="text-xs text-red-300">{PLATFORM_LABEL[p.platform]}: {p.error}</p>)}
-              {(result.mock || meta?.mock) && <p className="text-xs text-gray-500">Simulated: nothing was sent to Meta.</p>}
+              {result.posts.filter(p => p.error || p.warning).map(p => <p key={`e-${p.id}`} className="text-xs text-red-300">{PLATFORM_LABEL[p.platform]}: {p.error || p.warning}</p>)}
+              {(result.mock || meta?.mock) && !result.dry_run && <p className="text-xs text-gray-500">Simulated: nothing was sent to Meta.</p>}
               {setStatus === 'scheduled' && <button type="button" disabled={busy} onClick={cancel} className="touch w-full rounded-control bg-raised text-sm text-red-300">Cancel schedule</button>}
             </div>
           )}

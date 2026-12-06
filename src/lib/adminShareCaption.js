@@ -1,42 +1,53 @@
-// Mock of the backend caption builder (social_build_caption, contract §5). Used only until the RPC is deployed.
-// Built ONLY from stored flyer fields: no hook, no call to action, no "link in bio", never an invented "Free".
-// Per event, empty lines omitted: title / date + time / venue, city / "With" lineup / printed ticket line / link.
+// Local fallback for POST /api/social/caption (contract §0 / §5), used only until that endpoint is deployed.
+// Matches src/lib/socialCaption.js on feat/admin-social-posting: flyer fields only, ticket_price_raw verbatim,
+// never an appended "(Free)", never an invented Free. When socialCaption.js lands on main, the API module can
+// import it for an instant preview; until then the screen calls the endpoint and falls back here.
+import { eventTitle } from './text.js'
 import { formatDay, formatTimeRange } from './eventTime.js'
-import { cleanTiers, formatTier, tierPriceText } from './tiers.js'
-import { minPriceLabel } from './eventTime.js'
+import { cleanTiers, priceOf } from './tiers.js'
+import { isPlaceholderName } from './lineup.js'
 
-// Printed ticket line: printed tiers as printed (label + price, or just the price), else the printed minimum price.
-export function printedTicketLine(card) {
-  const tiers = cleanTiers(card?.ticket_pricing_tiers).filter(t => t.price !== null || t.name)
-  if (tiers.length) {
-    // a label that already prints its price ("FREE BEFORE 10PM", "$10 AFTER") is shown as printed, without a repeat
-    const said = (t) => { const name = String(t.name || ''); const p = tierPriceText(t); return name && (p === 'Free' ? /\bfree\b/i.test(name) : name.includes(p)) }
-    const shown = tiers.filter(t => t.price !== null).map(t => (said(t) ? t.name : formatTier(t)))
-    if (shown.length) return shown.join(' · ')
-  }
-  return minPriceLabel(card || {})
+export const DEFAULT_SITE_ORIGIN = 'https://highenergygrok.vercel.app'
+export const IG_CAPTION_MAX = 2200
+const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
+const isLegacyDefaultTier = (t) => /^general admission$/i.test(t.name) && (t.price === 0 || t.price === null)
+const money = (p) => `$${Number.isInteger(p) ? p : p.toFixed(2)}`
+
+// Label as stored, plus a $ price only when the stored price is > 0. Never append "Free" or "(Free)".
+export function tierText(t) {
+  const name = clean(t?.name ?? t?.label)
+  const p = priceOf(t)
+  const price = p !== null && p > 0 ? money(p) : ''
+  return [name, price].filter(Boolean).join(' ')
 }
 
-export function eventCaptionLines(card, { origin, now = new Date() } = {}) {
+// Prefer ticket_price_raw (exact flyer wording, e.g. "FREE BEFORE 10PM"). Else structured tiers.
+export function printedTicketLine(card) {
+  const raw = clean(card?.ticket_price_raw)
+  if (raw) return raw
+  const parts = cleanTiers(card?.ticket_pricing_tiers).filter(t => !isLegacyDefaultTier(t)).map(tierText).filter(Boolean)
+  return [...new Set(parts)].join(' · ')
+}
+
+const namesOf = (list) => (Array.isArray(list) ? list : []).map(p => clean(p?.name ?? p)).filter(n => n && !isPlaceholderName(n))
+
+export function eventCaptionLines(card, { origin = DEFAULT_SITE_ORIGIN, now = new Date() } = {}) {
   const when = [formatDay(card?.event_date, now), formatTimeRange(card?.start_time, card?.end_time)].filter(Boolean).join(' at ')
-  const where = [card?.venue, card?.city].filter(Boolean).join(', ')
-  const names = [...(card?.entertainers || []), ...(card?.promoters || [])].map(p => p?.name).filter(Boolean)
-  const lineup = names.length ? `With ${[...new Set(names)].join(', ')}` : ''
-  const link = origin && card?.id ? `${origin}/e/${card.id}` : ''
-  return [card?.title, when, where, lineup, printedTicketLine(card), link].map(s => String(s || '').trim()).filter(Boolean)
+  const where = [clean(card?.venue), clean(card?.city)].filter(Boolean)
+  if (where.length === 2 && where[0].toLowerCase().endsWith(where[1].toLowerCase())) where.pop()
+  const seen = new Set()
+  const lineup = [...namesOf(card?.entertainers), ...namesOf(card?.promoters)].filter(n => { const k = n.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true })
+  const link = card?.id ? `${String(origin).replace(/\/+$/, '')}/e/${encodeURIComponent(card.id)}` : ''
+  return [eventTitle(card), when, where.join(', '), lineup.length ? `With ${lineup.join(', ')}` : '', printedTicketLine(card), link].filter(Boolean)
 }
 
 export const hashtagOf = (name) => {
-  const t = String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '')
-  return t ? `#${t}` : ''
+  const t = clean(name).normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '')
+  return t && !/^\d+$/.test(t) ? `#${t}` : ''
 }
 
-export function buildCaption(cards, { includeHashtags = false, origin, now } = {}) {
+export function buildCaption(cards, { includeHashtags = false, origin = DEFAULT_SITE_ORIGIN, now } = {}) {
   const blocks = (cards || []).map(c => eventCaptionLines(c, { origin, now }).join('\n')).filter(Boolean)
-  let text = blocks.join('\n\n')
-  if (includeHashtags) {
-    const tags = [...new Set((cards || []).flatMap(c => [c?.venue, ...(c?.entertainers || []).map(p => p.name), ...(c?.promoters || []).map(p => p.name)]).map(hashtagOf).filter(Boolean))]
-    if (tags.length) text += `\n\n${tags.join(' ')}`
-  }
-  return text
+  const tags = includeHashtags ? [...new Set((cards || []).flatMap(c => [c?.venue, ...(c?.entertainers || []).map(p => p?.name), ...(c?.promoters || []).map(p => p?.name)]).map(hashtagOf).filter(Boolean))] : []
+  return [...blocks, ...(tags.length ? [tags.join(' ')] : [])].join('\n\n').trim()
 }

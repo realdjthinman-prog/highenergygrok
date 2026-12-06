@@ -125,7 +125,7 @@ function Roundup({ meta }) {
   if (!r) return (
     <Section title="Weekly roundup">
       <p className="text-sm text-gray-300">This weekend’s draft ({formatDay(w.weekend_start)} – {formatDay(w.weekend_end)}) isn’t ready yet.</p>
-      <p className="mt-1 text-sm text-gray-400">It’s built every Tuesday at 9 AM Detroit time from the Thursday–Sunday flyers, and waits here for your approval. Nothing posts on its own.</p>
+      <p className="mt-1 text-sm text-gray-400">It’s built every Tuesday at 9 AM Detroit time from the Thursday–Sunday flyers, named after the Thursday, and waits here for your approval. Nothing posts on its own.</p>
     </Section>
   )
   return (

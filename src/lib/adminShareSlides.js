@@ -1,9 +1,11 @@
 // Slides for the admin share download (ZIP) and the mock preview. The backend composes the real ones (contract §6:
 // feed 1080x1350, story 1080x1920, whole flyer letterboxed on a blur of itself, scale <= 1, nothing drawn on top).
-// When the backend gave us slide URLs we download those; otherwise we compose the same thing in a canvas here.
+// When POST /api/social/preview gave us public R2 URLs we download those (never /api/social/slide, which needs a token).
+// Otherwise we compose the same thing in a canvas here.
 import { flyerSrc } from './flyer.js'
 import { slugTitle, triggerDownload } from './shareFlyer.js'
 import { zipStore } from './zip.js'
+import { publicSlideUrl } from './adminShareErrors.js'
 
 export const SLIDE = { feed: { w: 1080, h: 1350 }, story: { w: 1080, h: 1920 } }
 
@@ -46,7 +48,8 @@ export async function downloadSetZip(items, caption, { name = 'high-energy-set',
     const it = items[i]
     onProgress?.(i, items.length)
     let blob
-    if (it.slideUrl) { const r = await fetch(it.slideUrl); if (!r.ok) throw new Error(`slide ${r.status}`); blob = await r.blob() }
+    const url = publicSlideUrl(it.slideUrl)
+    if (url) { const r = await fetch(url); if (!r.ok) throw new Error(`slide ${r.status}`); blob = await r.blob() }
     else blob = await composeSlide(it.event.flyer_url, size)
     files.push({ name: `${String(i + 1).padStart(2, '0')}-${slugTitle(it.event)}.jpg`, data: new Uint8Array(await blob.arrayBuffer()) })
   }

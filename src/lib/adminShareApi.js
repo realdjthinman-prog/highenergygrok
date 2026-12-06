@@ -1,13 +1,14 @@
-// The ONE module the admin share screen talks to. Shaped exactly to Code Guardian's contract
-// (docs/admin-social/API.md on feat/admin-social-posting @ 8dfc829):
-//   Supabase RPCs (user JWT via the app's client): social_filter_options, social_search_events, social_create_set,
-//     social_update_set, social_reorder_set, social_get_set, social_list_sets, social_build_caption, social_schedule,
-//     social_cancel_schedule, social_roundup_get, social_roundup_approve
-//   Vercel (Authorization: Bearer <Supabase access token>): GET /api/social/meta-status, POST /api/social/preview,
-//     GET /api/social/slide, POST /api/social/post, GET /api/social/status
+// The ONE module the admin share screen talks to. Shaped to Code Guardian's contract
+// (docs/admin-social/API.md section 0 on feat/admin-social-posting @ edccbb4):
+//   Supabase RPCs: social_filter_options, social_search_events, social_create_set, social_update_set (incl. p_caption_auto),
+//     social_reorder_set, social_get_set, social_list_sets, social_schedule, social_cancel_schedule,
+//     social_roundup_get, social_roundup_approve. There is no social_build_caption RPC.
+//   Vercel (Authorization: Bearer <Supabase access token>): GET /api/social/meta-status, POST /api/social/caption,
+//     POST /api/social/preview, POST /api/social/post, GET /api/social/status.
+//     /api/social/slide needs the admin token, so it is never used as an <img src>; use preview's public R2 URLs.
 // Until those are deployed, each call falls back to a local MOCK (real public events, in-memory sets, nothing posted).
 // The fallback only triggers on "not deployed" (PostgREST PGRST202 / 404, or an /api/social route that is missing);
-// real errors (not_admin, validation, conflict, meta_*) are thrown as ApiError and shown to the admin.
+// real errors (not_admin, validation, conflict, needs_review, no_flyer, …) are thrown as ApiError with a clear message.
 import { supabase } from './supabase'
 import { currentAccessToken } from './auth'
 import { loadEvents } from './events'
@@ -17,7 +18,9 @@ import { organizersOf } from './organizer'
 import { todayKey, dateKey } from './eventTime'
 import { applyFilter, facetOptions, normalizeFilter, MAX_SET, postKind, roundupWeekend } from './adminShareFilters'
 export { roundupWeekend }
-import { buildCaption as mockCaption } from './adminShareCaption'
+import { buildCaption as mockCaption, IG_CAPTION_MAX } from './adminShareCaption'
+import { explainError, parseErrorCode } from './adminShareErrors'
+export { explainError, publicSlideUrl } from './adminShareErrors'
 
 export class ApiError extends Error {
   constructor(code, message, status = 0) { super(message || code); this.code = code; this.status = status }
@@ -38,13 +41,13 @@ async function rpc(name, args, mock) {
     if (error.code === 'PGRST202' || error.code === '42883' || /could not find the function/i.test(error.message || '')) {
       notDeployed.add(name); mark(name, 'mock'); return mock()
     }
-    if (error.code === '42501') throw new ApiError('not_admin', 'Admins only', 403)
-    throw new ApiError(parseCode(error.message) || error.code || 'error', error.message, 0)
+    if (error.code === '42501') throw fail('not_admin', 'Admins only', 403)
+    throw fail(parseErrorCode(error.message), error.message)
   }
   mark(name, 'live')
   return data
 }
-const parseCode = (msg) => (String(msg || '').match(/^(validation|not_found|conflict|needs_review|not_approvable|not_ready|no_flyer|event_not_shareable)\b/) || [])[1]
+const fail = (code, message, status) => new ApiError(code || 'error', explainError(code, message, status), status || 0)
 
 async function http(name, path, { method = 'GET', body } = {}, mock) {
   if (FORCE_MOCK || notDeployed.has(name)) { mark(name, 'mock'); return mock() }
@@ -56,7 +59,10 @@ async function http(name, path, { method = 'GET', body } = {}, mock) {
   const json = (res.headers.get('content-type') || '').includes('application/json') ? await res.json().catch(() => null) : null
   if (res.status === 404 && !json?.error) { notDeployed.add(name); mark(name, 'mock'); return mock() } // route missing
   if (!json && res.ok) { notDeployed.add(name); mark(name, 'mock'); return mock() } // SPA fallback HTML = not deployed
-  if (!res.ok) throw new ApiError(json?.error || `http_${res.status}`, json?.message || res.statusText, res.status)
+  if (!res.ok) {
+    const code = json?.error || parseErrorCode(json?.message, res.status)
+    throw fail(code, json?.message || res.statusText, res.status)
+  }
   mark(name, 'live')
   return json
 }
@@ -73,23 +79,24 @@ export const getMetaStatus = () => http('meta-status', '/api/social/meta-status'
 /** social_filter_options(p_filter) -> { venues:[{id,name,count}], promoters:[...], djs:[...] } */
 export const filterOptions = (filter) => rpc('social_filter_options', { p_filter: wire(filter) }, async () => facetOptions(await mockCards(), filter, today()))
 
-/** social_search_events(p_filter) -> card[] (shareable, with a flyer, date then title, max 100) */
+/** social_search_events(p_filter) -> card[] (shareable, with a flyer, day then start time then title, max 100) */
 export const searchEvents = (filter) => rpc('social_search_events', { p_filter: wire(filter) }, async () => applyFilter(await mockCards(), filter, today()).slice(0, 100))
 
-/** social_build_caption(p_event_ids, p_include_hashtags=false) -> { caption } (no row written) */
-export const buildCaption = (eventIds, includeHashtags = false) => rpc('social_build_caption', { p_event_ids: eventIds, p_include_hashtags: includeHashtags },
-  async () => ({ caption: mockCaption(await cardsFor(eventIds), { includeHashtags, origin: siteOrigin() }) }))
+/** POST /api/social/caption { event_ids, include_hashtags } -> { caption, length, instagram_ok }. No RPC. */
+export const buildCaption = (eventIds, includeHashtags = false) => http('caption', '/api/social/caption', { method: 'POST', body: { event_ids: eventIds, include_hashtags: includeHashtags } },
+  async () => { const caption = mockCaption(await cardsFor(eventIds), { includeHashtags, origin: siteOrigin() }); return { caption, length: caption.length, instagram_ok: caption.length <= IG_CAPTION_MAX } })
 
-/** social_create_set(p_name, p_event_ids, p_filter, p_include_hashtags) -> { id } */
-export const createSet = ({ name, eventIds, filter = {}, includeHashtags = false }) => rpc('social_create_set',
-  { p_name: name, p_event_ids: eventIds, p_filter: wire(filter), p_include_hashtags: includeHashtags }, () => mockCreate({ name, eventIds, filter, includeHashtags }))
+/** social_create_set(..., p_caption default null) -> { id }. Auto captions are stored as null. */
+export const createSet = ({ name, eventIds, filter = {}, includeHashtags = false, caption = null }) => rpc('social_create_set',
+  { p_name: name, p_event_ids: eventIds, p_filter: wire(filter), p_include_hashtags: includeHashtags, p_caption: caption },
+  () => mockCreate({ name, eventIds, filter, includeHashtags, caption }))
 
-/** social_update_set(p_id, ...) -> set. Null fields are left unchanged. */
-export const updateSet = (id, { name = null, caption = null, includeHashtags = null, eventIds = null, filter = null } = {}) => rpc('social_update_set',
-  { p_id: id, p_name: name, p_caption: caption, p_include_hashtags: includeHashtags, p_event_ids: eventIds, p_filter: filter ? wire(filter) : null },
-  () => mockUpdate(id, { name, caption, includeHashtags, eventIds, filter }))
+/** social_update_set(..., p_caption_auto). A non-empty caption is an override; captionAuto clears it. */
+export const updateSet = (id, { name = null, caption = null, includeHashtags = null, eventIds = null, filter = null, captionAuto = false } = {}) => rpc('social_update_set',
+  { p_id: id, p_name: name, p_caption: caption, p_include_hashtags: includeHashtags, p_event_ids: eventIds, p_filter: filter ? wire(filter) : null, p_caption_auto: captionAuto },
+  () => mockUpdate(id, { name, caption, includeHashtags, eventIds, filter, captionAuto }))
 
-/** social_reorder_set(p_id, p_event_ids) -> set. Same members, new order; the caption is NOT rebuilt. */
+/** social_reorder_set(p_id, p_event_ids) -> set. If caption_edited is false, caption stays null (UI should refresh the box). */
 export const reorderSet = (id, eventIds) => rpc('social_reorder_set', { p_id: id, p_event_ids: eventIds }, () => mockReorder(id, eventIds))
 
 /** social_get_set(p_id) -> set (with items[].event and posts[]) */
@@ -100,11 +107,11 @@ export const listSets = ({ kind = null, limit = 20, offset = 0 } = {}) => rpc('s
   () => { const all = [...mock.sets.values()].filter(s => !kind || s.kind === kind).reverse(); return { total: all.length, sets: all.slice(offset, offset + limit).map(({ items, posts, ...s }) => s) } })
 
 /** POST /api/social/preview { event_ids, sizes } -> { slides:[{ event_id, feed:{url,width,height}, story:{...} }] }.
- *  Mock slides have url null + flyer_url: the screen letterboxes the flyer itself. */
+ *  Use these public R2 URLs for <img> and the ZIP, never /api/social/slide. Mock URLs are null (letterbox the flyer). */
 export const previewSlides = (eventIds, sizes = ['feed', 'story']) => http('preview', '/api/social/preview', { method: 'POST', body: { event_ids: eventIds, sizes } },
   async () => ({ slides: (await cardsFor(eventIds)).map(c => ({ event_id: c.id, flyer_url: c.flyer_url, ...Object.fromEntries(sizes.map(s => [s, { url: null, width: 1080, height: s === 'story' ? 1920 : 1350 }])) })) }))
 
-/** POST /api/social/post { set_id, platforms? } -> { set, posts }. Waits for Graph (up to ~60 s). */
+/** POST /api/social/post { set_id, platforms? } -> { set_id, set_status, posts, results, dry_run? }. HTTP 200 even when a platform failed — check results[].status. */
 export const postNow = (setId, platforms) => http('post', '/api/social/post', { method: 'POST', body: { set_id: setId, ...(platforms ? { platforms } : {}) } }, () => mockPost(setId, platforms))
 
 /** social_schedule(p_id, p_platforms, p_scheduled_for ISO with offset/Z) -> { set, posts } */
@@ -162,26 +169,28 @@ function check(eventIds) {
   if (!Array.isArray(eventIds) || !eventIds.length) throw new ApiError('validation', 'Pick at least one flyer.', 400)
   if (eventIds.length > MAX_SET) throw new ApiError('validation', `A set holds up to ${MAX_SET} flyers.`, 400)
 }
-async function mockCreate({ name, eventIds, filter, includeHashtags, kind = 'manual', extra = {} }) {
+async function mockCreate({ name, eventIds, filter, includeHashtags, caption = null, kind = 'manual', extra = {} }) {
   check(eventIds)
   const id = uid(kind === 'roundup' ? 'r' : 's')
   const cards = await cardsFor(eventIds)
   const now = new Date().toISOString()
-  mock.sets.set(id, { id, kind, name, status: 'draft', filter: wire(filter), caption: mockCaption(cards, { includeHashtags, origin: siteOrigin() }), include_hashtags: includeHashtags,
+  const override = (extra.caption !== undefined ? extra.caption : caption) || null
+  mock.sets.set(id, { id, kind, name, status: 'draft', filter: wire(filter), caption: override, caption_edited: Boolean(override), caption_is_auto: !override, include_hashtags: includeHashtags,
     platforms: [], scheduled_for: null, weekend_start: null, needs_review: false, approved_at: null, item_count: cards.length, created_at: now, updated_at: now,
     items: cards.map((c, i) => ({ event_id: c.id, sort_order: i + 1, event: c })), posts: [], mock: true, ...extra })
   return { id }
 }
 function need(id) { const s = mock.sets.get(id); if (!s) throw new ApiError('not_found', 'That set no longer exists.', 404); return s }
 const editable = (s) => { if (s.status === 'posting' || s.status === 'posted') throw new ApiError('conflict', 'This set already went out and can no longer be edited.', 409) }
-async function mockUpdate(id, { name, caption, includeHashtags, eventIds, filter }) {
+async function mockUpdate(id, { name, caption, includeHashtags, eventIds, filter, captionAuto = false }) {
   const s = need(id); editable(s)
   if (name !== null) s.name = name
   if (filter) s.filter = wire(filter)
   if (includeHashtags !== null) s.include_hashtags = includeHashtags
   if (eventIds) { check(eventIds); const cards = await cardsFor(eventIds); s.items = cards.map((c, i) => ({ event_id: c.id, sort_order: i + 1, event: c })); s.item_count = cards.length }
-  if (caption !== null) s.caption = caption
-  else if (eventIds || includeHashtags !== null) s.caption = mockCaption(s.items.map(i => i.event), { includeHashtags: s.include_hashtags, origin: siteOrigin() })
+  if (captionAuto || caption === '') { s.caption = null; s.caption_edited = false; s.caption_is_auto = true }
+  else if (caption != null) { s.caption = caption; s.caption_edited = true; s.caption_is_auto = false }
+  s.needs_review = false
   s.updated_at = new Date().toISOString()
   return structuredClone(s)
 }
@@ -190,6 +199,7 @@ function mockReorder(id, eventIds) {
   const cur = s.items.map(i => i.event_id)
   if (eventIds.length !== cur.length || !eventIds.every(e => cur.includes(e))) throw new ApiError('validation', 'Reorder must keep the same flyers.', 400)
   s.items = eventIds.map((e, i) => ({ ...s.items.find(x => x.event_id === e), sort_order: i + 1 }))
+  if (!s.caption_edited) { s.caption = null; s.caption_is_auto = true }
   return structuredClone(s)
 }
 const mockGet = (id) => structuredClone(need(id))
@@ -205,7 +215,8 @@ function mockPost(setId, platforms) {
   s.platforms = ps
   s.posts = postsFor(s, ps, null, 'posted')
   s.status = 'posted'
-  return { set: { id: s.id, status: s.status, platforms: ps }, posts: s.posts, mock: true }
+  const results = s.posts.map(p => ({ id: p.id, platform: p.platform, status: p.status, external_id: p.external_id, permalink: p.permalink, error: p.error }))
+  return { set_id: s.id, set_status: s.status, posts: s.posts, results, mock: true }
 }
 function mockSchedule(id, platforms, iso) {
   const s = need(id)
@@ -221,7 +232,7 @@ function mockCancel(id) {
   s.posts = s.posts.map(p => (p.status === 'scheduled' ? { ...p, status: 'cancelled' } : p)); s.status = 'cancelled'; s.scheduled_for = null
   return { id, status: 'cancelled' }
 }
-// Mock only: Thu–Sun, same window as the weekend chips. The live RPC still returns Fri–Sun (contract §7.12).
+// Mock only: Thu–Sun (weekend_end = weekend_start + 3), named after the Thursday, matching the live contract.
 async function mockRoundup() {
   const w = roundupWeekend(today())
   const existing = [...mock.sets.values()].find(s => s.kind === 'roundup' && s.weekend_start === w.weekend_start)

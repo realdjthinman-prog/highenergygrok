@@ -48,7 +48,9 @@ export function validateFilter(filter) {
 
 export function applyFilter(cards, filter, today) {
   return (cards || []).filter(c => matchesFilter(c, filter, today))
-    .sort((a, b) => dateKey(a.event_date).localeCompare(dateKey(b.event_date)) || String(a.title || '').localeCompare(String(b.title || '')))
+    .sort((a, b) => dateKey(a.event_date).localeCompare(dateKey(b.event_date))
+      || String(a.start_time || '').localeCompare(String(b.start_time || ''))
+      || String(a.title || '').localeCompare(String(b.title || '')))
 }
 
 // Faceted options like social_filter_options: counts on one dimension respect the OTHER selected filters; zero-count
@@ -166,11 +168,8 @@ export function platformProblem(platforms, count, max = MAX_SET) {
   return ''
 }
 
-// Mock/UI helper for the weekend window after the most recent Tuesday, through Sunday.
-// The chips and the mock roundup use Thu–Sun (original site, user 2026-12-05). The live backend
-// contract (feat/admin-social-posting §7.10 / §7.12) is still Fri–Sun; when social_roundup_get
-// is deployed, the screen shows the dates the RPC returns and does not rewrite them.
-// Tue Dec 8 -> Thu 10..Sun 13. On Sat Dec 5 the most recent Tuesday is Dec 1 -> Thu 3..Sun 6.
+// Weekend window after the most recent Tuesday, through Sunday (contract §0: Thu–Sun,
+// weekend_end = weekend_start + 3). Named from the Thursday. Tue Dec 8 -> Thu 10..Sun 13.
 export function roundupWeekend(todayKeyStr) {
   const [y, m, d] = todayKeyStr.split('-').map(Number)
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay()
