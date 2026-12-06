@@ -7,7 +7,7 @@ import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventS
 export function SearchButton() {
   return (
     <button type="button" onClick={openSearch} aria-label="Search events, venues, performers" data-testid="search-open"
-      className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-foreground">
+      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-foreground">
       <SearchIcon width="22" height="22" />
     </button>
   )
