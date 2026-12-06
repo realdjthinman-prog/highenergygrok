@@ -10,12 +10,12 @@ import {
 
 const svg = (d) => (p) => (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" width="26" height="26" aria-hidden="true" {...p}>{d}</svg>)
 const SendIcon = svg(<><path d="M21 3 10.5 13.5" /><path d="M21 3l-6.5 18-4-7.5L3 9.5 21 3Z" /></>)
-const StoryIcon = svg(<><rect x="3.5" y="3.5" width="17" height="17" rx="5" /><circle cx="12" cy="12" r="3.8" /><path d="M17.2 6.9h.01" strokeWidth="2.4" /></>)
 const DownloadIcon = svg(<><path d="M12 4v11M8 11l4 4 4-4" /><path d="M5 19h14" /></>)
 const LinkIcon = svg(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1" /></>)
 
-// The four ways to send an event out, as 52px glassy circles on a shallow arc that
-// bubbles out of the Share pill (replaces the old bottom sheet and the vertical stack).
+// The ways to send an event out (Send, Save when there is a flyer, and Copy link), as
+// 52px glassy circles on a shallow arc that bubbles out of the Share pill (replaces
+// the old bottom sheet and the vertical stack). Instagram Story is not in this menu.
 // Anchored inside the Share wrap; positions are measured from the pill and clamped
 // to the viewport with a 12px margin. The caller owns the scrim and the open flag;
 // we play the exit animation before calling onExited so the icons collapse back into Share.
@@ -25,7 +25,6 @@ export default function ShareFloat({
   hasFlyer,
   originRef,
   onFriend,
-  onStory,
   onSave,
   onCopy,
   onClose,
@@ -39,7 +38,6 @@ export default function ShareFloat({
   const reduced = useRef(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   const items = [
     { key: 'friend', label: 'Send to a friend', Icon: SendIcon, run: onFriend },
-    hasFlyer && { key: 'story', label: 'Instagram Story', Icon: StoryIcon, run: onStory },
     hasFlyer && { key: 'save', label: 'Save to Photos', Icon: DownloadIcon, run: onSave },
     { key: 'copy', label: 'Copy link', Icon: LinkIcon, run: onCopy },
   ].filter(Boolean)
