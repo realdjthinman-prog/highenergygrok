@@ -15,7 +15,7 @@ import { ticketAction } from '../lib/ticketAction'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import { loadSavedIds, toggleSaved, withSaved, missingTable } from '../lib/savedEvents'
-import { fillProgress, REDUCED_FILL } from '../lib/scrollFill'
+import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
 import ShareFloat from './ShareFloat'
 import TicketSheet from './TicketSheet'
 import SignInPanel from './SignInPanel'
@@ -69,6 +69,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const ticketBtnRef = useRef(null)
   const navigate = useNavigate()
   const actionsRef = useRef(null)
+  const headingRef = useRef(null)
   const shareBtnRef = useRef(null)
   const [signInFor, setSignInFor] = useState(null)
   const [saved, setSaved] = useState(() => new Set())
@@ -156,18 +157,26 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setMenuOpen(false); setShareMounted(false); setTicketOpen(false) }, [selected])
 
-  // The action pills fill in with the card's scroll: one passive, rAF-throttled listener writes --fill (0..1) on the bar,
-  // CSS does the rest (index.css .fill-pill), so scrolling never re-renders React. The one page scroller is reset and
-  // re-measured for every card (its height follows the card on screen), so each card has its own 0..1 progress.
-  // Reduced motion: a fixed mid state, no listener.
+  // One passive, rAF-throttled listener writes --fill (0..1) on the action bar and --heading-fade (1..0) on the
+  // floating heading, so scrolling never re-renders React. The pills fill in over the whole scroll; the heading,
+  // chevrons and top-edge wash fade out over the first 120px (or the whole range on a short card). Reduced motion:
+  // pills stay at a fixed mid fill; the heading snaps hidden once you have scrolled a little, with no interpolation.
   const hasActions = !!(activeEv || cur)
   useEffect(() => {
     const sc = scrollRef.current
     const bar = actionsRef.current
-    if (!sc || !bar) return undefined
-    if (reduced) { bar.style.setProperty('--fill', String(REDUCED_FILL)); return undefined }
+    const heading = headingRef.current
+    if (!sc || (!bar && !heading)) return undefined
     let raf = 0
-    const paint = () => { raf = 0; bar.style.setProperty('--fill', fillProgress(sc.scrollTop, sc.scrollHeight, sc.clientHeight).toFixed(3)) }
+    const paint = () => {
+      raf = 0
+      if (bar) bar.style.setProperty('--fill', (reduced ? REDUCED_FILL : fillProgress(sc.scrollTop, sc.scrollHeight, sc.clientHeight)).toFixed(3))
+      if (heading) {
+        const fade = headingFade(sc.scrollTop, sc.scrollHeight, sc.clientHeight, { reduced })
+        heading.style.setProperty('--heading-fade', fade.toFixed(3))
+        heading.classList.toggle('is-faded', fade <= 0)
+      }
+    }
     const onScroll = () => { if (!raf) raf = requestAnimationFrame(paint) }
     paint()
     sc.addEventListener('scroll', onScroll, { passive: true })
@@ -285,6 +294,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
           scroller; the Embla viewport is overflow-hidden only; the track is flex. A swipe still moves one
           flyer; the arrows jump a whole heading. */}
       <StickyHeadingBar
+        ref={headingRef}
         ev={actEv}
         now={now}
         tabs={tabs}
