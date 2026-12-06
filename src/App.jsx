@@ -12,6 +12,7 @@ import ResetPassword from './pages/ResetPassword'
 import MyEvents from './pages/MyEvents'
 import RequireAuth from './components/RequireAuth'
 import EventRecap from './pages/EventRecap'
+import MemorialView from './pages/MemorialView'
 
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
@@ -36,6 +37,7 @@ export default function App() {
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />
+        <Route path="/memorial/:id" element={<MemorialView />} />
       </Routes>
     </AppShell>
   )

@@ -1,0 +1,67 @@
+// Memorial groups (funeral program, celebration of life, nine night, repass ...). Pure helpers: no React, no Supabase.
+//   public.memorial_groups (id, name, life_dates, details, photo_url, is_active)  text exactly as printed
+//   public.events.memorial_group_id -> the group; those events leave the regular feed and show under the memorial banner.
+// Before the migration runs there is no memorial_group_id on events, so everything stays in the feed as before.
+import { dateKey, todayKey } from './eventTime.js'
+import { flyerSrc } from './flyer.js'
+
+const DETROIT = 'America/Detroit'
+
+export const isMemorialEvent = (ev) => !!ev?.memorial_group_id
+
+// rows -> { feed: the normal events, memorial: Map(group id -> [events]) }
+export function splitMemorial(rows) {
+  const feed = []
+  const memorial = new Map()
+  for (const ev of rows || []) {
+    if (!isMemorialEvent(ev)) { feed.push(ev); continue }
+    const list = memorial.get(ev.memorial_group_id) || []
+    list.push(ev)
+    memorial.set(ev.memorial_group_id, list)
+  }
+  return { feed, memorial }
+}
+
+const ms = (v) => { const n = v ? Date.parse(v) : NaN; return Number.isFinite(n) ? n : null }
+const hmMin = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(t || '')); return m ? +m[1] * 60 + +m[2] : 24 * 60 }
+
+// Parts in date / time order: calendar date first, then the stored start instant, else the start time (no time = end of day).
+export function sortParts(events) {
+  const at = (e) => ms(e.starts_at) ?? Date.parse(`${dateKey(e.event_date)}T00:00:00Z`) + (hmMin(e.start_time) + 5 * 60) * 60000
+  return [...(events || [])].sort((a, b) => {
+    const da = dateKey(a.event_date), db = dateKey(b.event_date)
+    return da !== db ? (da < db ? -1 : 1) : at(a) - at(b)
+  })
+}
+
+// A part is still ahead or under way: before its printed end time, or (no end printed) through the end of its day in Detroit.
+export function partIsCurrent(ev, now = new Date()) {
+  const end = ms(ev?.ends_at)
+  if (end !== null) return end > now.getTime()
+  const d = dateKey(ev?.event_date)
+  return !!d && d >= todayKey(DETROIT, now)
+}
+
+// Groups to show on the main screen: active, with at least one part still ahead or under way. Hides by itself after the last part.
+export function currentMemorials(groups, memorial, now = new Date()) {
+  const out = []
+  for (const g of groups || []) {
+    if (!g || g.is_active === false) continue
+    const parts = sortParts(memorial?.get?.(g.id) || [])
+    if (!parts.some(p => partIsCurrent(p, now))) continue
+    out.push({ ...g, parts })
+  }
+  return out
+}
+
+// Image for the banner / view: the group's photo, else the first part's flyer. Files shipped with the site (/memorial/...) are
+// used as they are; uploaded flyers go through the resizing proxy like every other flyer.
+export function memorialPhoto(group, parts = group?.parts) {
+  return group?.photo_url || (parts || []).find(p => p?.flyer_url)?.flyer_url || ''
+}
+export function memorialImg(url, w = 640) {
+  if (!url) return ''
+  return url.startsWith('/memorial/') ? url : flyerSrc(url, { w })
+}
+
+export const memorialPath = (id) => `/memorial/${encodeURIComponent(id)}`

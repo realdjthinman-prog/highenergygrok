@@ -4,6 +4,7 @@ import { collapseSeries, visibilityFilters } from './feed'
 import { resolveEventId } from './eventMerge'
 import { calmTitle } from './text'
 import { buildLineupMap, withLineup } from './lineup'
+import { splitMemorial, currentMemorials, sortParts, memorialPath } from './memorial'
 import { applyPrimaryMedia } from './primaryMedia'
 
 // People on each event, from event_people (confirmed), joined to people.name, best-billed first. ONE small query for the
@@ -51,15 +52,43 @@ export async function loadEvents({ focusId: askedId } = {}) {
     .or(f.mainPage)
     .order('event_date', { ascending: true })
     .limit(FEED_LIMIT)
-  if (error) return { events: [], error: error.message || 'Could not load events' }
+  if (error) return { events: [], memorials: [], error: error.message || 'Could not load events' }
+  // Memorial events (funeral program, nine night, repass ...) leave the feed: the main screen shows their group's banner instead.
+  const { feed, memorial } = splitMemorial(data || [])
+  const memorials = await loadMemorialGroups(memorial)
+  // A shared link to a memorial part opens its memorial view.
+  const inMemorial = focusId && (data || []).find(e => e.id === focusId && e.memorial_group_id)
   // an owner-chosen cover replaces the flyer shown on the card (no cover -> the row is untouched)
-  const covered = await applyPrimaryMedia(supabase, data || [])
+  const covered = await applyPrimaryMedia(supabase, feed)
   const { upcoming, past } = collapseSeries(withPeople(covered, await orgs), todayKey('America/Detroit'))
   let rows = [...past, ...upcoming]
+  if (inMemorial) return { events: sortChronological(rows), memorials, error: '', redirect: memorialPath(inMemorial.memorial_group_id) }
   // A shared link always lands on its event, even if that row was collapsed away or hidden.
   if (focusId && !rows.some(e => e.id === focusId)) {
     const { data: one } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
+    if (one?.memorial_group_id) return { events: sortChronological(rows), memorials, error: '', redirect: memorialPath(one.memorial_group_id) }
     if (one && one.status !== 'removed' && !one.removed_at) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
   }
-  return { events: sortChronological(rows), error: '', focusId }
+  return { events: sortChronological(rows), memorials, error: '', focusId }
+}
+
+// Groups with a part still ahead or under way (the banner). Missing table (migration not run yet) = no banner.
+async function loadMemorialGroups(memorial) {
+  if (!memorial.size) return []
+  try {
+    const { data, error } = await supabase.from('memorial_groups').select('*').in('id', [...memorial.keys()])
+    if (error) return []
+    return currentMemorials(data || [], memorial)
+  } catch { return [] }
+}
+
+// One memorial: the group and every part, in date / time order (removed or hidden parts are left out).
+export async function loadMemorial(id) {
+  const [{ data: group, error }, { data: parts }] = await Promise.all([
+    supabase.from('memorial_groups').select('*').eq('id', id).maybeSingle(),
+    supabase.from('events').select('*').eq('memorial_group_id', id).order('event_date', { ascending: true }),
+  ])
+  if (error || !group) return { group: null, parts: [], error: error ? (error.message || 'Could not load') : 'Not found' }
+  const live = (parts || []).filter(e => e.status !== 'removed' && !e.removed_at && !e.is_hidden)
+  return { group, parts: sortParts(live), error: '' }
 }
