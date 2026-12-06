@@ -9,7 +9,7 @@ with wanted as (
   select * from (values
     ('5c8d8c09-9926-486a-8f32-1b057f5f346d'::uuid, '[{"name":"ADM","price":15,"notes":"BEFORE MIDNIGHT"}]'::jsonb),
     ('cf2867c2-b472-44cc-bf6a-577badcb4726'::uuid, null::jsonb),
-    ('63eae31e-f3e5-49b5-9276-8a21628e13fa'::uuid, null::jsonb),
+    ('63eae31e-f3e5-49b5-9276-8a21628e13fa'::uuid, '[{"name":"FREE RSVP","price":0,"notes":"ON posh"}]'::jsonb),
     ('8230059b-a58e-42f2-8706-63678b53dd77'::uuid, '[{"name":"ADMISSION","price":65,"notes":"INCLUDES A CARIBBEAN AND AMERICAN BUFFET"}]'::jsonb),
     ('914dbef8-e753-4f73-9e26-135fa23a50d4'::uuid, '[{"name":"ADMISSION","price":0}]'::jsonb),
     ('42c47c59-b091-48fa-a516-b32a100fdeec'::uuid, '[{"name":"COVER CHARGE","price":10,"notes":"AFTER 10PM"}]'::jsonb),

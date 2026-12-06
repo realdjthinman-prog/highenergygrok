@@ -12,6 +12,7 @@
 -- Expected result: one row  updated = 8, backed_up = 8, left_alone = 3, still_wrong = 0.
 --   After a successful run, check_generic_tier_labels.sql still lists the 3 left-alone events
 --   plus the 2 whose printed label is ADMISSION (cruise, cookout): 5 review rows, all printed on the flyer.
+--   SLOW WHiNE becomes name "FREE RSVP" / price 0, so it drops off that review list.
 
 create schema if not exists he_private;
 revoke all on schema he_private from public, anon, authenticated;
@@ -37,8 +38,8 @@ with wanted as (
     ('5c8d8c09-9926-486a-8f32-1b057f5f346d'::uuid, '[{"name":"ADM","price":15,"notes":"BEFORE MIDNIGHT"}]'::jsonb),
     -- TASTE THE ISLAND REGGAE NIGHTS: "NO COVER" (no dollar ticket price; food prices are menu items). Stored General / 0. Tiers null — do not invent Free.
     ('cf2867c2-b472-44cc-bf6a-577badcb4726'::uuid, null::jsonb),
-    -- SLOW WHiNE: "FREE RSVP ON posh" is an RSVP line, no admission price. Stored General / 0. Tiers null.
-    ('63eae31e-f3e5-49b5-9276-8a21628e13fa'::uuid, null::jsonb),
+    -- SLOW WHiNE: "FREE RSVP ON posh". Stored General / 0. Keep Free because the flyer says FREE; notes are the rest of the printed phrase. No ticket_url is stored; none is invented.
+    ('63eae31e-f3e5-49b5-9276-8a21628e13fa'::uuid, '[{"name":"FREE RSVP","price":0,"notes":"ON posh"}]'::jsonb),
     -- 4TH ANNUAL OLDIES but Goodies CRUISE: "ADMISSION: $65 INCLUDES A CARIBBEAN AND AMERICAN BUFFET". Stored General / 0.
     ('8230059b-a58e-42f2-8706-63678b53dd77'::uuid, '[{"name":"ADMISSION","price":65,"notes":"INCLUDES A CARIBBEAN AND AMERICAN BUFFET"}]'::jsonb),
     -- Shabba & Tany BIRTHDAY COOKOUT BASH: "ADMISSION FREE". Stored General / 0. Price 0 because the flyer prints FREE.
