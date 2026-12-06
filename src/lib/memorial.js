@@ -64,4 +64,49 @@ export function memorialImg(url, w = 640) {
   return url.startsWith('/memorial/') ? url : flyerSrc(url, { w })
 }
 
+
+// Compare flyer URLs as files (path only), so a section that reuses the program photo is not shown twice.
+export function flyerFileKey(url) {
+  const raw = String(url ?? '').trim()
+  if (!raw) return ''
+  let path = raw.split('#')[0].split('?')[0]
+  try {
+    if (path.startsWith('//')) path = 'https:' + path
+    if (/^https?:\/\//i.test(path)) path = new URL(path).pathname
+  } catch { /* keep path */ }
+  if (!path.startsWith('/')) path = '/' + path
+  try { path = decodeURIComponent(path) } catch { /* keep */ }
+  return path.replace(/\/+$/, '').toLowerCase()
+}
+
+export function sameFlyer(a, b) {
+  const ka = flyerFileKey(a), kb = flyerFileKey(b)
+  return !!ka && ka === kb
+}
+
+// A section's own flyer, or '' when there is none or it is the same file as the header photo (the program, or the
+// first part's flyer when the group has no photo of its own).
+export function partFlyer(part, group, parts = group?.parts) {
+  const url = String(part?.flyer_url || '').trim()
+  if (!url) return ''
+  const photo = memorialPhoto(group, parts)
+  if (photo && sameFlyer(url, photo)) return ''
+  return url
+}
+
+// Unique section flyers in date / time order, skipping the program photo and any repeated file.
+export function uniquePartFlyers(parts, group) {
+  const seen = new Set()
+  const out = []
+  for (const p of parts || []) {
+    const url = partFlyer(p, group, parts)
+    if (!url) continue
+    const k = flyerFileKey(url)
+    if (seen.has(k)) continue
+    seen.add(k)
+    out.push(p)
+  }
+  return out
+}
+
 export const memorialPath = (id) => `/memorial/${encodeURIComponent(id)}`
