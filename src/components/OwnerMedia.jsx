@@ -8,15 +8,19 @@ import { prepareFlyerMedia } from '../lib/flyerMediaBrowser'
 import { DiffTable } from './SubmitResult'
 import { showToast } from '../lib/toast'
 import { formatDay } from '../lib/eventTime'
+import { isCoverCandidate } from '../lib/primaryMedia'
 
 const CATEGORIES = [['promo', 'Promo'], ['live', 'Live'], ['recap', 'Recap']]
 const btn = 'touch rounded-control bg-raised px-3 text-sm disabled:opacity-50'
 
-// Owner: the event's promo flyers and media, with order (up / down), category and remove.
-export function PromoFlyersEditor({ ev }) {
+// Owner: the event's promo flyers and media, with order (up / down), category, remove, and which one is the COVER (the picture
+// the event card, the viewer and link previews lead with). onCoverChange(row | null) is told after a successful change
+// (null = the main flyer is the cover again) so the page can refresh the card.
+export function PromoFlyersEditor({ ev, onCoverChange }) {
   const [items, setItems] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [coverId, setCoverId] = useState(ev.primary_media_id || null)
   const load = useCallback(async () => {
     const { data, error: err } = await supabase.rpc('list_event_media', { p_event_id: ev.id })
     if (err) { setError(err.message); setItems([]) } else setItems(data || [])
@@ -29,27 +33,52 @@ export function PromoFlyersEditor({ ev }) {
     if (err) setError(err.message || 'Something went wrong')
     load()
   }
+  async function setCover(row) {
+    setBusy(true); setError('')
+    const { error: err } = await supabase.rpc('set_event_primary_media', { p_event_id: ev.id, p_media_id: row ? row.id : null })
+    setBusy(false)
+    if (err) return setError(/42501|only the event/i.test(`${err.code} ${err.message}`) ? 'Only the event’s owner or an admin can choose the cover.' : err.message || 'Could not set the cover')
+    setCoverId(row ? row.id : null)
+    showToast({ text: row ? 'Cover updated' : 'The main flyer is the cover again' })
+    onCoverChange?.(row)
+  }
   if (items === null) return <p className="p-3 text-sm text-gray-400" role="status">Loading flyers…</p>
   if (!items.length) return <p className="p-3 text-sm text-gray-400">Only the main flyer so far. Extra flyers you post for this event show up here.</p>
   const ids = items.map(m => m.id)
+  const mainUrl = ev.flyer_original?.flyer_url || ev.flyer_url
+  const coverGone = coverId && !items.some(m => m.id === coverId) // removed since: the card already shows the main flyer
+  const mainIsCover = !coverId || coverGone
   return (
     <ul className="space-y-2 p-3" aria-label="Promo flyers and media">
-      {items.map((m, i) => (
-        <li key={m.id} className="flex items-center gap-3" data-testid="promo-item">
-          <img src={flyerSrc(m.poster_url || m.thumbnail_url || m.url, { w: 320 })} alt="" className="h-16 w-12 shrink-0 rounded object-cover" loading="lazy" />
-          <div className="min-w-0 flex-1 text-sm">
-            <p className="truncate">{m.is_flyer ? `Flyer ${i + 2}` : m.title || m.media_type}</p>
-            <select aria-label="Category" value={m.category || 'promo'} disabled={busy} className="mt-1 rounded bg-raised px-2 py-1 text-xs"
-              onChange={e => run(supabase.rpc('set_event_media_category', { p_media_id: m.id, p_category: e.target.value }))}>
-              {CATEGORIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </div>
-          <button type="button" className={btn} aria-label="Move up" disabled={busy || i === 0} onClick={() => run(supabase.rpc('reorder_event_media', { p_event_id: ev.id, p_media_ids: moveItem(ids, i, -1) }))}>↑</button>
-          <button type="button" className={btn} aria-label="Move down" disabled={busy || i === items.length - 1} onClick={() => run(supabase.rpc('reorder_event_media', { p_event_id: ev.id, p_media_ids: moveItem(ids, i, 1) }))}>↓</button>
-          <button type="button" className={`${btn} text-red-300`} disabled={busy}
-            onClick={() => window.confirm('Remove this from the event? Details it added are taken back off unless another flyer shows them.') && run(supabase.rpc('remove_event_media', { p_media_id: m.id }))}>Remove</button>
-        </li>
-      ))}
+      <li className="flex items-center gap-3" data-testid="cover-main">
+        {mainUrl && <img src={flyerSrc(mainUrl, { w: 320 })} alt="" className="h-16 w-12 shrink-0 rounded object-cover" loading="lazy" />}
+        <p className="min-w-0 flex-1 truncate text-sm">Main flyer</p>
+        {mainIsCover ? <span className="rounded-full bg-brand/15 px-2 py-0.5 text-xs text-brand" data-testid="cover-badge">Cover</span>
+          : <button type="button" className={btn} disabled={busy} onClick={() => setCover(null)}>Set as cover</button>}
+      </li>
+      {items.map((m, i) => {
+        const isCover = !coverGone && m.id === coverId
+        const can = isCoverCandidate(m)
+        return (
+          <li key={m.id} className="flex items-center gap-3" data-testid="promo-item">
+            <img src={flyerSrc(m.poster_url || m.thumbnail_url || m.url, { w: 320 })} alt="" className="h-16 w-12 shrink-0 rounded object-cover" loading="lazy" />
+            <div className="min-w-0 flex-1 text-sm">
+              <p className="truncate">{m.is_flyer ? `Flyer ${i + 2}` : m.title || m.media_type}</p>
+              <select aria-label="Category" value={m.category || 'promo'} disabled={busy} className="mt-1 rounded bg-raised px-2 py-1 text-xs"
+                onChange={e => run(supabase.rpc('set_event_media_category', { p_media_id: m.id, p_category: e.target.value }))}>
+                {CATEGORIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </div>
+            {isCover ? <span className="rounded-full bg-brand/15 px-2 py-0.5 text-xs text-brand" data-testid="cover-badge">Cover</span>
+              : can ? <button type="button" className={btn} disabled={busy} onClick={() => setCover(m)}>Set as cover</button>
+              : m.media_type === 'video' ? <span className="max-w-[5.5rem] text-xs text-gray-500">No still image, can’t be the cover</span> : null}
+            <button type="button" className={btn} aria-label="Move up" disabled={busy || i === 0} onClick={() => run(supabase.rpc('reorder_event_media', { p_event_id: ev.id, p_media_ids: moveItem(ids, i, -1) }))}>↑</button>
+            <button type="button" className={btn} aria-label="Move down" disabled={busy || i === items.length - 1} onClick={() => run(supabase.rpc('reorder_event_media', { p_event_id: ev.id, p_media_ids: moveItem(ids, i, 1) }))}>↓</button>
+            <button type="button" className={`${btn} text-red-300`} disabled={busy}
+              onClick={() => window.confirm('Remove this from the event? Details it added are taken back off unless another flyer shows them.') && run(supabase.rpc('remove_event_media', { p_media_id: m.id }))}>Remove</button>
+          </li>
+        )
+      })}
       {error && <li className="text-sm text-red-400" role="alert">{error}</li>}
     </ul>
   )
@@ -63,7 +92,7 @@ export function RereadPanel({ ev, onApplied, onClose }) {
     let live = true
     ;(async () => {
       try {
-        const res = await fetch(flyerSrc(ev.flyer_url, { w: 1280 }))
+        const res = await fetch(flyerSrc(ev.flyer_original?.flyer_url || ev.flyer_url, { w: 1280 })) // always the MAIN flyer, never a chosen cover
         if (!res.ok) throw new Error(`Could not load the flyer (${res.status})`)
         const blob = await res.blob()
         const prepared = await prepareFlyerMedia(new File([blob], 'flyer', { type: blob.type || 'image/jpeg' }))

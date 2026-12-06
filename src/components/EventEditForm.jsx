@@ -1,0 +1,141 @@
+import { useEffect, useMemo, useState } from 'react'
+import { supabase } from '../lib/supabase'
+import { buildLineupMap } from '../lib/lineup'
+import { calmTitle, eventTitle } from '../lib/text'
+import {
+  EDIT_FIELDS, STATUS_CHOICES, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
+  hasChanges, textFromNames, validateEventForm,
+} from '../lib/myEvents'
+
+const input = 'mt-1 w-full min-h-[44px] rounded-control bg-raised px-3 text-base'
+const area = 'mt-1 w-full rounded-control bg-raised p-2 text-base'
+const TYPE = Object.fromEntries(EDIT_FIELDS.map(f => [f.key, f.type]))
+const LABEL = Object.fromEntries(EDIT_FIELDS.map(f => [f.key, f.label]))
+
+// The lists exactly as the card shows them: event_people (confirmed), best-billed first. One tiny query for this event.
+async function loadPeople(eventId) {
+  try {
+    const { data, error } = await supabase.from('event_people')
+      .select('event_id, role, person_id, billing_order, raw_name, people(name)')
+      .eq('event_id', eventId).in('role', ['promoter', 'entertainer']).eq('status', 'confirmed')
+      .order('billing_order', { ascending: true, nullsFirst: false }).order('id', { ascending: true })
+    if (error) return {}
+    const m = buildLineupMap(data || [], calmTitle).get(eventId)
+    return { entertainers: (m?.performers || []).map(p => p.name), promoters: m?.organizers || [] }
+  } catch { return {} }
+}
+
+function Hint({ analysed, current, onUse, shown }) {
+  const a = String(analysed ?? '').trim()
+  if (!a || a === String(current ?? '').trim()) return null
+  const text = shown ?? (a.length > 140 ? `${a.slice(0, 140)}…` : a)
+  return (
+    <span className="mt-1 flex items-start justify-between gap-2 text-xs text-gray-400" data-testid="analysed-hint">
+      <span className="min-w-0 break-words">Read from the flyer: <span className="text-gray-200">{text}</span></span>
+      <button type="button" onClick={onUse} className="shrink-0 text-brand underline">Use this</button>
+    </span>
+  )
+}
+
+// One form for every owner / admin edit of an event: all the fields the card shows, pre-filled from what is saved (which came
+// from the flyer analysis), the analysed value beside any field that has since been changed, and a clear "No start time".
+// Saving goes through the edit_event RPC, which the database only allows for the event's owner or an admin.
+export default function EventEditForm({ ev, onSaved, onCancel }) {
+  const [people, setPeople] = useState(null)
+  useEffect(() => { let live = true; loadPeople(ev.id).then(p => { if (live) setPeople(p) }); return () => { live = false } }, [ev.id])
+  if (people === null) return <p className="p-4 text-sm text-gray-400" role="status">Loading…</p>
+  return <Form ev={ev} people={people} onSaved={onSaved} onCancel={onCancel} />
+}
+
+function Form({ ev, people, onSaved, onCancel }) {
+  const was = useMemo(() => currentLineup(ev, people), [ev, people])
+  const analysed = useMemo(() => analysedValues(ev), [ev])
+  const [form, setForm] = useState(() => fullFormFromEvent(ev, people))
+  const [errors, setErrors] = useState({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  const setTier = (i, k, v) => setForm(f => ({ ...f, tiers: f.tiers.map((t, j) => (j === i ? { ...t, [k]: v } : t)) }))
+
+  async function save(e) {
+    e.preventDefault()
+    const problems = validateEventForm(form)
+    setErrors(problems)
+    if (Object.keys(problems).length) return setError('Fix the highlighted fields first.')
+    const req = editRequest(ev, form, people)
+    if (!hasChanges(req)) return onCancel()
+    setBusy(true); setError('')
+    const { data, error: err } = await supabase.rpc('edit_event', { p_event_id: ev.id, p_patch: req.patch, p_lineup: req.lineup })
+    setBusy(false)
+    if (err) return setError(/42501|only the event|sign in/i.test(`${err.code} ${err.message}`) ? 'Only the event’s owner or an admin can edit this.' : err.message || 'Could not save')
+    onSaved(applySaved(ev, data, req.patch, req.lineup))
+  }
+
+  const field = (key, extra = {}) => (
+    <label key={key} className="block text-sm">
+      <span className="text-gray-400">{LABEL[key]}{key === 'title' || key === 'event_date' ? ' *' : ''}</span>
+      {TYPE[key] === 'textarea'
+        ? <textarea value={form[key]} onChange={e => set(key, e.target.value)} rows={4} className={area} />
+        : <input type={TYPE[key] || 'text'} value={form[key]} onChange={e => set(key, e.target.value)} inputMode={extra.inputMode} className={`${input} ${errors[key] ? 'ring-2 ring-red-400' : ''}`} aria-invalid={errors[key] ? 'true' : undefined} />}
+      {errors[key] && <span className="mt-1 block text-xs text-red-400" role="alert">{errors[key]}</span>}
+      {analysed?.fields[key] != null && <Hint analysed={analysed.fields[key]} current={form[key]} onUse={() => set(key, analysed.fields[key])} />}
+    </label>
+  )
+  const listHint = (key, list) => list?.length ? <Hint analysed={textFromNames(list)} current={form[key]} shown={list.join(', ')} onUse={() => set(key, textFromNames(list))} /> : null
+
+  return (
+    <form onSubmit={save} className="space-y-3 p-4" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-form" noValidate>
+      {!analysed && <p className="rounded-control bg-raised p-2 text-xs text-gray-400">No flyer reading was kept for this event, so the fields show what is saved.</p>}
+      {field('title')}
+      <div className="grid grid-cols-3 gap-2">
+        {field('event_date')}
+        <div>{field('start_time')}{form.start_time && <button type="button" onClick={() => set('start_time', '')} className="mt-1 text-xs text-brand underline">No start time</button>}</div>
+        <div>{field('end_time')}{form.end_time && <button type="button" onClick={() => set('end_time', '')} className="mt-1 text-xs text-brand underline">No end time</button>}</div>
+      </div>
+      {!form.start_time && <p className="-mt-1 text-xs text-gray-400">No start time: the card shows the date only.</p>}
+      {field('venue')}
+      {field('venue_address')}
+      <div className="grid grid-cols-2 gap-2">{field('city')}{field('state')}</div>
+      <label className="block text-sm">
+        <span className="text-gray-400">DJs / lineup (one per line)</span>
+        <textarea value={form.entertainers} onChange={e => set('entertainers', e.target.value)} rows={4} className={area} />
+        {listHint('entertainers', analysed?.entertainers)}
+      </label>
+      <label className="block text-sm">
+        <span className="text-gray-400">Promoters (one per line)</span>
+        <textarea value={form.promoters} onChange={e => set('promoters', e.target.value)} rows={2} className={area} />
+        {listHint('promoters', analysed?.promoters)}
+      </label>
+      {field('ticket_url')}
+      <fieldset className="text-sm">
+        <legend className="text-gray-400">Ticket prices (only what the flyer prints)</legend>
+        {form.tiers.map((t, i) => (
+          <div key={i} className="mt-1 flex gap-2" data-testid="tier-row">
+            <input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={e => setTier(i, 'name', e.target.value)} placeholder="Name" className="min-h-[44px] min-w-0 flex-1 rounded-control bg-raised px-3 text-base" />
+            <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price} onChange={e => setTier(i, 'price', e.target.value)} placeholder="Price" className="min-h-[44px] w-24 rounded-control bg-raised px-3 text-base" />
+            <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="touch rounded-control bg-raised px-3 text-red-300">✕</button>
+          </div>
+        ))}
+        {errors.tiers && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.tiers}</span>}
+        <button type="button" onClick={() => setForm(f => ({ ...f, tiers: [...f.tiers, { name: '', price: '', quantity: '' }] }))} className="mt-2 text-xs text-brand underline">Add a ticket price</button>
+      </fieldset>
+      <div className="grid grid-cols-2 gap-2">{field('age_restriction')}{field('dress_code')}</div>
+      {field('category')}
+      {field('description')}
+      <fieldset className="text-sm">
+        <legend className="text-gray-400">Status</legend>
+        <div className="mt-1 flex gap-2">
+          {STATUS_CHOICES.map(s => (
+            <button key={s.value} type="button" onClick={() => set('status', s.value)} aria-pressed={form.status === s.value}
+              className={`touch flex-1 rounded-control px-3 ${form.status === s.value ? 'bg-brand text-brand-fg font-semibold' : 'bg-raised'}`}>{s.label}</button>
+          ))}
+        </div>
+      </fieldset>
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy} className="flex-1 min-h-[48px] rounded-control bg-brand font-bold text-brand-fg disabled:opacity-60">{busy ? 'Saving…' : 'Save changes'}</button>
+        <button type="button" onClick={onCancel} className="min-h-[48px] rounded-control bg-raised px-4">Cancel</button>
+      </div>
+    </form>
+  )
+}
