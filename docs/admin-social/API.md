@@ -151,7 +151,7 @@ Index: `(status, scheduled_for)` for the due-work query.
 
 Files (STEP 2):
 
-- `supabase/migrations/20261214000000_admin_social_posting.sql` (tables, RLS, admin + service RPCs)
+- `supabase/migrations/20261215000000_admin_social_posting.sql` (tables, RLS, admin + service RPCs)
 - `api/social/[action].js` (meta-status, caption, preview, slide, post, status, tick)
 - `api/_lib/meta.js` (Graph client), `api/_lib/socialImage.js` (sharp + R2), `src/lib/socialCaption.js` (caption)
 - `vercel.json`: function config + cron `*/15 * * * *` → `/api/social/tick`

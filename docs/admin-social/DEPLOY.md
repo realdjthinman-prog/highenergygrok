@@ -12,7 +12,7 @@ select to_regprocedure('public.he_require_admin()'), to_regclass('public.admin_a
 
 If either is null, apply `20261209000000_auth_ownership.sql` and `20261213000000_admin_event_tools.sql` first.
 
-Then paste the whole of `supabase/migrations/20261214000000_admin_social_posting.sql` and run it. It is safe to run twice. Check:
+Then paste the whole of `supabase/migrations/20261215000000_admin_social_posting.sql` and run it. It is safe to run twice. Check:
 
 ```sql
 select count(*) from pg_proc where proname like 'social\_%';             -- 18
