@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {
   errorCode, roleErrorText, normalizeIgHandle, validateRequest, gateView, checkCustomBadge, normalizeBadges,
-  toggleStandard, addCustom, moveBadge, chipRow, rolesByUser, publicProfile, idsOnCards, MAX_BADGES, when,
+  toggleStandard, addCustom, moveBadge, chipRow, rolesByUser, rolesByPerson, publicProfile, idsOnCards, chunkIds, ROLES_PAGE, MAX_BADGES, when,
 } from './roles.js'
 
 // ---- error mapping: error.details wins; API JSON {code}; message fallbacks
@@ -95,13 +95,27 @@ assert.deepEqual(m.get('u3'), ['promoter', 'venue'])
 assert.deepEqual(publicProfile({ badges: [{ label: 'B', sort: 1 }, { label: 'A', sort: 0 }], roles: ['venue'] }), { badges: [{ label: 'A', sort: 0 }, { label: 'B', sort: 1 }], roles: ['venue'] })
 assert.deepEqual(publicProfile({ badges: [], roles: [] }), { badges: [], roles: [] })
 assert.deepEqual(publicProfile(null), { badges: [], roles: [] })
+const byPerson = rolesByPerson([
+  { person_id: 'p1', roles: ['venue'], badges: [] },
+  { person_id: 'p2', roles: [], badges: [{ label: 'DJ', kind: 'standard', sort: 0 }] },
+  { person_id: 'p3', roles: ['admin'] },
+  { person_id: 'p4', roles: ['promoter', 'venue'], badges: [] },
+])
+assert.deepEqual([...byPerson.keys()].sort(), ['p1', 'p4'])
+assert.deepEqual(byPerson.get('p4'), ['promoter', 'venue'])
 const ids = idsOnCards([
   { performers: [{ id: 'p1', name: 'A' }, 'B'], organizer_people: [{ id: 'p2', name: 'Org' }] },
   { performers: 'C, D', people_users: [{ user_id: 'u9' }] },
   { performers: [{ id: 'p1', name: 'A' }] },
 ])
 assert.deepEqual(ids.personIds.sort(), ['p1', 'p2'])
-assert.deepEqual(ids.userIds, ['u9'])
+assert.equal(ids.userIds, undefined)
+const many = Array.from({ length: ROLES_PAGE + 1 }, (_, i) => `n${i}`)
+const chunks = chunkIds(['a', 'a', null, ...many.slice(1)], ROLES_PAGE)
+assert.equal(chunks.length, 2)
+assert.equal(chunks[0].length, ROLES_PAGE)
+assert.equal(chunks[1].length, 1)
+assert.deepEqual(chunkIds([]), [])
 
 // ---- when()
 const now = Date.parse('2026-12-06T21:00:00Z')

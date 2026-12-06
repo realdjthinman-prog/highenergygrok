@@ -163,14 +163,22 @@ export function chipRow(roles = [], badges = [], max = VISIBLE_CHIPS) {
 }
 
 // ---- verified mark (public roles) -----------------------------------------------------------------------------
-// badges_for_users(uuid[]) (feat/role-gated-create @ 3ec9869) -> one row per requested id: {user_id, badges, roles}.
-// roles holds only "promoter" / "venue" (alphabetical; admin is never public). Returns Map(user_id -> roles[]) with
-// only the users who hold a role.
+export const ROLES_PAGE = 500
+// badges_for_users(uuid[]) -> one row per requested id: {user_id, badges, roles}. For profile pages (already have user ids).
 export function rolesByUser(rows) {
   const map = new Map()
   for (const row of rows || []) {
     const roles = (Array.isArray(row?.roles) ? row.roles : []).filter(r => ROLES.includes(r))
     if (row?.user_id && roles.length) map.set(row.user_id, roles)
+  }
+  return map
+}
+// public_roles_for_people(uuid[]) (feat/role-gated-create @ 2875d18) -> {person_id, roles, badges}. Event cards use this.
+export function rolesByPerson(rows) {
+  const map = new Map()
+  for (const row of rows || []) {
+    const roles = (Array.isArray(row?.roles) ? row.roles : []).filter(r => ROLES.includes(r))
+    if (row?.person_id && roles.length) map.set(row.person_id, roles)
   }
   return map
 }
@@ -181,18 +189,21 @@ export function publicProfile(obj) {
   return { badges, roles }
 }
 
-// Account ids on a page of cards, for ONE batched badges_for_users call. Card people come from event_people/people and
-// people.auth_user_id is not public, so today only rows that carry a user_id (ev.people_users, nothing fills it yet)
-// contribute. Person ids are returned too, for a person-keyed lookup if the backend adds one.
+// Person ids on a page of cards, for ONE batched public_roles_for_people call (chunk past ROLES_PAGE).
 export function idsOnCards(events) {
   const people = new Set()
-  const users = new Set()
   for (const ev of events || []) {
     for (const p of Array.isArray(ev?.performers) ? ev.performers : []) if (p && typeof p === 'object' && p.id) people.add(p.id)
     for (const p of Array.isArray(ev?.organizer_people) ? ev.organizer_people : []) if (p?.id) people.add(p.id)
-    for (const p of Array.isArray(ev?.people_users) ? ev.people_users : []) if (p?.user_id) users.add(p.user_id)
   }
-  return { personIds: [...people], userIds: [...users].slice(0, 500) }
+  return { personIds: [...people] }
+}
+
+export function chunkIds(ids, size = ROLES_PAGE) {
+  const all = [...new Set((ids || []).filter(Boolean))]
+  const out = []
+  for (let i = 0; i < all.length; i += size) out.push(all.slice(i, i + size))
+  return out
 }
 
 // "just now", "3h ago", "2d ago", else "Dec 4" (request timestamps).

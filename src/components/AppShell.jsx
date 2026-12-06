@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { EventsIcon, PlusIcon, TicketIcon, UserIcon, CalendarIcon, CalendarCheckIcon } from './Icons'
 import { supabase } from '../lib/supabase'
 import { savedStore } from '../lib/savedStore'
+import { followStore } from '../lib/follow'
 import { showToast } from '../lib/toast'
 import { useAuth } from '../lib/auth'
 import InstallPrompt from './InstallPrompt'
@@ -23,7 +24,7 @@ const TABS = [
   { to: '/profile', label: 'Profile', Icon: UserIcon },
 ]
 
-// Personal, top-right: My calendar (saved events) for everyone, no count badge (undecided); + Create for admins (phones; desktop has the
+// Personal, top-right: My calendar (saved events) for everyone, no count badge (undecided); + Create for people who can post (phones; desktop has the
 // labelled Create Event button in the same bar).
 function PersonalActions({ canCreate }) {
   return (
@@ -122,6 +123,7 @@ function SavedSync() {
       const n = savedStore.get().synced
       if (uid && n) showToast({ text: `${n} saved event${n > 1 ? 's' : ''} synced to your calendar`, ms: 3000 })
     })
+    followStore.attach(supabase, uid)
   }, [ready, uid])
   return null
 }

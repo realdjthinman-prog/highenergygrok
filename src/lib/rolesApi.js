@@ -1,11 +1,11 @@
 // The ONE module the roles / access / badges screens talk to. Shaped to docs/roles-badges/CONTRACT.md
-// (feat/role-gated-create @ 3ec9869). Until those migrations are live, each RPC falls back to an in-memory MOCK:
+// (feat/role-gated-create @ 2875d18). Until those migrations are live, each RPC falls back to an in-memory MOCK:
 // the fallback only triggers on "not deployed" (PostgREST PGRST202 / 42883 / 404). Real errors are thrown as RoleError
 // with the stable code from error.details (see roles.js errorCode / roleErrorText).
 // ?rolesMock=1 forces mock mode for every call, with a state picker (signed-out, no-access, pending, denied, promoter,
 // admin) in the corner. Nothing in mock mode reaches the database.
 import { supabase } from './supabase'
-import { errorCode, normalizeIgHandle, normalizeBadges, STANDARD_BADGES, rolesByUser, publicProfile, idsOnCards } from './roles'
+import { errorCode, normalizeIgHandle, normalizeBadges, STANDARD_BADGES, rolesByPerson, publicProfile, idsOnCards, chunkIds, ROLES_PAGE } from './roles'
 
 export class RoleError extends Error {
   constructor(code, message) { super(message || code); this.code = code; this.details = code }
@@ -160,14 +160,12 @@ export const setMyBadges = (list) => {
 /** badges_for_user(uuid) -> {badges, roles} (a public profile; roles drive the verified mark). */
 export const badgesForUser = (userId) => rpc('badges_for_user', { p_user_id: userId }, () => ({ badges: [], roles: [] })).then(publicProfile)
 
-// One batched badges_for_users call per page of cards (never per card). Returns { people: Set(person_id), users: Map(user_id -> roles[]) }.
-// Card people are event_people/people rows and people.auth_user_id is NOT readable by anon, so the client can't turn a
-// person into an account yet: the call only goes out when a user id is actually known on the cards (ev.people_users).
-// Mock mode marks a few real people so the design can be reviewed.
+// One batched public_roles_for_people call per page of cards (never per card; chunk past 500).
+// Returns { people: Set(person_id) } of verified promoters / venues. Mock mode keys off the same person ids.
 const MOCK_VERIFIED_NAMES = /high energy|sound\b|productions/i
 export async function verifiedForCards(events) {
-  const { userIds } = idsOnCards(events)
-  const out = { people: new Set(), users: new Map() }
+  const { personIds } = idsOnCards(events)
+  const out = { people: new Set() }
   if (FORCE_MOCK) {
     for (const ev of events || []) {
       const ppl = [...(ev.organizer_people || []), ...(Array.isArray(ev.performers) ? ev.performers : [])]
@@ -175,11 +173,14 @@ export async function verifiedForCards(events) {
     }
     return out
   }
-  if (!userIds.length || notDeployed.has('badges_for_users')) return out
+  const chunks = chunkIds(personIds, ROLES_PAGE)
+  if (!chunks.length || notDeployed.has('public_roles_for_people')) return out
   try {
-    const { data, error } = await supabase.rpc('badges_for_users', { p_user_ids: userIds })
-    if (error) { if (isMissing(error)) notDeployed.add('badges_for_users'); return out }
-    out.users = rolesByUser(data || [])
+    for (const ids of chunks) {
+      const { data, error } = await supabase.rpc('public_roles_for_people', { p_person_ids: ids })
+      if (error) { if (isMissing(error)) notDeployed.add('public_roles_for_people'); return out }
+      for (const id of rolesByPerson(data || []).keys()) out.people.add(id)
+    }
   } catch { /* no mark is the safe default */ }
   return out
 }

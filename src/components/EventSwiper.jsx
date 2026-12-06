@@ -35,7 +35,7 @@ import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 // touch softer than that default so the card eases into place; the last half-pixel still snaps in one step so
 // text does not creep.
 
-const NO_VERIFIED = { people: new Set(), users: new Map() }
+const NO_VERIFIED = { people: new Set() }
 
 export default function EventSwiper({ events, focusId, onEventChanged }) {
   const [now, setNow] = useState(() => new Date())
