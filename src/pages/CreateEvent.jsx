@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
+import DateRowsEditor from '../components/DateRowsEditor'
+import { addDateRow, datesFromEvent, datesList, effectiveForm, removeDateRow } from '../lib/myEvents'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
 import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, seriesName } from '../lib/series'
@@ -142,7 +144,9 @@ export function reviewFlags(meta, _tiers) {
   if (meta.year_inferred) flags.push('Year was not printed on the flyer; it was inferred. Confirm the year.')
   if (!meta.tz) flags.push('No time zone could be determined from the address. Set the venue address or confirm the time zone.')
   else if (meta.tz_source && !['geocoded', 'provided'].includes(meta.tz_source)) flags.push(`Time zone ${meta.tz} is an estimate (${meta.tz_source}). Confirm it.`)
-  if (meta.is_range) flags.push('Flyer lists a date range; only the first day is filled in.')
+  if (meta.is_range && meta.dates_kept) flags.push('Flyer lists a date range; the event runs from the first to the last date. Confirm both.')
+  else if (meta.is_range) flags.push('Flyer lists a date range; only the first day is filled in.')
+  else if (meta.date_count > 1 && meta.dates_kept) flags.push(`Flyer lists ${meta.date_count} dates; the event runs from the earliest to the latest. Check each date and time.`)
   else if (meta.date_count > 1) flags.push(`Flyer lists ${meta.date_count} dates; only the first is filled in.`)
   if (meta.recurring) flags.push(`Recurring event ("${meta.recurring}"); confirm the date.`)
   if (meta.needs_review) flags.push('Date analysis asked for review.')
@@ -180,8 +184,10 @@ export default function CreateEvent() {
     title: '', event_date: '', start_time: '', end_time: '',
     venue: '', venue_address: '', city: '', state: '',
     description: '', ticket_url: '', age_restriction: '', dress_code: '',
-    category: '', promoter: ''
+    category: '', promoter: '',
+    end_date: '', dates: [] // several printed dates: the latest date, and one row per printed date (lib/myEvents.js)
   })
+  const eff = effectiveForm(form) // with a dates list the earliest row is the event's date and times
   // Only tiers the flyer prints (or the user types). No default tier: a made-up "General Admission, free, 100" is exactly the kind of
   // thing the event must never contain.
   const [tiers, setTiers] = useState([])
@@ -254,11 +260,11 @@ export default function CreateEvent() {
   // once the date is known, re-check: the same file on the same date is "already posted"; on another date it's fine
   useEffect(() => {
     const cur = shaRef.current
-    if (!cur?.sha || !form.event_date) return
+    if (!cur?.sha || !eff.event_date) return
     let live = true
-    precheckDuplicate(supabase, cur.sha, form.event_date).then(h => { if (live && shaRef.current === cur) setDupHits(h) })
+    precheckDuplicate(supabase, cur.sha, eff.event_date).then(h => { if (live && shaRef.current === cur) setDupHits(h) })
     return () => { live = false }
-  }, [form.event_date])
+  }, [eff.event_date])
 
   function onFile(e) {
     const f = e.target.files?.[0]
@@ -325,7 +331,9 @@ export default function CreateEvent() {
         age_restriction: data.age_restriction || '',
         dress_code: data.dress_code || '',
         category: data.category || '',
-        promoter: Array.isArray(data.promoters) ? data.promoters[0] || '' : (data.promoter || '')
+        promoter: Array.isArray(data.promoters) ? data.promoters[0] || '' : (data.promoter || ''),
+        end_date: data.end_date || '',
+        dates: datesFromEvent({ event_dates: data.event_dates }).length >= 2 ? datesFromEvent({ event_dates: data.event_dates }) : []
       }
       setForm(nextForm)
       setOriginal(nextForm)
@@ -345,6 +353,7 @@ export default function CreateEvent() {
         tz_source: data.tz_source || null,
         needs_review: !!data.needs_review,
         year_inferred: !!data.year_inferred,
+        dates_kept: !!data.end_date || (Array.isArray(data.event_dates) && data.event_dates.length >= 2),
         is_range: !!data.date_info?.is_range,
         date_count: Array.isArray(data.date_info?.dates) ? data.date_info.dates.length : 0,
         recurring: data.date_info?.recurring || null,
@@ -446,11 +455,11 @@ export default function CreateEvent() {
   // Ask the series matcher whenever the fields it uses change (debounced). Never blocks publishing.
   const matchedVenueId = /^[0-9a-f-]{36}$/i.test(String(selections.venue?.choice || '')) ? selections.venue.choice : null
   useEffect(() => {
-    if (step < 3 || !form.title || !form.event_date) { setSeriesMatch(null); return }
+    if (step < 3 || !form.title || !eff.event_date) { setSeriesMatch(null); return }
     let cancelled = false
     const t = setTimeout(async () => {
       const m = await previewSeriesMatch({
-        title: form.title, event_date: form.event_date, start_time: form.start_time,
+        title: form.title, event_date: eff.event_date, start_time: eff.start_time,
         venue_id: matchedVenueId, venue: form.venue, venue_address: form.venue_address,
         promoters: [form.promoter, ...promoters, ...hosts],
       }).catch(() => null)
@@ -460,7 +469,7 @@ export default function CreateEvent() {
       setSeriesMatch(m)
     }, 400)
     return () => { cancelled = true; clearTimeout(t) }
-  }, [step, form.title, form.event_date, form.start_time, form.venue, form.venue_address, form.promoter, promoters, hosts, matchedVenueId])
+  }, [step, form.title, eff.event_date, eff.start_time, form.venue, form.venue_address, form.promoter, promoters, hosts, matchedVenueId])
 
   const flags = reviewFlags(dateMeta, tiers)
   const lowConf = (key) => typeof dateMeta?.confidence?.[key] === 'number' && dateMeta.confidence[key] < LOW_CONF
@@ -505,7 +514,8 @@ export default function CreateEvent() {
       const browserSha = shaRef.current?.file === file && uploadFile === file ? shaRef.current.sha : null
 
       const printedTiers = cleanTiers(tiers)
-      const { startsAt, endsAt } = formInstants(form.event_date, form.start_time, form.end_time, dateMeta?.tz)
+      const { startsAt, endsAt } = formInstants(eff.event_date, eff.start_time, eff.end_time, dateMeta?.tz)
+      const dateList = datesList(form.dates) // two or more printed dates: ONE event from the earliest to the latest
 
       const event = {
         title: form.title,
@@ -513,9 +523,12 @@ export default function CreateEvent() {
         flyer_url: media.flyer_url,
         venue: form.venue,
         venue_address: form.venue_address || null,
-        event_date: form.event_date,
-        start_time: form.start_time || null,
-        end_time: form.end_time || null,
+        event_date: eff.event_date,
+        start_time: eff.start_time || null,
+        end_time: eff.end_time || null,
+        // only sent for a multi-date event, so an ordinary post is exactly what it was before the multi-date migration
+        ...(eff.end_date ? { end_date: eff.end_date } : {}),
+        ...(dateList.length ? { event_dates: dateList } : {}),
         raw_date_text: dateMeta?.raw_date_text || null,
         event_tz: dateMeta?.tz || null,
         starts_at: startsAt,
@@ -546,7 +559,7 @@ export default function CreateEvent() {
       const linkTo = seriesMatch?.band === 'suggest' && seriesChoice === 'link' ? seriesMatch.group_key : null
 
       const people = flyerPeople({ entertainers, hosts, promoters })
-      const args = publishPayload({ event, form, tz: dateMeta?.tz, selections, people, original })
+      const args = publishPayload({ event, form: eff, tz: dateMeta?.tz, selections, people, original })
       // submit_flyer (signed-in only) decides: new event, already posted, promo flyer for an existing event, or a
       // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
       submitRef.current = {
@@ -766,17 +779,31 @@ export default function CreateEvent() {
           <Field id="title" label="Event title *">
             <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" className={`${inputClass} ${hl(lowConf('title'))}`} />
           </Field>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Field id="event_date" label="Date">
-              <input id="event_date" type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className={`${inputClass} ${dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
-            </Field>
-            <Field id="start_time" label="Start time">
-              <input id="start_time" type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className={inputClass} />
-            </Field>
-            <Field id="end_time" label="End time">
-              <input id="end_time" type="time" value={form.end_time} onChange={e => updateField('end_time', e.target.value)} className={inputClass} />
-            </Field>
-          </div>
+          {form.dates.length >= 2 ? (
+            <DateRowsEditor rows={form.dates} flag={dateNeedsCheck}
+              onChange={(i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))}
+              onAdd={() => setForm(f => addDateRow(f))} onRemove={i => setForm(f => removeDateRow(f, i))} />
+          ) : (
+            <>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Field id="event_date" label="Date">
+                <input id="event_date" type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className={`${inputClass} ${dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
+              </Field>
+              <Field id="start_time" label="Start time">
+                <input id="start_time" type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className={inputClass} />
+              </Field>
+              <Field id="end_time" label="End time">
+                <input id="end_time" type="time" value={form.end_time} onChange={e => updateField('end_time', e.target.value)} className={inputClass} />
+              </Field>
+            </div>
+              {form.end_date && (
+                <Field id="end_date" label="Last date">
+                  <input id="end_date" type="date" value={form.end_date} onChange={e => updateField('end_date', e.target.value)} className={inputClass} />
+                </Field>
+              )}
+              <button type="button" onClick={() => setForm(f => addDateRow(f))} className="text-xs text-brand underline" data-testid="add-dates">The flyer prints more than one date</button>
+            </>
+          )}
           {dateMeta && (dateMeta.raw_date_text || dateMeta.tz || dateNeedsCheck) && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 -mt-3">
               {dateMeta.raw_date_text && <span>Flyer says: <span className="text-gray-200">{dateMeta.raw_date_text}</span></span>}
@@ -878,14 +905,14 @@ export default function CreateEvent() {
           <div className="bg-surface rounded-card p-5 space-y-2 text-sm">
             <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
             <p>
-              <span className="text-gray-400">Date:</span> {form.event_date || '—'}
-              {form.start_time ? ` ${form.start_time}` : ''}
-              {form.end_time ? `–${form.end_time}` : ''}
+              <span className="text-gray-400">Date:</span> {eff.event_date || '—'}{eff.end_date ? ` to ${eff.end_date}` : ''}
+              {eff.start_time ? ` ${eff.start_time}` : ''}
+              {eff.end_time ? `–${eff.end_time}` : ''}
               {dateMeta?.tz ? ` (${dateMeta.tz})` : ''} <DateBadge meta={dateMeta} />
               {dateMeta?.raw_date_text && <span className="block text-xs text-gray-400">Flyer says: {dateMeta.raw_date_text}</span>}
             </p>
             <ReviewFlagsBanner compact />
-            <DupNotice hits={dupHits} date={form.event_date} />
+            <DupNotice hits={dupHits} date={eff.event_date} />
             {result && (
               <SubmitResult key={JSON.stringify([result.action, result.kind, result.event_id])} result={result} busy={loading}
                 onChoose={chooseResult} onCancel={closeResult}
@@ -894,7 +921,7 @@ export default function CreateEvent() {
             )}
             <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
-            <SeriesControl match={seriesMatch} choice={seriesChoice} onChoice={setSeriesChoice} eventDate={form.event_date} venue={form.venue} />
+            <SeriesControl match={seriesMatch} choice={seriesChoice} onChoice={setSeriesChoice} eventDate={eff.event_date} venue={form.venue} />
             {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}
             <p><span className="text-gray-400">Tiers:</span> {cleanTiers(tiers).map(formatTier).join(', ') || 'none printed'}</p>
             {form.ticket_url && <p><span className="text-gray-400">Tickets:</span> {form.ticket_url}</p>}

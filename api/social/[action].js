@@ -1,0 +1,257 @@
+// Admin social posting: one Vercel function for every /api/social/* action (Hobby allows 12 functions in total, so the
+// actions share one file; the URLs are the ones in docs/admin-social/API.md).
+//   GET  /api/social/meta-status          admin   Meta env + read-only Graph check (never returns the token)
+//   POST /api/social/caption              admin   { event_ids, include_hashtags } -> { caption } (flyer fields only)
+//   POST /api/social/preview              admin   { event_ids, sizes } -> slide URLs in R2 (composed when missing)
+//   GET  /api/social/slide?event_id=&size= admin  302 to the slide in R2
+//   POST /api/social/post                 admin   { set_id, platforms? } post now (idempotent; never posts a set twice)
+//   GET  /api/social/status?set_id=|post_id=  admin
+//   GET  /api/social/tick                 cron    Authorization: Bearer CRON_SECRET (vercel.json, daily 14:00 UTC = 9 AM Detroit; Hobby plan allows daily crons only)
+// Admin = a signed-in Supabase user for whom he_is_admin() is true (app_admins). Every RPC re-checks that in the DB.
+// The service role key is used only for the service RPCs (post_begin / claim / finish / roundup / stuck).
+// Env (server only): SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET, META_* (see api/_lib/meta.js), R2_* (api/_lib/r2.js),
+// PUBLIC_SITE_ORIGIN (caption links), META_DRY_RUN=1 (log Graph calls; nothing is posted). No secret is logged.
+import { timingSafeEqual } from 'node:crypto'
+import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
+import { r2Config, makeR2 } from '../_lib/r2.js'
+import { createGraph, metaEnv, metaStatus, redact } from '../_lib/meta.js'
+import { ensureSlide, SIZES } from '../_lib/socialImage.js'
+import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from '../../src/lib/socialCaption.js'
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const PLATFORMS = ['facebook', 'instagram']
+const BUDGET_MS = 50000          // stay under maxDuration 60 s
+const IG_WAIT_MS = 40000
+
+export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code } }
+
+const STATUS_FOR = { validation: 400, not_found: 404, no_flyer: 422, event_not_shareable: 422, conflict: 409, needs_review: 409, not_ready: 409, not_approvable: 409 }
+// PostgREST error -> ApiError. The RPC messages start with "<code>: ".
+export function rpcError(fn, status, body) {
+  const msg = String(body?.message || body?.error || `HTTP ${status}`)
+  if (body?.code === '42501' || /admins only|permission denied/i.test(msg)) return new ApiError(403, 'forbidden', 'Admins only')
+  const m = /^([a-z_]+):\s*(.*)$/s.exec(msg)
+  if (m && STATUS_FOR[m[1]]) return new ApiError(STATUS_FOR[m[1]], m[1], m[2])
+  return new ApiError(502, 'db_error', `${fn} failed (${status})`)
+}
+
+function makeRpc(key, fetchImpl, asUser = false) {
+  return async (fn, body = {}) => {
+    const r = await fetchImpl(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+      method: 'POST', headers: { apikey: asUser ? ANON_KEY : key, Authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+    const text = await r.text()
+    let json = null; try { json = text ? JSON.parse(text) : null } catch { /* not json */ }
+    if (!r.ok) throw rpcError(fn, r.status, json)
+    return json
+  }
+}
+
+const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y) }
+
+export function ids(list, max = 10) {
+  if (!Array.isArray(list) || !list.length) throw new ApiError(400, 'validation', 'event_ids must be a non-empty list')
+  if (list.length > max) throw new ApiError(400, 'validation', `at most ${max} events`)
+  if (!list.every(i => UUID.test(String(i)))) throw new ApiError(400, 'validation', 'event_ids must be UUIDs')
+  if (new Set(list.map(String)).size !== list.length) throw new ApiError(400, 'validation', 'an event is listed twice')
+  return list.map(String)
+}
+
+function platformsOf(p) {
+  if (p == null) return null
+  if (!Array.isArray(p) || !p.length || !p.every(x => PLATFORMS.includes(x))) throw new ApiError(400, 'validation', 'platforms is a list of facebook / instagram')
+  return [...new Set(p)]
+}
+
+function ctxFor(deps) {
+  const env = deps.env || process.env
+  const fetchImpl = deps.fetch || fetch
+  const log = deps.log || ((o) => console.log(JSON.stringify({ social: true, ...o })))
+  const r2cfg = r2Config(env)
+  const r2 = deps.r2 !== undefined ? deps.r2 : (r2cfg.ok ? makeR2(r2cfg, fetchImpl) : null)
+  const meta = metaEnv(env)
+  const origin = String(env.PUBLIC_SITE_ORIGIN || DEFAULT_SITE_ORIGIN).replace(/\/+$/, '')
+  const now = deps.now || (() => Date.now())
+  return { env, fetch: fetchImpl, log, r2, meta, origin, now, sleep: deps.sleep, graphFactory: deps.graph || createGraph,
+           svc: env.SUPABASE_SERVICE_ROLE_KEY ? makeRpc(env.SUPABASE_SERVICE_ROLE_KEY, fetchImpl) : null }
+}
+
+async function requireAdmin(req, ctx) {
+  const token = bearer(req)
+  const user = await userFromToken(token, ctx.fetch)
+  if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+  const rpc = makeRpc(token, ctx.fetch, true)
+  const ok = await rpc('he_is_admin').catch(() => false)
+  if (ok !== true) throw new ApiError(403, 'forbidden', 'Admins only')
+  return { user, rpc }
+}
+
+function needSvc(ctx) { if (!ctx.svc) throw new ApiError(500, 'not_configured', 'SUPABASE_SERVICE_ROLE_KEY is not set'); return ctx.svc }
+
+// Slide URLs for a list of cards. Dry run without R2 uses placeholder URLs so the Graph sequence can still be checked.
+async function slidesFor(cards, ctx, size = 'feed') {
+  if (!ctx.r2) {
+    if (ctx.meta.dryRun) return cards.map(c => `https://dry-run.invalid/social/slides/${c.id}/${size}.jpg`)
+    throw new ApiError(500, 'not_configured', 'R2 is not configured (R2_* env)')
+  }
+  const out = []
+  for (const c of cards) out.push((await ensureSlide(c, size, { r2: ctx.r2, fetch: ctx.fetch, env: ctx.env })).url)
+  return out
+}
+
+// Publish one claimed social_posts row and ALWAYS record the outcome with social_post_finish. If finish itself fails the
+// row stays "posting" and social_posts_mark_stuck later fails it: a claimed row is never re-posted automatically.
+export async function publishOne({ post, set, events }, ctx, { fromTick = false, deadline = ctx.now() + BUDGET_MS } = {}) {
+  const svc = needSvc(ctx)
+  const calls = []
+  let caption = null
+  let published = null
+  const finish = (ok, extra = {}) => svc('social_post_finish', {
+    p_id: post.id, p_ok: ok, p_external_id: extra.external_id ?? null, p_permalink: extra.permalink ?? null,
+    p_error: extra.error ?? null, p_caption: caption, p_requeue: !!extra.requeue,
+  })
+  try {
+    if (!Array.isArray(events) || !events.length) throw new ApiError(422, 'validation', 'the set has no events')
+    caption = captionForSet(set, events, { origin: ctx.origin })
+    const problem = captionProblem(caption, post.platform)
+    if (problem) throw new ApiError(400, 'validation', problem.replace(/^validation: /, ''))
+    if (!ctx.meta.configured && !ctx.meta.dryRun) throw new ApiError(503, 'meta_not_configured', `Meta is not set up (missing ${ctx.meta.missing.join(', ')})`)
+    const imageUrls = await slidesFor(events, ctx, 'feed')
+    const graph = ctx.graphFactory({ version: ctx.meta.version, token: ctx.meta.token, fetch: ctx.fetch, dryRun: ctx.meta.dryRun, sleep: ctx.sleep, now: ctx.now,
+      log: (l) => { calls.push(l); if (ctx.meta.dryRun) ctx.log({ dry_run_call: l, post_id: post.id }) } })
+    const left = deadline - ctx.now()
+    if (left < 8000) { await finish(false, { error: 'deferred: out of time in this run', requeue: fromTick }); return { id: post.id, platform: post.platform, status: fromTick ? 'scheduled' : 'failed', error: 'deferred' } }
+    const r = post.platform === 'facebook'
+      ? await graph.postFacebook({ pageId: ctx.meta.pageId || 'DRY_PAGE', imageUrls, caption })
+      : await graph.postInstagram({ igId: ctx.meta.igId || 'DRY_IG', imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+    if (ctx.meta.dryRun) {
+      const fin = await finish(false, { error: 'dry_run: META_DRY_RUN=1, nothing was posted' })
+      return { id: post.id, platform: post.platform, status: 'failed', error: 'dry_run', dry_run: true, calls, set_status: fin?.set_status }
+    }
+    // Published. From here on the row must never be marked failed (a retry would post twice): try to record it twice,
+    // then leave it "posting" for an admin to see rather than guess.
+    published = r
+    let fin = null
+    try { fin = await finish(true, r) } catch { try { fin = await finish(true, r) } catch (f) { ctx.log({ finish_failed: post.id, published: r.external_id, error: redact(String(f?.message || f), ctx.meta.token).slice(0, 200) }) } }
+    return { id: post.id, platform: post.platform, status: 'posted', external_id: r.external_id, permalink: r.permalink, set_status: fin?.set_status, ...(fin ? {} : { warning: 'posted, but the result could not be saved' }) }
+  } catch (e) {
+    if (published) return { id: post.id, platform: post.platform, status: 'posted', external_id: published.external_id, permalink: published.permalink }
+    const code = e?.code || 'error'
+    const msg = redact(String(e?.message || e), ctx.meta.token).slice(0, 400)
+    const requeue = fromTick && code === 'meta_rate_limited'
+    const error = msg.startsWith(`${code}:`) ? msg : `${code}: ${msg}`
+    ctx.log({ post_failed: post.id, platform: post.platform, error })
+    try { await finish(false, { error, requeue }) } catch (f) { ctx.log({ finish_failed: post.id, error: redact(String(f?.message || f), ctx.meta.token).slice(0, 200) }) }
+    return { id: post.id, platform: post.platform, status: requeue ? 'scheduled' : 'failed', error, ...(ctx.meta.dryRun ? { dry_run: true, calls } : {}) }
+  }
+}
+
+const actions = {
+  async 'meta-status'(req, ctx) {
+    if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
+    await requireAdmin(req, ctx)
+    const s = await metaStatus(ctx.env, { fetch: ctx.fetch })
+    return { ...s, r2: { configured: !!ctx.r2 } }
+  },
+
+  async caption(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const { rpc } = await requireAdmin(req, ctx)
+    const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'JSON body required')
+    const cards = await rpc('social_event_cards', { p_ids: ids(b.event_ids) })
+    const caption = buildCaption(cards, { includeHashtags: !!b.include_hashtags, origin: ctx.origin })
+    return { caption, length: caption.length, instagram_ok: !captionProblem(caption, 'instagram') }
+  },
+
+  async preview(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const { rpc } = await requireAdmin(req, ctx)
+    const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'JSON body required')
+    const sizes = b.sizes == null ? ['feed', 'story'] : b.sizes
+    if (!Array.isArray(sizes) || !sizes.length || !sizes.every(s => SIZES[s])) throw new ApiError(400, 'validation', 'sizes is a list of feed / story')
+    if (!ctx.r2) throw new ApiError(500, 'not_configured', 'R2 is not configured (R2_* env)')
+    const cards = await rpc('social_event_cards', { p_ids: ids(b.event_ids) })
+    const slides = []
+    for (const c of cards) {
+      const s = { event_id: c.id }
+      for (const size of sizes) {
+        try { const r = await ensureSlide(c, size, { r2: ctx.r2, fetch: ctx.fetch, env: ctx.env }); s[size] = { url: r.url, width: r.width, height: r.height } }
+        catch (e) { s[size] = { error: String(e?.message || e).slice(0, 200) } }
+      }
+      slides.push(s)
+    }
+    return { slides }
+  },
+
+  async slide(req, ctx, res) {
+    if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
+    const { rpc } = await requireAdmin(req, ctx)
+    const q = new URL(req.url, 'http://local').searchParams
+    const id = q.get('event_id') || ''; const size = q.get('size') || 'feed'
+    if (!UUID.test(id) || !SIZES[size]) throw new ApiError(400, 'validation', 'event_id (uuid) and size feed|story')
+    if (!ctx.r2) throw new ApiError(500, 'not_configured', 'R2 is not configured (R2_* env)')
+    const [card] = await rpc('social_event_cards', { p_ids: [id] })
+    if (!card) throw new ApiError(404, 'not_found', 'no such event')
+    const r = await ensureSlide(card, size, { r2: ctx.r2, fetch: ctx.fetch, env: ctx.env })
+    res.statusCode = 302; res.setHeader('location', r.url); res.setHeader('cache-control', 'private, max-age=300'); res.end()
+    return undefined
+  },
+
+  async post(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const { user, rpc } = await requireAdmin(req, ctx)
+    const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'JSON body required')
+    if (!UUID.test(String(b.set_id || ''))) throw new ApiError(400, 'validation', 'set_id required')
+    const svc = needSvc(ctx)
+    // Claims (or refuses with conflict) inside one DB transaction with the set row locked: Graph is only called for rows
+    // this request now owns.
+    const begun = await svc('social_post_begin', { p_set_id: b.set_id, p_platforms: platformsOf(b.platforms), p_actor: user.id })
+    const deadline = ctx.now() + BUDGET_MS
+    const posts = []
+    for (const p of begun.posts || []) posts.push(await publishOne({ post: p, set: begun.set, events: begun.events }, ctx, { deadline }))
+    const status = await rpc('social_post_status', { p_set_id: b.set_id }).catch(() => null)
+    return { set_id: b.set_id, set_status: status?.set_status ?? null, posts: status?.posts ?? posts, results: posts, ...(ctx.meta.dryRun ? { dry_run: true } : {}) }
+  },
+
+  async status(req, ctx) {
+    if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
+    const { rpc } = await requireAdmin(req, ctx)
+    const q = new URL(req.url, 'http://local').searchParams
+    const setId = q.get('set_id'), postId = q.get('post_id')
+    if (!(setId && UUID.test(setId)) && !(postId && UUID.test(postId))) throw new ApiError(400, 'validation', 'set_id or post_id required')
+    return rpc('social_post_status', { p_set_id: setId && UUID.test(setId) ? setId : null, p_post_id: postId && UUID.test(postId) ? postId : null })
+  },
+
+  async tick(req, ctx) {
+    const secret = ctx.env.CRON_SECRET
+    const auth = req.headers?.authorization || ''
+    if (!secret || !safeEqual(auth, `Bearer ${secret}`)) throw new ApiError(401, 'unauthorized', 'unauthorized')
+    const svc = needSvc(ctx)
+    const deadline = ctx.now() + BUDGET_MS
+    const stuck = await svc('social_posts_mark_stuck', { p_minutes: 15 })
+    const roundup = await svc('social_roundup_ensure', {})
+    const claimed = await svc('social_posts_claim_due', { p_limit: 2 })
+    const results = []
+    for (const c of claimed || []) results.push(await publishOne(c, ctx, { fromTick: true, deadline }))
+    return {
+      roundup: roundup?.roundup ?? null, stuck, claimed: (claimed || []).length,
+      posted: results.filter(r => r.status === 'posted').length, failed: results.filter(r => r.status === 'failed').length,
+      requeued: results.filter(r => r.status === 'scheduled').length, ...(ctx.meta.dryRun ? { dry_run: true } : {}),
+    }
+  },
+}
+
+export default async function handler(req, res, deps = {}) {
+  const action = String(req.query?.action || new URL(req.url || '/', 'http://local').pathname.split('/').filter(Boolean).pop() || '')
+  const fn = Object.hasOwn(actions, action) ? actions[action] : null
+  if (!fn) return sendJson(res, 404, { error: 'not_found', message: 'unknown action' })
+  const ctx = ctxFor(deps)
+  try {
+    const out = await fn(req, ctx, res)
+    if (out !== undefined) return sendJson(res, 200, out)
+  } catch (e) {
+    if (e instanceof ApiError) return sendJson(res, e.status, { error: e.code, message: e.message })
+    ctx.log({ action, error: redact(String(e?.message || e), ctx.meta.token).slice(0, 300) })
+    return sendJson(res, 500, { error: 'server_error', message: 'Something went wrong' })
+  }
+}

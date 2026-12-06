@@ -2,7 +2,7 @@
 //   public.memorial_groups (id, name, life_dates, details, photo_url, is_active)  text exactly as printed
 //   public.events.memorial_group_id -> the group; those events leave the regular feed and show under the memorial banner.
 // Before the migration runs there is no memorial_group_id on events, so everything stays in the feed as before.
-import { dateKey, todayKey } from './eventTime.js'
+import { dateKey, isMultiDate, lastDay, todayKey } from './eventTime.js'
 import { flyerSrc } from './flyer.js'
 
 const DETROIT = 'America/Detroit'
@@ -35,7 +35,9 @@ export function sortParts(events) {
 }
 
 // A part is still ahead or under way: before its printed end time, or (no end printed) through the end of its day in Detroit.
+// A part that itself spans several dates stays current through its LAST date.
 export function partIsCurrent(ev, now = new Date()) {
+  if (isMultiDate(ev)) return lastDay(ev) >= todayKey(DETROIT, now)
   const end = ms(ev?.ends_at)
   if (end !== null) return end > now.getTime()
   const d = dateKey(ev?.event_date)
@@ -62,6 +64,51 @@ export function memorialPhoto(group, parts = group?.parts) {
 export function memorialImg(url, w = 640) {
   if (!url) return ''
   return url.startsWith('/memorial/') ? url : flyerSrc(url, { w })
+}
+
+
+// Compare flyer URLs as files (path only), so a section that reuses the program photo is not shown twice.
+export function flyerFileKey(url) {
+  const raw = String(url ?? '').trim()
+  if (!raw) return ''
+  let path = raw.split('#')[0].split('?')[0]
+  try {
+    if (path.startsWith('//')) path = 'https:' + path
+    if (/^https?:\/\//i.test(path)) path = new URL(path).pathname
+  } catch { /* keep path */ }
+  if (!path.startsWith('/')) path = '/' + path
+  try { path = decodeURIComponent(path) } catch { /* keep */ }
+  return path.replace(/\/+$/, '').toLowerCase()
+}
+
+export function sameFlyer(a, b) {
+  const ka = flyerFileKey(a), kb = flyerFileKey(b)
+  return !!ka && ka === kb
+}
+
+// A section's own flyer, or '' when there is none or it is the same file as the header photo (the program, or the
+// first part's flyer when the group has no photo of its own).
+export function partFlyer(part, group, parts = group?.parts) {
+  const url = String(part?.flyer_url || '').trim()
+  if (!url) return ''
+  const photo = memorialPhoto(group, parts)
+  if (photo && sameFlyer(url, photo)) return ''
+  return url
+}
+
+// Unique section flyers in date / time order, skipping the program photo and any repeated file.
+export function uniquePartFlyers(parts, group) {
+  const seen = new Set()
+  const out = []
+  for (const p of parts || []) {
+    const url = partFlyer(p, group, parts)
+    if (!url) continue
+    const k = flyerFileKey(url)
+    if (seen.has(k)) continue
+    seen.add(k)
+    out.push(p)
+  }
+  return out
 }
 
 export const memorialPath = (id) => `/memorial/${encodeURIComponent(id)}`

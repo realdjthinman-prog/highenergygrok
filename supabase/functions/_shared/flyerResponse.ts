@@ -68,6 +68,10 @@ export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo, peo
     event_date: first?.localDate ?? "", // YYYY-MM-DD, local date at the venue
     start_time: first && !first.allDay ? timePart(first.startLocal) : "", // HH:mm local wall-clock
     end_time: first ? timePart(first.endLocal) : "",
+    // A flyer with several dates (or a span) is ONE event from its earliest to its latest date. event_date / start_time / end_time above
+    // are the earliest date's own; event_dates lists every printed date with its own times and printed label.
+    end_date: dates.endDate ?? "",
+    event_dates: dates.dateList ?? [],
     venue: flyer.venue ?? "",
     venue_address: flyer.address ?? "",
     city: flyer.city ?? "",

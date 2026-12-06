@@ -389,3 +389,88 @@ Deno.test("detroitTodayRef: the Detroit calendar day, not the UTC day", () => {
   assertEquals(detroitTodayRef(new Date("2026-12-05T04:30:00Z")).toISOString().slice(0, 10), "2026-12-04");
   assertEquals(detroitTodayRef(new Date("2026-12-05T05:30:00Z")).toISOString().slice(0, 10), "2026-12-05");
 });
+
+
+// ---------------- several printed dates: one event from the earliest to the latest date ----------------
+// The funeral program that mixed Sunday's date with Monday's time: viewing Sun Dec 6 4-7 PM, family hour + service Mon Dec 7.
+const FUNERAL_REF = new Date("2026-12-05T12:00:00Z"); // Sat Dec 5, 7 AM Detroit
+const funeralDates = [ // printed order: Monday first, as on the flyer
+  { month: 12, day: 7, year: null, weekday: "Monday", start_time: "11:00", end_time: null, label: "Service" },
+  { month: 12, day: 7, year: null, weekday: "Monday", start_time: "10:00", end_time: null, label: "Family Hour" },
+  { month: 12, day: 6, year: null, weekday: "Sunday", start_time: "16:00", end_time: "19:00", label: "Viewing" },
+];
+
+Deno.test("multi-date: earliest date is the event's date with ITS OWN time; end_date is the latest; the list keeps labels and times", async () => {
+  const r = await processDateInfo(
+    { date_info: info({ raw_date_text: "Monday, December 7th | Sunday, December 6th", dates: funeralDates, start_time: "11:00", end_time: null }), tz: "America/Detroit" },
+    { refDate: FUNERAL_REF },
+  );
+  assertEquals(r.occurrences.map((o) => `${o.localDate} ${o.startLocal.slice(11)}`), ["2026-12-06 16:00", "2026-12-07 10:00", "2026-12-07 11:00"]);
+  assertEquals(r.occurrences[0].localDate, "2026-12-06");
+  assertEquals(r.occurrences[0].startLocal, "2026-12-06T16:00"); // NOT 11:00 (that was the mixed-up bug)
+  assertEquals(r.occurrences[0].endLocal, "2026-12-06T19:00");
+  assertEquals(r.occurrences[0].startUtc, "2026-12-06T21:00:00Z"); // 4 PM EST
+  assertEquals(r.endDate, "2026-12-07");
+  assertEquals(r.dateList, [
+    { date: "2026-12-06", start_time: "16:00", end_time: "19:00", label: "Viewing" },
+    { date: "2026-12-07", start_time: "10:00", end_time: null, label: "Family Hour" },
+    { date: "2026-12-07", start_time: "11:00", end_time: null, label: "Service" },
+  ]);
+});
+
+Deno.test("multi-date: a date without its own time never borrows another date's time once any date has its own", async () => {
+  const r = await processDateInfo(
+    { date_info: info({ dates: [
+      { month: 12, day: 6, year: null, weekday: "Sunday", start_time: null, end_time: null, label: "Viewing" },
+      { month: 12, day: 7, year: null, weekday: "Monday", start_time: "11:00", end_time: null, label: "Service" },
+    ], start_time: "11:00" }), tz: "America/Detroit" },
+    { refDate: FUNERAL_REF },
+  );
+  assertEquals(r.occurrences[0].allDay, true); // the Sunday part has no printed time
+  assertEquals(r.dateList![0], { date: "2026-12-06", start_time: null, end_time: null, label: "Viewing" });
+  assertEquals(r.dateList![1].start_time, "11:00");
+});
+
+Deno.test("multi-date: labels are only what is printed (blank stays empty, nothing invented), duplicates collapse", async () => {
+  const r = await processDateInfo(
+    { date_info: info({ dates: [
+      { month: 12, day: 11, year: null, weekday: "FRI", start_time: "22:00", end_time: null, label: "  " },
+      { month: 12, day: 12, year: null, weekday: "SAT", start_time: "22:00", end_time: null, label: null },
+      { month: 12, day: 12, year: null, weekday: "SAT", start_time: "22:00", end_time: null, label: null },
+    ] }), tz: "America/Detroit" },
+    { refDate: REF },
+  );
+  assertEquals(r.dateList!.map((d) => d.label), [null, null]);
+  assertEquals(r.dateList!.length, 2);
+  assertEquals(r.endDate, "2026-12-12");
+  assertEquals("label" in r.occurrences[0], false);
+});
+
+Deno.test("multi-date: one time printed for several dates (no per-date times) still applies to every date, as before", async () => {
+  const r = await processDateInfo(
+    { date_info: info({ dates: [
+      { month: 12, day: 18, year: null, weekday: "FRI" }, { month: 12, day: 11, year: null, weekday: "FRI" },
+    ], start_time: "22:00" }), tz: "America/Detroit" },
+    { refDate: REF },
+  );
+  assertEquals(r.occurrences.map((o) => `${o.localDate} ${o.startLocal.slice(11)}`), ["2026-12-11 22:00", "2026-12-18 22:00"]);
+  assertEquals(r.endDate, "2026-12-18");
+  assert(r.warnings.some((w) => w.includes("applied to every date")));
+});
+
+Deno.test("single date and plain range: no event_dates list; a range keeps its end date, a single date has none", async () => {
+  const one = await processDateInfo(
+    { date_info: info({ dates: [{ month: 12, day: 11, year: null, weekday: "FRI", start_time: "22:00", end_time: "03:00", label: null }], start_time: "22:00", end_time: "03:00" }), tz: "America/Detroit" },
+    { refDate: REF },
+  );
+  assertEquals(one.endDate, null);
+  assertEquals(one.dateList, []);
+  assertEquals(one.occurrences[0].startLocal, "2026-12-11T22:00");
+  const range = await processDateInfo(
+    { date_info: info({ is_range: true, dates: [{ month: 12, day: 11, year: null, weekday: null }, { month: 12, day: 13, year: null, weekday: null }], start_time: "20:00", end_time: "02:00" }), tz: "America/Detroit" },
+    { refDate: REF },
+  );
+  assertEquals(range.endDate, "2026-12-13"); // the printed last date, not the morning after
+  assertEquals(range.dateList, []);
+  assertEquals(range.occurrences[0].localDate, "2026-12-11");
+});

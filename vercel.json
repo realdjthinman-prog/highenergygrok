@@ -13,12 +13,20 @@
     },
     "api/media-upload.js": {
       "maxDuration": 10
+    },
+    "api/social/[action].js": {
+      "maxDuration": 60,
+      "memory": 1024
     }
   },
   "crons": [
     {
       "path": "/api/storage-sweep",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/social/tick",
+      "schedule": "0 14 * * *"
     }
   ],
   "rewrites": [

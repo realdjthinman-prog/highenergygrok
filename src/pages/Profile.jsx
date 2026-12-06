@@ -5,7 +5,7 @@ import { shareLink } from '../lib/share'
 import { UserIcon, ShareIcon, StarIcon } from '../components/Icons'
 import { useFollows, nextEventFor } from '../lib/follow'
 import { loadEvents } from '../lib/events'
-import { eventStatus, formatDay } from '../lib/eventTime'
+import { eventStatus, formatDateRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { useAuth } from '../lib/auth'
 import { userLabel } from '../lib/authCore'
@@ -49,8 +49,8 @@ function Entertainers() {
                   <p className="line-clamp-2 text-sm text-gray-400">
                     {!events ? 'Looking for their next event…'
                       : !ev ? 'No events listed yet'
-                      : hit.past ? `Last seen ${formatDay(ev.event_date)} · ${eventTitle(ev)}`
-                      : `${eventStatus(ev) === 'live' ? 'On now' : `Next: ${formatDay(ev.event_date)}`} · ${ev.venue || eventTitle(ev)}`}
+                      : hit.past ? `Last seen ${formatDateRange(ev)} · ${eventTitle(ev)}`
+                      : `${eventStatus(ev) === 'live' ? 'On now' : `Next: ${formatDateRange(ev)}`} · ${ev.venue || eventTitle(ev)}`}
                   </p>
                 </Link>
                 <button type="button" onClick={() => follows.unfollow(f.key)} className="touch shrink-0 rounded-full bg-brand/15 px-4 text-sm font-medium text-brand ring-1 ring-brand/40" aria-label={`Unfollow ${f.name}`}>Following</button>

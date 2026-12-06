@@ -4,7 +4,7 @@ import { viewerWidth } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
 import { eventMediaItems, flyerItem, loadEventMedia, mediaUrl } from '../lib/media'
-import { cardDateLine } from '../lib/eventTime'
+import { cardDateLine, dateLines } from '../lib/eventTime'
 import { calmTitle } from '../lib/text'
 import { supabase } from '../lib/supabase'
 
@@ -263,6 +263,7 @@ export default function MediaViewer({ ev, placeholder, onClose }) {
   }
   const title = eventTitle(ev)
   const dateLine = cardDateLine(ev, new Date())
+  const partLines = dateLines(ev, new Date())
   const venue = ev.venue ? calmTitle(ev.venue) : ''
   const backdrop = ev.blur_data_url || (ev.flyer_url ? flyerSrc(ev.flyer_url, { w: 320 }) : '')
   const arrow = 'absolute top-1/2 z-50 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-2xl text-white hover:bg-black/70 disabled:opacity-0 sm:flex'
@@ -313,6 +314,11 @@ export default function MediaViewer({ ev, placeholder, onClose }) {
         )}
         <h2 className="font-display text-xl font-extrabold uppercase leading-tight tracking-wide text-white [text-shadow:0_2px_10px_rgba(0,0,0,0.8)]" data-testid="media-title">{title}</h2>
         {dateLine && <p className="mt-1.5 font-display text-sm font-bold uppercase tracking-[0.06em] text-primary [text-shadow:0_1px_8px_rgba(0,0,0,0.8)]" data-testid="media-date">{dateLine}</p>}
+        {partLines.length > 0 && (
+          <ul className="mt-1 space-y-0.5 text-xs font-medium text-white/85 [text-shadow:0_1px_8px_rgba(0,0,0,0.85)]" data-testid="media-date-list">
+            {partLines.map((l, i) => <li key={`${l.date}-${i}`}>{[l.day, l.label, l.time].filter(Boolean).join(' · ')}</li>)}
+          </ul>
+        )}
         {venue && <p className="mt-0.5 text-sm font-medium text-white/90 [text-shadow:0_1px_8px_rgba(0,0,0,0.85)]" data-testid="media-venue">{venue}</p>}
       </div>
     </div>,

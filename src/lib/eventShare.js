@@ -1,4 +1,4 @@
-import { formatDay, formatTimeRange } from './eventTime.js'
+import { dateLines, formatDateRange, formatDay, formatTimeRange, isMultiDate } from './eventTime.js'
 import { eventTitle } from './text.js'
 
 // Everything needed to share one event: a friendly message plus a link that opens the swiper on it.
@@ -12,9 +12,13 @@ export function eventShareUrl(ev, origin = (typeof window !== 'undefined' ? wind
 
 export function buildEventShare(ev, now = new Date(), origin) {
   const title = eventTitle(ev)
-  const when = [formatDay(ev.event_date, now), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' at ')
+  // a multi-date event shares its range, then each printed date with its label and time
+  const lines = isMultiDate(ev) ? dateLines(ev, now).map(l => l.text) : []
+  const when = isMultiDate(ev)
+    ? [formatDateRange(ev, now), ...(lines.length ? [] : [formatTimeRange(ev.start_time, ev.end_time)])].filter(Boolean).join(' at ')
+    : [formatDay(ev.event_date, now), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' at ')
   const where = [ev.venue, ev.city].filter(Boolean).join(', ')
-  const text = [title, when, where].filter(Boolean).join('\n')
+  const text = [title, when, ...lines, where].filter(Boolean).join('\n')
   const url = eventShareUrl(ev, origin)
   return { title, text, url, copyText: `${text}\n${url}` }
 }
