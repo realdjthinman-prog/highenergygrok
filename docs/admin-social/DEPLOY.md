@@ -42,7 +42,7 @@ Redeploy after changing env vars.
 
 ## 3. Deploy
 
-Merge/deploy as usual. `vercel.json` adds `api/social/[action].js` (60 s, 1024 MB) and the cron `*/15 * * * *` → `/api/social/tick`. Function count goes up by one. Check Vercel → Settings → Cron Jobs lists `/api/social/tick`.
+Merge/deploy as usual. `vercel.json` adds `api/social/[action].js` (60 s, 1024 MB) and the cron `0 14 * * *` (daily, 9 AM Detroit; Vercel Hobby only allows daily crons) → `/api/social/tick`. Function count goes up by one. Check Vercel → Settings → Cron Jobs lists `/api/social/tick`.
 
 ## 4. Check the Meta connection
 

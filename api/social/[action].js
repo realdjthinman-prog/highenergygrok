@@ -6,7 +6,7 @@
 //   GET  /api/social/slide?event_id=&size= admin  302 to the slide in R2
 //   POST /api/social/post                 admin   { set_id, platforms? } post now (idempotent; never posts a set twice)
 //   GET  /api/social/status?set_id=|post_id=  admin
-//   GET  /api/social/tick                 cron    Authorization: Bearer CRON_SECRET (vercel.json, every 15 minutes)
+//   GET  /api/social/tick                 cron    Authorization: Bearer CRON_SECRET (vercel.json, daily 14:00 UTC = 9 AM Detroit; Hobby plan allows daily crons only)
 // Admin = a signed-in Supabase user for whom he_is_admin() is true (app_admins). Every RPC re-checks that in the DB.
 // The service role key is used only for the service RPCs (post_begin / claim / finish / roundup / stuck).
 // Env (server only): SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET, META_* (see api/_lib/meta.js), R2_* (api/_lib/r2.js),

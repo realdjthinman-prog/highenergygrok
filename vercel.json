@@ -26,7 +26,7 @@
     },
     {
       "path": "/api/social/tick",
-      "schedule": "*/15 * * * *"
+      "schedule": "0 14 * * *"
     }
   ],
   "rewrites": [
