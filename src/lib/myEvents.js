@@ -34,6 +34,7 @@ export function formFromEvent(ev) {
   const f = {}
   for (const { key, type } of EDIT_FIELDS) f[key] = type === 'time' ? timeOf(ev?.[key]) || '' : type === 'date' ? dayOf(ev?.[key]) || '' : ev?.[key] ?? ''
   f.status = ['active', 'postponed', 'cancelled'].includes(ev?.status) ? ev.status : 'active'
+  f.status_reason = ev?.status_reason ?? ''
   return f
 }
 
@@ -47,6 +48,7 @@ export function editPatch(ev, form) {
   }
   if (key_changed(patch, 'title') && !patch.title) delete patch.title // a title can't be blanked
   if ((form.status || 'active') !== (ev?.status || 'active')) patch.status = form.status
+  if (isOff(form.status) && norm(form.status_reason) !== norm(ev?.status_reason)) patch.status_reason = norm(form.status_reason)
   if ('event_date' in patch || 'start_time' in patch || 'end_time' in patch) {
     const date = patch.event_date ?? dayOf(ev?.event_date)
     if (!date) delete patch.event_date
@@ -58,6 +60,12 @@ export function editPatch(ev, form) {
   return patch
 }
 function key_changed(p, k) { return Object.prototype.hasOwnProperty.call(p, k) }
+
+const isOff = (s) => s === 'cancelled' || s === 'postponed'
+// Cancelling or postponing needs a reason (as in the original); update_event refuses without one.
+export function reasonMissing(ev, form) {
+  return isOff(form?.status) && form.status !== (ev?.status || 'active') && !norm(form?.status_reason)
+}
 
 export function ownerState(ev) {
   if (ev?.removed_at || ev?.status === 'removed') return 'removed'

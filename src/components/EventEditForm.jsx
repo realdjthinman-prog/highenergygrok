@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { buildLineupMap } from '../lib/lineup'
 import { calmTitle, eventTitle } from '../lib/text'
 import {
-  EDIT_FIELDS, STATUS_CHOICES, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
+  EDIT_FIELDS, STATUS_CHOICES, reasonMissing, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
   hasChanges, textFromNames, validateEventForm,
 } from '../lib/myEvents'
 
@@ -62,6 +62,7 @@ function Form({ ev, people, onSaved, onCancel }) {
     const problems = validateEventForm(form)
     setErrors(problems)
     if (Object.keys(problems).length) return setError('Fix the highlighted fields first.')
+    if (reasonMissing(ev, form)) return setError(`Say why the event is ${form.status}.`)
     const req = editRequest(ev, form, people)
     if (!hasChanges(req)) return onCancel()
     setBusy(true); setError('')
@@ -131,6 +132,12 @@ function Form({ ev, people, onSaved, onCancel }) {
           ))}
         </div>
       </fieldset>
+      {(form.status === 'cancelled' || form.status === 'postponed') && (
+        <label className="block text-sm">
+          <span className="text-gray-400">Why is it {form.status}? * (shown with the banner and sent to people who saved it)</span>
+          <textarea value={form.status_reason || ''} onChange={e => set('status_reason', e.target.value)} rows={2} className={area} />
+        </label>
+      )}
       {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
       <div className="flex gap-2">
         <button type="submit" disabled={busy} className="flex-1 min-h-[48px] rounded-control bg-brand font-bold text-brand-fg disabled:opacity-60">{busy ? 'Saving…' : 'Save changes'}</button>

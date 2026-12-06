@@ -1,0 +1,15 @@
+-- Apply. Paste into the Supabase SQL editor and Run. Safe without a preview: nothing changes until this statement
+-- finishes, and the result cell lists the admin id and how many events were assigned.
+--
+-- Gives every event with owner_id = null to the current admin, and writes one admin_audit_log row per event
+-- ('claim_unowned'). Idempotent: a second run finds 0 unowned events and changes nothing.
+--
+-- Parameter: leave the quotes empty ('') when app_admins has exactly one row. If it has more than one, this
+-- stops with no changes and lists the admins; put that admin's user id or email between the quotes and run again.
+select public.admin_claim_unowned_events('', true) as result;
+-- Expected (one admin, first run): "mode": "applied", "admins_total": 1, "admin_user_id": "<that admin's id>",
+--   "unowned_before": N, "assigned": N, "unowned_after": 0.
+--   N is about 301 (the 12-05 feed-check total), minus any event already posted by a signed-in user.
+-- Second run: "unowned_before": 0, "assigned": 0, "unowned_after": 0.
+-- Undo (only if you need it): update public.events e set owner_id = null from public.admin_audit_log a
+--   where a.action = 'claim_unowned' and a.event_id = e.id and e.owner_id = (a.after->>'owner_id')::uuid;

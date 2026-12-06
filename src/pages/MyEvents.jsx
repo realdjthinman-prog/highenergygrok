@@ -3,17 +3,20 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { ownerState } from '../lib/myEvents'
+import { visibilityBadges } from '../lib/adminEvents'
 import { applyPrimaryMedia } from '../lib/primaryMedia'
 import { formatDay } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
 import { PendingQueue, PromoFlyersEditor, RereadPanel, useNotifications } from '../components/OwnerMedia'
 import EventEditForm from '../components/EventEditForm'
+import LineupEditor, { ListedOn } from '../components/LineupEditor'
+import AdminEventsPanel, { OwnerPicker, VisibilityControls } from '../components/AdminEvents'
 
 const BADGE = { removed: 'bg-red-500/15 text-red-300', cancelled: 'bg-amber-500/15 text-amber-300', postponed: 'bg-amber-500/15 text-amber-300', live: 'bg-brand/15 text-brand' }
 const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Postponed', live: 'Live' }
 
-function EventRow({ ev, onChange, rereadOpen = false }) {
+function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
   const [editing, setEditing] = useState(false)
   const [panel, setPanel] = useState(rereadOpen ? 'reread' : null)
   const toggle = (p) => setPanel(v => (v === p ? null : p))
@@ -36,6 +39,8 @@ function EventRow({ ev, onChange, rereadOpen = false }) {
           <p className="truncate font-semibold">{eventTitle(ev)}</p>
           <p className="truncate text-sm text-gray-400">{[formatDay(ev.event_date), ev.venue].filter(Boolean).join(' · ')}</p>
           <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${BADGE[state]}`}>{BADGE_LABEL[state]}</span>
+          {admin && visibilityBadges(ev).map(b => <span key={b} className="ml-1 mt-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-xs text-gray-300">{b}</span>)}
+          {state !== 'live' && state !== 'removed' && ev.status_reason && <p className="mt-1 line-clamp-2 text-xs text-gray-400">{ev.status_reason}</p>}
         </div>
       </div>
       <div className="flex flex-wrap gap-2 px-3 pb-3">
@@ -44,12 +49,17 @@ function EventRow({ ev, onChange, rereadOpen = false }) {
         {state !== 'removed' && <Link to={`/create?event=${encodeURIComponent(ev.id)}`} className="touch rounded-control bg-raised px-3 text-sm">Add or replace flyer</Link>}
         {state !== 'removed' && <button type="button" onClick={() => toggle('flyers')} aria-expanded={panel === 'flyers'} className="touch rounded-control bg-raised px-3 text-sm">Flyers{ev.media_count > 0 ? ` (${ev.media_count + 1})` : ''}</button>}
         {state !== 'removed' && ev.flyer_url && <button type="button" onClick={() => toggle('reread')} aria-expanded={panel === 'reread'} className="touch rounded-control bg-raised px-3 text-sm">Re-read flyer</button>}
+        {state !== 'removed' && <button type="button" onClick={() => toggle('lineup')} aria-expanded={panel === 'lineup'} className="touch rounded-control bg-raised px-3 text-sm">Lineup</button>}
+        {admin && <VisibilityControls ev={ev} onChange={onChange} />}
+        {admin && <button type="button" onClick={() => toggle('owner')} aria-expanded={panel === 'owner'} className="touch rounded-control bg-raised px-3 text-sm">Owner</button>}
         {state === 'removed'
           ? <button type="button" disabled={busy} onClick={() => call('restore_event')} className="touch rounded-control bg-brand px-3 text-sm font-semibold text-brand-fg">Restore</button>
           : <button type="button" disabled={busy} onClick={() => call('remove_event')} className="touch rounded-control bg-raised px-3 text-sm text-red-300">Remove</button>}
       </div>
       {error && <p className="px-3 pb-3 text-sm text-red-400" role="alert">{error}</p>}
       {panel === 'flyers' && <PromoFlyersEditor ev={ev} onCoverChange={onChange} />}
+      {panel === 'lineup' && <LineupEditor eventId={ev.id} onChange={onChange} />}
+      {panel === 'owner' && <OwnerPicker ev={ev} onDone={() => { setPanel(null); onChange() }} />}
       {panel === 'reread' && <RereadPanel ev={ev} onClose={() => setPanel(null)} onApplied={() => { setPanel(null); onChange() }} />}
       {editing && <div className="border-t border-white/10"><EventEditForm ev={ev} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onChange() }} /></div>}
     </li>
@@ -67,15 +77,13 @@ export default function MyEvents() {
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     setError('')
-    if (scope === 'pending' || scope === 'queue') return
-    let q = supabase.from('events').select('*').order('event_date', { ascending: false }).limit(200)
-    if (scope === 'mine' || !isAdmin) q = q.eq('owner_id', user.id)
-    const { data, error: err } = await q
+    if (scope !== 'mine') return
+    const { data, error: err } = await supabase.from('events').select('*').eq('owner_id', user.id).order('event_date', { ascending: false }).limit(200)
     if (err) { setError(err.message); setRows([]) } else setRows(await applyPrimaryMedia(supabase, data || []))
-  }, [scope, isAdmin, user.id])
+  }, [scope, user.id])
   useEffect(() => { load() }, [load])
   useEffect(() => { if (scope === 'pending' && unread.length) markRead() }, [scope, unread.length, markRead])
-  const tabs = [['mine', 'Mine'], ['pending', `Waiting for you${unread.length ? ` (${unread.length})` : ''}`], ...(isAdmin ? [['all', 'All events'], ['queue', 'All waiting']] : [])]
+  const tabs = [['mine', 'Mine'], ['listed', 'Listed on'], ['pending', `Waiting for you${unread.length ? ` (${unread.length})` : ''}`], ...(isAdmin ? [['all', 'All events'], ['queue', 'All waiting']] : [])]
 
   return (
     <div className="mx-auto max-w-xl space-y-4">
@@ -91,6 +99,8 @@ export default function MyEvents() {
       </div>
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
       {scope === 'pending' || scope === 'queue' ? <PendingQueue key={scope} all={scope === 'queue'} onChange={reloadNotes} />
+        : scope === 'listed' ? <ListedOn />
+        : scope === 'all' && isAdmin ? <AdminEventsPanel renderRow={(ev, reload) => <EventRow key={ev.id} ev={ev} onChange={reload} admin rereadOpen={ev.id === reread} />} />
         : rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
         : rows.length === 0 ? <div className="card p-5 text-sm text-gray-400">Nothing posted yet. Events you post show up here so you can edit or remove them.</div>
         : <ul className="space-y-3">{rows.map(ev => <EventRow key={ev.id} ev={ev} onChange={load} rereadOpen={ev.id === reread} />)}</ul>}
