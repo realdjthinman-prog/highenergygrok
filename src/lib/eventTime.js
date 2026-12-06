@@ -177,6 +177,14 @@ export function minPriceLabel(ev) {
   return lo === hi ? formatPrice(lo) : `From ${formatPrice(lo)}`
 }
 
+// Compact label for the Tickets pill: only the cheapest printed price ("$10" or "Free").
+// Same printed-price rules as minPriceLabel (never "Free" when the flyer printed no price).
+export function ticketPillLabel(ev) {
+  const prices = printedPrices(ev)
+  if (!prices.length) return ''
+  return formatPrice(Math.min(...prices))
+}
+
 export function mapsUrl(venue, address, city, state) {
   const q = [venue, address, city, state].filter(Boolean).join(', ')
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`

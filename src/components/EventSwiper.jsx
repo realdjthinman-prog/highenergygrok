@@ -1,9 +1,9 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
-import { initialIndex, eventStatus, dateKey, todayKey, minPriceLabel } from '../lib/eventTime'
+import { initialIndex, eventStatus, dateKey, todayKey } from '../lib/eventTime'
 import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
@@ -11,12 +11,13 @@ import { copyText } from '../lib/clipboard'
 import { saveFlyer } from '../lib/shareFlyer'
 import { shareStory } from '../lib/storyImage'
 import { eventTitle } from '../lib/text'
-import { externalUrl } from '../lib/url'
+import { ticketAction } from '../lib/ticketAction'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import { loadSavedIds, toggleSaved, withSaved, missingTable } from '../lib/savedEvents'
 import { fillProgress, REDUCED_FILL } from '../lib/scrollFill'
 import ShareFloat from './ShareFloat'
+import TicketSheet from './TicketSheet'
 import SignInPanel from './SignInPanel'
 import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon, CloseIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
@@ -59,6 +60,9 @@ export default function EventSwiper({ events, focusId }) {
   const [activeEv, setActiveEv] = useState(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [shareMounted, setShareMounted] = useState(false)
+  const [ticketOpen, setTicketOpen] = useState(false)
+  const ticketBtnRef = useRef(null)
+  const navigate = useNavigate()
   const actionsRef = useRef(null)
   const shareBtnRef = useRef(null)
   const [signInFor, setSignInFor] = useState(null)
@@ -166,7 +170,7 @@ export default function EventSwiper({ events, focusId }) {
   }, [selected, events])
 
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setMenuOpen(false); setShareMounted(false) }, [selected])
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setMenuOpen(false); setShareMounted(false); setTicketOpen(false) }, [selected])
 
   // The action pills fill in with the card's scroll: one passive, rAF-throttled listener writes --fill (0..1) on the bar,
   // CSS does the rest (index.css .fill-pill), so scrolling never re-renders React. The one page scroller is reset and
@@ -270,17 +274,27 @@ export default function EventSwiper({ events, focusId }) {
   const actEv = activeEv && activeEv.index === selected ? activeEv.ev : cur
   const actUpcoming = actEv ? eventStatus(actEv, now) !== 'past' : false
   const actSaved = actEv ? saved.has(actEv.id) : false
-  const actTickets = actEv ? externalUrl(actEv.ticket_url) : ''
-  const actPrice = actEv ? minPriceLabel(actEv) : ''
+  const actTicket = actEv ? ticketAction(actEv, typeof window !== 'undefined' ? window.location.origin : '') : { show: false, label: '', mode: 'noop', tiers: [], link: { kind: 'none' } }
   const pill = 'fill-pill pointer-events-auto relative flex h-14 min-w-0 flex-1 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
   const pillGold = '!border-primary/50 !bg-primary/40 !text-primary' // calendar saved
   const closeShare = useCallback(() => setMenuOpen(false), [])
   const onShareExited = useCallback(() => setShareMounted(false), [])
   const toggleShare = useCallback(() => {
     markCueSeen()
+    setTicketOpen(false)
     if (menuOpen) setMenuOpen(false)
     else { setShareMounted(true); setMenuOpen(true) }
   }, [markCueSeen, menuOpen])
+
+  const closeTickets = useCallback(() => setTicketOpen(false), [])
+  const goTicketLink = useCallback((link) => {
+    if (link?.kind === 'internal' && link.path) navigate(link.path)
+    else if (link?.kind === 'external' && link.href) window.open(link.href, '_blank', 'noopener,noreferrer')
+  }, [navigate])
+  const onTickets = useCallback(() => {
+    if (actTicket.mode === 'sheet') { setMenuOpen(false); setShareMounted(false); setTicketOpen(o => !o) }
+    else if (actTicket.mode === 'link') goTicketLink(actTicket.link)
+  }, [actTicket, goTicketLink])
 
   const jumpFollowed = useCallback(() => {
     const i = nextFollowedIndex(events, follows.keys, selected, eventStatus, new Date())
@@ -337,10 +351,13 @@ export default function EventSwiper({ events, focusId }) {
         <div className="share-hit" onClick={closeShare} aria-hidden="true" data-testid="share-dim" />
       )}
       {actEv && (
-        <div ref={actionsRef} className={`pointer-events-none absolute inset-x-0 bottom-0 px-3.5 py-2.5 ${shareMounted ? 'z-50' : 'z-30'}`} data-testid="card-actions">
+        <div ref={actionsRef} className={`pointer-events-none absolute inset-x-0 bottom-0 px-3.5 py-2.5 ${shareMounted || ticketOpen ? 'z-50' : 'z-30'}`} data-testid="card-actions">
           {shareMounted && <div className={`share-shade ${menuOpen ? '' : 'is-off'}`} aria-hidden="true" data-testid="share-shade" />}
           <div className="mx-auto flex w-full max-w-xl gap-2.5" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
-            onClickCapture={(e) => { if (menuOpen && !e.target.closest?.('[data-share-wrap]')) closeShare() }}>
+            onClickCapture={(e) => {
+              if (menuOpen && !e.target.closest?.('[data-share-wrap]')) closeShare()
+              if (ticketOpen && !e.target.closest?.('[data-ticket-wrap]')) closeTickets()
+            }}>
             <div className="relative flex min-w-0 flex-1" data-share-wrap="">
               <button ref={shareBtnRef} type="button" onPointerDown={(e) => { if (!menuOpen) e.preventDefault() }} onClick={toggleShare} aria-expanded={menuOpen} aria-controls={shareMounted ? 'share-float' : undefined} aria-label="Share" data-testid="share-bar"
                 className={`${pill} fill-pill-gold w-full ${shareMounted ? 'fill-pill-open' : ''} ${!cueSeen ? 'anim-share-cue' : ''}`}>
@@ -371,11 +388,32 @@ export default function EventSwiper({ events, focusId }) {
                 <ClapperboardIcon width="28" height="28" />
               </Link>
             )}
-            {actUpcoming && actTickets && (
-              <a href={actTickets} target="_blank" rel="noopener noreferrer" aria-label={actPrice ? `Tickets, ${actPrice}` : 'Tickets'} data-testid="rail-tickets" className={`${pill} action-side ${shareMounted ? 'share-recess' : ''}`}>
-                <TicketIcon width="28" height="28" />
-              </a>
-            )}
+            {actUpcoming && actTicket.show && (() => {
+              const label = actTicket.label
+              const aria = label ? `Tickets, ${label}` : 'Tickets'
+              const icon = label ? 22 : 28
+              const cls = `${pill} action-side gap-1 px-1.5 ${ticketOpen ? 'fill-pill-open' : ''} ${shareMounted ? 'share-recess' : ''}`
+              const inner = <>
+                <TicketIcon width={icon} height={icon} />
+                {label ? <span className="max-w-[4.25rem] truncate text-[13px] font-semibold tabular-nums leading-none tracking-tight" data-testid="ticket-price">{label}</span> : null}
+              </>
+              const isInternal = actTicket.mode === 'link' && actTicket.link.kind === 'internal'
+              const isExternal = actTicket.mode === 'link' && actTicket.link.kind === 'external'
+              return (
+                <div className="relative flex min-w-0 flex-1" data-ticket-wrap="">
+                  {isInternal ? (
+                    <Link to={actTicket.link.path} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</Link>
+                  ) : isExternal ? (
+                    <a href={actTicket.link.href} target="_blank" rel="noopener noreferrer" aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</a>
+                  ) : (
+                    <button type="button" ref={ticketBtnRef} onClick={onTickets} aria-expanded={actTicket.mode === 'sheet' ? ticketOpen : undefined} aria-controls={ticketOpen ? 'ticket-sheet' : undefined} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</button>
+                  )}
+                  {ticketOpen && actTicket.mode === 'sheet' && (
+                    <TicketSheet tiers={actTicket.tiers} link={actTicket.link} onClose={closeTickets} returnFocusRef={ticketBtnRef} />
+                  )}
+                </div>
+              )
+            })()}
           </div>
         </div>
       )}
