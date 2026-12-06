@@ -19,10 +19,16 @@ export function printedTiers(raw: unknown): Flyer[] {
   const out: Flyer[] = [];
   for (const t of Array.isArray(raw) ? raw : []) {
     if (!t || typeof t !== "object") continue;
-    const { quantity, price, ...rest } = t as Flyer;
+    const { quantity, price, name, label, ...rest } = t as Flyer;
     const n = price === null || price === undefined || price === "" || typeof price === "boolean" ? NaN : Number(price);
     const q = Number(quantity);
-    out.push({ ...rest, price: Number.isFinite(n) && n >= 0 ? n : null, ...(quantity != null && quantity !== "" && Number.isFinite(q) && q > 0 ? { quantity: q } : {}) });
+    // name is the printed label only: never invent "GA" / "General Admission" / "Ticket". A price with no label keeps name "".
+    out.push({
+      ...rest,
+      name: String(name ?? label ?? "").trim(),
+      price: Number.isFinite(n) && n >= 0 ? n : null,
+      ...(quantity != null && quantity !== "" && Number.isFinite(q) && q > 0 ? { quantity: q } : {}),
+    });
   }
   return out;
 }

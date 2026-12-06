@@ -13,7 +13,7 @@ import SubmitResult from '../components/SubmitResult'
 import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
 import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
-import { cleanTiers, tierPriceText } from '../lib/tiers'
+import { cleanTiers, formatTier } from '../lib/tiers'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 
 // Public anon key (same one as src/lib/supabase.js); not a secret.
@@ -136,7 +136,7 @@ const FILE_PROBLEMS = new Set(['type', 'size', 'duration', 'empty', 'none'])
 const inputClass = 'w-full bg-raised rounded-control px-4 py-3 text-white placeholder:text-gray-500 [color-scheme:dark]'
 
 // Reasons the date/time/price block should be double-checked by a human (drives the amber highlights)
-export function reviewFlags(meta, tiers) {
+export function reviewFlags(meta, _tiers) {
   const flags = []
   if (!meta) return flags
   if (meta.year_inferred) flags.push('Year was not printed on the flyer; it was inferred. Confirm the year.')
@@ -146,7 +146,7 @@ export function reviewFlags(meta, tiers) {
   else if (meta.date_count > 1) flags.push(`Flyer lists ${meta.date_count} dates; only the first is filled in.`)
   if (meta.recurring) flags.push(`Recurring event ("${meta.recurring}"); confirm the date.`)
   if (meta.needs_review) flags.push('Date analysis asked for review.')
-  if (tiers.some(t => !String(t.name || '').trim())) flags.push('A ticket tier has no label; type the exact label from the flyer.')
+  // An empty label is valid: a printed price with no printed label stays unlabeled. Do not ask the user to invent one.
   for (const w of meta.warnings || []) if (!flags.includes(w)) flags.push(w)
   return flags
 }
@@ -843,7 +843,7 @@ export default function CreateEvent() {
                   value={t.name ?? ''}
                   onChange={e => updateTier(i, 'name', e.target.value)}
                   placeholder="Tier label (exact, from flyer)"
-                  className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${String(t.name || '').trim() && !lowConf('ticket_pricing_tiers') ? '' : 'ring-2 ring-amber-400'}`}
+                  className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${lowConf('ticket_pricing_tiers') ? 'ring-2 ring-amber-400' : ''}`}
                 />
                 <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price ?? ''} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price (blank = not printed)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
                 <input aria-label={`Tier ${i + 1} quantity`} type="number" min="1" value={t.quantity ?? ''} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
@@ -896,7 +896,7 @@ export default function CreateEvent() {
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
             <SeriesControl match={seriesMatch} choice={seriesChoice} onChoice={setSeriesChoice} eventDate={form.event_date} venue={form.venue} />
             {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}
-            <p><span className="text-gray-400">Tiers:</span> {cleanTiers(tiers).map(t => `${t.name || 'Ticket'} (${tierPriceText(t)})`).join(', ') || 'none printed'}</p>
+            <p><span className="text-gray-400">Tiers:</span> {cleanTiers(tiers).map(formatTier).join(', ') || 'none printed'}</p>
             {form.ticket_url && <p><span className="text-gray-400">Tickets:</span> {form.ticket_url}</p>}
             {peopleLines}
           </div>
