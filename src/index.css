@@ -68,6 +68,27 @@
   }
 }
 
+/* ---- Event card: floating action pills that fill in with the card's scroll ------------------------------------ */
+/* --fill (0 at the top of the card -> 1 at the end of its scroll) is set on the action bar by EventSwiper from one
+   rAF-throttled scroll listener; everything below is plain CSS maths on it, so no React render happens per frame.
+   Rest: 15% tint, 85% icons, no blur (details read through). End: 75% fill, full frost, Share gold. */
+.fill-pill {
+  --f: var(--fill, 0);
+  background-color: rgb(0 0 0 / calc(0.15 + var(--f) * 0.6));
+  border-color: rgb(255 255 255 / calc(0.14 + var(--f) * 0.18));
+  color: rgb(255 255 255 / calc(0.85 + var(--f) * 0.15));
+  -webkit-backdrop-filter: blur(calc(var(--f) * 20px)) saturate(calc(1.15 + var(--f) * 0.35));
+  backdrop-filter: blur(calc(var(--f) * 20px)) saturate(calc(1.15 + var(--f) * 0.35));
+  box-shadow: 0 calc(6px + var(--f) * 8px) calc(16px + var(--f) * 16px) rgb(0 0 0 / calc(0.12 + var(--f) * 0.36)), inset 0 1px 0 rgb(255 255 255 / calc(0.04 + var(--f) * 0.08));
+}
+/* Share: the same fill, but the tint blends from clear glass to gold as --f rises (and is fully gold while open). */
+.fill-pill-gold {
+  background-color: rgb(calc(232 * var(--f)) calc(186 * var(--f)) calc(48 * var(--f)) / calc(0.15 + var(--f) * 0.27));
+  border-color: rgb(calc(255 - 23 * var(--f)) calc(255 - 69 * var(--f)) calc(255 - 207 * var(--f)) / calc(0.14 + var(--f) * 0.41));
+  color: rgb(calc(255 - 23 * var(--f)) calc(255 - 69 * var(--f)) calc(255 - 207 * var(--f)) / calc(0.85 + var(--f) * 0.15));
+}
+.fill-pill-open { --f: 1; --fill: 1; }
+
 /* Respect the OS "reduce motion" setting everywhere. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
