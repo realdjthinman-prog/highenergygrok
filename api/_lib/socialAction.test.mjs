@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict'
+import handler from '../social/[action].js'
+
+const TOKEN = 'EAAmetatoken1234567890abcdefghijk'
+const SVC = 'service-role-secret-key-xyz'
+const CRON = 'cron-secret-abc'
+const ADMIN = 'admin-jwt', MEMBER = 'member-jwt'
+const ADMIN_ID = '00000000-0000-4000-a000-000000000013'
+const SET = '5e700000-0000-4000-8000-000000000001'
+const card = (i, extra = {}) => ({ id: `eeeeeeee-0000-4000-8000-00000000000${i}`, title: `Night ${i}`, event_date: '2026-12-11', start_time: '21:00', venue: 'Club Alpha', city: 'Detroit',
+  flyer_url: `/storage/flyers/${i}.jpg`, flyer_hash: `h${i}`, entertainers: [], promoters: [], ticket_pricing_tiers: null, ticket_price_raw: null, shareable: true, ...extra })
+const ENV = { SUPABASE_SERVICE_ROLE_KEY: SVC, CRON_SECRET: CRON, META_APP_ID: '1', META_APP_SECRET: 'appsecret', META_PAGE_ID: 'PAGE', META_IG_BUSINESS_ID: 'IG',
+  META_SYSTEM_USER_TOKEN: TOKEN, PUBLIC_SITE_ORIGIN: 'https://site.test' }
+
+function world({ rpcs = {}, graph = [] } = {}) {
+  const calls = { rpc: [], graph: [] }
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url)
+    const auth = (init.headers?.Authorization || '').replace(/^Bearer /, '')
+    if (u.pathname === '/auth/v1/user') return auth === ADMIN || auth === MEMBER ? Response.json({ id: auth === ADMIN ? ADMIN_ID : '00000000-0000-4000-a000-000000000011' }) : new Response('{}', { status: 401 })
+    if (u.pathname.startsWith('/rest/v1/rpc/')) {
+      const fn = u.pathname.split('/').pop(); const body = JSON.parse(init.body || '{}')
+      calls.rpc.push({ fn, body, auth })
+      if (fn === 'he_is_admin') return Response.json(auth === ADMIN)
+      const h = rpcs[fn]; if (!h) return Response.json({ message: `no rpc ${fn}` }, { status: 404 })
+      const out = await h(body, auth)
+      return out instanceof Response ? out : Response.json(out)
+    }
+    if (u.host === 'graph.facebook.com') {
+      const path = u.pathname.replace(/^\/v\d+\.\d+\//, ''); const method = init.method || 'GET'
+      const params = method === 'GET' ? Object.fromEntries(u.searchParams) : JSON.parse(init.body)
+      calls.graph.push({ method, path, params })
+      for (const [k, fn] of graph) { const [m, re] = k.split(' '); if (m === method && new RegExp(re).test(path)) { const o = await fn(params); return Array.isArray(o) ? Response.json(o[1], { status: o[0] }) : Response.json(o) } }
+      return Response.json({ error: { code: 100, message: `no route ${method} ${path}` } }, { status: 400 })
+    }
+    throw new Error(`unexpected fetch ${url}`)
+  }
+  return { fetch, calls }
+}
+const r2 = { head: async () => ({ bytes: 1 }), put: async () => ({}), publicUrl: (k) => `https://pub-a.r2.dev/${k}` }
+function req(method, action, { token, body, query = '' } = {}) {
+  return { method, url: `/api/social/${action}${query}`, query: { action }, headers: token ? { authorization: `Bearer ${token}` } : {}, body: body ? JSON.stringify(body) : undefined }
+}
+function res() { return { statusCode: 200, headers: {}, body: '', setHeader(k, v) { this.headers[k.toLowerCase()] = v }, end(b) { this.body = b || '' }, json() { return JSON.parse(this.body) } } }
+const logs = []
+const deps = (w, extra = {}) => ({ env: ENV, fetch: w.fetch, r2, log: (o) => logs.push(JSON.stringify(o)), sleep: async () => {}, ...extra })
+async function call(w, method, action, opts = {}, extra = {}) { const r = res(); await handler(req(method, action, opts), r, deps(w, extra)); return r }
+
+const igGraph = [
+  ['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 0, config: { quota_total: 50 } }] })],
+  ['POST IG/media$', (p) => ({ id: p.media_type === 'CAROUSEL' ? 'car' : `c${Math.random().toString(36).slice(2, 6)}` })],
+  ['GET ^c', () => ({ status_code: 'FINISHED' })],
+  ['POST IG/media_publish$', () => ({ id: 'm1' })],
+  ['GET m1$', () => ({ permalink: 'https://www.instagram.com/p/x/' })],
+]
+const fbGraph = [
+  ['POST PAGE/photos$', () => ({ id: `ph${Math.random().toString(36).slice(2, 6)}` })],
+  ['POST PAGE/feed$', () => ({ id: 'PAGE_9' })],
+  ['GET PAGE_9$', () => ({ permalink_url: 'https://www.facebook.com/PAGE/posts/9' })],
+]
+const posting = (platform, id) => ({ id, set_id: SET, platform, kind: platform === 'facebook' ? 'album' : 'carousel', status: 'posting' })
+
+// ── routing + auth ──
+{
+  const w = world()
+  assert.equal((await call(w, 'GET', 'nope')).statusCode, 404)
+  assert.equal((await call(w, 'GET', 'meta-status')).statusCode, 401, 'no token')
+  assert.equal((await call(w, 'GET', 'meta-status', { token: 'garbage' })).statusCode, 401)
+  for (const [m, a] of [['GET', 'meta-status'], ['POST', 'caption'], ['POST', 'preview'], ['GET', 'slide'], ['POST', 'post'], ['GET', 'status']]) {
+    const r = await call(w, m, a, { token: MEMBER, body: { set_id: SET, event_ids: [card(1).id] }, query: `?set_id=${SET}&event_id=${card(1).id}` })
+    assert.equal(r.statusCode, 403, `${a} non-admin 403`)
+  }
+  assert.equal(w.calls.rpc.filter(c => c.fn !== 'he_is_admin').length, 0, 'no RPC beyond the admin check for a non-admin')
+  assert.equal(w.calls.graph.length, 0)
+}
+// ── meta-status ──
+{
+  const w = world({ graph: [['GET ^PAGE$', () => ({ id: 'PAGE', name: 'HE', instagram_business_account: { id: 'IG' } })], ['GET ^IG$', () => ({ id: 'IG', username: 'he' })]] })
+  const r = await call(w, 'GET', 'meta-status', { token: ADMIN })
+  assert.equal(r.statusCode, 200); const j = r.json()
+  assert.equal(j.configured, true); assert.equal(j.token.valid, true); assert.equal(j.r2.configured, true)
+  assert.ok(!r.body.includes(TOKEN) && !r.body.includes('appsecret') && !r.body.includes(SVC), 'no secrets in the response')
+}
+// ── caption: flyer fields only ──
+{
+  const w = world({ rpcs: { social_event_cards: (b, auth) => { assert.equal(auth, ADMIN, 'cards read as the admin'); return b.p_ids.map((id, i) => card(i + 1, { ticket_pricing_tiers: [{ name: 'General Admission', price: 0, quantity: 100 }] })) } } })
+  const r = await call(w, 'POST', 'caption', { token: ADMIN, body: { event_ids: [card(1).id, card(2).id] } })
+  const j = r.json()
+  assert.equal(r.statusCode, 200); assert.match(j.caption, /^Night 1\n/); assert.match(j.caption, /https:\/\/site\.test\/e\//)
+  assert.doesNotMatch(j.caption, /free|general admission|#|\$/i, j.caption)
+  assert.equal((await call(w, 'POST', 'caption', { token: ADMIN, body: { event_ids: [] } })).statusCode, 400)
+  assert.equal((await call(w, 'POST', 'caption', { token: ADMIN, body: { event_ids: Array.from({ length: 11 }, (_, i) => card(1).id.replace(/1$/, String(i).padStart(1))) } })).statusCode, 400)
+}
+// ── preview ──
+{
+  const w = world({ rpcs: { social_event_cards: (b) => b.p_ids.map((id, i) => card(i + 1)) } })
+  const r = await call(w, 'POST', 'preview', { token: ADMIN, body: { event_ids: [card(1).id] } })
+  const j = r.json()
+  assert.equal(r.statusCode, 200); assert.equal(j.slides[0].feed.url, `https://pub-a.r2.dev/social/slides/${card(1).id}/h1-feed.jpg`); assert.equal(j.slides[0].story.height, 1920)
+  const s = await call(w, 'GET', 'slide', { token: ADMIN, query: `?event_id=${card(1).id}&size=story` })
+  assert.equal(s.statusCode, 302); assert.match(s.headers.location, /h1-story\.jpg$/)
+}
+// ── post now: idempotency conflict -> 409 and Graph is NOT called ──
+{
+  const w = world({ rpcs: { social_post_begin: () => Response.json({ code: '55000', message: 'conflict: facebook already has a posted post for this set' }, { status: 400 }) } })
+  const r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET, platforms: ['facebook'] } })
+  assert.equal(r.statusCode, 409); assert.equal(r.json().error, 'conflict')
+  assert.equal(w.calls.graph.length, 0, 'no Graph call on conflict')
+  assert.equal(w.calls.rpc.find(c => c.fn === 'social_post_begin').auth, SVC, 'post_begin runs as the service role')
+  assert.equal(w.calls.rpc.find(c => c.fn === 'social_post_begin').body.p_actor, ADMIN_ID, 'actor recorded')
+  for (const [msg, code] of [['needs_review: x', 409], ['not_ready: x', 409], ['validation: x', 400], ['not_found: x', 404], ['event_not_shareable: x', 422]]) {
+    const w2 = world({ rpcs: { social_post_begin: () => Response.json({ message: msg }, { status: 400 }) } })
+    assert.equal((await call(w2, 'POST', 'post', { token: ADMIN, body: { set_id: SET } })).statusCode, code, msg)
+  }
+  assert.equal((await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET, platforms: ['tiktok'] } })).statusCode, 400)
+}
+// ── post now: FB album + IG carousel, finish recorded with the caption ──
+{
+  const finishes = []
+  const w = world({
+    rpcs: {
+      social_post_begin: () => ({ set: { id: SET, caption: null, include_hashtags: false }, posts: [posting('facebook', 'p-fb'), posting('instagram', 'p-ig')], events: [card(1), card(2)] }),
+      social_post_finish: (b) => { finishes.push(b); return { set_status: finishes.length === 2 ? 'posted' : 'posting' } },
+      social_post_status: () => ({ set_id: SET, set_status: 'posted', posts: [] }),
+    },
+    graph: [...fbGraph, ...igGraph],
+  })
+  const r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } })
+  const j = r.json()
+  assert.equal(r.statusCode, 200); assert.equal(j.set_status, 'posted')
+  assert.deepEqual(j.results.map(x => `${x.platform}:${x.status}`), ['facebook:posted', 'instagram:posted'])
+  assert.deepEqual(finishes.map(f => [f.p_id, f.p_ok, f.p_external_id]), [['p-fb', true, 'PAGE_9'], ['p-ig', true, 'm1']])
+  assert.match(finishes[0].p_caption, /^Night 1\n/); assert.equal(finishes[0].p_caption, finishes[1].p_caption)
+  assert.equal(w.calls.graph.filter(c => c.path === 'PAGE/feed').length, 1); assert.equal(w.calls.graph.filter(c => c.path === 'IG/media_publish').length, 1)
+  assert.deepEqual(w.calls.graph.filter(c => c.path === 'PAGE/photos').map(c => c.params.url), [card(1), card(2)].map(c => `https://pub-a.r2.dev/social/slides/${c.id}/${c.flyer_hash}-feed.jpg`), 'R2 feed slides in set order')
+}
+// ── post now: Graph failure is recorded as failed (never left posting), other platform still runs ──
+{
+  const finishes = []
+  const w = world({
+    rpcs: {
+      social_post_begin: () => ({ set: { id: SET, caption: 'Override text' }, posts: [posting('facebook', 'p-fb'), posting('instagram', 'p-ig')], events: [card(1)] }),
+      social_post_finish: (b) => { finishes.push(b); return { set_status: 'failed' } },
+      social_post_status: () => ({ set_id: SET, set_status: 'failed', posts: [] }),
+    },
+    graph: [['POST PAGE/photos$', () => [400, { error: { code: 190, message: `bad token ${TOKEN}` } }]], ...igGraph],
+  })
+  logs.length = 0
+  const r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } })
+  const j = r.json()
+  assert.equal(r.statusCode, 200)
+  assert.equal(j.results[0].status, 'failed'); assert.match(j.results[0].error, /^meta_invalid:/); assert.equal(j.results[1].status, 'posted')
+  assert.equal(finishes[0].p_ok, false); assert.equal(finishes[0].p_requeue, false); assert.equal(finishes[0].p_caption, 'Override text', 'override used as is')
+  assert.ok(![r.body, ...logs, JSON.stringify(finishes)].some(s => s.includes(TOKEN) || s.includes(SVC)), 'token scrubbed from errors, logs, DB')
+}
+// ── Instagram caption over 2200 fails before Graph ──
+{
+  const finishes = []
+  const w = world({ rpcs: { social_post_begin: () => ({ set: { id: SET, caption: 'x'.repeat(2300) }, posts: [posting('instagram', 'p-ig')], events: [card(1)] }),
+    social_post_finish: (b) => { finishes.push(b); return { set_status: 'failed' } }, social_post_status: () => ({}) } })
+  await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } })
+  assert.match(finishes[0].p_error, /^validation: .*2300 characters/); assert.equal(w.calls.graph.length, 0)
+}
+// ── Meta not configured: fails clearly, no Graph ──
+{
+  const finishes = []
+  const w = world({ rpcs: { social_post_begin: () => ({ set: { id: SET }, posts: [posting('facebook', 'p-fb')], events: [card(1)] }), social_post_finish: (b) => { finishes.push(b); return {} }, social_post_status: () => ({}) } })
+  await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } }, { env: { ...ENV, META_SYSTEM_USER_TOKEN: '' } })
+  assert.match(finishes[0].p_error, /^meta_not_configured: .*META_SYSTEM_USER_TOKEN/); assert.equal(w.calls.graph.length, 0)
+}
+// ── dry run: Graph calls logged, nothing sent to Meta, row closed as dry_run (not "posted") ──
+{
+  const finishes = []
+  const w = world({ rpcs: { social_post_begin: () => ({ set: { id: SET }, posts: [posting('facebook', 'p-fb'), posting('instagram', 'p-ig')], events: [card(1), card(2)] }),
+    social_post_finish: (b) => { finishes.push(b); return { set_status: 'failed' } }, social_post_status: () => ({ set_status: 'failed', posts: [] }) } })
+  logs.length = 0
+  const r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } }, { env: { ...ENV, META_DRY_RUN: '1' }, r2: null })
+  const j = r.json()
+  assert.equal(w.calls.graph.length, 0, 'no request reaches Meta'); assert.equal(j.dry_run, true)
+  assert.ok(j.results.every(x => x.dry_run && x.calls.length > 0)); assert.ok(j.results[0].calls.some(c => c.path === 'PAGE/feed'))
+  assert.ok(finishes.every(f => f.p_ok === false && /^dry_run:/.test(f.p_error)), 'never marked posted')
+  assert.ok(logs.some(l => l.includes('dry_run_call')) && logs.every(l => !l.includes(TOKEN)))
+}
+// ── tick: cron secret, roundup, claim, rate limit requeues ──
+{
+  const w = world()
+  assert.equal((await call(w, 'GET', 'tick')).statusCode, 401)
+  assert.equal((await call(w, 'GET', 'tick', { token: 'wrong' })).statusCode, 401)
+  assert.equal((await call(w, 'GET', 'tick', { token: ADMIN })).statusCode, 401, 'an admin JWT is not the cron secret')
+  assert.equal((await call(w, 'GET', 'tick', { token: CRON }, { env: { ...ENV, CRON_SECRET: '' } })).statusCode, 401, 'no secret configured -> refuse')
+  assert.equal(w.calls.rpc.length, 0)
+  const finishes = []
+  const w2 = world({
+    rpcs: {
+      social_posts_mark_stuck: (b) => { assert.equal(b.p_minutes, 15); return 0 },
+      social_roundup_ensure: () => ({ roundup: 'created', id: SET }),
+      social_posts_claim_due: (b) => { assert.ok(b.p_limit <= 5); return [{ post: posting('instagram', 'p-ig'), set: { id: SET }, events: [card(1)] }, { post: posting('facebook', 'p-fb'), set: { id: SET }, events: [card(1)] }] },
+      social_post_finish: (b) => { finishes.push(b); return {} },
+    },
+    graph: [['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 50, config: { quota_total: 50 } }] })], ['POST PAGE/photos$', () => ({ id: 'ph', post_id: 'PAGE_1' })], ['GET PAGE_1$', () => ({ permalink_url: 'https://fb/1' })]],
+  })
+  const r = await call(w2, 'GET', 'tick', { token: CRON })
+  assert.equal(r.statusCode, 200); const j = r.json()
+  assert.deepEqual({ roundup: j.roundup, claimed: j.claimed, posted: j.posted, requeued: j.requeued, failed: j.failed }, { roundup: 'created', claimed: 2, posted: 1, requeued: 1, failed: 0 })
+  assert.deepEqual(w2.calls.rpc.map(c => c.fn).slice(0, 3), ['social_posts_mark_stuck', 'social_roundup_ensure', 'social_posts_claim_due'])
+  assert.ok(w2.calls.rpc.every(c => c.auth === SVC))
+  assert.equal(finishes.find(f => f.p_id === 'p-ig').p_requeue, true, 'IG quota -> requeue')
+  assert.equal(finishes.find(f => f.p_id === 'p-fb').p_ok, true)
+}
+// ── finish failing does not throw out of the handler (row is left for mark_stuck, never re-posted) ──
+{
+  const finishCalls = []
+  const w = world({ rpcs: { social_post_begin: () => ({ set: { id: SET }, posts: [posting('facebook', 'p-fb')], events: [card(1)] }),
+    social_post_finish: (b) => { finishCalls.push(b); return Response.json({ message: 'boom' }, { status: 500 }) }, social_post_status: () => ({}) }, graph: [['POST PAGE/photos$', () => ({ id: 'ph', post_id: 'PAGE_1' })], ['GET PAGE_1$', () => ({})]] })
+  const r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } })
+  assert.equal(r.statusCode, 200)
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST').length, 1, 'published exactly once even though finish failed')
+  assert.ok(finishCalls.length === 2 && finishCalls.every(f => f.p_ok === true), 'a published row is never recorded as failed')
+  assert.equal(r.json().results[0].status, 'posted'); assert.match(r.json().results[0].warning, /could not be saved/)
+}
+console.log('api/social handler: ok')

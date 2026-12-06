@@ -1,11 +1,30 @@
 # Admin social posting — API contract
 
-Contract only. Nothing in this folder is implemented yet. Branch: `feat/admin-social-posting`.
+Backend implemented on branch `feat/admin-social-posting` (STEP 2). Deploy steps: `DEPLOY.md`. Section 0 lists every change from the STEP 1 contract; where a later section disagrees with section 0, section 0 wins.
 Rebuild: `realdjthinman-prog/highenergygrok`.
 
 This is an **admin-only** tool: an admin filters events (venue, promoter, DJ, date; filters combine), picks and reorders them into a set, previews one flyer per slide, and posts or schedules the set to the brand Facebook Page (multi-photo post) or Instagram Business account (single image or carousel). A Tuesday cron builds a weekend roundup draft (Fri–Sun, America/Detroit) that the admin must approve before it posts.
 
 Instagram removal from the public share arc is UI work and is out of scope here.
+
+---
+
+## 0. Changes from the STEP 1 contract (read this first, UI bot)
+
+1. **Caption is built in JS, not SQL.** `social_build_caption` RPC does **not** exist. Use `POST /api/social/caption { event_ids, include_hashtags }` → `{ caption, length, instagram_ok }`. Same builder (`src/lib/socialCaption.js`, `buildCaption(cards, { includeHashtags, origin })`) can be imported by the UI for an instant preview from `social_event_cards`. Posting uses the set's `caption` override when it is non-empty, otherwise the auto caption built at post time.
+2. **One function file**: `api/social/[action].js` serves every `/api/social/*` URL (Vercel Hobby 12-function limit). URLs unchanged.
+3. **`social_update_set` has one more parameter**: `p_caption_auto boolean default false`. `true` clears the override (back to auto). Passing `p_caption` sets the override. Saving clears `needs_review` and re-hashes.
+4. **`social_create_set(p_name, p_event_ids, p_filter, p_include_hashtags, p_caption default null)`** — optional caption override at create.
+5. **Post-now goes through `social_post_begin` (service role, called by `/api/social/post`)**: it claims due `scheduled` rows (e.g. an approved-now roundup) or inserts `{set}:{platform}:{kind}:now` (`:now-2`, `:now-3`… on retry after a failure). A second click, or a post-now while the same platform is scheduled later, is `409 conflict` and Graph is never called. A posted platform can never post again.
+6. **Carousel child failure fails the whole post** (the original silently posted fewer flyers). Same for a Facebook album photo.
+7. **Dry run** (`META_DRY_RUN=1`): Graph calls are logged and returned in `results[].calls`; nothing reaches Meta; the row is closed as `failed` with `error: "dry_run: …"` (never `posted`), so a real post is still possible afterwards.
+8. **`/api/social/slide`** needs the admin `Authorization` header like every other action, so it cannot be an `<img src>`. Use the URLs from `POST /api/social/preview` (public R2 URLs) for `<img>`.
+9. **`/api/social/post` response**: `{ set_id, set_status, posts: [social_post_status rows], results: [{ id, platform, status, external_id?, permalink?, error?, warning? }], dry_run? }`. HTTP 200 even when a platform failed; check `results[].status`.
+10. **Tick** claims at most 2 posts per run (60 s limit), marks rows stuck in `posting` > 15 min as `failed` (`interrupted: … check the Page / Instagram before posting again`), and requeues an Instagram publishing-limit hit one hour later.
+11. **Roundup**: built on Tuesday from 09:00 Detroit, with Wednesday/Thursday catch-up if a tick was missed. Max 10 events, ordered by day, start time, title. `social_roundup_ensure` returns `created | exists | skipped | empty`. `social_roundup_approve(…, 'now')` → then `POST /api/social/post { set_id }` claims those rows (or the next tick does).
+12. **Content drift**: if an event in a scheduled set changes (title, date, time, venue, flyer, lineup, tiers, status) the tick fails that row with `needs_review: …`, flags the set `needs_review`, and notifies admins (`notifications.kind = 'social_needs_review'`). `POST /api/social/post` returns `409 needs_review`. Fix: `social_update_set(id)` (re-save), then post/schedule again.
+13. **Error codes** (HTTP from Vercel; RPC message prefix from Supabase): `validation` 400, `unauthorized` 401, `forbidden` (`Admins only`, SQLSTATE 42501) 403, `not_found` 404, `conflict` / `needs_review` / `not_ready` / `not_approvable` 409, `no_flyer` / `event_not_shareable` 422, `not_configured` 500. Per-post errors inside `results[].error`: `meta_invalid` (token/permission — fix in Business Manager), `meta_rate_limited`, `meta_timeout`, `meta_error`, `meta_not_configured`, `validation` (e.g. caption over 2200 for Instagram), `no_flyer`.
+14. **`social_filter_options`** returns `{ venues: [{id,name,count}], promoters: [...], djs: [...] }` (no date facet; dates are a range picker); counts on one dimension apply the other dimensions' filters (not its own). Zero-count options are omitted. **`social_search_events`** returns at most 100 cards ordered by day, start time, title.
 
 ---
 
@@ -127,15 +146,13 @@ Index: `(status, scheduled_for)` for the due-work query.
 | Preview image URLs (compose + upload to R2), post now, post status (refresh from Graph), Meta connection check, the scheduler and the Tuesday roundup tick | **Vercel `api/social/*` functions** | Need `sharp`, R2, and the Meta token (server-only env). Postgres cannot call Graph. |
 | Tuesday draft + due scheduled posts | **One Vercel cron**, `GET /api/social/tick`, every 15 minutes | Vercel crons are UTC, so a single Tuesday-14:00 cron would drift under daylight time. The tick function uses `America/Detroit`. `pg_cron` is not used: posting needs Node, sharp and the token, which live on Vercel. Existing pattern: `api/storage-sweep.js` + `CRON_SECRET`. |
 
-Planned files (not written in this commit):
+Files (STEP 2):
 
-- `supabase/migrations/20261214000000_admin_social_posting.sql`
-- `api/social/meta-status.js`
-- `api/social/preview.js` (and/or `api/social/slide.js`)
-- `api/social/post.js`
-- `api/social/status.js`
-- `api/social/tick.js`
-- `vercel.json` cron entry for `/api/social/tick`
+- `supabase/migrations/20261214000000_admin_social_posting.sql` (tables, RLS, admin + service RPCs)
+- `api/social/[action].js` (meta-status, caption, preview, slide, post, status, tick)
+- `api/_lib/meta.js` (Graph client), `api/_lib/socialImage.js` (sharp + R2), `src/lib/socialCaption.js` (caption)
+- `vercel.json`: function config + cron `*/15 * * * *` → `/api/social/tick`
+- Tests: `supabase/tests/run_admin_social_posting.sh`, `src/lib/socialCaption.test.mjs`, `api/_lib/meta.test.mjs`, `api/_lib/socialImage.test.mjs`, `api/_lib/socialAction.test.mjs`
 
 Client calls RPCs through the existing Supabase client (user JWT). Client calls Vercel with the same JWT in `Authorization`.
 
@@ -333,9 +350,9 @@ Returns `social_get_set`.
 
 `social_list_sets` returns `{ "total": 3, "sets": [ /* same objects, items and posts omitted */ ] }`, newest first. `p_kind` is `manual`, `roundup`, or null for both.
 
-### 7.7 `social_build_caption(p_event_ids uuid[], p_include_hashtags boolean default false)`
+### 7.7 ~~`social_build_caption`~~ (removed)
 
-Returns `{ "caption": "…" }` for a live preview before the set is saved, using the same rules as section 5. Does not write a row.
+Replaced by `POST /api/social/caption` (section 0, item 1).
 
 ### 7.8 `social_schedule(p_id uuid, p_platforms text[], p_scheduled_for timestamptz)`
 
@@ -518,7 +535,7 @@ Taken from the original `server/social-poster.ts`, with these fixes: poll `statu
 
 **Instagram, 2–10 images (carousel):**
 
-1. For each slide, `POST /{META_IG_BUSINESS_ID}/media` with `{ image_url, is_carousel_item: true, access_token }`. If only one child succeeds, fall back to a single-image post (same as the original). If none succeed, fail.
+1. For each slide, `POST /{META_IG_BUSINESS_ID}/media` with `{ image_url, is_carousel_item: true, access_token }`, then poll each child to `FINISHED`. If any child fails, the post fails (changed from the original's fall-back; section 0 item 6).
 2. `POST /{META_IG_BUSINESS_ID}/media` with `{ media_type: "CAROUSEL", children: "id,id,…", caption, access_token }`.
 3. Poll the carousel container to `FINISHED`, then `media_publish`, then fetch `permalink`.
 4. Hashtag first-comment from the original is **not** used unless `include_hashtags` is on *and* the hashtags were left out of the caption; default is off, so no comment is posted.
@@ -534,13 +551,13 @@ Admin screen, suggested flow:
 1. `GET /api/social/meta-status` — show Connected / Not set up (link to `docs/admin-social/META_SETUP.md` steps).
 2. `social_filter_options({})`, then again whenever the filter changes.
 3. `social_search_events(filter)` — checkbox grid of flyers.
-4. Admin ticks and drags up to 10. `social_build_caption({ event_ids })` fills the caption box (editable).
+4. Admin ticks and drags up to 10. `POST /api/social/caption { event_ids, include_hashtags }` (or `buildCaption` from `src/lib/socialCaption.js`) fills the caption box (editable; saving a non-empty caption makes it an override).
 5. `POST /api/social/preview { event_ids, sizes: ["feed","story"] }` — swipeable preview, feed and story toggles.
 6. `social_create_set` / `social_update_set` / `social_reorder_set` as they edit.
 7. Post now: `POST /api/social/post`. Schedule: `social_schedule`. Cancel: `social_cancel_schedule`. Poll `GET /api/social/status` if the UI stays open.
 8. Weekend tab: `social_roundup_get` on load. If `needs_review`, show a banner and require a fresh look at the order. Approve with platforms + now or a time, then (for now) `POST /api/social/post` if they chose now.
 
-Origin used in captions should be the production site origin, passed into `social_build_caption` later if needed; v1 may hard-code the canonical site URL in the RPC (decide at implementation). **Uncertain:** whether the live canonical host is `highenergygrok.vercel.app` or a custom domain at ship time — the caption builder should take an origin argument or a server env `PUBLIC_SITE_ORIGIN` so it is not hard-coded wrongly.
+Caption links use `PUBLIC_SITE_ORIGIN` (server env; default `https://highenergygrok.vercel.app`) + `/e/{id}`. Set it when the custom domain goes live.
 
 ---
 
