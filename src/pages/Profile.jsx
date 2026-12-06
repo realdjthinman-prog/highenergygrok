@@ -117,10 +117,12 @@ export default function Profile() {
           <p className="font-medium">Share this app</p>
           <button type="button" onClick={share} className="touch gap-2 rounded-control bg-raised px-4 text-sm"><ShareIcon width="18" height="18" /> {note || 'Share'}</button>
         </Row>
+        {auth.isAdmin && (
         <Row>
           <p className="font-medium">Post an event</p>
           <Link to="/create" className="touch rounded-control bg-raised px-4 text-sm">Create</Link>
         </Row>
+        )}
       </section>
     </div>
   )
