@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { loadEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
+import MemorialBanner from '../components/MemorialBanner'
 import { closeSearch, useEventSearch } from '../lib/eventSearch'
 import { eventTitle } from '../lib/text'
 import { entertainersOf } from '../lib/follow'
@@ -19,6 +20,8 @@ const matches = (ev, q) => {
 
 export default function Events() {
   const [events, setEvents] = useState([])
+  const [memorials, setMemorials] = useState([])
+  const navigate = useNavigate()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [params] = useSearchParams()
@@ -38,7 +41,8 @@ export default function Events() {
     if (!quiet) { setLoading(true); setError('') }
     const r = await loadEvents({ focusId: focus })
     if (r.error) { if (!quiet) setError(r.error) }
-    else { setEvents(r.events); if (r.focusId && r.focusId !== focus) setFocusId(r.focusId); if (quiet) setEpoch(n => n + 1) }
+    else if (r.redirect && !quiet) { navigate(r.redirect, { replace: true }); return }
+    else { setEvents(r.events); setMemorials(r.memorials || []); if (r.focusId && r.focusId !== focus) setFocusId(r.focusId); if (quiet) setEpoch(n => n + 1) }
     loadedAt.current = Date.now()
     if (!quiet) setLoading(false)
   }, [])
@@ -91,6 +95,7 @@ export default function Events() {
   if (events.length === 0) {
     return (
       <div className={`${SHELL} items-center justify-center text-center`}>
+        {memorials.map(g => <div key={g.id} className="w-full px-4"><MemorialBanner group={g} /></div>)}
         <p className="text-xl mb-2">No events yet</p>
         <Link to="/create" className="text-brand underline inline-flex min-h-[44px] items-center">Upload a flyer to add the first one</Link>
       </div>
@@ -100,6 +105,9 @@ export default function Events() {
   return (
     <div className={SHELL}>
       <h1 className="sr-only">Events</h1>
+      {!q && memorials.length > 0 && (
+        <div className="px-4 pt-2">{memorials.map(g => <MemorialBanner key={g.id} group={g} />)}</div>
+      )}
       {shown.length === 0 ? (
         <p className="px-4 py-10 text-center text-sm text-muted-foreground">No events match “{query.trim()}”.</p>
       ) : (
