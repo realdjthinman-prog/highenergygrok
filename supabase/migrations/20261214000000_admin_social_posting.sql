@@ -18,10 +18,11 @@ create table if not exists public.social_sets (
   status           text not null default 'draft',
   filter           jsonb not null default '{}'::jsonb,
   caption          text,                                  -- admin override; null = auto-built from flyer fields at post time
+  caption_edited   boolean not null default false,        -- true only when the admin typed the caption; auto captions follow set order
   include_hashtags boolean not null default false,
   platforms        text[] not null default '{}',
   scheduled_for    timestamptz,
-  weekend_start    date,                                  -- roundups: the Friday of that weekend
+  weekend_start    date,                                  -- roundups: the Thursday of that weekend (Thu–Sun)
   content_hash     text,
   needs_review     boolean not null default false,
   approved_at      timestamptz,
@@ -38,6 +39,7 @@ alter table public.social_sets drop constraint if exists social_sets_platforms_c
 alter table public.social_sets add constraint social_sets_platforms_check check (platforms <@ array['facebook', 'instagram']::text[]);
 create index if not exists social_sets_status_idx on public.social_sets (status, scheduled_for);
 create unique index if not exists social_sets_roundup_weekend_key on public.social_sets (weekend_start) where kind = 'roundup';
+alter table public.social_sets add column if not exists caption_edited boolean not null default false;
 
 create table if not exists public.social_set_items (
   id          uuid primary key default gen_random_uuid(),
@@ -286,9 +288,9 @@ create or replace function public.he_social_set_json(p_set uuid, p_full boolean 
 language sql stable security definer set search_path = public, pg_temp as $$
   select jsonb_build_object(
       'id', s.id, 'kind', s.kind, 'name', s.name, 'status', s.status, 'filter', s.filter,
-      'caption', s.caption, 'caption_is_auto', s.caption is null, 'include_hashtags', s.include_hashtags,
+      'caption', s.caption, 'caption_is_auto', s.caption is null, 'caption_edited', s.caption_edited, 'include_hashtags', s.include_hashtags,
       'platforms', to_jsonb(s.platforms), 'scheduled_for', s.scheduled_for,
-      'weekend_start', s.weekend_start, 'weekend_end', s.weekend_start + 2,
+      'weekend_start', s.weekend_start, 'weekend_end', s.weekend_start + 3,
       'content_hash', s.content_hash, 'needs_review', s.needs_review, 'approved_at', s.approved_at,
       'item_count', (select count(*) from public.social_set_items i where i.set_id = s.id),
       'created_at', s.created_at, 'updated_at', s.updated_at)
@@ -364,8 +366,9 @@ begin
   perform public.he_require_admin();
   if nm is null then raise exception 'validation: give the set a name' using errcode = '22023'; end if;
   perform public.he_social_check_events(p_event_ids);
-  insert into public.social_sets (kind, name, filter, include_hashtags, caption, created_by)
-  values ('manual', left(nm, 120), coalesce(p_filter, '{}'::jsonb), coalesce(p_include_hashtags, false), nullif(btrim(coalesce(p_caption, '')), ''), auth.uid())
+  insert into public.social_sets (kind, name, filter, include_hashtags, caption, caption_edited, created_by)
+  values ('manual', left(nm, 120), coalesce(p_filter, '{}'::jsonb), coalesce(p_include_hashtags, false),
+          nullif(btrim(coalesce(p_caption, '')), ''), nullif(btrim(coalesce(p_caption, '')), '') is not null, auth.uid())
   returning id into sid;
   perform public.he_social_write_items(sid, p_event_ids);
   update public.social_sets set content_hash = public.he_social_hash(sid) where id = sid;
@@ -393,6 +396,9 @@ begin
   update public.social_sets set
     name = coalesce(left(nullif(btrim(p_name), ''), 120), name),
     caption = case when coalesce(p_caption_auto, false) then null when p_caption is not null then nullif(btrim(p_caption), '') else caption end,
+    caption_edited = case when coalesce(p_caption_auto, false) then false
+                          when p_caption is not null then nullif(btrim(p_caption), '') is not null
+                          else caption_edited end,
     include_hashtags = coalesce(p_include_hashtags, include_hashtags),
     filter = coalesce(p_filter, filter),
     content_hash = public.he_social_hash(p_id),
@@ -404,7 +410,8 @@ begin
   return public.he_social_set_json(p_id);
 end $$;
 
--- p_event_ids = exactly the current members, in the new order. The auto caption follows the order; an override is kept.
+-- p_event_ids = exactly the current members, in the new order. If caption_edited is false, the caption stays auto (null) so the
+-- next post / POST /api/social/caption uses the new order. A hand-edited caption is left alone.
 create or replace function public.social_reorder_set(p_id uuid, p_event_ids uuid[]) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare s public.social_sets; cur uuid[];
@@ -521,13 +528,13 @@ begin
   return jsonb_build_object('id', p_id, 'status', (select status from public.social_sets where id = p_id), 'cancelled_posts', n);
 end $$;
 
--- This weekend's roundup (the latest one whose Sunday is today or later), or null.
+-- This weekend's roundup (the latest one whose Sunday = weekend_start + 3 is today or later), or null.
 create or replace function public.social_roundup_get() returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare sid uuid;
 begin
   perform public.he_require_admin();
-  select id into sid from public.social_sets where kind = 'roundup' and weekend_start + 2 >= public.he_social_today()
+  select id into sid from public.social_sets where kind = 'roundup' and weekend_start + 3 >= public.he_social_today()
    order by weekend_start limit 1;
   return case when sid is null then null else public.he_social_set_json(sid) end;
 end $$;
@@ -680,46 +687,60 @@ begin
   return n;
 end $$;
 
--- The coming weekend's roundup: Tuesday from 09:00 Detroit (and Wednesday / Thursday if a tick was missed) builds a draft for
--- that Friday..Sunday, once. Members: every shareable event on those days, by day, start time, title (max 10). Admins get an
--- in-app notice. Returns { roundup: created | exists | skipped | empty, id? }.
+-- The coming weekend's roundup: Tuesday from 09:00 Detroit (Wednesday all day, or Thursday before the first Thursday event
+-- starts, if a tick was missed) builds a draft for that Thursday..Sunday, once. Never builds Friday or later. Members: every
+-- shareable event on those days, by day, start time, title (max 10). Admins get an in-app notice.
+-- Returns { roundup: created | exists | skipped | empty, id? }.
 create or replace function public.social_roundup_ensure(p_now timestamptz default now()) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   local timestamp := p_now at time zone 'America/Detroit';
   today date := local::date;
   dow integer := extract(isodow from local);   -- 1 = Monday .. 7 = Sunday
-  fri date; ids uuid[]; sid uuid; total integer;
+  thu date; first_start time; ids uuid[]; sid uuid; total integer;
 begin
   perform public.he_social_require_service();
-  if not (dow = 2 and local::time >= time '09:00' or dow in (3, 4)) then return jsonb_build_object('roundup', 'skipped'); end if;
-  fri := today + (5 - dow);
-  select id into sid from public.social_sets where kind = 'roundup' and weekend_start = fri;
+  if dow = 2 and local::time >= time '09:00' then null;
+  elsif dow = 3 then null;
+  elsif dow = 4 then
+    -- catch-up only before the first shareable Thursday event starts; all day Thursday if none have a start time
+    select min(e.start_time) into first_start
+      from public.he_social_match(jsonb_build_object('date_from', today, 'date_to', today)) m(id)
+      join public.events e on e.id = m.id
+     where e.start_time is not null;
+    if first_start is not null and local::time >= first_start then
+      return jsonb_build_object('roundup', 'skipped');
+    end if;
+  else
+    return jsonb_build_object('roundup', 'skipped');
+  end if;
+  thu := today + (4 - dow);
+  select id into sid from public.social_sets where kind = 'roundup' and weekend_start = thu;
   if sid is not null then return jsonb_build_object('roundup', 'exists', 'id', sid); end if;
-  select count(*) into total from public.he_social_match(jsonb_build_object('date_from', fri, 'date_to', fri + 2));
+  select count(*) into total from public.he_social_match(jsonb_build_object('date_from', thu, 'date_to', thu + 3));
   select coalesce(array_agg(x.id order by x.d, x.st nulls last, x.t, x.id), '{}') into ids
     from (select e.id, public.he_event_day(e.event_date) d, e.start_time st, lower(coalesce(e.title, '')) t
-            from public.he_social_match(jsonb_build_object('date_from', fri, 'date_to', fri + 2)) m(id) join public.events e on e.id = m.id
+            from public.he_social_match(jsonb_build_object('date_from', thu, 'date_to', thu + 3)) m(id) join public.events e on e.id = m.id
            order by 2, 3 nulls last, 4, e.id limit 10) x;
-  if cardinality(ids) = 0 then return jsonb_build_object('roundup', 'empty', 'weekend_start', fri); end if;
+  if cardinality(ids) = 0 then return jsonb_build_object('roundup', 'empty', 'weekend_start', thu, 'weekend_end', thu + 3); end if;
   insert into public.social_sets (kind, name, filter, weekend_start)
-  values ('roundup', 'This weekend, ' || trim(to_char(fri, 'Mon')) || ' ' || extract(day from fri)::int,
-          jsonb_build_object('venue_ids', '[]'::jsonb, 'promoter_ids', '[]'::jsonb, 'dj_ids', '[]'::jsonb, 'date_from', fri, 'date_to', fri + 2), fri)
+  values ('roundup', 'This weekend, ' || trim(to_char(thu, 'Mon')) || ' ' || extract(day from thu)::int,
+          jsonb_build_object('venue_ids', '[]'::jsonb, 'promoter_ids', '[]'::jsonb, 'dj_ids', '[]'::jsonb, 'date_from', thu, 'date_to', thu + 3), thu)
   on conflict do nothing
   returning id into sid;
   if sid is null then
-    select id into sid from public.social_sets where kind = 'roundup' and weekend_start = fri;
+    select id into sid from public.social_sets where kind = 'roundup' and weekend_start = thu;
     return jsonb_build_object('roundup', 'exists', 'id', sid);
   end if;
   perform public.he_social_write_items(sid, ids);
   update public.social_sets set content_hash = public.he_social_hash(sid) where id = sid;
   insert into public.notifications (user_id, kind, title, body)
   select a.user_id, 'social_roundup', 'This weekend is ready to review',
-         cardinality(ids) || ' events for ' || to_char(fri, 'Mon DD') || '–' || to_char(fri + 2, 'Mon DD')
+         cardinality(ids) || ' events for ' || to_char(thu, 'Mon DD') || '–' || to_char(thu + 3, 'Mon DD')
          || case when total > 10 then ' (first 10 of ' || total || ')' else '' end || '. Approve it before it posts.'
     from public.app_admins a;
-  perform public.he_social_audit('social_roundup_create', sid, jsonb_build_object('weekend_start', fri, 'event_ids', to_jsonb(ids), 'matched', total));
-  return jsonb_build_object('roundup', 'created', 'id', sid, 'weekend_start', fri, 'events', cardinality(ids), 'matched', total);
+  perform public.he_social_audit('social_roundup_create', sid, jsonb_build_object('weekend_start', thu, 'weekend_end', thu + 3, 'event_ids', to_jsonb(ids), 'matched', total));
+  return jsonb_build_object('roundup', 'created', 'id', sid, 'weekend_start', thu, 'weekend_end', thu + 3, 'events', cardinality(ids), 'matched', total);
 end $$;
 
 -- Read-only payload for GET /api/social/status (admin check happens in the function via he_is_admin).

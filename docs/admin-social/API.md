@@ -3,7 +3,7 @@
 Backend implemented on branch `feat/admin-social-posting` (STEP 2). Deploy steps: `DEPLOY.md`. Section 0 lists every change from the STEP 1 contract; where a later section disagrees with section 0, section 0 wins.
 Rebuild: `realdjthinman-prog/highenergygrok`.
 
-This is an **admin-only** tool: an admin filters events (venue, promoter, DJ, date; filters combine), picks and reorders them into a set, previews one flyer per slide, and posts or schedules the set to the brand Facebook Page (multi-photo post) or Instagram Business account (single image or carousel). A Tuesday cron builds a weekend roundup draft (Fri–Sun, America/Detroit) that the admin must approve before it posts.
+This is an **admin-only** tool: an admin filters events (venue, promoter, DJ, date; filters combine), picks and reorders them into a set, previews one flyer per slide, and posts or schedules the set to the brand Facebook Page (multi-photo post) or Instagram Business account (single image or carousel). A Tuesday cron builds a weekend roundup draft (Thu–Sun, America/Detroit) that the admin must approve before it posts.
 
 Instagram removal from the public share arc is UI work and is out of scope here.
 
@@ -21,10 +21,12 @@ Instagram removal from the public share arc is UI work and is out of scope here.
 8. **`/api/social/slide`** needs the admin `Authorization` header like every other action, so it cannot be an `<img src>`. Use the URLs from `POST /api/social/preview` (public R2 URLs) for `<img>`.
 9. **`/api/social/post` response**: `{ set_id, set_status, posts: [social_post_status rows], results: [{ id, platform, status, external_id?, permalink?, error?, warning? }], dry_run? }`. HTTP 200 even when a platform failed; check `results[].status`.
 10. **Tick** claims at most 2 posts per run (60 s limit), marks rows stuck in `posting` > 15 min as `failed` (`interrupted: … check the Page / Instagram before posting again`), and requeues an Instagram publishing-limit hit one hour later.
-11. **Roundup**: built on Tuesday from 09:00 Detroit, with Wednesday/Thursday catch-up if a tick was missed. Max 10 events, ordered by day, start time, title. `social_roundup_ensure` returns `created | exists | skipped | empty`. `social_roundup_approve(…, 'now')` → then `POST /api/social/post { set_id }` claims those rows (or the next tick does).
+11. **Roundup**: Thu–Sun (`weekend_start` is the Thursday, `weekend_end = weekend_start + 3`). Built on Tuesday from 09:00 Detroit. Catch-up: Wednesday all day, or Thursday before the first shareable Thursday event starts (all day Thursday if none have a start time). Never builds Friday or later. Max 10 events, ordered by day, start time, title. Name is `This weekend, {Mon D}` using the Thursday. `social_roundup_ensure` returns `created | exists | skipped | empty`. `social_roundup_approve(…, 'now')` → then `POST /api/social/post { set_id }` claims those rows (or the next tick does).
 12. **Content drift**: if an event in a scheduled set changes (title, date, time, venue, flyer, lineup, tiers, status) the tick fails that row with `needs_review: …`, flags the set `needs_review`, and notifies admins (`notifications.kind = 'social_needs_review'`). `POST /api/social/post` returns `409 needs_review`. Fix: `social_update_set(id)` (re-save), then post/schedule again.
 13. **Error codes** (HTTP from Vercel; RPC message prefix from Supabase): `validation` 400, `unauthorized` 401, `forbidden` (`Admins only`, SQLSTATE 42501) 403, `not_found` 404, `conflict` / `needs_review` / `not_ready` / `not_approvable` 409, `no_flyer` / `event_not_shareable` 422, `not_configured` 500. Per-post errors inside `results[].error`: `meta_invalid` (token/permission — fix in Business Manager), `meta_rate_limited`, `meta_timeout`, `meta_error`, `meta_not_configured`, `validation` (e.g. caption over 2200 for Instagram), `no_flyer`.
 14. **`social_filter_options`** returns `{ venues: [{id,name,count}], promoters: [...], djs: [...] }` (no date facet; dates are a range picker); counts on one dimension apply the other dimensions' filters (not its own). Zero-count options are omitted. **`social_search_events`** returns at most 100 cards ordered by day, start time, title.
+15. **`caption_edited`** (boolean on the set, also in `social_get_set`). False until the admin saves a non-empty `p_caption`. `p_caption_auto: true` (or an empty `p_caption`) clears it. Auto captions are not stored (`caption` is null); they are built at post time and by `POST /api/social/caption` from the current item order. **`social_reorder_set`**: if `caption_edited` is false, `caption` stays null so the next caption/post uses the new order — after reorder, the UI should call `POST /api/social/caption` (or `buildCaption` from `src/lib/socialCaption.js`) with the new `event_ids` to refresh the box. If `caption_edited` is true, the hand-typed caption is left alone.
+16. **Ticket line** in the caption uses `ticket_price_raw` when present (flyer text copied exactly, e.g. `FREE BEFORE 10PM`). Otherwise structured tiers: the printed label, plus a `$` price only when the stored price is > 0. Never append `(Free)` or invent `Free` from a null or a 0 that was not printed. The invented legacy `General Admission / $0 / 100` tier is omitted.
 
 ---
 
@@ -83,11 +85,12 @@ One share set: a named, ordered list of events plus the last filter, the caption
 | `name` | `text not null` | e.g. `"This weekend"` or `"Club Caribbean, Dec 12"` |
 | `status` | `text not null default 'draft'` | `draft` \| `scheduled` \| `posting` \| `posted` \| `failed` \| `cancelled`. `cancelled` is set when a schedule is cancelled (the listed set of statuses plus this one). |
 | `filter` | `jsonb not null default '{}'` | Last filter used to search, for display only. Shape: `{ "venue_ids": uuid[], "promoter_ids": uuid[], "dj_ids": uuid[], "date_from": "YYYY-MM-DD", "date_to": "YYYY-MM-DD" }` |
+| `caption_edited` | `boolean not null default false` | True only when the admin typed the caption. Auto captions stay `caption = null` and follow set order. |
 | `caption` | `text` | Built from flyer fields. Admin may edit before post. |
 | `include_hashtags` | `boolean not null default false` | Hashtags stay off unless the admin turns them on. |
 | `platforms` | `text[] not null default '{}'` | Intended targets, set at schedule or post time: `facebook`, `instagram`. |
 | `scheduled_for` | `timestamptz` | When a schedule is active. |
-| `weekend_start` | `date` | Roundups only: the Friday of that weekend. Unique among `kind = 'roundup'` rows. |
+| `weekend_start` | `date` | Roundups only: the Thursday of that weekend (Thu–Sun). Unique among `kind = 'roundup'` rows. |
 | `content_hash` | `text` | Hash of ordered event ids plus each event's title, date, venue and flyer url. Rechecked at approve and post. |
 | `needs_review` | `boolean not null default false` | True when a later hash does not match (lineup or flyer changed). |
 | `approved_at` | `timestamptz` | Roundups must be approved before post or schedule. |
@@ -193,7 +196,7 @@ Each event contributes, omitting empty lines:
 2. Date and time, same wording the card uses (`formatDay` + `formatTimeRange`, America/Detroit)
 3. Venue and city
 4. `"With "` plus lineup names as printed (`event_people.raw_name` or `people.name`), entertainers first, then promoters if present
-5. Printed ticket line only when a printed label or price exists. Never "Free" unless the flyer stored that word
+5. Printed ticket line: `ticket_price_raw` when present (exact flyer wording, e.g. `FREE BEFORE 10PM`); otherwise the printed label and a `$` price only when the stored price is > 0. Never append `(Free)` or invent `Free` from a null or a 0 that was not printed
 6. The event link: `{origin}/e/{id}`
 
 Events are listed in set order, separated by a blank line. Hashtags are **off** by default. If `include_hashtags` is true, a last line of hashtags is built only from printed venue and lineup names (spaces and punctuation stripped, `#` prefixed). No genre or brand tags are added.
@@ -297,17 +300,20 @@ Creates a `kind = 'manual'` draft, items in the given order, and a generated cap
 
 Then the client loads the full set with `social_get_set`.
 
-### 7.4 `social_update_set(p_id uuid, p_name text default null, p_caption text default null, p_include_hashtags boolean default null, p_event_ids uuid[] default null, p_filter jsonb default null)`
+### 7.4 `social_update_set(p_id uuid, p_name text default null, p_caption text default null, p_include_hashtags boolean default null, p_event_ids uuid[] default null, p_filter jsonb default null, p_caption_auto boolean default false)`
 
-Null arguments are left unchanged. Passing `p_event_ids` replaces members (1–10, shareable) and rebuilds the caption only when `p_caption` is also null. A set in `posting` or `posted` cannot be edited (`conflict`). Regenerating the caption (hashtags toggle, or event list change without a caption override) follows section 5.
+Null arguments are left unchanged. A non-empty `p_caption` is stored as a hand-edited override and sets `caption_edited = true`. `p_caption_auto = true` (or an empty `p_caption`) clears the override (`caption` null, `caption_edited = false`). Passing `p_event_ids` replaces members (1–10, shareable). A set in `posting` or `posted` cannot be edited (`conflict`). Saving re-hashes and clears `needs_review`.
 
 Returns the same object as `social_get_set`.
 
 ### 7.5 `social_reorder_set(p_id uuid, p_event_ids uuid[])`
 
-`p_event_ids` must be exactly the current members in the new order. Updates `sort_order`, rebuilds `content_hash`, and rebuilds the caption only if the admin has not edited it (if `caption` still matches the last generated text; implementation stores no extra flag — it rebuilds only when `p_rebuild_caption` is true; the UI sends that when the caption field is untouched). To keep this simple: **reorder does not change the caption**. The admin can press Rebuild caption.
+`p_event_ids` must be exactly the current members in the new order. Updates `sort_order` and `content_hash`.
 
-Returns `social_get_set`.
+- If `caption_edited` is **false** (the default): `caption` stays null (`caption_is_auto: true`). The auto caption always follows the new order — it is built at post time and by `POST /api/social/caption`. After reorder, the UI should refresh the caption box with `POST /api/social/caption { event_ids: <new order>, include_hashtags }` (or `buildCaption` from `src/lib/socialCaption.js`).
+- If `caption_edited` is **true**: the hand-typed `caption` is left alone.
+
+Returns `social_get_set` (includes `caption_edited` and `caption_is_auto`).
 
 ### 7.6 `social_get_set(p_id uuid)` / `social_list_sets(p_kind text default null, p_limit int default 20, p_offset int default 0)`
 
@@ -327,10 +333,13 @@ Returns `social_get_set`.
     "date_to": "2026-12-13"
   },
   "caption": "Best of the Best 2026\nSat, Dec 12 at 9 PM – 2 AM\nClub Caribbean, Detroit\nWith DJ Pressure\nhttps://highenergygrok.vercel.app/e/a1111111-0000-4000-8000-000000000001",
+  "caption_is_auto": true,
+  "caption_edited": false,
   "include_hashtags": false,
   "platforms": [],
   "scheduled_for": null,
   "weekend_start": null,
+  "weekend_end": null,
   "content_hash": "9f3c…",
   "needs_review": false,
   "approved_at": null,
@@ -380,9 +389,9 @@ Cancels every `scheduled` post on the set and sets the set to `cancelled`. Alrea
 
 ### 7.10 `social_roundup_get()`
 
-Returns this week's roundup (the Friday after the most recent Tuesday, or the draft whose `weekend_start` is that Friday). `null` if the Tuesday tick has not created it yet.
+Returns the nearest roundup whose Sunday (`weekend_start + 3`) is today or later. `null` if the Tuesday tick has not created it yet.
 
-Same shape as `social_get_set`. Also includes `"weekend_end": "2026-12-13"`.
+Same shape as `social_get_set`, including `"weekend_start": "2026-12-10"` (the Thursday) and `"weekend_end": "2026-12-13"` (Sunday).
 
 ### 7.11 `social_roundup_approve(p_id uuid, p_platforms text[], p_when text)`
 
@@ -402,7 +411,7 @@ Same shape as `social_get_set`. Also includes `"weekend_end": "2026-12-13"`.
 
 ### 7.12 Internal (service role / tick only)
 
-`social_roundup_ensure()` — if today is Tuesday, 09:00 or later, America/Detroit, and no row exists for this coming Friday, insert a `kind = 'roundup'` draft named `"This weekend, {Mon D}"`, members = all shareable events from that Friday through Sunday, ordered by date then title, caption generated, and an in-app `notifications` row for each `app_admins` user (`kind = 'social_roundup'`, title `"This weekend is ready to review"`). Idempotent. Returns the set id or the existing one. **Coming weekend** = the Fri–Sun that follows that Tuesday (Tuesday 8 Dec → Fri 11–Sun 13 Dec). Hidden, cancelled, postponed, discontinued, removed, and flyer-less events are excluded.
+`social_roundup_ensure()` — if today is Tuesday, 09:00 or later, America/Detroit (or a Wednesday catch-up, or Thursday before the first Thursday event starts), and no row exists for this coming Thursday, insert a `kind = 'roundup'` draft named `"This weekend, {Mon D}"` using that Thursday, members = all shareable events from that Thursday through Sunday, ordered by day, start time, title, and an in-app `notifications` row for each `app_admins` user (`kind = 'social_roundup'`, title `"This weekend is ready to review"`). Idempotent. Never builds Friday or later. Returns `{ roundup, id?, weekend_start, weekend_end }`. **Coming weekend** = the Thu–Sun that follows that Tuesday (Tuesday 8 Dec → Thu 10–Sun 13 Dec). Hidden, cancelled, postponed, discontinued, removed, and flyer-less events are excluded.
 
 `social_posts_claim_due(p_limit int default 5)` — `SELECT … FOR UPDATE SKIP LOCKED` on `status = 'scheduled' AND scheduled_for <= now()`, set `status = 'posting'`, `claimed_at = now()`, increment `attempt`, return the rows. This is the only way a post enters `posting`.
 

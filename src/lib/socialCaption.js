@@ -14,26 +14,28 @@ export const IG_CAPTION_MAX = 2200
 export const MAX_HASHTAGS = 30
 
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
-const printedFree = (raw) => /\bfree\b/i.test(String(raw ?? ''))
 // The old app saved a made-up "General Admission / $0 / 100" tier when the flyer printed none. Never show it.
-const isLegacyDefaultTier = (t, raw) => /^general admission$/i.test(t.name) && (t.price === 0 || t.price === null)
-  && !/general admission/i.test(String(raw ?? ''))
+const isLegacyDefaultTier = (t) => /^general admission$/i.test(t.name) && (t.price === 0 || t.price === null)
 
 const money = (p) => `$${Number.isInteger(p) ? p : p.toFixed(2)}`
 
-// One printed tier as text, or '' when nothing printed is left. Price 0 is "Free" only if the flyer text says FREE.
-export function tierText(t, raw) {
+// One structured tier as text. The label is copied as stored. A numeric price is shown only when it is > 0 (a printed
+// amount). Never append "Free", "(Free)", or any other derived word — a 0 or null is not a printed price.
+export function tierText(t) {
   const name = clean(t?.name ?? t?.label)
   const p = priceOf(t)
-  const price = p === null ? '' : p === 0 ? (printedFree(raw) ? 'Free' : '') : money(p)
+  const price = p !== null && p > 0 ? money(p) : ''
   return [name, price].filter(Boolean).join(' ')
 }
 
+// Prefer ticket_price_raw: that is the flyer text copied character-for-character (e.g. "FREE BEFORE 10PM").
+// Fall back to structured tiers only when no raw text was stored.
 export function ticketLine(card) {
-  const raw = card?.ticket_price_raw
+  const raw = clean(card?.ticket_price_raw)
+  if (raw) return raw
   const parts = cleanTiers(card?.ticket_pricing_tiers)
-    .filter(t => !isLegacyDefaultTier(t, raw))
-    .map(t => tierText(t, raw))
+    .filter(t => !isLegacyDefaultTier(t))
+    .map(t => tierText(t))
     .filter(Boolean)
   return [...new Set(parts)].join(' · ')
 }

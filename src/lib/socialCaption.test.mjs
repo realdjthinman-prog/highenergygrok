@@ -21,17 +21,23 @@ assert.doesNotMatch(noTiers, /free|\$|general admission|tickets?|ga\b|link in bi
 
 // the old app's invented default tier is never shown
 assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'General Admission', price: 0, quantity: 100 }] }), '')
-// ...unless the flyer text actually printed it
-assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'General Admission', price: 0 }], ticket_price_raw: 'General Admission FREE' }), 'General Admission Free')
-// price 0 without a printed FREE: price dropped, never "Free"
-assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'Door', price: 0 }], ticket_price_raw: '$0 door' }), 'Door')
+assert.doesNotMatch(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'General Admission', price: 0, quantity: 100 }] }), /free|\(free\)/i)
+// flyer raw text is copied exactly — never rewritten as "Free" or with "(Free)" appended
+assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'General Admission', price: 0 }], ticket_price_raw: 'FREE BEFORE 10PM' }), 'FREE BEFORE 10PM')
+assert.equal(ticketLine({ ...base, ticket_price_raw: 'GA $20 | VIP $40' }), 'GA $20 | VIP $40')
+assert.equal(ticketLine({ ...base, ticket_price_raw: '  FREE B4 11  ' }), 'FREE B4 11')
+assert.doesNotMatch(ticketLine({ ...base, ticket_price_raw: 'FREE BEFORE 10PM' }), /\(Free\)|\(free\)/)
+// a structured tier whose label already says FREE is shown as printed, with no derived suffix
+assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'FREE BEFORE 10PM', price: 0 }] }), 'FREE BEFORE 10PM')
+// price 0 / null without printed raw text: show the label only, never invent "Free"
+assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'Door', price: 0 }] }), 'Door')
 assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: '', price: 0 }] }), '')
-assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: '', price: 0 }], ticket_price_raw: 'FREE B4 11' }), 'Free')
-// null price is not zero
 assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'VIP', price: null }] }), 'VIP')
-// printed prices and labels come through as printed, no label invented for a bare price
+assert.doesNotMatch(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'VIP', price: 0 }] }), /free|\(Free\)/i)
+// printed prices and labels come through; no label invented for a bare price; no "(Free)" wrapper
 assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ name: 'Early Bird', price: 20 }, { name: '', price: 35.5 }] }), 'Early Bird $20 · $35.50')
-assert.doesNotMatch(ticketLine({ ...base, ticket_pricing_tiers: [{ price: 15 }] }), /ticket|general|ga/i)
+assert.equal(ticketLine({ ...base, ticket_pricing_tiers: [{ price: 15 }] }), '$15')
+assert.doesNotMatch(ticketLine({ ...base, ticket_pricing_tiers: [{ price: 15 }] }), /ticket|general|ga|\(Free\)/i)
 
 // lineup: placeholders skipped, dupes removed, empty -> no line
 assert.equal(lineupLine({ entertainers: [{ name: 'Unnamed entertainer 1' }, { name: 'DJ X' }], promoters: [{ name: 'dj x' }] }), 'With DJ X')

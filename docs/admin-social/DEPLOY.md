@@ -36,7 +36,7 @@ No token, key or secret is stored in the database.
 | `CRON_SECRET` | long random string, e.g. `openssl rand -hex 32`. Vercel sends it to the cron as `Authorization: Bearer …`. Already set if `/api/storage-sweep` runs; the same value is reused. |
 | `SUPABASE_SERVICE_ROLE_KEY` | already set (storage sweep, media upload) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE` | already set for media; slides go to `social/slides/…` in the same bucket. `R2_PUBLIC_BASE` must be public https (Meta downloads the slides from it). |
-| `PUBLIC_SITE_ORIGIN` | optional, default `https://highenergygrok.vercel.app`; used for the `/e/{id}` links in captions |
+| `PUBLIC_SITE_ORIGIN` | `https://highenergygrok.vercel.app` (the live site origin; there is no custom domain in the repo yet). Used for the `/e/{id}` links in captions. Change this to the custom domain when one is attached. |
 
 Redeploy after changing env vars.
 
@@ -74,7 +74,7 @@ With dry run on, every Graph request is written to the function log (Vercel → 
 
 ## 6. Day to day
 
-- Tuesday 09:00 Detroit (first tick after it): the weekend roundup draft is built for Fri–Sun and admins get an in-app notification. It never posts until an admin approves it (`social_roundup_approve`).
+- Tuesday 09:00 Detroit (first tick after it): the weekend roundup draft is built for Thu–Sun and admins get an in-app notification. Catch-up ticks on Wednesday, or Thursday before the first Thursday event starts, will build it if Tuesday was missed; nothing is built Friday or later. It never posts until an admin approves it (`social_roundup_approve`).
 - A failed post shows `error` on its row; fix the cause and post again (a new idempotency key is used; a platform that already posted is refused).
 - A row left `posting` for 15 minutes becomes `failed` with `interrupted: …`. **Check the Page / Instagram before posting again**: Meta may have published it.
 - Turn the feature off: remove the cron entry or unset `META_SYSTEM_USER_TOKEN` (posts then fail with `meta_not_configured`; nothing is sent).

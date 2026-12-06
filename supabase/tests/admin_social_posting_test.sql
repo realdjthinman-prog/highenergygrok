@@ -140,17 +140,22 @@ do $$ declare r jsonb; sid uuid; begin
                                 '{"venue_ids":[]}');
   sid := (r->>'id')::uuid; insert into ids values ('set', sid);
   r := public.social_get_set(sid);
-  assert r->>'status' = 'draft' and (r->>'caption_is_auto')::boolean and not (r->>'include_hashtags')::boolean, 'draft, auto caption, hashtags off';
+  assert r->>'status' = 'draft' and (r->>'caption_is_auto')::boolean and not (r->>'caption_edited')::boolean and not (r->>'include_hashtags')::boolean, 'draft, auto caption, hashtags off';
   assert (select string_agg(i->>'event_id', ',' order by (i->>'sort_order')::int) from jsonb_array_elements(r->'items') i)
        = 'eeeeeeee-0000-4000-8000-000000000001,eeeeeeee-0000-4000-8000-000000000002,eeeeeeee-0000-4000-8000-000000000003', 'order kept';
   r := public.social_reorder_set(sid, array['eeeeeeee-0000-4000-8000-000000000003','eeeeeeee-0000-4000-8000-000000000001','eeeeeeee-0000-4000-8000-000000000002']::uuid[]);
   assert r->'items'->0->>'event_id' = 'eeeeeeee-0000-4000-8000-000000000003' and r->'items'->2->>'event_id' = 'eeeeeeee-0000-4000-8000-000000000002', 'reordered';
+  assert (r->>'caption_is_auto')::boolean and not (r->>'caption_edited')::boolean and r->>'caption' is null, 'reorder of an auto caption keeps it auto (new order is used at post / caption time)';
   assert pg_temp.errs(format($q$select public.social_reorder_set('%s', array['eeeeeeee-0000-4000-8000-000000000001']::uuid[])$q$, sid)) ~ '^validation: send exactly', 'reorder must hold every member';
   assert pg_temp.errs(format($q$select public.social_reorder_set('%s', array['eeeeeeee-0000-4000-8000-000000000001','eeeeeeee-0000-4000-8000-000000000002','eeeeeeee-0000-4000-8000-000000000004']::uuid[])$q$, sid)) ~ '^validation:', 'reorder cannot swap in another event';
   r := public.social_update_set(sid, p_caption => 'Hand-written');
-  assert r->>'caption' = 'Hand-written' and not (r->>'caption_is_auto')::boolean, 'override';
+  assert r->>'caption' = 'Hand-written' and not (r->>'caption_is_auto')::boolean and (r->>'caption_edited')::boolean, 'override';
+  r := public.social_reorder_set(sid, array['eeeeeeee-0000-4000-8000-000000000001','eeeeeeee-0000-4000-8000-000000000003','eeeeeeee-0000-4000-8000-000000000002']::uuid[]);
+  assert r->>'caption' = 'Hand-written' and (r->>'caption_edited')::boolean, 'hand-edited caption is left alone on reorder';
   r := public.social_update_set(sid, p_caption_auto => true);
-  assert (r->>'caption_is_auto')::boolean, 'back to auto';
+  assert (r->>'caption_is_auto')::boolean and not (r->>'caption_edited')::boolean and r->>'caption' is null, 'back to auto';
+  r := public.social_reorder_set(sid, array['eeeeeeee-0000-4000-8000-000000000003','eeeeeeee-0000-4000-8000-000000000001','eeeeeeee-0000-4000-8000-000000000002']::uuid[]);
+  assert r->'items'->0->>'event_id' = 'eeeeeeee-0000-4000-8000-000000000003' and (r->>'caption_is_auto')::boolean, 'restored order, still auto';
   assert (public.social_list_sets('manual')->>'total')::int = 1, 'list';
   assert pg_temp.errs($q$select public.social_list_sets('bogus')$q$) ~ '^validation', 'list kind';
 end $$;
@@ -292,17 +297,24 @@ do $$
 declare
   today date := public.he_social_today();
   tue date := today + ((2 - extract(isodow from today)::int + 7) % 7) + 7;   -- a Tuesday 1-2 weeks out
-  fri date := tue + 3; r jsonb; sid uuid;
+  thu date := tue + 2; r jsonb; sid uuid; g jsonb;
 begin
   perform pg_temp.as_user(null);
   insert into public.events (id, title, venue, venue_id, event_date, start_time, flyer_url, status) values
-    ('eeeeeeee-0000-4000-8000-000000000101', 'Thu Before', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (fri - 1)::text::timestamptz, '21:00', '/storage/flyers/t.jpg', 'active'),
-    ('eeeeeeee-0000-4000-8000-000000000102', 'Fri Night', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (fri)::text::timestamptz, '21:00', '/storage/flyers/f1.jpg', 'active'),
-    ('eeeeeeee-0000-4000-8000-000000000103', 'Sat Late', 'Hall Beta', 'dddddddd-0000-4000-8000-000000000002', (fri + 1)::text::timestamptz, '23:00', '/storage/flyers/s1.jpg', 'active'),
-    ('eeeeeeee-0000-4000-8000-000000000104', 'Sat Early', 'Hall Beta', 'dddddddd-0000-4000-8000-000000000002', (fri + 1)::text::timestamptz, '19:00', '/storage/flyers/s2.jpg', 'active'),
-    ('eeeeeeee-0000-4000-8000-000000000105', 'Sun Day', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (fri + 2)::text::timestamptz, null, '/storage/flyers/u1.jpg', 'active'),
-    ('eeeeeeee-0000-4000-8000-000000000106', 'Mon After', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (fri + 3)::text::timestamptz, null, '/storage/flyers/m1.jpg', 'active'),
-    ('eeeeeeee-0000-4000-8000-000000000107', 'Sat Cancelled', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (fri + 1)::text::timestamptz, null, '/storage/flyers/x1.jpg', 'cancelled');
+    ('eeeeeeee-0000-4000-8000-000000000101', 'Wed Before', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (thu - 1)::text::timestamptz, '21:00', '/storage/flyers/t.jpg', 'active'),
+    ('eeeeeeee-0000-4000-8000-000000000108', 'Thu Night', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (thu)::text::timestamptz, '21:00', '/storage/flyers/th.jpg', 'active'),
+    ('eeeeeeee-0000-4000-8000-000000000102', 'Fri Night', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (thu + 1)::text::timestamptz, '21:00', '/storage/flyers/f1.jpg', 'active'),
+    ('eeeeeeee-0000-4000-8000-000000000103', 'Sat Late', 'Hall Beta', 'dddddddd-0000-4000-8000-000000000002', (thu + 2)::text::timestamptz, '23:00', '/storage/flyers/s1.jpg', 'active'),
+    ('eeeeeeee-0000-4000-8000-000000000104', 'Sat Early', 'Hall Beta', 'dddddddd-0000-4000-8000-000000000002', (thu + 2)::text::timestamptz, '19:00', '/storage/flyers/s2.jpg', 'active'),
+    ('eeeeeeee-0000-4000-8000-000000000105', 'Sun Day', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (thu + 3)::text::timestamptz, null, '/storage/flyers/u1.jpg', 'active'),
+    ('eeeeeeee-0000-4000-8000-000000000106', 'Mon After', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (thu + 4)::text::timestamptz, null, '/storage/flyers/m1.jpg', 'active'),
+    ('eeeeeeee-0000-4000-8000-000000000107', 'Sat Cancelled', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (thu + 2)::text::timestamptz, null, '/storage/flyers/x1.jpg', 'cancelled'),
+    -- week after: a Thursday event at 21:00, used for the "before / after events start" catch-up
+    ('eeeeeeee-0000-4000-8000-000000000201', 'Next Thu', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (thu + 7)::text::timestamptz, '21:00', '/storage/flyers/n1.jpg', 'active'),
+    -- two weeks after: Thursday event at 21:00, no earlier tick, so a 21:00 Thursday tick must skip
+    ('eeeeeeee-0000-4000-8000-000000000301', 'Later Thu', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (thu + 14)::text::timestamptz, '21:00', '/storage/flyers/l1.jpg', 'active'),
+    -- three weeks after: Thursday event with no start time — catch-up is allowed all day Thursday
+    ('eeeeeeee-0000-4000-8000-000000000401', 'Open Thu', 'Club Alpha', 'dddddddd-0000-4000-8000-000000000001', (thu + 21)::text::timestamptz, null, '/storage/flyers/o1.jpg', 'active');
   perform pg_temp.as_user('service_role');
   r := public.social_roundup_ensure((tue::text || ' 08:59 America/Detroit')::timestamptz);
   assert r->>'roundup' = 'skipped', 'before 9 AM Tuesday: ' || r;
@@ -311,22 +323,36 @@ begin
   r := public.social_roundup_ensure(((tue + 3)::text || ' 12:00 America/Detroit')::timestamptz);
   assert r->>'roundup' = 'skipped', 'Friday skipped';
   r := public.social_roundup_ensure((tue::text || ' 09:00 America/Detroit')::timestamptz);
-  assert r->>'roundup' = 'created' and (r->>'weekend_start')::date = fri, 'created at 9 AM: ' || r;
+  assert r->>'roundup' = 'created' and (r->>'weekend_start')::date = thu and (r->>'weekend_end')::date = thu + 3, 'created at 9 AM: ' || r;
   sid := (r->>'id')::uuid; insert into ids values ('roundup', sid);
+  assert (select name from public.social_sets where id = sid)
+       = 'This weekend, ' || trim(to_char(thu, 'Mon')) || ' ' || extract(day from thu)::int, 'name uses the Thursday';
   assert (select string_agg(e.title, ',' order by i.sort_order) from public.social_set_items i join public.events e on e.id = i.event_id where i.set_id = sid)
-       = 'Fri Night,Sat Early,Sat Late,Sun Day', 'Fri..Sun only, by day then time, cancelled out';
+       = 'Thu Night,Fri Night,Sat Early,Sat Late,Sun Day', 'Thu..Sun only, by day then time, cancelled and Wed/Mon out';
   r := public.social_roundup_ensure(((tue + 1)::text || ' 10:00 America/Detroit')::timestamptz);
   assert r->>'roundup' = 'exists' and (r->>'id')::uuid = sid, 'once per weekend (Wednesday catch-up sees it)';
+  r := public.social_roundup_ensure(((tue + 2)::text || ' 08:00 America/Detroit')::timestamptz);
+  assert r->>'roundup' = 'exists', 'Thursday morning before events start still sees it';
   assert (select count(*) from public.notifications where kind = 'social_roundup' and user_id = '00000000-0000-4000-a000-000000000013') = 1, 'admin told once';
-  -- the week after: Wednesday catch-up builds it if Tuesday was missed
-  r := public.social_roundup_ensure(((tue + 8)::text || ' 10:00 America/Detroit')::timestamptz);
-  assert r->>'roundup' in ('created', 'empty') and (r->>'weekend_start')::date = fri + 7, 'missed Tuesday caught up on Wednesday: ' || r;
+  -- the week after: Thursday 20:59 (before the 21:00 event) builds it if Tuesday was missed
+  r := public.social_roundup_ensure(((thu + 7)::text || ' 20:59 America/Detroit')::timestamptz);
+  assert r->>'roundup' = 'created' and (r->>'weekend_start')::date = thu + 7, 'missed Tuesday caught up Thursday before events start: ' || r;
+  -- two weeks after: Thursday 21:00 is at/after the event start — do not build, and Friday cannot catch up
+  r := public.social_roundup_ensure(((thu + 14)::text || ' 21:00 America/Detroit')::timestamptz);
+  assert r->>'roundup' = 'skipped', 'Thursday at event start is too late: ' || r;
+  r := public.social_roundup_ensure(((thu + 15)::text || ' 10:00 America/Detroit')::timestamptz);
+  assert r->>'roundup' = 'skipped', 'do not build after Thursday';
+  assert not exists (select 1 from public.social_sets where kind = 'roundup' and weekend_start = thu + 14), 'no late roundup row';
+  -- three weeks after: no start time, so all day Thursday is allowed
+  r := public.social_roundup_ensure(((thu + 21)::text || ' 23:00 America/Detroit')::timestamptz);
+  assert r->>'roundup' = 'created' and (r->>'weekend_start')::date = thu + 21, 'no start time: catch-up all day Thursday: ' || r;
   assert pg_temp.errs(format($q$select public.social_post_begin('%s', array['instagram'])$q$, sid)) ~ '^not_ready', 'unapproved roundup cannot post';
 end $$;
 select pg_temp.as_user('authenticated', '00000000-0000-4000-a000-000000000013'); set local role authenticated;
 do $$ declare sid uuid := (select v from ids where k = 'roundup'); r jsonb; begin
   r := public.social_roundup_get();
   assert r is not null and (r->>'kind') = 'roundup' and (r->>'item_count')::int >= 1, 'roundup_get returns the nearest roundup';
+  assert (r->>'weekend_end')::date = (r->>'weekend_start')::date + 3, 'weekend_end is Sunday (start + 3): ' || r;
   assert pg_temp.errs(format($q$select public.social_schedule('%s', array['instagram'], now() + interval '1 day')$q$, sid)) ~ '^not_ready', 'schedule needs approval';
   assert pg_temp.errs(format($q$select public.social_roundup_approve('%s', array['instagram'], 'yesterday-ish')$q$, sid)) ~ '^validation', 'bad when';
   assert coalesce(pg_temp.errs(format($q$select public.social_roundup_approve('%s', array['instagram'], 'now')$q$, (select v from ids where k = 'solo'))), 'null') ~ '^not_approvable', 'manual set not approvable: ' || coalesce(pg_temp.errs(format($q$select public.social_roundup_approve('%s', array['instagram'], 'now')$q$, (select v from ids where k = 'solo'))), 'null');
