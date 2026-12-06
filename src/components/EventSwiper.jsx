@@ -13,17 +13,19 @@ import { eventTitle } from '../lib/text'
 import { ticketAction } from '../lib/ticketAction'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
-import { loadSavedIds, toggleSaved, withSaved, missingTable } from '../lib/savedEvents'
+import { missingTable } from '../lib/savedEvents'
+import { savedStore, useSaved } from '../lib/savedStore'
+import { showToast } from '../lib/toast'
 import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
 import ShareFloat from './ShareFloat'
 import TicketSheet from './TicketSheet'
-import SignInPanel from './SignInPanel'
-import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon, CloseIcon } from './Icons'
+import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
 import StickyHeadingBar from './StickyHeadingBar'
 import { buildTabs } from '../lib/timelineTabs'
+import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, one full-width
@@ -31,8 +33,6 @@ import { buildTabs } from '../lib/timelineTabs'
 // release Embla 8 uses its own hard-coded speed 25. We used to force 16 on release, which felt rigid. 30 is a
 // touch softer than that default so the card eases into place; the last half-pixel still snaps in one step so
 // text does not creep.
-const SNAP_DURATION = 28
-const RELEASE_DURATION = 30
 
 export default function EventSwiper({ events, focusId, onEventChanged }) {
   const [now, setNow] = useState(() => new Date())
@@ -84,14 +84,8 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const actionsRef = useRef(null)
   const headingRef = useRef(null)
   const shareBtnRef = useRef(null)
-  const [signInFor, setSignInFor] = useState(null)
-  const [saved, setSaved] = useState(() => new Set())
-  useEffect(() => {
-    if (!uid) { setSaved(new Set()); return undefined }
-    let live = true
-    loadSavedIds(supabase, uid).then(({ ids }) => { if (live) setSaved(ids) })
-    return () => { live = false }
-  }, [uid])
+  // Saved events: one app-wide store (device when signed out, user_calendar_entries when signed in; see savedStore).
+  const { ids: saved } = useSaved()
   // A one-time nudge on Share the first time anyone opens the app (remembered per device).
   const [cueSeen, setCueSeen] = useState(() => { try { return !!localStorage.getItem('he-share-cue-seen') } catch { return true } })
   const markCueSeen = useCallback(() => { setCueSeen(true); try { localStorage.setItem('he-share-cue-seen', '1') } catch { /* private mode */ } }, [])
@@ -287,20 +281,17 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
     say(ok ? 'Copied' : 'Couldn’t copy the link')
   }, [say])
 
-  // Calendar = save the event to the user's own in-app calendar (user_calendar_entries), not an .ics file.
-  // Signed out: a sign-in prompt that comes back to this event. Optimistic, rolled back on error.
+  // Calendar = save the event to the user's own in-app calendar (My calendar), not an .ics file. Optimistic.
+  // Signed out it saves on this device and offers sign-in to sync (no blocking sign-in sheet).
   const toggleCalendar = useCallback(async (ev) => {
-    if (!uid) { setSignInFor(ev); return }
-    const was = saved.has(ev.id)
-    setSaved(s => withSaved(s, ev.id, !was))
-    const r = await toggleSaved(supabase, { userId: uid, eventId: ev.id, saved: was })
-    if (r.error) {
-      setSaved(s => withSaved(s, ev.id, was))
-      say(missingTable(r.error) ? 'Saving events isn’t switched on yet' : 'Couldn’t update your calendar')
+    const r = await savedStore.toggle(supabase, ev.id)
+    if (r.error) { say(missingTable(r.error) ? 'Saving events isn’t switched on yet' : 'Couldn’t update your calendar'); return }
+    if (r.saved && r.where === 'local' && !uid) {
+      showToast({ text: 'Saved on this phone', actionLabel: 'Sign in to sync', onAction: () => navigate(`/signin?next=${encodeURIComponent('/me/calendar')}`), ms: 4500 })
       return
     }
-    say(was ? 'Removed from your calendar' : 'Saved to your calendar')
-  }, [uid, saved, say])
+    say(r.saved ? 'Saved to your calendar' : 'Removed from your calendar')
+  }, [uid, say, navigate])
 
   // The floating bar acts on the occurrence on screen (falls back to the selected event until the slide reports in).
   const actEv = activeEv && activeEv.index === selected ? activeEv.ev : cur
@@ -440,16 +431,6 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
             })()}
           </div>
         </div>
-      )}
-
-      {signInFor && createPortal(
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" onClick={() => setSignInFor(null)} role="dialog" aria-modal="true" aria-label="Sign in to save events" data-testid="calendar-signin">
-          <div className="relative max-h-[90dvh] w-full max-w-md animate-sheet-in overflow-y-auto rounded-t-2xl pb-[env(safe-area-inset-bottom)]" onClick={(e) => e.stopPropagation()}>
-            <button type="button" onClick={() => setSignInFor(null)} aria-label="Close" className="absolute right-2 top-2 z-10 flex h-11 w-11 items-center justify-center text-muted-foreground"><CloseIcon width="18" height="18" /></button>
-            <SignInPanel next={`/?focus=${encodeURIComponent(signInFor.id)}`} title="Sign in to save events" blurb="Saved events go to your own calendar in High Energy." />
-          </div>
-        </div>,
-        document.body,
       )}
 
       {notice && createPortal(

@@ -1,5 +1,9 @@
 import { NavLink, Link, useLocation } from 'react-router-dom'
-import { EventsIcon, PlusIcon, TicketIcon, UserIcon, CalendarIcon } from './Icons'
+import { useEffect } from 'react'
+import { EventsIcon, PlusIcon, TicketIcon, UserIcon, CalendarIcon, CalendarCheckIcon } from './Icons'
+import { supabase } from '../lib/supabase'
+import { savedStore } from '../lib/savedStore'
+import { showToast } from '../lib/toast'
 import { useAuth } from '../lib/auth'
 import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
@@ -7,15 +11,34 @@ import Toaster from './Toaster'
 import { SearchButton, SearchField } from './HeaderSearch'
 import { useEventSearch } from '../lib/eventSearch'
 
-// Create Event is not in the main menu for regular users (they don't post yet). The centre tab is My calendar.
-// There is no /calendar page on main yet, so this links to /me/events (events the user posted). Admins still get
-// Create Event in the desktop nav; /create stays available at the direct URL for anyone signed in.
+// Menu rule: the bottom bar is the app (universal features), the top bar is personal.
+// Bottom: Events, the Event calendar (every event, public), My Tickets, Profile. Create Event is not in the main menu
+// for regular users (they don't post yet); admins get a small + in the top bar, Create Event on desktop and on Profile.
 const TABS = [
   { to: '/', label: 'Events', Icon: EventsIcon, end: true },
-  { to: '/me/events', label: 'My calendar', Icon: CalendarIcon },
+  { to: '/calendar', label: 'Calendar', Icon: CalendarIcon },
   { to: '/tickets', label: 'My Tickets', Icon: TicketIcon },
   { to: '/profile', label: 'Profile', Icon: UserIcon },
 ]
+
+// Personal, top-right: My calendar (saved events) for everyone, no count badge (undecided); + Create for admins (phones; desktop has the
+// labelled Create Event button in the same bar).
+function PersonalActions({ isAdmin }) {
+  return (
+    <div className="-mr-2 flex items-center md:mr-0">
+      <NavLink to="/me/calendar" aria-label="My calendar" data-testid="top-my-calendar"
+        className={({ isActive }) => `relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md ${isActive ? 'text-brand' : 'text-foreground'}`}>
+        <CalendarCheckIcon width="22" height="22" />
+      </NavLink>
+      {isAdmin && (
+        <NavLink to="/create" aria-label="Create event" data-testid="top-create"
+          className="ml-0.5 flex h-11 w-11 shrink-0 items-center justify-center md:hidden">
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_4px_14px_hsl(var(--brand)/0.35)]"><PlusIcon width="18" height="18" /></span>
+        </NavLink>
+      )}
+    </div>
+  )
+}
 
 function TopBar() {
   const { pathname } = useLocation()
@@ -53,7 +76,10 @@ function TopBar() {
             </NavLink>
           )}
         </nav>
-        {onEvents && <SearchButton />}
+        <div className="flex items-center">
+          {onEvents && <SearchButton />}
+          <PersonalActions isAdmin={isAdmin} />
+        </div>
       </div>
     </header>
   )
@@ -83,11 +109,27 @@ function TabBar() {
   )
 }
 
+// Keeps the saved-events store on the right account: device saves when signed out, the account's rows once signed in
+// (device saves are pushed up on sign-in).
+function SavedSync() {
+  const { ready, user } = useAuth()
+  const uid = user?.id || null
+  useEffect(() => {
+    if (!ready) return
+    savedStore.attach(supabase, uid).then(() => {
+      const n = savedStore.get().synced
+      if (uid && n) showToast({ text: `${n} saved event${n > 1 ? 's' : ''} synced to your calendar`, ms: 3000 })
+    })
+  }, [ready, uid])
+  return null
+}
+
 export default function AppShell({ children }) {
   const { pathname } = useLocation()
   return (
     <div className={pathname === '/' ? '' : 'min-h-[100dvh]'}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>
+      <SavedSync />
       <TopBar />
       {/* key restarts the fade/slide-in on every route change; reduced-motion users get none (see index.css). */}
       <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : 'animate-page-in max-w-5xl px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6'}`}>
