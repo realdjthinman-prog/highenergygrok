@@ -21,6 +21,7 @@ import SignInPanel from './SignInPanel'
 import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon, CloseIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import MediaViewer from './MediaViewer'
+import EventEditSheet from './EventEditSheet'
 import TimelineTabs from './TimelineTabs'
 import { buildTabs, tabForIndex } from '../lib/timelineTabs'
 
@@ -33,7 +34,7 @@ import { buildTabs, tabForIndex } from '../lib/timelineTabs'
 const SNAP_DURATION = 20
 const RELEASE_DURATION = 16
 
-export default function EventSwiper({ events, focusId }) {
+export default function EventSwiper({ events, focusId, onEventChanged }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
     const f = focusId ? events.findIndex(e => e.id === focusId) : -1
@@ -53,8 +54,13 @@ export default function EventSwiper({ events, focusId }) {
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
   const follows = useFollows()
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
   const uid = user?.id || null
+  // Owner / admin: the Edit sheet for one event (see EventEditSheet). The database re-checks every save.
+  const [editing, setEditing] = useState(null)
+  const openEdit = useCallback((ev) => setEditing(ev), [])
+  const closeEdit = useCallback(() => setEditing(null), [])
+  const editChanged = useCallback((next) => { setEditing(next); onEventChanged?.(next) }, [onEventChanged])
   // The occurrence on screen (a series card can step to another date); the floating actions act on it.
   const [activeEv, setActiveEv] = useState(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -115,7 +121,7 @@ export default function EventSwiper({ events, focusId }) {
 
   useEffect(() => {
     function onKey(e) {
-      if (flyer) return // the media viewer owns the keys (Esc, arrows) while it is open
+      if (flyer || editing) return // the media viewer / edit sheet own the keys (Esc, arrows) while open
       const tag = (e.target?.tagName || '').toLowerCase()
       if (['input', 'textarea', 'select'].includes(tag) || e.target?.isContentEditable) return
       if (e.key === 'ArrowLeft') { e.preventDefault(); prev() }
@@ -123,7 +129,7 @@ export default function EventSwiper({ events, focusId }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [prev, next, flyer])
+  }, [prev, next, flyer, editing])
 
   const cur = events[selected]
   const curStatus = cur ? eventStatus(cur, now) : 'upcoming'
@@ -322,7 +328,7 @@ export default function EventSwiper({ events, focusId }) {
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} />
+                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} userId={uid} isAdmin={isAdmin} onEdit={openEdit} />
                   </div>
                 ))}
               </div>
@@ -400,6 +406,8 @@ export default function EventSwiper({ events, focusId }) {
       {/* One viewer for every flyer: the main flyer first, then the event's approved extra flyers and promo / live /
           recap media (swipe), each with one Save. */}
       {flyer && <MediaViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} />}
+
+      {editing && <EventEditSheet ev={editing} onClose={closeEdit} onChanged={editChanged} />}
     </section>
   )
 }

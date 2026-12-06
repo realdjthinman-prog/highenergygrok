@@ -10,7 +10,8 @@ import EntertainerChip from './EntertainerChip'
 import FlyerMotion from './FlyerMotion'
 import SeriesNav, { useSeriesOccurrence } from './SeriesNav'
 import { organizerByline } from '../lib/organizer'
-import { MapPinIcon, CalendarIcon, StarIcon, StarOutlineIcon } from './Icons'
+import { MapPinIcon, CalendarIcon, StarIcon, StarOutlineIcon, PencilIcon } from './Icons'
+import { canManageEvent } from '../lib/eventPerms'
 
 // getProximityColor from the original (event-card.tsx 501-514): only the date line is coloured.
 const TONE = {
@@ -35,7 +36,7 @@ const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 // code, and the description LAST. The actions (Share, Calendar or Recap, Tickets) are not in the card: they float above
 // the tab bar for the card on screen (EventSwiper), and the page scrolls until the description clears them.
 function EventSlide({
-  ev: baseEv, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive,
+  ev: baseEv, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, userId = null, isAdmin = false, onEdit,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -172,6 +173,14 @@ function EventSlide({
       <div className="mt-2 px-1">
         <h2 className="line-clamp-2 rounded bg-muted/30 px-2 py-0.5 font-display text-lg font-bold uppercase tracking-wide" data-testid="slide-title">{title}</h2>
         {byline && <p className="mt-0.5 truncate px-2 text-[10px] text-muted-foreground/70" data-testid="slide-byline">Presented by {byline}</p>}
+        {onEdit && canManageEvent(ev, { userId, isAdmin }) && (
+          <div className="mt-1 px-2">
+            <button type="button" onClick={() => onEdit(ev)} data-testid="edit-event"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs text-gray-300 ring-1 ring-white/15 hover:text-white">
+              <PencilIcon width="13" height="13" /> Edit event
+            </button>
+          </div>
+        )}
         {series.isSeries && <div className="mt-1 px-2"><SeriesNav ev={ev} list={series.list} prev={series.prev} next={series.next} go={series.go} info={series.info} now={now} /></div>}
         <div className="px-2 pt-1" data-testid="info-panel">
           {showName && <p className="text-base font-semibold leading-snug text-foreground" data-testid="slide-venue">{venueName}</p>}
