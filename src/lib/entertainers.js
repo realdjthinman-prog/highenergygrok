@@ -1,4 +1,5 @@
 // Pure helpers (no React, no browser APIs) so both the app and the edge middleware can use them.
+import { parseNames } from './lineup.js'
 const PREFIXES = /^(dj|mc|deejay|selecta|the)\s+/
 
 export function normalizeName(name) {
@@ -16,12 +17,11 @@ export function normalizeName(name) {
 
 // Entertainers on an event as [{ key, name, id? }], de-duplicated.
 export function entertainersOf(ev) {
-  let raw = ev?.performers ?? ev?.entertainers
-  // The original app stores the lineup as one comma-separated text value ("Yung D, High Energy Sound, Chike").
-  if (typeof raw === 'string') raw = raw.split(/[,;\n|]+/)
+  // Text column: "Yung D, High Energy Sound, Chike" (migrated events) or JSON text '["DJ A","DJ B"]' (events posted in the app).
+  const raw = parseNames(ev?.performers ?? ev?.entertainers)
   const out = []
   const seen = new Set()
-  for (const p of Array.isArray(raw) ? raw : []) {
+  for (const p of raw) {
     const name = String(typeof p === 'string' ? p : p?.name ?? '').trim()
     const key = normalizeName(name)
     if (!key || seen.has(key)) continue
