@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
-import { initialIndex, eventStatus, dateKey, todayKey } from '../lib/eventTime'
-import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
+import { initialIndex, eventStatus } from '../lib/eventTime'
+import { useFollows } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { copyText } from '../lib/clipboard'
@@ -23,8 +23,8 @@ import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, Ticke
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
-import TimelineTabs from './TimelineTabs'
-import { buildTabs, tabForIndex } from '../lib/timelineTabs'
+import StickyHeadingBar from './StickyHeadingBar'
+import { buildTabs } from '../lib/timelineTabs'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, duration 20, one
@@ -50,7 +50,6 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const scrollRef = useRef(null)
   const trackRef = useRef(null)
   const [slideH, setSlideH] = useState(0)
-  const stripRef = useRef(null)
   const [flyer, setFlyer] = useState(null)
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
@@ -137,30 +136,9 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
 
   const cur = events[selected]
   const curStatus = cur ? eventStatus(cur, now) : 'upcoming'
-  const nowIdx = useMemo(() => initialIndex(events, now), [events, now])
   const tabs = useMemo(() => buildTabs(events, now), [events, now])
 
-  // Header state, as in the original: `activeTab` is the pill last clicked (starts on Today/Tonight, else the first
-  // upcoming pill) and does NOT move on swipe; `highlightedTab` follows the event on screen; the Then / Now underline
-  // follows it too (Then = dated before today in Detroit).
-  const defaultTab = useMemo(() => {
-    const t = tabs.find(x => x.id === 'today' || x.id === 'tonight') || tabs.find(x => x.id === 'upcoming') || tabs.find(x => x.section === 'now') || tabs[0]
-    return t?.id || ''
-  }, [tabs])
-  const [clickedTab, setClickedTab] = useState(null)
-  const activeTabId = clickedTab !== null ? clickedTab : (focusId && tabForIndex(tabs, home)) || defaultTab
-  const highlightedTab = tabForIndex(tabs, selected)
-  const curTz = cur?.event_tz || 'America/Detroit'
-  const activeSection = cur && dateKey(cur.event_date) < todayKey(curTz, now) ? 'recent' : 'upcoming'
-
-  // Scroll the highlighted pill into view when the visible event changes (original: 50ms later, smooth, centred).
-  useEffect(() => {
-    if (!highlightedTab) return
-    const t = setTimeout(() => {
-      stripRef.current?.querySelector(`[data-tab-id="${highlightedTab}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
-    }, 50)
-    return () => clearTimeout(t)
-  }, [highlightedTab])
+  // The pinned heading follows the event on screen (same groups and labels as the old TimelineTabs).
 
   // The carousel is as tall as the card on screen (not the tallest of ~280 cards), so scrolling stops right after
   // its description clears the floating actions instead of running on into empty space.
@@ -212,7 +190,6 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const closeFlyer = useCallback(() => setFlyer(null), [])
 
   const arrow = 'h-9 w-9 rounded-md border border-border/60 text-base flex items-center justify-center hover:bg-muted/80 disabled:opacity-30'
-  const aheadCount = useMemo(() => events.filter(ev => eventStatus(ev, now) !== 'past' && followedOn(ev, follows.keys).length > 0).length, [events, now, follows.keys])
 
   const toggleOne = useCallback((e) => {
     if (follows.has(e.key)) { follows.unfollow(e.key); say(`Unfollowed ${e.name}`) }
@@ -302,35 +279,27 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
     else if (actTicket.mode === 'link') goTicketLink(actTicket.link)
   }, [actTicket, goTicketLink])
 
-  const jumpFollowed = useCallback(() => {
-    const i = nextFollowedIndex(events, follows.keys, selected, eventStatus, new Date())
-    if (i >= 0) embla?.scrollTo(i)
-  }, [events, follows.keys, selected, embla])
-
   return (
     <section aria-roledescription="carousel" aria-label="Events in date order" className="relative flex h-full min-h-0 flex-col" style={{ '--actions-h': '76px' }}>
-      {/* Vertical scroll is this page scroller (the original's PullToRefresh wrapper), not each slide. The tab strip
-          scrolls away with the page, as in the original. The Embla viewport is overflow-hidden only; the track is flex. */}
+      {/* Heading title + chevrons float over the flyer (no reserved bar). Vertical scroll is this page
+          scroller; the Embla viewport is overflow-hidden only; the track is flex. A swipe still moves one
+          flyer; the arrows jump a whole heading. */}
+      <StickyHeadingBar
+        ev={actEv}
+        now={now}
+        tabs={tabs}
+        selectedIndex={selected}
+        onPrev={(t) => embla?.scrollTo(t.first)}
+        onNext={(t) => embla?.scrollTo(t.first)}
+      />
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
-        <TimelineTabs
-          tabs={tabs}
-          stripRef={stripRef}
-          activeSection={activeSection}
-          activeTab={activeTabId}
-          highlightedTab={highlightedTab}
-          onThen={() => { setClickedTab(''); embla?.scrollTo(Math.max(0, nowIdx - 1)) }}
-          onNow={() => { setClickedTab(''); embla?.scrollTo(nowIdx) }}
-          onTab={(t) => { setClickedTab(t.id); embla?.scrollTo(t.first) }}
-          followCount={aheadCount}
-          onFollowing={jumpFollowed}
-        />
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
-        <div className="border-t border-border pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">
+        <div className="pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">
           <div className="mx-auto w-full max-w-xl px-2 sm:px-4">
-            {/* The original's (empty-titled) header row: it is where the desktop chevrons live. */}
-            <div className="mb-2 flex items-center justify-end gap-2 sm:mb-6">
-              <button type="button" className={`${arrow} hidden sm:flex`} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
-              <button type="button" className={`${arrow} hidden sm:flex`} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
+            {/* Desktop-only earlier/later chevrons. Hidden on phones so they don't add space above the flyer. */}
+            <div className="mb-0 hidden items-center justify-end gap-2 sm:mb-6 sm:flex">
+              <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
+              <button type="button" className={arrow} onClick={next} disabled={selected === events.length - 1} aria-label="Later event">›</button>
             </div>
             <div className="overflow-hidden transition-[height] duration-200" ref={emblaRef} style={slideH ? { height: slideH } : undefined}>
               <div className="flex items-start" ref={trackRef}>
