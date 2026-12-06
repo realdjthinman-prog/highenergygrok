@@ -334,10 +334,11 @@ export default function EventSwiper({ events, focusId }) {
       {/* Floating actions for the card on screen: icon-only, 56px frosted pills hovering just above the tab bar (no solid
           band). The card scrolls up behind them; the page's bottom padding lets its last line clear them. */}
       {actEv && shareMounted && (
-        <div className={`share-scrim ${menuOpen ? '' : 'is-off'}`} onClick={closeShare} aria-hidden="true" data-testid="share-dim" />
+        <div className="share-hit" onClick={closeShare} aria-hidden="true" data-testid="share-dim" />
       )}
       {actEv && (
         <div ref={actionsRef} className={`pointer-events-none absolute inset-x-0 bottom-0 px-3.5 py-2.5 ${shareMounted ? 'z-50' : 'z-30'}`} data-testid="card-actions">
+          {shareMounted && <div className={`share-shade ${menuOpen ? '' : 'is-off'}`} aria-hidden="true" data-testid="share-shade" />}
           <div className="mx-auto flex w-full max-w-xl gap-2.5" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
             onClickCapture={(e) => { if (menuOpen && !e.target.closest?.('[data-share-wrap]')) closeShare() }}>
             <div className="relative flex min-w-0 flex-1" data-share-wrap="">
