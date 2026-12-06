@@ -66,7 +66,7 @@ LOCATION:
 
 TICKETS:
 - ticket_url: any ticket/RSVP/registration URL printed on the flyer, exactly as printed (add nothing; a QR code you cannot read is NOT a URL). null if none.
-- ticket_pricing_tiers: one object per printed tier, in printed order: { name, price, currency, notes }. name MUST be the tier label copied WORD-FOR-WORD from the flyer, keeping the printed wording, casing, and punctuation (e.g. "General Admission", "EARLY BIRD", "VIP", "Before 11PM", "Ladies Free"). Never rename, translate, abbreviate, expand, or "clean up" a label (do not turn "GA" into "General Admission" or "Early Bird" into "Tier 1"). If a price is printed but no label is printed for it, use name "" (empty string) instead of inventing one. price is a number (no currency symbol); use 0 for "FREE" and null if a tier is named but has no price. currency is the ISO code if clear from the symbol/context ("$" with a US address -> "USD"), otherwise null. notes holds conditions printed with that tier ("before 11PM", "limited", "21+", "at the door"). Empty array if no pricing is printed.
+- ticket_pricing_tiers: one object per printed tier, in printed order: { name, price, currency, notes }. name MUST be the tier label copied WORD-FOR-WORD from the flyer, keeping the printed wording, casing, and punctuation (e.g. "EARLY BIRD", "VIP", "Before 11PM", "Ladies Free"). Never rename, translate, abbreviate, expand, or "clean up" a label (do not turn "Early Bird" into "Tier 1"). If a price is printed but no label is printed for it, name MUST be "" (empty string). NEVER invent a label such as "General Admission", "GA", "General", "Admission", "Entry", "Ticket", "Tickets", or "Tier 1" \u2014 those words are only valid when that exact wording is printed on the flyer; if it is printed, copy it verbatim. price is a number (no currency symbol); use 0 for "FREE" and null if a tier is named but has no price. currency is the ISO code if clear from the symbol/context ("$" with a US address -> "USD"), otherwise null. notes holds conditions printed with that tier ("before 11PM", "limited", "21+", "at the door"). Empty array if no pricing is printed.
 - ticket_price_raw: ALL printed ticket price text copied exactly as printed, character for character (e.g. "$20 ADV / $30 DOOR", "GA $15 | VIP $40", "FREE B4 11"). If it appears in several places, join the pieces with " | ". null if no price text is printed.
 
 ${PEOPLE_RULES}
@@ -74,10 +74,10 @@ ${PEOPLE_RULES}
 
 OTHER FIELDS:
 - title: the event's name as printed (the headline event, not the venue or a single artist unless that is the event's name). null if no clear name.
-- description: a concise factual summary (max ~400 characters) of useful printed details that have no dedicated field (theme, doors time, parking, extra dates, special notes). Plain text. Do not add marketing language or anything not on the flyer. null if there is nothing to add.
+- description: the printed details that have no dedicated field (theme, doors time, parking, extra dates, special notes), copied as printed, in the flyer's own words and order (max ~400 characters; stop at the limit rather than paraphrasing). Do NOT summarize, rewrite, add marketing language or add anything that is not on the flyer. Plain text. null if there is nothing to add.
 - age_restriction: as printed ("21+", "18+", "All Ages"); otherwise null.
 - dress_code: as printed ("Cocktail attire", "All white"); otherwise null.
-- category: exactly one of the enum values in the schema that best fits the flyer's printed content; use "other" when unsure.
+- category: exactly one of the enum values in the schema that best fits the flyer's printed content; use "other" when the printed content does not clearly fit any other value (it is stored as 'not set').
 - genre_tags: up to 8 short lowercase music/vibe genres ONLY when printed or unmistakable from the printed text ("afrobeats", "hip hop", "house"). Empty array if none.
 - table_reservation_info: if the flyer mentions bottle service, VIP tables, or table reservations, return { text, contact, url } where text is the printed wording, contact is a phone number/handle/email exactly as printed, url is a printed URL; each null if absent. If nothing about tables is printed, set the whole object to null.
 
@@ -880,7 +880,22 @@ async function processDateInfo(modelOutput, opts = {}) {
 }
 
 // supabase/functions/_shared/flyerResponse.ts
-var DEFAULT_TIER_QUANTITY = 100;
+function printedTiers(raw) {
+  const out = [];
+  for (const t of Array.isArray(raw) ? raw : []) {
+    if (!t || typeof t !== "object") continue;
+    const { quantity, price, name, label, ...rest } = t;
+    const n = price === null || price === void 0 || price === "" || typeof price === "boolean" ? NaN : Number(price);
+    const q = Number(quantity);
+    out.push({
+      ...rest,
+      name: String(name ?? label ?? "").trim(),
+      price: Number.isFinite(n) && n >= 0 ? n : null,
+      ...quantity != null && quantity !== "" && Number.isFinite(q) && q > 0 ? { quantity: q } : {}
+    });
+  }
+  return out;
+}
 var timePart = (local) => local ? local.slice(11, 16) : "";
 function hasNoEventInfo(flyer, dates) {
   const blank = (v) => v == null || String(v).trim() === "";
@@ -915,8 +930,9 @@ function buildAnalyseResponse(flyer, dates, people, media) {
     ticket_url: flyer.ticket_url ?? "",
     age_restriction: flyer.age_restriction ?? "",
     dress_code: flyer.dress_code ?? "",
-    category: flyer.category ?? "",
-    ticket_pricing_tiers: tiers.map((t) => ({ ...t, quantity: t.quantity ?? DEFAULT_TIER_QUANTITY, price: t.price ?? 0 })),
+    category: flyer.category === "other" ? "" : flyer.category ?? "",
+    // "other" = the model could not tell: leave it unset, do not guess
+    ticket_pricing_tiers: printedTiers(tiers),
     // Auto-filled people: organizers/entertainers/hosts/sponsors read from text AND logos that cleared the confidence bar.
     entertainers: people?.entertainers ?? flyer.entertainers ?? [],
     promoters: people?.promoters ?? flyer.promoters ?? [],

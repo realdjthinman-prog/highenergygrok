@@ -1,6 +1,6 @@
 // What the app shows for each submit_flyer answer. Pure (node-tested); the card lives in components/SubmitResult.jsx.
 import { formatTime } from './eventTime.js'
-import { tierPriceText } from './tiers.js'
+import { formatTier } from './tiers.js'
 
 const LABEL = {
   event_date: 'Date', start_time: 'Starts', end_time: 'Ends', venue: 'Venue', venue_address: 'Address', ticket_pricing_tiers: 'Prices',
@@ -11,7 +11,7 @@ const LABEL = {
 function show(field, v) {
   if (v == null || v === '') return '—'
   if (field === 'start_time' || field === 'end_time') return formatTime(String(v)) || String(v)
-  if (field === 'ticket_pricing_tiers') return Array.isArray(v) ? v.map(t => `${t.name || t.label || 'Ticket'} ${tierPriceText(t)}`).join(', ') || '—' : String(v)
+  if (field === 'ticket_pricing_tiers') return Array.isArray(v) ? v.map(formatTier).join(', ') || '—' : String(v)
   if (field === 'status') return { active: 'On', cancelled: 'Cancelled', postponed: 'Postponed' }[v] || String(v)
   if (field === 'event_date') return new Date(String(v).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
   return String(v)

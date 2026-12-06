@@ -1,5 +1,5 @@
 /**
- * analyse-flyer-prompt.ts — prompt + JSON schema for the single Grok vision call in the
+ * analyse-flyer-prompt.ts -- prompt + JSON schema for the single Grok vision call in the
  * `analyse-flyer` Supabase Edge Function.
  *
  * The model TRANSCRIBES. It never infers a year, never converts or guesses a timezone.
@@ -97,7 +97,7 @@ LOCATION:
 
 TICKETS:
 - ticket_url: any ticket/RSVP/registration URL printed on the flyer, exactly as printed (add nothing; a QR code you cannot read is NOT a URL). null if none.
-- ticket_pricing_tiers: one object per printed tier, in printed order: { name, price, currency, notes }. name MUST be the tier label copied WORD-FOR-WORD from the flyer, keeping the printed wording, casing, and punctuation (e.g. "General Admission", "EARLY BIRD", "VIP", "Before 11PM", "Ladies Free"). Never rename, translate, abbreviate, expand, or "clean up" a label (do not turn "GA" into "General Admission" or "Early Bird" into "Tier 1"). If a price is printed but no label is printed for it, use name "" (empty string) instead of inventing one. price is a number (no currency symbol); use 0 for "FREE" and null if a tier is named but has no price. currency is the ISO code if clear from the symbol/context ("$" with a US address -> "USD"), otherwise null. notes holds conditions printed with that tier ("before 11PM", "limited", "21+", "at the door"). Empty array if no pricing is printed.
+- ticket_pricing_tiers: one object per printed tier, in printed order: { name, price, currency, notes }. name MUST be the tier label copied WORD-FOR-WORD from the flyer, keeping the printed wording, casing, and punctuation (e.g. "EARLY BIRD", "VIP", "Before 11PM", "Ladies Free"). Never rename, translate, abbreviate, expand, or "clean up" a label (do not turn "Early Bird" into "Tier 1"). If a price is printed but no label is printed for it, name MUST be "" (empty string). NEVER invent a label such as "General Admission", "GA", "General", "Admission", "Entry", "Ticket", "Tickets", or "Tier 1" — those words are only valid when that exact wording is printed on the flyer; if it is printed, copy it verbatim. price is a number (no currency symbol); use 0 for "FREE" and null if a tier is named but has no price. currency is the ISO code if clear from the symbol/context ("$" with a US address -> "USD"), otherwise null. notes holds conditions printed with that tier ("before 11PM", "limited", "21+", "at the door"). Empty array if no pricing is printed.
 - ticket_price_raw: ALL printed ticket price text copied exactly as printed, character for character (e.g. "$20 ADV / $30 DOOR", "GA $15 | VIP $40", "FREE B4 11"). If it appears in several places, join the pieces with " | ". null if no price text is printed.
 
 ${PEOPLE_RULES}

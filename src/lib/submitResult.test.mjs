@@ -26,3 +26,10 @@ console.log('submitResult tests passed')
   assert.equal(targetChoice('new_event', 'e1'), null, 'only the listed choices')
   console.log('targetChoice tests passed')
 }
+
+{
+  const unlabeled = diffRows({ material: [{ field: 'ticket_pricing_tiers', before: [{ name: '', price: 20 }], after: [{ name: 'VIP', price: 40 }, { name: '', price: 20 }] }], additive: [] })
+  assert.equal(unlabeled[0].before, '$20', 'an unlabeled printed price shows just the price, never Ticket / GA')
+  assert.equal(unlabeled[0].after, 'VIP ($40), $20', 'printed labels stay verbatim; unlabeled stays price-only')
+  console.log('submitResult tier-label tests passed')
+}

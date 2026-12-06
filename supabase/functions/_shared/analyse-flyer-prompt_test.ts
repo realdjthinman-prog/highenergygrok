@@ -48,6 +48,9 @@ Deno.test("request body + prompt pieces", () => {
   // every schema property is required (strict mode)
   const s = ANALYSE_FLYER_JSON_SCHEMA;
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("WORD-FOR-WORD"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("NEVER invent a label"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("General Admission"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes('name MUST be "" (empty string)'));
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("ticket_price_raw"));
   assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("MIMIC THE FLYER"));
   assertEquals([...s.required].sort(), Object.keys(s.properties).sort());
