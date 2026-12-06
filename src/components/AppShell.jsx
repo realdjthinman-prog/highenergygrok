@@ -1,20 +1,25 @@
 import { NavLink, Link, useLocation } from 'react-router-dom'
-import { EventsIcon, PlusIcon, TicketIcon, UserIcon } from './Icons'
+import { EventsIcon, PlusIcon, TicketIcon, UserIcon, CalendarIcon } from './Icons'
+import { useAuth } from '../lib/auth'
 import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
 import Toaster from './Toaster'
 import { SearchButton, SearchField } from './HeaderSearch'
 import { useEventSearch } from '../lib/eventSearch'
 
+// Create Event is not in the main menu for regular users (they don't post yet). The centre tab is My calendar.
+// There is no /calendar page on main yet, so this links to /me/events (events the user posted). Admins still get
+// Create Event in the desktop nav; /create stays available at the direct URL for anyone signed in.
 const TABS = [
   { to: '/', label: 'Events', Icon: EventsIcon, end: true },
-  { to: '/create', label: 'Create', Icon: PlusIcon, accent: true },
+  { to: '/me/events', label: 'My calendar', Icon: CalendarIcon },
   { to: '/tickets', label: 'My Tickets', Icon: TicketIcon },
   { to: '/profile', label: 'Profile', Icon: UserIcon },
 ]
 
 function TopBar() {
   const { pathname } = useLocation()
+  const { isAdmin } = useAuth()
   const { open: searching } = useEventSearch()
   const onEvents = pathname === '/'
   if (onEvents && searching) {
@@ -37,14 +42,16 @@ function TopBar() {
         </Link>
         {/* Desktop nav; on phones the bottom tab bar takes over. */}
         <nav className="ml-auto hidden md:flex items-center gap-1" aria-label="Main">
-          {TABS.filter(t => !t.accent).map(({ to, label, end }) => (
+          {TABS.map(({ to, label, end }) => (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => `px-4 min-h-[44px] inline-flex items-center rounded-control text-sm font-medium ${isActive ? 'text-brand bg-brand/10' : 'text-gray-300 hover:text-white hover:bg-white/5'}`}>
               {label}
             </NavLink>
           ))}
-          <NavLink to="/create" className="ml-2 px-5 min-h-[44px] inline-flex items-center gap-1.5 rounded-control bg-brand text-brand-fg text-sm font-bold">
-            <PlusIcon width="18" height="18" /> Create Event
-          </NavLink>
+          {isAdmin && (
+            <NavLink to="/create" className="ml-2 px-5 min-h-[44px] inline-flex items-center gap-1.5 rounded-control bg-brand text-brand-fg text-sm font-bold">
+              <PlusIcon width="18" height="18" /> Create Event
+            </NavLink>
+          )}
         </nav>
         {onEvents && <SearchButton />}
       </div>
@@ -59,18 +66,10 @@ function TabBar() {
       aria-label="Main"
     >
       <ul className="mx-auto grid h-14 max-w-md grid-cols-4 items-stretch">
-        {TABS.map(({ to, label, Icon, end, accent }) => (
+        {TABS.map(({ to, label, Icon, end }) => (
           <li key={to} className="flex">
             <NavLink to={to} end={end} className="flex flex-1 flex-col items-center justify-center gap-0.5 min-h-[44px] press" aria-label={label}>
-              {({ isActive }) => accent ? (
-                <>
-                  {/* Fully inside the 56px bar (no longer raised above it) so it never covers the floating card actions. */}
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_4px_14px_hsl(var(--brand)/0.35)]">
-                    <Icon width="20" height="20" />
-                  </span>
-                  <span className={`text-[10px] font-semibold ${isActive ? 'text-brand' : 'text-gray-400'}`}>{label}</span>
-                </>
-              ) : (
+              {({ isActive }) => (
                 <>
                   <Icon className={isActive ? 'text-brand' : 'text-gray-400'} />
                   <span className={`text-[10px] font-semibold ${isActive ? 'text-brand' : 'text-gray-400'}`}>{label}</span>
