@@ -92,3 +92,33 @@ export async function loadMemorial(id) {
   const live = (parts || []).filter(e => e.status !== 'removed' && !e.removed_at && !e.is_hidden)
   return { group, parts: sortParts(live), error: '' }
 }
+
+// Calendars: every visible event as its own row (series NOT collapsed, so each date lands on its own day), with the
+// lineup / organizers attached for the filter chips. Same visibility rules as the feed; memorial parts stay out
+// (the feed shows them through their banner). Cached for the session; `fresh` reloads.
+let calendarCache = null
+export function loadCalendarEvents({ fresh = false } = {}) {
+  if (calendarCache && !fresh) return calendarCache
+  calendarCache = (async () => {
+    const f = visibilityFilters()
+    const orgs = peopleMap()
+    const { data, error } = await supabase
+      .from('events').select('*')
+      .or(f.hidden).or(f.discontinued).or(f.status).or(f.mainPage)
+      .order('event_date', { ascending: true })
+      .limit(FEED_LIMIT)
+    if (error) { calendarCache = null; return { events: [], error: error.message || 'Could not load events' } }
+    const { feed } = splitMemorial(data || [])
+    const covered = await applyPrimaryMedia(supabase, feed)
+    return { events: sortChronological(withPeople(covered, await orgs), new Date()), error: '' }
+  })()
+  return calendarCache
+}
+
+// Saved events that are not in the calendar list (hidden since, or a collapsed series row): fetched by id.
+export async function loadEventsByIds(ids) {
+  const list = [...new Set(ids || [])].filter(Boolean)
+  if (!list.length) return []
+  const { data } = await supabase.from('events').select('*').in('id', list)
+  return (data || []).filter(e => e.status !== 'removed' && !e.removed_at)
+}

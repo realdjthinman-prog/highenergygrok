@@ -33,3 +33,14 @@ export function withSaved(ids, eventId, on) {
 
 // The table is not there yet (migration not run): PostgREST says PGRST205 / Postgres 42P01.
 export const missingTable = (error) => !!error && (error.code === 'PGRST205' || error.code === '42P01' || /user_calendar_entries/.test(error.message || '') && /not find|does not exist/i.test(error.message || ''))
+
+// Save several at once (the signed-out saves, when the user signs in). Duplicates are ignored.
+export async function saveMany(client, userId, eventIds) {
+  const ids = [...new Set(eventIds || [])].filter(Boolean)
+  if (!client || !userId || !ids.length) return { error: null }
+  const { error } = await client.from(CALENDAR_TABLE).upsert(ids.map(event_id => ({ user_id: userId, event_id })), { onConflict: 'user_id,event_id', ignoreDuplicates: true })
+  return { error: error || null }
+}
+
+// Signed-out saves that the account does not have yet.
+export const toPush = (localIds, remoteIds) => [...localIds].filter(id => !remoteIds.has(id))

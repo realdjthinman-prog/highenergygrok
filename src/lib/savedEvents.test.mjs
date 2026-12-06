@@ -73,3 +73,37 @@ assert.equal(missingTable({ code: '42P01', message: 'relation does not exist' })
 assert.equal(missingTable({ code: '42501', message: 'denied' }), false)
 assert.equal(missingTable(null), false)
 console.log('savedEvents tests passed')
+
+// ---- device saves -> account (savedStore) ----
+{
+  const { toPush, saveMany } = await import('./savedEvents.js')
+  assert.deepEqual(toPush(new Set(['a', 'b', 'c']), new Set(['b'])), ['a', 'c'])
+  const c = fakeClient()
+  await saveMany(c, 'u1', ['a', 'a', 'b'])
+  const up = c.calls.find(x => x[0] === 'upsert')
+  assert.deepEqual(up[1], [{ user_id: 'u1', event_id: 'a' }, { user_id: 'u1', event_id: 'b' }])
+  assert.equal((await saveMany(c, null, ['a'])).error, null)
+}
+{
+  const { savedStore } = await import('./savedStore.js')
+  savedStore._reset()
+  // signed out: toggles stay on the device
+  await savedStore.attach(null, null)
+  let r = await savedStore.toggle(null, 'e1')
+  assert.deepEqual([r.saved, r.where], [true, 'local'])
+  assert.ok(savedStore.get().ids.has('e1'))
+  // sign in: the device save is pushed up and merged with the account's rows
+  const c = fakeClient({ data: [{ event_id: 'e9' }], error: null })
+  await savedStore.attach(c, 'u1')
+  assert.equal(savedStore.get().mode, 'remote')
+  assert.deepEqual([...savedStore.get().ids].sort(), ['e1', 'e9'])
+  assert.equal(savedStore.get().synced, 1)
+  // table not live: falls back to the device, the toggle still works
+  savedStore._reset()
+  await savedStore.attach(null, null); await savedStore.toggle(null, 'x')
+  await savedStore.attach(fakeClient({ data: null, error: { code: 'PGRST205', message: 'Could not find the table' } }), 'u2')
+  assert.equal(savedStore.get().mode, 'local'); assert.equal(savedStore.get().error, 'missing')
+  assert.ok(savedStore.get().ids.has('x'))
+  r = await savedStore.toggle(null, 'y'); assert.equal(r.where, 'local')
+}
+console.log('savedStore: ok')
