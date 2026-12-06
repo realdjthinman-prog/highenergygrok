@@ -9,7 +9,6 @@ import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { copyText } from '../lib/clipboard'
 import { saveFlyer } from '../lib/shareFlyer'
-import { shareStory } from '../lib/storyImage'
 import { eventTitle } from '../lib/text'
 import { ticketAction } from '../lib/ticketAction'
 import { useAuth } from '../lib/auth'
@@ -233,15 +232,6 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
     else setNotice('')
   }, [say])
 
-  const storyImage = useCallback(async (ev) => {
-    say('Making your Story image…')
-    const r = await shareStory(ev, { copy: copyText })
-    if (r === 'downloaded') say('Story image saved. Post it from your photos')
-    else if (r === 'shared') say('Event link copied. Paste it in a link sticker')
-    else if (r === 'failed') say('Couldn’t make the Story image')
-    else setNotice('')
-  }, [say])
-
   const copyLink = useCallback(async (ev) => {
     const ok = await copyText(buildEventShare(ev, new Date()).copyText)
     say(ok ? 'Copied' : 'Couldn’t copy the link')
@@ -354,7 +344,6 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                   hasFlyer={!!actEv.flyer_url}
                   originRef={shareBtnRef}
                   onFriend={() => share(actEv)}
-                  onStory={() => storyImage(actEv)}
                   onSave={() => saveImage(actEv)}
                   onCopy={() => copyLink(actEv)}
                   onClose={closeShare}

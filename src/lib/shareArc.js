@@ -1,5 +1,5 @@
-// Layout for the Share pop-out: the four (or two) action circles sit on a shallow
-// horizontal arc above the Share pill, growing out to the right of it, then the
+// Layout for the Share pop-out: the three (or two, if there is no flyer) action
+// circles sit on a shallow horizontal arc centred above the Share pill, then the
 // whole group is shifted so every circle stays on screen.
 //
 // Coordinates are viewport-space, top-left of each circle. `fromX` / `fromY` are
@@ -9,7 +9,7 @@
 
 export const SHARE_ARC_SIZE = 52
 export const SHARE_ARC_MARGIN = 12
-// Enter: 160ms per icon + 30ms stagger × 3 = 250ms until the last one settles.
+// Enter: 160ms per icon + 30ms stagger × 2 = 220ms until the last of three settles.
 export const SHARE_ARC_IN_MS = 160
 export const SHARE_ARC_STAGGER_MS = 30
 // Exit is a touch quicker so dismiss feels decisive, not sticky.
@@ -44,8 +44,9 @@ export function layoutShareArc({
   const step = size + useGap
   const span = count * size + Math.max(0, count - 1) * useGap
 
-  // Start with the first icon (Send) centred on Share, the rest fanning right.
-  let x0 = origin.left + origin.width / 2 - size / 2
+  // Centre the group on Share (a balanced arc: for three icons the middle one sits
+  // on Share's centre and highest). Shift only if the group would clip the edges.
+  let x0 = origin.left + origin.width / 2 - span / 2
   if (x0 + span - size > maxX) x0 = maxX - (span - size)
   if (x0 < minX) x0 = minX
 

@@ -91,8 +91,8 @@
 
 /* ---- Share pop-out: icons bubble out of the Share pill along a shallow arc ---------------------- */
 /* Transform + opacity only. --from-x / --from-y are the vector back to the Share centre, set by
-   ShareFloat from layoutShareArc. Duration and stagger are inline so the 250ms total
-   (160ms + 30ms × 3) lives next to the layout maths in shareArc.js.
+   ShareFloat from layoutShareArc. Duration and stagger are inline so the 220ms total
+   (160ms + 30ms × 2) lives next to the layout maths in shareArc.js.
    68% of the enter is a slight overshoot (scale 1.08) before it settles. */
 @keyframes share-arc-in {
   0%   { transform: translate(var(--from-x), var(--from-y)) scale(0.28); opacity: 0 }
