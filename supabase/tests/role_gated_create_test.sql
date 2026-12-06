@@ -253,15 +253,59 @@ do $$ begin
   delete from public.user_badges where user_id = '00000000-0000-4000-a000-000000000001';
 end $$;
 reset role;
-select pg_temp.as_user('anon'); set local role anon;
+-- user 4 already holds venue (direct grant); give them promoter too so the public mark can show both, sorted
+select pg_temp.as_user('authenticated', '00000000-0000-4000-a000-000000000003'); set local role authenticated;
 do $$ begin
-  assert (select string_agg(label, ',' order by sort) from public.badges_for_user('00000000-0000-4000-a000-000000000001')) = 'Host,Sound Engineer', 'public read, others could not change them';
+  perform public.admin_set_user_role('00000000-0000-4000-a000-000000000004', 'promoter', true);
+end $$;
+reset role;
+select pg_temp.as_user('anon'); set local role anon;
+do $$
+declare u1 jsonb := public.badges_for_user('00000000-0000-4000-a000-000000000001');
+        u2 jsonb := public.badges_for_user('00000000-0000-4000-a000-000000000002');
+        u3 jsonb := public.badges_for_user('00000000-0000-4000-a000-000000000003');
+        u4 jsonb := public.badges_for_user('00000000-0000-4000-a000-000000000004');
+        batch text;
+begin
+  assert u1->'badges' = '[{"label":"Host","kind":"standard","sort":0},{"label":"Sound Engineer","kind":"custom","sort":1}]'::jsonb
+     and u1->'roles' = '[]'::jsonb, 'public badges, no role: ' || u1;
+  assert u2->'badges' = '[{"label":"MC","kind":"standard","sort":0}]'::jsonb
+     and u2->'roles' = '[]'::jsonb, 'revoked promoter is not public: ' || u2;
+  assert u3 = '{"badges":[],"roles":[]}'::jsonb, 'admin is not a public role: ' || u3;
+  assert u4->'badges' = '[]'::jsonb and u4->'roles' = '["promoter","venue"]'::jsonb, 'verified roles, no badges: ' || u4;
   assert (select count(*) from public.badges_for_users(array['00000000-0000-4000-a000-000000000001', '00000000-0000-4000-a000-000000000002',
-                                                            '00000000-0000-4000-a000-000000000001', null]::uuid[])) = 3, 'batch read (dupes / nulls ignored)';
+                                                            '00000000-0000-4000-a000-000000000001', null]::uuid[])) = 2, 'batch: one row per distinct id';
+  assert (select count(*) from public.badges_for_users(array['00000000-0000-4000-a000-000000000001', '00000000-0000-4000-a000-000000000003',
+                                                            '00000000-0000-4000-a000-000000000004']::uuid[])) = 3, 'batch includes users with only roles or neither';
+  assert (select roles from public.badges_for_users(array['00000000-0000-4000-a000-000000000004']::uuid[])) = array['promoter','venue']::text[], 'batch roles';
+  assert (select badges from public.badges_for_users(array['00000000-0000-4000-a000-000000000002']::uuid[])) = '[{"label":"MC","kind":"standard","sort":0}]'::jsonb, 'batch badges';
   assert (select count(*) from public.badges_for_users(null)) = 0, 'null batch';
+  assert (select count(*) from public.badges_for_users('{}'::uuid[])) = 0, 'empty batch';
+  -- nothing private leaks: only badges + role names (no granted_by, requests, notes, emails, ig, admin flag)
+  batch := (select string_agg(to_jsonb(t)::text, ',') from public.badges_for_users(array['00000000-0000-4000-a000-000000000001',
+            '00000000-0000-4000-a000-000000000002', '00000000-0000-4000-a000-000000000003', '00000000-0000-4000-a000-000000000004']::uuid[]) t)
+           || u1::text || u2::text || u3::text || u4::text;
+  assert batch !~* 'granted_by|granted_at|source_request|ig_handle|review_note|reviewed|example\.test|role_request|is_admin|app_admins',
+    'private fields leaked: ' || batch;
+  assert (select array_agg(k order by k) from jsonb_object_keys(to_jsonb((select t from public.badges_for_users(array['00000000-0000-4000-a000-000000000004']::uuid[]) t))) k)
+         = array['badges','roles','user_id']::text[], 'batch row columns';
+  assert (select array_agg(k order by k) from jsonb_object_keys(u4) k) = array['badges','roles']::text[], 'single-user keys';
+  assert pg_temp.err($q$select count(*) from public.user_roles$q$) like '42501:%', 'anon cannot read user_roles';
+  assert pg_temp.err($q$select count(*) from public.role_requests$q$) like '42501:%', 'anon cannot read role_requests';
+  assert pg_temp.err($q$insert into public.user_roles (user_id, role) values ('00000000-0000-4000-a000-000000000001', 'promoter')$q$) like '42501:%', 'anon cannot write roles';
+  assert pg_temp.err($q$select public.admin_set_user_role('00000000-0000-4000-a000-000000000001', 'promoter', true)$q$) like '42501:%', 'anon cannot grant';
+  assert pg_temp.err($q$select public.he_public_roles('00000000-0000-4000-a000-000000000004')$q$) like '42501:%', 'helper not callable by clients';
   assert (select count(*) from public.user_badges) = 3, 'table readable by anon';
   assert pg_temp.err($q$insert into public.user_badges (user_id, label) values ('00000000-0000-4000-a000-000000000001', 'x')$q$) like '42501:%', 'anon cannot write';
   assert pg_temp.err($q$select public.set_my_badges('["DJ"]')$q$) like '42501:%', 'anon cannot set';
+end $$;
+reset role;
+-- a signed-in user still cannot write roles or read someone else's role rows
+select pg_temp.as_user('authenticated', '00000000-0000-4000-a000-000000000001'); set local role authenticated;
+do $$ begin
+  assert pg_temp.err($q$insert into public.user_roles (user_id, role) values (auth.uid(), 'venue')$q$) like '42501:%', 'user still cannot self-grant';
+  assert (select count(*) from public.user_roles) = 0, 'plain user cannot read others'' role rows';
+  assert (public.badges_for_user('00000000-0000-4000-a000-000000000004'))->'roles' = '["promoter","venue"]'::jsonb, 'public RPC still works signed in';
 end $$;
 reset role;
 

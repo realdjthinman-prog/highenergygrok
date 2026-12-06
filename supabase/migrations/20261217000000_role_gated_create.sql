@@ -408,15 +408,37 @@ begin
 end $$;
 
 -- Public (anon too). One user, or up to 500 users at once (event cards: send every owner / lineup user id in one call).
-create or replace function public.badges_for_user(p_user_id uuid) returns table (label text, kind text, sort smallint)
+-- Each call also returns that user's current promoter / venue roles (verified mark). Only the role names: never
+-- granted_by, dates, request data, notes or emails. Admin is not a public role. Revoked roles are absent (the row is gone).
+-- Return types changed after b24c8fb (see CONTRACT.md): drop the old table functions first (CREATE OR REPLACE cannot change them).
+drop function if exists public.badges_for_user(uuid);
+drop function if exists public.badges_for_users(uuid[]);
+
+-- Internal: current role names, alphabetically. Not granted to clients.
+create or replace function public.he_public_roles(p_user_id uuid) returns text[]
 language sql stable security definer set search_path = public, pg_temp as $$
-  select b.label, b.kind, b.sort from public.user_badges b where b.user_id = p_user_id order by b.sort, b.created_at
+  select coalesce(array_agg(r.role order by r.role), '{}'::text[])
+    from public.user_roles r where r.user_id = p_user_id
 $$;
-create or replace function public.badges_for_users(p_user_ids uuid[]) returns table (user_id uuid, label text, kind text, sort smallint)
+create or replace function public.he_public_badges(p_user_id uuid) returns jsonb
 language sql stable security definer set search_path = public, pg_temp as $$
-  select b.user_id, b.label, b.kind, b.sort from public.user_badges b
-   where b.user_id in (select distinct x from unnest(coalesce(p_user_ids, '{}'::uuid[])) x where x is not null limit 500)
-   order by b.user_id, b.sort, b.created_at
+  select coalesce(jsonb_agg(jsonb_build_object('label', b.label, 'kind', b.kind, 'sort', b.sort) order by b.sort, b.created_at), '[]'::jsonb)
+    from public.user_badges b where b.user_id = p_user_id
+$$;
+
+-- -> {badges: [{label, kind, sort}, ...], roles: ["promoter"|"venue", ...]}  (both arrays; empty when there are none)
+create or replace function public.badges_for_user(p_user_id uuid) returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object('badges', public.he_public_badges(p_user_id), 'roles', to_jsonb(public.he_public_roles(p_user_id)))
+$$;
+
+-- One row per distinct requested id (up to 500; nulls ignored), even when both arrays are empty. Ordered by user_id.
+create or replace function public.badges_for_users(p_user_ids uuid[])
+returns table (user_id uuid, badges jsonb, roles text[])
+language sql stable security definer set search_path = public, pg_temp as $$
+  select x, public.he_public_badges(x), public.he_public_roles(x)
+    from (select distinct x from unnest(coalesce(p_user_ids, '{}'::uuid[])) x where x is not null limit 500) s(x)
+   order by x
 $$;
 
 -- ───────────── 6. storage: only creators upload flyers ─────────────
@@ -434,7 +456,8 @@ revoke all on function public.he_can_create(uuid), public.he_require_creator(), 
   public.he_clean_ig_handle(text), public.he_role_request_json(public.role_requests), public.my_access(), public.request_role(text, text, text),
   public.cancel_role_request(uuid), public.admin_list_role_requests(text, int, int), public.admin_review_role_request(uuid, text, text),
   public.admin_set_user_role(uuid, text, boolean, text), public.he_badge_standard(), public.he_badge_reserved(), public.he_badge_blocked(text),
-  public.he_user_badges_check(), public.my_badges(), public.set_my_badges(jsonb), public.badges_for_user(uuid), public.badges_for_users(uuid[])
+  public.he_user_badges_check(), public.he_public_roles(uuid), public.he_public_badges(uuid),
+  public.my_badges(), public.set_my_badges(jsonb), public.badges_for_user(uuid), public.badges_for_users(uuid[])
   from public, anon, authenticated;
 grant execute on function public.he_can_create(uuid), public.he_may_analyse(uuid), public.my_access(), public.request_role(text, text, text),
   public.cancel_role_request(uuid), public.admin_list_role_requests(text, int, int), public.admin_review_role_request(uuid, text, text),

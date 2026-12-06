@@ -15,6 +15,8 @@ Read-only check: `supabase/deploy/roles-badges/check_role_gated_create.sql`. It 
    and approving or granting needs an admin.
 3. **Badges** are separate from roles. Users add them themselves, they're cosmetic, they unlock nothing, and they need no approval.
 4. Existing events, their owners, and editing, removing, restoring and media on one's own events are **unchanged**. Only creation is gated.
+5. **Promoter and venue roles show publicly** as a verified mark (returned next to badges). Follows stay private; there are no follower counts.
+6. **No backfill.** Existing posters must request access like everyone else. They keep and can edit their events, but they cannot create new ones until an admin approves them.
 
 ## Where the gate is enforced
 
@@ -33,7 +35,7 @@ Errors reach supabase-js as `error.code` (SQLSTATE), `error.message` (readable t
 
 | Table | Columns | Who reads | Who writes |
 |---|---|---|---|
-| `user_roles` | `user_id`, `role` (`promoter`\|`venue`), `granted_by`, `granted_at`, `source_request_id`. PK `(user_id, role)` | own rows; admins all | **nobody directly** (admin RPCs only) |
+| `user_roles` | `user_id`, `role` (`promoter`\|`venue`), `granted_by`, `granted_at`, `source_request_id`. PK `(user_id, role)` | own rows; admins all. **Anon cannot read this table.** The public verified mark is the role names only, through `badges_for_user` / `badges_for_users`. | **nobody directly** (admin RPCs only) |
 | `role_requests` | `id`, `user_id`, `role`, `ig_handle` (`^[a-z0-9._]{1,30}$`), `note` (≤500), `status` (`pending`\|`approved`\|`denied`\|`cancelled`), `created_at`, `reviewed_by`, `reviewed_at`, `review_note` (≤500). One `pending` per user+role (unique index) | own rows; admins all | **nobody directly** (RPCs only) |
 | `user_badges` | `id`, `user_id` (default `auth.uid()`), `label`, `kind` (`standard`\|`custom`), `sort`, `created_at`. Unique `(user_id, lower(label))` | **everyone** (anon too) | own rows (insert, update, delete). A trigger checks every write. |
 | `badge_blocklist` | `term`, `whole_word` | nobody (admins edit it in the SQL editor) | SQL editor |
@@ -67,9 +69,35 @@ Errors reach supabase-js as `error.code` (SQLSTATE), `error.message` (readable t
 |---|---|
 | `my_badges()` → table `id, label, kind, sort` | The caller's badges, in order. |
 | `set_my_badges(p_badges jsonb)` → same as `my_badges()` | **Replaces all** of the caller's badges in the given order. Items are `{label, kind?}` or plain strings. A standard name in any case (`"dj"`) becomes the standard badge (`"DJ"`). Repeats (any case) are dropped silently. `[]` clears. All or nothing: on error the old badges stay. |
-| `badges_for_user(p_user_id uuid)` → table `label, kind, sort` | anon + authenticated |
-| `badges_for_users(p_user_ids uuid[])` → table `user_id, label, kind, sort` | anon + authenticated. Up to 500 distinct ids per call. Nulls and repeats are ignored. Ordered by user, then sort. **Event cards: one call per page of cards.** |
+| `badges_for_user(p_user_id uuid)` → `jsonb` | anon + authenticated. See shape below. |
+| `badges_for_users(p_user_ids uuid[])` → table `user_id, badges jsonb, roles text[]` | anon + authenticated. One row per distinct requested id, even when both arrays are empty. Up to 500 ids per call. Nulls and repeats are ignored. Ordered by `user_id`. **Event cards: one call per page of cards.** |
 | `he_badge_standard()` → `text[]` | `DJ, Artist, MC, Singer, Poet, Dancer, Photographer, Host` (for the picker). |
+
+**Breaking change after `b24c8fb`:** these two RPCs no longer return a flat table of badge rows. The UI building against `b24c8fb` must switch to the shape below (same function names and arguments).
+
+`badges_for_user` always returns an object (never null), including when the user has nothing:
+
+```json
+{
+  "badges": [
+    { "label": "Host", "kind": "standard", "sort": 0 },
+    { "label": "Sound Engineer", "kind": "custom", "sort": 1 }
+  ],
+  "roles": ["promoter"]
+}
+```
+
+`roles` is `[]` when the user has no approved promoter/venue role, and `["promoter"]`, `["venue"]` or `["promoter","venue"]` (alphabetical) when they do. It is **only those names**. It never includes admin, request status, `granted_by`, dates, notes, IG handles or emails. A revoked role disappears immediately (the `user_roles` row is deleted). A user who is an admin but holds no promoter/venue role has `roles: []`.
+
+`badges_for_users` returns one row per distinct requested id:
+
+```json
+{ "user_id": "…", "badges": [ { "label": "Host", "kind": "standard", "sort": 0 } ], "roles": ["venue"] }
+```
+
+`badges` is `[]` and `roles` is `{}` (empty `text[]`) when that user has none. supabase-js gives you an array of those rows.
+
+`my_badges` / `set_my_badges` are unchanged (the caller's badges only; no roles).
 
 Badge rules, enforced by a trigger on every write including direct table writes:
 
@@ -109,22 +137,21 @@ The `ui/calendars` branch had no SQL for follows, only the note in `src/lib/foll
 - `follow.js` keeps `{key, name, id?}`, with `key = normalizeName(name)`.
 - `calendarData.suggestions()` checks `follows.djs` / `venues` / `promoters` as Sets of `normalizeName` keys.
 
-To build the Sets, run `select kind, target_key from user_follows`, group by `kind`, and map `entertainer` to `djs`. Use `upsert ... onConflict: 'user_id,kind,target_key'` (with `ignoreDuplicates`) to follow, and delete by `(kind, target_key)` to unfollow. Never send `user_id`: it defaults to `auth.uid()`, and RLS refuses any other value. Follows are private: there's no anon read and no follower counts. A count RPC can be added later.
+To build the Sets, run `select kind, target_key from user_follows`, group by `kind`, and map `entertainer` to `djs`. Use `upsert ... onConflict: 'user_id,kind,target_key'` (with `ignoreDuplicates`) to follow, and delete by `(kind, target_key)` to unfollow. Never send `user_id`: it defaults to `auth.uid()`, and RLS refuses any other value. Follows are private: there's no anon read and **no follower-count RPC**.
 
 ## Deploy / paste order (live)
 
 **Merge order:** these come after `20261214000000_memorial_groups`, `20261215000000_admin_social_posting` and `20261216000000_multi_date_range` (all already on main). They don't depend on those three. They do need `20261209000000_auth_ownership` and `20261213000000_admin_event_tools`, which are live.
 
 1. Paste `supabase/migrations/20261217000000_role_gated_create.sql` in the SQL editor and run it.
-   **From this moment, signed-in users without a role can't post.** Grant roles to known promoters and venues first if needed (step 3).
+   **From this moment, signed-in users without a role can't post.** Existing posters must request access like everyone else
+   (no backfill). They keep and can still edit their events; they cannot create new ones until an admin approves them.
 2. Paste `supabase/migrations/20261218000000_user_follows.sql` and run it. It's independent and can go before or after step 1.
-3. (Optional) Grant existing posters in the SQL editor: `select public.admin_set_user_role('<user uuid>', 'promoter', true, 'existing poster');`
-   To see who has posted: `select owner_id, count(*) from public.events where owner_id is not null and removed_at is null group by 1;`
-4. Run `supabase/deploy/roles-badges/check_role_gated_create.sql`. It should return `ok | t | t | t | t`.
-5. Edge function: paste `supabase/deploy/analyse-flyer.single-file.ts` into `analyse-flyer` and deploy. It needs step 1 first: before that, `he_may_analyse` is missing and every read fails closed with 503. `SUPABASE_URL` and `SUPABASE_ANON_KEY` are set by Supabase. Emergency off switch: secret `ANALYSE_GATE=off`.
-6. Deploy the web app (Vercel). This covers `/api/media-upload` and OwnerMedia's re-read sending `event_id`. It needs step 1 first: before that, R2 uploads get 502.
+3. Run `supabase/deploy/roles-badges/check_role_gated_create.sql`. It should return `ok | t | t | t | t`.
+4. Edge function: paste `supabase/deploy/analyse-flyer.single-file.ts` into `analyse-flyer` and deploy. It needs step 1 first: before that, `he_may_analyse` is missing and every read fails closed with 503. `SUPABASE_URL` and `SUPABASE_ANON_KEY` are set by Supabase. Emergency off switch: secret `ANALYSE_GATE=off`.
+5. Deploy the web app (Vercel). This covers `/api/media-upload` and OwnerMedia's re-read sending `event_id`. It needs step 1 first: before that, R2 uploads get 502.
 
-**Re-run caution:** re-running `20261209000000_auth_ownership.sql` (or a release bundle that contains it) recreates the open `he_flyers_insert` policy. Re-run `20261217000000` afterwards. The check in step 4 catches this.
+**Re-run caution:** re-running `20261209000000_auth_ownership.sql` (or a release bundle that contains it) recreates the open `he_flyers_insert` policy. Re-run `20261217000000` afterwards. The check in step 3 catches this.
 
 Undo: `user_follows_undo.sql` and `role_gated_create_undo.sql` restore the open create path and the plain upload policy. They **drop** the roles, requests and badges, so export them first.
 
@@ -139,7 +166,7 @@ Undo: `user_follows_undo.sql` and `role_gated_create_undo.sql` restore the open 
   - an owner without a role still editing, removing and restoring;
   - `he_may_analyse`;
   - badge cleaning, the limit, length, characters, reserved words and profanity (no false positives on bass/classic/therapist/cocktail/grape);
-  - public and batch reads;
+  - public and batch reads of badges **and** verified roles (revoked roles disappear, admin is not public, nothing private leaks, clients still cannot write roles);
   - follows RLS;
   - grants;
   - undo then redo.
