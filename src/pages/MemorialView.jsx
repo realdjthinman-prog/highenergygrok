@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { loadMemorial } from '../lib/events'
 import { memorialImg, memorialPhoto, memorialPath, partFlyer, uniquePartFlyers, sameFlyer } from '../lib/memorial'
-import { formatDay, formatTimeRange } from '../lib/eventTime'
+import { dateLines, formatDateRange, formatTimeRange, isMultiDate } from '../lib/eventTime'
 import { knownFlyerSize } from '../lib/flyerRatio'
 import { directionsUrl } from '../lib/maps'
 import { downloadIcs } from '../lib/calendar'
@@ -63,7 +63,9 @@ export default function MemorialView() {
 
       <ol className="mt-6 space-y-3">
         {parts.map(p => {
-          const when = [formatDay(p.event_date), formatTimeRange(p.start_time, p.end_time)].filter(Boolean).join(' · ')
+          // a part that spans several dates reads 'Sun, Dec 6 – Mon, Dec 7' with each date's label and time below (the range, then the parts)
+          const partLines = dateLines(p)
+          const when = [formatDateRange(p), isMultiDate(p) && partLines.length ? '' : formatTimeRange(p.start_time, p.end_time)].filter(Boolean).join(' · ')
           const map = directionsUrl(p)
           const thumbUrl = partFlyer(p, group, parts)
           const flyerIndex = thumbUrl ? flyers.findIndex(f => sameFlyer(f.flyer_url, thumbUrl)) : -1
@@ -91,6 +93,7 @@ export default function MemorialView() {
               )}
               <div className="min-w-0 flex-1">
                 <p className="text-[11px] uppercase tracking-wider text-white/50">{when}</p>
+                {partLines.length > 0 && <ul className="mt-0.5 space-y-0.5 text-[11px] text-white/50" data-testid="memorial-part-dates">{partLines.map((l, i) => <li key={`${l.date}-${i}`}>{[l.day, l.label, l.time].filter(Boolean).join(' · ')}</li>)}</ul>}
                 <h2 className="mt-1 text-base font-semibold text-white/90">{p.title}</h2>
                 {(p.venue || p.venue_address) && (
                   map ? (

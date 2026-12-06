@@ -62,14 +62,14 @@ export async function loadEvents({ focusId: askedId } = {}) {
   const covered = await applyPrimaryMedia(supabase, feed)
   const { upcoming, past } = collapseSeries(withPeople(covered, await orgs), todayKey('America/Detroit'))
   let rows = [...past, ...upcoming]
-  if (inMemorial) return { events: sortChronological(rows), memorials, error: '', redirect: memorialPath(inMemorial.memorial_group_id) }
+  if (inMemorial) return { events: sortChronological(rows, new Date()), memorials, error: '', redirect: memorialPath(inMemorial.memorial_group_id) }
   // A shared link always lands on its event, even if that row was collapsed away or hidden.
   if (focusId && !rows.some(e => e.id === focusId)) {
     const { data: one } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
-    if (one?.memorial_group_id) return { events: sortChronological(rows), memorials, error: '', redirect: memorialPath(one.memorial_group_id) }
+    if (one?.memorial_group_id) return { events: sortChronological(rows, new Date()), memorials, error: '', redirect: memorialPath(one.memorial_group_id) }
     if (one && one.status !== 'removed' && !one.removed_at) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
   }
-  return { events: sortChronological(rows), memorials, error: '', focusId }
+  return { events: sortChronological(rows, new Date()), memorials, error: '', focusId }
 }
 
 // Groups with a part still ahead or under way (the banner). Missing table (migration not run yet) = no banner.

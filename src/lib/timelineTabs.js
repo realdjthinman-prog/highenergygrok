@@ -5,7 +5,7 @@
 // midnight Detroit), matching the original and eventStatus. Buckets match the original (Last Week, Last Weekend, This Weekend, Next Week, Next Weekend, every past month);
 // `maxPastMonths` is an opt-in cap only. A bucket whose events all fall on one calendar day is labelled with
 // that day ("Monday", or "Mon, Dec 14" beyond a week). Weekend buckets keep their group names.
-import { addDays, dateKey, eventStatus, todayKey } from './eventTime.js'
+import { addDays, dateKey, eventStatus, isMultiDate, lastDay, nextDay, startOn, todayKey } from './eventTime.js'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -77,7 +77,13 @@ export function buildTabs(events, now = new Date(), { tz = 'America/Detroit', ma
   const dow = dowOf(today)
   const thisYear = Number(today.slice(0, 4))
   const off = (n) => addDays(today, n)
-  const rows = events.map((e, i) => ({ i, k: dateKey(e.event_date), start: e.start_time, past: eventStatus(e, now) === 'past' }))
+  // A multi-date event sits at the earliest date that has not passed (its last date once over); an ordinary event at its date.
+  const rows = events.map((e, i) => {
+    const past = eventStatus(e, now) === 'past'
+    if (!isMultiDate(e)) return { i, k: dateKey(e.event_date), start: e.start_time, past }
+    const k = past ? lastDay(e) : nextDay(e, today)
+    return { i, k, start: startOn(e, k), past }
+  })
   const past = rows.filter(r => r.past)
   const up = rows.filter(r => !r.past)
   const tabs = []

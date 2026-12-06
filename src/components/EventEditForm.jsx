@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import DateRowsEditor from './DateRowsEditor'
 import { buildLineupMap } from '../lib/lineup'
 import { calmTitle, eventTitle } from '../lib/text'
 import {
-  EDIT_FIELDS, STATUS_CHOICES, reasonMissing, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
+  EDIT_FIELDS, STATUS_CHOICES, addDateRow, removeDateRow, reasonMissing, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
   hasChanges, textFromNames, validateEventForm,
 } from '../lib/myEvents'
 
@@ -55,6 +56,7 @@ function Form({ ev, people, onSaved, onCancel }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  const setDate = (i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))
   const setTier = (i, k, v) => setForm(f => ({ ...f, tiers: f.tiers.map((t, j) => (j === i ? { ...t, [k]: v } : t)) }))
 
   async function save(e) {
@@ -88,12 +90,20 @@ function Form({ ev, people, onSaved, onCancel }) {
     <form onSubmit={save} className="space-y-3 p-4" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-form" noValidate>
       {!analysed && <p className="rounded-control bg-raised p-2 text-xs text-gray-400">No flyer reading was kept for this event, so the fields show what is saved.</p>}
       {field('title')}
-      <div className="grid grid-cols-3 gap-2">
-        {field('event_date')}
-        <div>{field('start_time')}{form.start_time && <button type="button" onClick={() => set('start_time', '')} className="mt-1 text-xs text-brand underline">No start time</button>}</div>
-        <div>{field('end_time')}{form.end_time && <button type="button" onClick={() => set('end_time', '')} className="mt-1 text-xs text-brand underline">No end time</button>}</div>
-      </div>
-      {!form.start_time && <p className="-mt-1 text-xs text-gray-400">No start time: the card shows the date only.</p>}
+      {form.dates.length >= 2 ? (
+        <DateRowsEditor rows={form.dates} onChange={setDate} onAdd={() => setForm(f => addDateRow(f))} onRemove={i => setForm(f => removeDateRow(f, i))} error={errors.dates} />
+      ) : (
+        <>
+          <div className="grid grid-cols-3 gap-2">
+            {field('event_date')}
+            <div>{field('start_time')}{form.start_time && <button type="button" onClick={() => set('start_time', '')} className="mt-1 text-xs text-brand underline">No start time</button>}</div>
+            <div>{field('end_time')}{form.end_time && <button type="button" onClick={() => set('end_time', '')} className="mt-1 text-xs text-brand underline">No end time</button>}</div>
+          </div>
+          {!form.start_time && <p className="-mt-1 text-xs text-gray-400">No start time: the card shows the date only.</p>}
+          {form.end_date ? field('end_date') : null}
+          <button type="button" onClick={() => setForm(f => addDateRow(f))} className="text-xs text-brand underline" data-testid="add-dates">The flyer prints more than one date</button>
+        </>
+      )}
       {field('venue')}
       {field('venue_address')}
       <div className="grid grid-cols-2 gap-2">{field('city')}{field('state')}</div>

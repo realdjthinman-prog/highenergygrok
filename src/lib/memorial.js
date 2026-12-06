@@ -2,7 +2,7 @@
 //   public.memorial_groups (id, name, life_dates, details, photo_url, is_active)  text exactly as printed
 //   public.events.memorial_group_id -> the group; those events leave the regular feed and show under the memorial banner.
 // Before the migration runs there is no memorial_group_id on events, so everything stays in the feed as before.
-import { dateKey, todayKey } from './eventTime.js'
+import { dateKey, isMultiDate, lastDay, todayKey } from './eventTime.js'
 import { flyerSrc } from './flyer.js'
 
 const DETROIT = 'America/Detroit'
@@ -35,7 +35,9 @@ export function sortParts(events) {
 }
 
 // A part is still ahead or under way: before its printed end time, or (no end printed) through the end of its day in Detroit.
+// A part that itself spans several dates stays current through its LAST date.
 export function partIsCurrent(ev, now = new Date()) {
+  if (isMultiDate(ev)) return lastDay(ev) >= todayKey(DETROIT, now)
   const end = ms(ev?.ends_at)
   if (end !== null) return end > now.getTime()
   const d = dateKey(ev?.event_date)

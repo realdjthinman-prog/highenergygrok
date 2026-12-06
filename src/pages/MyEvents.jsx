@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth'
 import { ownerState } from '../lib/myEvents'
 import { visibilityBadges } from '../lib/adminEvents'
 import { applyPrimaryMedia } from '../lib/primaryMedia'
-import { formatDay } from '../lib/eventTime'
+import { formatDateRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
 import { PendingQueue, PromoFlyersEditor, RereadPanel, useNotifications } from '../components/OwnerMedia'
@@ -37,7 +37,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
         {ev.flyer_url && <img src={flyerSrc(ev.flyer_url, { w: 320 })} alt="" className="h-20 w-16 shrink-0 rounded-md object-cover" loading="lazy" />}
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{eventTitle(ev)}</p>
-          <p className="truncate text-sm text-gray-400">{[formatDay(ev.event_date), ev.venue].filter(Boolean).join(' · ')}</p>
+          <p className="truncate text-sm text-gray-400">{[formatDateRange(ev), ev.venue].filter(Boolean).join(' · ')}</p>
           <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${BADGE[state]}`}>{BADGE_LABEL[state]}</span>
           {admin && visibilityBadges(ev).map(b => <span key={b} className="ml-1 mt-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-xs text-gray-300">{b}</span>)}
           {state !== 'live' && state !== 'removed' && ev.status_reason && <p className="mt-1 line-clamp-2 text-xs text-gray-400">{ev.status_reason}</p>}

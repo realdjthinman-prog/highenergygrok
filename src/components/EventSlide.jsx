@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { eventStatus, minPriceLabel, cardDateLine, proximityTone } from '../lib/eventTime'
+import { eventStatus, minPriceLabel, cardDateLine, proximityTone, dateLines } from '../lib/eventTime'
 import { directionsUrl } from '../lib/maps'
 import { knownFlyerSize, rememberFlyerSize } from '../lib/flyerRatio'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
@@ -64,6 +64,7 @@ function EventSlide({
   const fine = [ev.age_restriction, ev.dress_code].filter(Boolean).join(' · ')
   const tone = proximityTone(ev, now)
   const dateLine = cardDateLine(ev, now)
+  const partLines = dateLines(ev, now) // multi-date event: each printed date with its label and time
   const livePulse = status === 'live'
 
   const byline = organizerByline(ev)
@@ -201,6 +202,13 @@ function EventSlide({
               {dateLine && minPrice && <span className="text-muted-foreground"> · </span>}
               {minPrice && <span className="font-semibold text-foreground/80" data-testid="slide-price">{minPrice}</span>}
             </p>
+          )}
+          {partLines.length > 0 && (
+            <ul className="mt-1 space-y-0.5 text-xs leading-4 text-muted-foreground" data-testid="slide-date-list">
+              {partLines.map((l, i) => (
+                <li key={`${l.date}-${i}`}><span className="font-semibold text-foreground/80">{l.day}</span>{l.label ? ` · ${l.label}` : ''}{l.time ? ` · ${l.time}` : ''}</li>
+              ))}
+            </ul>
           )}
         </div>
       </div>

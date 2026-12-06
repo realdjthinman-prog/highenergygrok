@@ -2,12 +2,15 @@ import { formInstants } from './tz.js'
 import { cleanTiers } from './tiers.js'
 import { parseNames } from './lineup.js'
 import { externalUrl } from './url.js'
+import { dateParts } from './eventTime.js'
 
-// Fields the owner can edit (event page and My events). Must stay a subset of he_editable_columns() in 20261209000000_auth_ownership.sql.
+// Fields the owner can edit (event page and My events). Must stay a subset of he_editable_columns() (20261209000000_auth_ownership.sql;
+// end_date and event_dates are added by 20261216000000_multi_date_range.sql). The dates list (event_dates) is edited as rows, see below.
 // The lineup (DJs, promoters) and the ticket tiers are edited as lists, see formFromEvent / editRequest below.
 export const EDIT_FIELDS = [
   { key: 'title', label: 'Title' },
   { key: 'event_date', label: 'Date', type: 'date' },
+  { key: 'end_date', label: 'Last date (only if it runs several days)', type: 'date' },
   { key: 'start_time', label: 'Starts', type: 'time' },
   { key: 'end_time', label: 'Ends', type: 'time' },
   { key: 'venue', label: 'Venue' },
@@ -38,14 +41,56 @@ export function formFromEvent(ev) {
   return f
 }
 
+// ───────────── several dates: one event from the earliest to the latest date ─────────────
+// events.event_dates = [{date, start_time, end_time, label}], events.end_date = the latest date. The form edits the list as rows
+// (form.dates). With two or more dated rows the event's own date / start / end / last date come from the EARLIEST row, so the
+// card, the feed and starts_at always follow the first date. Fewer than two rows = an ordinary event (event_dates null).
+export const MAX_DATES = 20
+const blankRow = () => ({ date: '', start_time: '', end_time: '', label: '' })
+const rowOf = (p) => ({ date: dayOf(p?.date) || '', start_time: timeOf(p?.start_time) || '', end_time: timeOf(p?.end_time) || '', label: String(p?.label ?? '').trim() })
+export const datesFromEvent = (ev) => dateParts(ev).map(rowOf)
+
+// Form rows -> the list to save: dated rows only, earliest first; [] when fewer than two (then it is not a multi-date event).
+export function datesList(rows) {
+  const out = (Array.isArray(rows) ? rows : []).filter(r => norm(r?.date)).map(r => ({
+    date: dayOf(r.date), start_time: timeOf(r.start_time), end_time: timeOf(r.end_time), label: String(r.label ?? '').trim(),
+  }))
+  out.sort((a, b) => a.date.localeCompare(b.date) || String(a.start_time || '99:99').localeCompare(String(b.start_time || '99:99')))
+  return out.length >= 2 ? out : []
+}
+
+// The form with its dates list applied: the earliest row drives date / start / end, the latest row the last date.
+export function effectiveForm(form) {
+  const list = datesList(form?.dates)
+  if (!list.length) return form
+  const first = list[0], last = list[list.length - 1]
+  return { ...form, event_date: first.date, start_time: first.start_time || '', end_time: first.end_time || '', end_date: last.date > first.date ? last.date : '' }
+}
+
+// "Printed on several dates": start the list from the date and times already on the form, plus one empty row.
+export function addDateRow(form) {
+  const rows = Array.isArray(form?.dates) && form.dates.length ? form.dates : [{ date: form?.event_date || '', start_time: form?.start_time || '', end_time: form?.end_time || '', label: '' }]
+  return { ...form, dates: rows.length >= MAX_DATES ? rows : [...rows, blankRow()] }
+}
+// Removing a row; down to one row it goes back to the ordinary date + times fields (that row's values).
+export function removeDateRow(form, i) {
+  const rows = (form?.dates || []).filter((_, j) => j !== i)
+  if (rows.length >= 2) return { ...form, dates: rows }
+  const keep = rows[0] || blankRow()
+  return { ...form, dates: [], event_date: keep.date || form.event_date, start_time: keep.start_time, end_time: keep.end_time, end_date: '' }
+}
+
 // -> only the changed fields, '' -> null; recomputes starts_at / ends_at when the date or times change.
-export function editPatch(ev, form) {
+export function editPatch(ev, rawForm) {
+  const form = effectiveForm(rawForm)
   const patch = {}
   for (const { key, type } of EDIT_FIELDS) {
     const conv = type === 'time' ? timeOf : type === 'date' ? dayOf : norm
     const before = conv(ev?.[key]), after = conv(form[key])
     if (before !== after) patch[key] = after
   }
+  const listAfter = datesList(rawForm?.dates), listBefore = datesList(datesFromEvent(ev))
+  if (JSON.stringify(listAfter) !== JSON.stringify(listBefore)) patch.event_dates = listAfter.length ? listAfter : null
   if (key_changed(patch, 'title') && !patch.title) delete patch.title // a title can't be blanked
   if ((form.status || 'active') !== (ev?.status || 'active')) patch.status = form.status
   if (isOff(form.status) && norm(form.status_reason) !== norm(ev?.status_reason)) patch.status_reason = norm(form.status_reason)
@@ -107,12 +152,15 @@ export function fullFormFromEvent(ev, people = {}) {
   f.entertainers = textFromNames(l.entertainers)
   f.promoters = textFromNames(l.promoters)
   f.tiers = tiersOf(ev).map(tierRow)
+  const rows = datesFromEvent(ev)
+  f.dates = rows.length >= 2 ? rows : []
   return f
 }
 
 // -> { title?: msg, event_date?: msg, start_time?, end_time?, ticket_url?, tiers?: msg } ; {} when the form can be saved.
 // Start time stays optional: leaving it empty saves a date-only event (no start time is ever made up).
-export function validateEventForm(form) {
+export function validateEventForm(rawForm) {
+  const form = effectiveForm(rawForm) // with a dates list, the earliest row is the event's date and times
   const e = {}
   if (!norm(form.title)) e.title = 'Add a title'
   const d = norm(form.event_date)
@@ -121,6 +169,19 @@ export function validateEventForm(form) {
   for (const k of ['start_time', 'end_time']) {
     const v = norm(form[k])
     if (v && !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(v)) e[k] = 'Use a time like 9:00 PM'
+  }
+  const eDay = norm(form.end_date)
+  if (eDay) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(eDay) || Number.isNaN(Date.parse(`${eDay}T00:00:00Z`))) e.end_date = 'That date is not valid'
+    else if (d && eDay < d && !datesList(form.dates).length) e.end_date = 'The last date is before the first'
+  }
+  const rows = (Array.isArray(form.dates) ? form.dates : []).filter(r => r && (norm(r.date) || norm(r.start_time) || norm(r.end_time) || norm(r.label)))
+  if (rows.length > 1) {
+    const timeOk = (v) => !norm(v) || /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(norm(v))
+    if (rows.length > MAX_DATES) e.dates = `Up to ${MAX_DATES} dates`
+    else if (rows.some(r => !norm(r.date) || !/^\d{4}-\d{2}-\d{2}$/.test(norm(r.date)) || Number.isNaN(Date.parse(`${norm(r.date)}T00:00:00Z`)))) e.dates = 'Pick a date for every row'
+    else if (rows.some(r => !timeOk(r.start_time) || !timeOk(r.end_time))) e.dates = 'Use a time like 9:00 PM'
+    else if (rows.some(r => String(r.label ?? '').length > 120)) e.dates = 'A label can be up to 120 characters'
   }
   if (norm(form.ticket_url) && !externalUrl(form.ticket_url)) e.ticket_url = 'That does not look like a web address'
   for (const t of Array.isArray(form.tiers) ? form.tiers : []) {

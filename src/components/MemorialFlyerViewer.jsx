@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { memorialImg } from '../lib/memorial'
 import { viewerWidth, prefetchFlyer } from '../lib/flyer'
-import { formatDay } from '../lib/eventTime'
+import { formatDateRange } from '../lib/eventTime'
 import { CloseIcon } from './Icons'
 
 // Full-screen viewer for a memorial group's unique section flyers. Swipe or arrow keys move in section order;
@@ -128,7 +128,7 @@ export default function MemorialFlyerViewer({ items, index: start = 0, onClose }
           </div>
         )}
         {cur?.title && <h2 className="font-display text-xl font-extrabold uppercase leading-tight tracking-wide text-white [text-shadow:0_2px_10px_rgba(0,0,0,0.8)]" data-testid="memorial-flyer-title">{cur.title}</h2>}
-        {cur?.event_date && <p className="mt-1.5 font-display text-sm font-bold uppercase tracking-[0.06em] text-primary [text-shadow:0_1px_8px_rgba(0,0,0,0.8)]">{formatDay(cur.event_date)}</p>}
+        {cur?.event_date && <p className="mt-1.5 font-display text-sm font-bold uppercase tracking-[0.06em] text-primary [text-shadow:0_1px_8px_rgba(0,0,0,0.8)]">{formatDateRange(cur)}</p>}
       </div>
     </div>,
     document.body,
