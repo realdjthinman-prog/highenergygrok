@@ -1,6 +1,6 @@
-// Venue and promoter follows for "From people you follow". There is no follow data for venues or promoters yet
-// (only entertainer follows, on this device, in lib/follow.js), so these return empty Sets. When the backend adds
-// them (see the calendars report: user_follows), swap these for a real source; MyCalendar needs no other change.
-const EMPTY = new Set()
-export const useFollowedVenues = () => EMPTY
-export const useFollowedPromoters = () => EMPTY
+// Venue and promoter follows for "From people you follow" on My calendar. Same store as entertainer follows
+// (lib/follow.js): on the device when signed out, user_follows once signed in. Keys are normalizeName() values.
+import { useFollows } from './follow.js'
+
+export const useFollowedVenues = () => useFollows().venues
+export const useFollowedPromoters = () => useFollows().promoters

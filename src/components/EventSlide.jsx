@@ -9,7 +9,9 @@ import { useFlyerAccent } from '../lib/useAccent'
 import EntertainerChip from './EntertainerChip'
 import FlyerMotion from './FlyerMotion'
 import SeriesNav, { useSeriesOccurrence } from './SeriesNav'
-import { organizerByline } from '../lib/organizer'
+import { organizersOf } from '../lib/organizer'
+import { normalizeName } from '../lib/entertainers'
+import VerifiedMark from './VerifiedMark'
 import { MapPinIcon, CalendarIcon, StarIcon, StarOutlineIcon, PencilIcon } from './Icons'
 import { canManageEvent } from '../lib/eventPerms'
 
@@ -36,7 +38,7 @@ const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 // code, and the description LAST. The actions (Share, Calendar or Recap, Tickets) are not in the card: they float above
 // the tab bar for the card on screen (EventSwiper), and the page scrolls until the description clears them.
 function EventSlide({
-  ev: baseEv, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, userId = null, isAdmin = false, onEdit,
+  ev: baseEv, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, onEdit,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -67,7 +69,9 @@ function EventSlide({
   const partLines = dateLines(ev, now) // multi-date event: each printed date with its label and time
   const livePulse = status === 'live'
 
-  const byline = organizerByline(ev)
+  // Byline names, each with its person id when event_people had one (for the verified mark).
+  const orgIds = new Map((ev.organizer_people || []).map(p => [normalizeName(p.name), p.id]))
+  const byline = organizersOf(ev).map(name => ({ name, verified: !!verified?.people?.has(orgIds.get(normalizeName(name))) }))
   const [loaded, setLoaded] = useState(false)
   const [size, setSize] = useState(() => knownFlyerSize(ev))
   useEffect(() => { const k = knownFlyerSize(ev); setSize(prev => (Math.abs(prev.ratio - k.ratio) > 0.002 ? k : prev)) }, [ev.flyer_url]) // eslint-disable-line react-hooks/exhaustive-deps -- a series card can switch to another date's flyer
@@ -169,7 +173,13 @@ function EventSlide({
           time, price. The action row follows it (slim, so it never pushes the info down); lineup and description come last. */}
       <div className="mt-2 px-1">
         <h2 className="line-clamp-2 rounded bg-muted/30 px-2 py-0.5 font-display text-lg font-bold uppercase tracking-wide" data-testid="slide-title">{title}</h2>
-        {byline && <p className="mt-0.5 truncate px-2 text-[10px] text-muted-foreground/70" data-testid="slide-byline">Presented by {byline}</p>}
+        {byline.length > 0 && (
+          <p className="mt-0.5 truncate px-2 text-[10px] text-muted-foreground/70" data-testid="slide-byline">
+            Presented by {byline.map((o, i) => (
+              <span key={o.name}>{i > 0 && (i === byline.length - 1 ? ' & ' : ', ')}{o.name}{o.verified && <VerifiedMark size={10} className="ml-0.5" />}</span>
+            ))}
+          </p>
+        )}
         {onEdit && canManageEvent(ev, { userId, isAdmin }) && (
           <div className="mt-1 px-2">
             <button type="button" onClick={() => onEdit(ev)} data-testid="edit-event"
@@ -227,7 +237,7 @@ function EventSlide({
             </div>
             <div className="flex flex-wrap gap-1">
               {entertainers.map(e => (
-                <EntertainerChip key={e.key} name={e.name} following={follows.has(e.key)} onToggle={() => onToggleFollow(e)} />
+                <EntertainerChip key={e.key} name={e.name} verified={!!(e.id && verified?.people?.has(e.id))} following={follows.has(e.key)} onToggle={() => onToggleFollow(e)} />
               ))}
             </div>
           </div>

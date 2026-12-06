@@ -1,3 +1,4 @@
+import { verifiedForCards } from '../lib/rolesApi'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
@@ -34,6 +35,8 @@ import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 // touch softer than that default so the card eases into place; the last half-pixel still snaps in one step so
 // text does not creep.
 
+const NO_VERIFIED = { people: new Set() }
+
 export default function EventSwiper({ events, focusId, onEventChanged }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
@@ -67,6 +70,9 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
   const follows = useFollows()
+  // Verified promoters / venues on this page of cards: ONE batched lookup per events list, never per card.
+  const [verified, setVerified] = useState(NO_VERIFIED)
+  useEffect(() => { let live = true; verifiedForCards(events).then(v => { if (live) setVerified(v) }, () => {}); return () => { live = false } }, [events])
   const { user, isAdmin } = useAuth()
   const uid = user?.id || null
   // Owner / admin: the Edit sheet for one event (see EventEditSheet). The database re-checks every save.
@@ -352,7 +358,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} userId={uid} isAdmin={isAdmin} onEdit={openEdit} />
+                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} onEdit={openEdit} />
                   </div>
                 ))}
               </div>

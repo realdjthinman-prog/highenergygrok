@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { errorCode, roleErrorText } from '../lib/roles'
 import { supabase } from '../lib/supabase'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
@@ -313,7 +314,12 @@ export default function CreateEvent() {
       })
 
       const text = await res.text()
-      if (!res.ok) throw new Error(`Function returned ${res.status}: ${text}`)
+      if (!res.ok) {
+        // role gate (analyse-flyer): 401 sign_in / 403 he_cannot_create / 503 gate_unavailable -> friendly copy
+        let code = ''; try { code = JSON.parse(text)?.code || '' } catch { /* not JSON */ }
+        if (/^(sign_in|he_cannot_create|gate_unavailable)$/.test(code)) { if (code === 'he_cannot_create') auth.refreshAccess?.(); throw new Error(roleErrorText(code)) }
+        throw new Error(`Function returned ${res.status}: ${text}`)
+      }
       const data = JSON.parse(text)
       if (data.error) throw new Error(data.error)
 
@@ -570,7 +576,9 @@ export default function CreateEvent() {
       }
       await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {
-      setError(/sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
+      const gate = errorCode(err)
+      if (gate === 'he_cannot_create') auth.refreshAccess?.()
+      setError(/^(he_cannot_create|gate_unavailable)$/.test(gate) ? roleErrorText(gate) : /sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
     } finally {
       setLoading(false)
     }

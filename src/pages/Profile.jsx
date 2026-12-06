@@ -10,6 +10,8 @@ import { eventTitle } from '../lib/text'
 import { useAuth } from '../lib/auth'
 import { userLabel } from '../lib/authCore'
 import MediaMovePanel from '../components/MediaMovePanel'
+import BadgeRow from '../components/BadgeRow'
+import { listRoleRequests } from '../lib/rolesApi'
 
 function Row({ children, ...p }) {
   return <div className="flex items-center justify-between gap-3 border-t border-white/10 first:border-t-0 px-4 py-3 min-h-[56px]" {...p}>{children}</div>
@@ -63,10 +65,25 @@ function Entertainers() {
   )
 }
 
+// Admins: pending access requests, for the small count on the Access requests row.
+function usePendingCount(enabled) {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    listRoleRequests('pending', 100, 0).then(r => { if (live) setN(r.length) }, () => {})
+    return () => { live = false }
+  }, [enabled])
+  return n
+}
+
 export default function Profile() {
   const install = useInstallState()
   const auth = useAuth()
   const [note, setNote] = useState('')
+  const pendingN = usePendingCount(auth.isAdmin)
+  const latest = auth.access?.latest_request
+  const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
 
   async function share() {
     const r = await shareLink({ title: 'High Energy Events', text: 'Detroit nightlife, past, now and next.', url: window.location.origin })
@@ -77,12 +94,15 @@ export default function Profile() {
     <div className="mx-auto max-w-xl space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Profile</h1>
 
-      <section className="card p-5 flex items-center gap-4">
-        <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-raised text-brand"><UserIcon width="28" height="28" /></span>
-        <div className="min-w-0">
-          <p className="truncate font-display text-lg font-bold">{userLabel(auth.user)}</p>
-          <p className="truncate text-sm text-gray-400">{auth.user ? (auth.user.email || 'Signed in') + (auth.isAdmin ? ' · admin' : '') : 'Sign in to post events and manage the ones you posted.'}</p>
+      <section className="card p-5">
+        <div className="flex items-center gap-4">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-raised text-brand"><UserIcon width="28" height="28" /></span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-display text-lg font-bold">{userLabel(auth.user)}</p>
+            <p className="truncate text-sm text-gray-400">{auth.user ? (auth.user.email || 'Signed in') + (auth.isAdmin ? ' · admin' : '') : 'Sign in to save events and add your badges.'}</p>
+          </div>
         </div>
+        {auth.user && <BadgeRow roles={auth.roles} />}
       </section>
       {auth.user ? (
         <div className="flex gap-2">
@@ -117,10 +137,27 @@ export default function Profile() {
           <p className="font-medium">Share this app</p>
           <button type="button" onClick={share} className="touch gap-2 rounded-control bg-raised px-4 text-sm"><ShareIcon width="18" height="18" /> {note || 'Share'}</button>
         </Row>
-        {auth.isAdmin && (
+        {auth.canCreate && (
         <Row>
           <p className="font-medium">Post an event</p>
           <Link to="/create" className="touch rounded-control bg-raised px-4 text-sm">Create</Link>
+        </Row>
+        )}
+        {auth.user && auth.accessReady && !auth.canCreate && (
+        <Row data-testid="request-access-row">
+          <div className="min-w-0">
+            <p className="font-medium">Post events?</p>
+            <p className="text-xs text-gray-400">{pendingReq ? 'Your request is being reviewed.' : latest?.status === 'denied' ? 'You can request again anytime.' : 'For promoters and venues.'}</p>
+          </div>
+          <Link to="/create" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{pendingReq ? 'View request' : 'Request access'}</Link>
+        </Row>
+        )}
+        {auth.isAdmin && (
+        <Row>
+          <p className="font-medium">Access requests</p>
+          <Link to="/admin/access" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-access-link">
+            Review{pendingN > 0 && <span className="min-w-[20px] rounded-full bg-primary px-1.5 text-center text-[11px] font-bold leading-5 text-primary-foreground" aria-label={`${pendingN} pending`}>{pendingN}</span>}
+          </Link>
         </Row>
         )}
       </section>

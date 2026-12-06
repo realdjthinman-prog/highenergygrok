@@ -124,3 +124,32 @@ assert.equal(externalUrl('JERKXJOLLOF.COM'), 'https://jerkxjollof.com/'); assert
 for (const bad of ['', 'javascript:alert(1)', 'not a url', 'mailto:a@b.co', 'localhost', null]) assert.equal(externalUrl(bad), '', String(bad))
 
 console.log('follow tests OK')
+
+// --- kinds and remote helpers -------------------------------------------------------------------------------
+const { itemToRow, rowToItem, toPush, kindOf, itemKey, missingFollowsTable } = await import('./followRemote.js')
+followStore._reset()
+assert.equal(kindOf({ key: 'x' }), 'entertainer')
+assert.equal(itemKey({ key: 'spotlite', kind: 'venue' }), 'venue:spotlite')
+const row = itemToRow({ key: 'pressure', name: 'DJ Pressure', id: 'p1', kind: 'entertainer' })
+assert.deepEqual(row, { kind: 'entertainer', target_key: 'pressure', target_name: 'DJ Pressure', target_id: 'p1' })
+assert.equal('user_id' in row, false, 'never send user_id')
+assert.equal(itemToRow({ key: 'not valid', name: 'X' }), null)
+assert.deepEqual(rowToItem({ kind: 'venue', target_key: 'spotlite', target_name: 'Spot Lite', target_id: null, created_at: '2026-12-01T00:00:00Z' }).key, 'spotlite')
+const local = [{ kind: 'entertainer', key: 'a', name: 'A' }, { kind: 'venue', key: 'a', name: 'A Lounge' }, { kind: 'entertainer', key: 'b', name: 'B' }]
+const remote = [{ kind: 'entertainer', key: 'a', name: 'A' }]
+assert.deepEqual(toPush(local, remote).map(itemKey).sort(), ['entertainer:b', 'venue:a'])
+assert.ok(missingFollowsTable({ code: 'PGRST205' }))
+assert.ok(missingFollowsTable({ code: '42P01' }))
+assert.ok(missingFollowsTable({ message: 'relation "user_follows" does not exist' }))
+assert.equal(missingFollowsTable({ code: '42501', message: 'permission denied' }), false)
+
+followStore._reset()
+followStore.follow({ key: 'pressure', name: 'DJ Pressure' })
+followStore.follow({ key: 'spotlite', name: 'Spot Lite' }, 'venue')
+followStore.follow({ key: 'highenergy', name: 'High Energy Sound' }, 'promoter')
+assert.equal(followStore.list().length, 1, 'list() stays entertainer-only')
+assert.ok(followStore.has('pressure') && followStore.has('spotlite', 'venue') && followStore.has('highenergy', 'promoter'))
+assert.equal(followStore.unfollow('spotlite'), 3, 'unfollow without a kind is a no-op and leaves the venue')
+assert.ok(followStore.has('spotlite', 'venue'))
+assert.equal(followStore.unfollow('spotlite', 'venue'), 2)
+assert.equal(followStore.has('spotlite', 'venue'), false)

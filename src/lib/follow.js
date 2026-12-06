@@ -1,16 +1,15 @@
-// Follow entertainers.
+// Follow entertainers, venues and promoters.
 //
-// Data model (rebuild): an event's `performers` column is an array of names (strings) or {id?, name} objects.
-// There are no accounts yet, so a follow is a small record stored in localStorage:
-//     { key, name, id?, followedAt }
-// `key` is the normalized name (see normalizeName) so "DJ Pressure", "Dj pressure" and "Pressure" match.
+// Data model: a follow is { kind, key, name, id?, followedAt }. `kind` is entertainer | venue | promoter
+// (missing kind = entertainer, so older device lists still work). `key` is normalizeName() of the shown name.
 //
-// Mirrors the original app, where `user_subscriptions(subscriber_id, subscribed_to_id)` links a user to an
-// entertainer/promoter profile. Moving to Supabase later = implement the same 5 methods of `adapter` against a
-// table like entertainer_follows(user_id, entertainer_key, entertainer_name, entertainer_id, created_at);
-// every component goes through useFollows(), so none of them need to change.
+// Signed out: the list lives on this device (localStorage 'he-follows-v1').
+// Signed in: public.user_follows (own rows only). Device follows are pushed up once, then cleared, like calendar saves.
+// Table missing or denied: stays on the device (mode 'local') so follow still works. No follower counts anywhere.
+// Never send user_id on write: it defaults to auth.uid(), and RLS refuses any other value.
 import { useMemo, useSyncExternalStore } from 'react'
 import { normalizeName, entertainersOf } from './entertainers.js'
+import { kindOf, itemKey, toPush, loadFollows, upsertFollows, deleteFollow, missingFollowsTable } from './followRemote.js'
 
 export { normalizeName, entertainersOf }
 
@@ -55,50 +54,104 @@ const adapter = {
   },
 }
 
-let items = adapter.load()
+
+function asItem(e, kind = 'entertainer') {
+  return { kind, key: e.key, name: e.name, ...(e.id ? { id: e.id } : {}), followedAt: e.followedAt || Date.now() }
+}
+function readItems() {
+  return adapter.load().map(i => ({ ...i, kind: kindOf(i) })).filter(i => i.key && i.name)
+}
+
+let items = readItems()
+let mode = 'local'
+let client = null
+let uid = null
+let attachSeq = 0
 const subs = new Set()
-function commit(next) {
+function commit(next, { persist = true } = {}) {
   items = next
-  adapter.save(items)
+  if (persist && mode === 'local') adapter.save(items)
   subs.forEach(fn => fn())
+}
+function ofKind(kind) { return items.filter(i => kindOf(i) === kind) }
+function writeRemote(fn) {
+  if (mode !== 'remote' || !client) return
+  fn().then(({ error } = {}) => {
+    if (!error) return
+    if (missingFollowsTable(error)) { mode = 'local'; adapter.save(items) }
+  }, () => {})
 }
 
 export const followStore = {
-  list: () => items,
-  has: (key) => items.some(i => i.key === key),
-  followMany(list) {
-    const have = new Set(items.map(i => i.key))
-    const add = list.filter(e => e.key && !have.has(e.key)).map(e => ({ key: e.key, name: e.name, ...(e.id ? { id: e.id } : {}), followedAt: Date.now() }))
-    if (add.length) commit([...items, ...add])
+  list: () => ofKind('entertainer'),
+  all: () => items,
+  mode: () => mode,
+  has: (key, kind = 'entertainer') => items.some(i => kindOf(i) === kind && i.key === key),
+  followMany(list, kind = 'entertainer') {
+    const have = new Set(ofKind(kind).map(i => i.key))
+    const add = list.filter(e => e.key && !have.has(e.key)).map(e => asItem(e, kind))
+    if (add.length) { commit([...items, ...add]); writeRemote(() => upsertFollows(client, add)) }
     return add.length
   },
-  follow(e) { return followStore.followMany([e]) },
-  unfollowMany(keys) {
+  follow(e, kind = 'entertainer') { return followStore.followMany([e], kind) },
+  unfollowMany(keys, kind = 'entertainer') {
     const drop = new Set(keys)
-    const next = items.filter(i => !drop.has(i.key))
-    if (next.length !== items.length) commit(next)
+    const removed = items.filter(i => kindOf(i) === kind && drop.has(i.key))
+    const next = items.filter(i => !(kindOf(i) === kind && drop.has(i.key)))
+    if (next.length !== items.length) {
+      commit(next)
+      for (const i of removed) writeRemote(() => deleteFollow(client, kind, i.key))
+    }
     return items.length
   },
-  unfollow(key) { return followStore.unfollowMany([key]) },
+  unfollow(key, kind = 'entertainer') { return followStore.unfollowMany([key], kind) },
   subscribe(fn) { subs.add(fn); return () => subs.delete(fn) },
-  _reset() { items = []; adapter.save(items); memory.value = null },
-  _reload() { items = adapter.load(); subs.forEach(fn => fn()) },
+  // Called by the app shell whenever the signed-in user changes. ?rolesMock=1 keeps the device list (fake uid).
+  async attach(sb, userId) {
+    const seq = ++attachSeq
+    const local = readItems()
+    const mock = typeof window !== 'undefined' && /[?&]rolesMock=1\b/.test(window.location.search)
+    if (!userId || mock) { client = null; uid = null; mode = 'local'; commit(local); return }
+    client = sb; uid = userId
+    const { items: remote, error } = await loadFollows(sb)
+    if (seq !== attachSeq) return
+    if (error) { mode = 'local'; client = null; commit(local); return }
+    const push = toPush(local, remote)
+    let merged = remote
+    if (push.length) {
+      const r = await upsertFollows(sb, push)
+      if (seq !== attachSeq) return
+      if (r.error) { mode = 'local'; client = missingFollowsTable(r.error) ? null : sb; commit(local); return }
+      const have = new Set(remote.map(itemKey))
+      merged = [...remote, ...push.filter(i => !have.has(itemKey(i)))]
+    }
+    try { typeof localStorage !== 'undefined' && localStorage.removeItem(STORAGE_KEY) } catch { /* private mode */ }
+    mode = 'remote'
+    commit(merged, { persist: false })
+  },
+  _reset() { attachSeq++; items = []; mode = 'local'; client = null; uid = null; adapter.save(items); memory.value = null },
+  _reload() { items = readItems(); subs.forEach(fn => fn()) },
 }
 
 if (typeof window !== 'undefined') {
   // Another tab changed the list.
-  window.addEventListener('storage', (e) => { if (e.key === STORAGE_KEY) followStore._reload() })
+  window.addEventListener('storage', (e) => { if (e.key === STORAGE_KEY && mode === 'local') followStore._reload() })
 }
 
 const EMPTY = []
 export function useFollows() {
-  const list = useSyncExternalStore(followStore.subscribe, followStore.list, () => EMPTY)
+  const list = useSyncExternalStore(followStore.subscribe, followStore.all, () => EMPTY)
   return useMemo(() => {
-    const keys = new Set(list.map(i => i.key))
+    const entertainers = list.filter(i => kindOf(i) === 'entertainer')
+    const keys = new Set(entertainers.map(i => i.key))
+    const venues = new Set(list.filter(i => kindOf(i) === 'venue').map(i => i.key))
+    const promoters = new Set(list.filter(i => kindOf(i) === 'promoter').map(i => i.key))
     return {
-      items: list,
+      items: entertainers,
       keys,
-      has: (key) => keys.has(key),
+      venues,
+      promoters,
+      has: (key, kind = 'entertainer') => (kind === 'venue' ? venues : kind === 'promoter' ? promoters : keys).has(key),
       follow: followStore.follow,
       unfollow: followStore.unfollow,
       followMany: followStore.followMany,

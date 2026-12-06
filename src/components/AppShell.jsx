@@ -3,17 +3,20 @@ import { useEffect } from 'react'
 import { EventsIcon, PlusIcon, TicketIcon, UserIcon, CalendarIcon, CalendarCheckIcon } from './Icons'
 import { supabase } from '../lib/supabase'
 import { savedStore } from '../lib/savedStore'
+import { followStore } from '../lib/follow'
 import { showToast } from '../lib/toast'
 import { useAuth } from '../lib/auth'
 import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
 import Toaster from './Toaster'
+import RolesMockBar from './RolesMockBar'
 import { SearchButton, SearchField } from './HeaderSearch'
 import { useEventSearch } from '../lib/eventSearch'
 
 // Menu rule: the bottom bar is the app (universal features), the top bar is personal.
 // Bottom: Events, the Event calendar (every event, public), My Tickets, Profile. Create Event is not in the main menu
-// for regular users (they don't post yet); admins get a small + in the top bar, Create Event on desktop and on Profile.
+// for regular users. Admins and approved promoters / venues (my_access().can_create) get a small + in the top bar,
+// Create Event on desktop and on Profile; /create shows everyone else the request-access screen.
 const TABS = [
   { to: '/', label: 'Events', Icon: EventsIcon, end: true },
   { to: '/calendar', label: 'Calendar', Icon: CalendarIcon },
@@ -21,16 +24,16 @@ const TABS = [
   { to: '/profile', label: 'Profile', Icon: UserIcon },
 ]
 
-// Personal, top-right: My calendar (saved events) for everyone, no count badge (undecided); + Create for admins (phones; desktop has the
+// Personal, top-right: My calendar (saved events) for everyone, no count badge (undecided); + Create for people who can post (phones; desktop has the
 // labelled Create Event button in the same bar).
-function PersonalActions({ isAdmin }) {
+function PersonalActions({ canCreate }) {
   return (
     <div className="-mr-2 flex items-center md:mr-0">
       <NavLink to="/me/calendar" aria-label="My calendar" data-testid="top-my-calendar"
         className={({ isActive }) => `relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md ${isActive ? 'text-brand' : 'text-foreground'}`}>
         <CalendarCheckIcon width="22" height="22" />
       </NavLink>
-      {isAdmin && (
+      {canCreate && (
         <NavLink to="/create" aria-label="Create event" data-testid="top-create"
           className="ml-0.5 flex h-11 w-11 shrink-0 items-center justify-center md:hidden">
           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_4px_14px_hsl(var(--brand)/0.35)]"><PlusIcon width="18" height="18" /></span>
@@ -42,7 +45,7 @@ function PersonalActions({ isAdmin }) {
 
 function TopBar() {
   const { pathname } = useLocation()
-  const { isAdmin } = useAuth()
+  const { canCreate } = useAuth()
   const { open: searching } = useEventSearch()
   const onEvents = pathname === '/'
   if (onEvents && searching) {
@@ -70,7 +73,7 @@ function TopBar() {
               {label}
             </NavLink>
           ))}
-          {isAdmin && (
+          {canCreate && (
             <NavLink to="/create" className="ml-2 px-5 min-h-[44px] inline-flex items-center gap-1.5 rounded-control bg-brand text-brand-fg text-sm font-bold">
               <PlusIcon width="18" height="18" /> Create Event
             </NavLink>
@@ -78,7 +81,7 @@ function TopBar() {
         </nav>
         <div className="flex items-center">
           {onEvents && <SearchButton />}
-          <PersonalActions isAdmin={isAdmin} />
+          <PersonalActions canCreate={canCreate} />
         </div>
       </div>
     </header>
@@ -120,6 +123,7 @@ function SavedSync() {
       const n = savedStore.get().synced
       if (uid && n) showToast({ text: `${n} saved event${n > 1 ? 's' : ''} synced to your calendar`, ms: 3000 })
     })
+    followStore.attach(supabase, uid)
   }, [ready, uid])
   return null
 }
@@ -138,6 +142,7 @@ export default function AppShell({ children }) {
       <InstallPrompt />
       <UpdateToast />
       <Toaster />
+      <RolesMockBar />
       <TabBar />
     </div>
   )
