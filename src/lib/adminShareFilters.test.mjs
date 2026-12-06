@@ -42,12 +42,15 @@ assert.deepEqual(fo.venues.map(v => [v.name, v.count]), [['Club Caribbean', 2], 
 assert.deepEqual(fo.djs.map(v => [v.name, v.count]), [['Chike', 1], ['Yung D', 1]]) // Leland only
 assert.deepEqual(fo.promoters.map(v => [v.name, v.count]), [['HES', 1]])
 
-// Weekend chips: Fri–Sun. Sat Dec 5 -> this weekend = today..Sun 6; next = 11..13.
+// Weekend chips: Thu–Sun. Sat Dec 5 -> this weekend = today..Sun 6; next = Thu 10..Sun 13.
 assert.deepEqual(weekendRange('2026-12-05', 'this'), { date_from: '2026-12-05', date_to: '2026-12-06' })
-assert.deepEqual(weekendRange('2026-12-05', 'next'), { date_from: '2026-12-11', date_to: '2026-12-13' })
-assert.deepEqual(weekendRange('2026-12-08', 'this'), { date_from: '2026-12-11', date_to: '2026-12-13' }) // Tue
+assert.deepEqual(weekendRange('2026-12-05', 'next'), { date_from: '2026-12-10', date_to: '2026-12-13' })
+assert.deepEqual(weekendRange('2026-12-08', 'this'), { date_from: '2026-12-10', date_to: '2026-12-13' }) // Tue
+assert.deepEqual(weekendRange('2026-12-03', 'this'), { date_from: '2026-12-03', date_to: '2026-12-06' }) // Thu
+assert.deepEqual(weekendRange('2026-12-04', 'this'), { date_from: '2026-12-04', date_to: '2026-12-06' }) // Fri, starts today
+assert.deepEqual(weekendRange('2026-12-02', 'this'), { date_from: '2026-12-03', date_to: '2026-12-06' }) // Wed
 assert.deepEqual(weekendRange('2026-12-06', 'this'), { date_from: '2026-12-06', date_to: '2026-12-06' }) // Sun
-assert.deepEqual(weekendRange('2026-12-06', 'next'), { date_from: '2026-12-11', date_to: '2026-12-13' })
+assert.deepEqual(weekendRange('2026-12-06', 'next'), { date_from: '2026-12-10', date_to: '2026-12-13' })
 
 // Chips: removable, one per id, dates as one chip with the quick label.
 let f = toggleId(toggleId({}, 'venue_ids', 'v-Leland'), 'dj_ids', 'd-Chike')
@@ -107,7 +110,8 @@ assert.equal(dv.getUint16(z.length - 12, true), 2)
 assert.deepEqual(slideLayout(1080, 1350), { x: 0, y: 0, w: 1080, h: 1350, scale: 1 })
 const tall = slideLayout(1080, 1920); assert.equal(tall.h, 1350); assert.ok(tall.w < 1080)
 const small = slideLayout(500, 500); assert.equal(small.w, 500); assert.equal(small.scale, 1)
-assert.deepEqual(roundupWeekend('2026-12-08'), { weekend_start: '2026-12-11', weekend_end: '2026-12-13', tuesday: '2026-12-08' })
-assert.deepEqual(roundupWeekend('2026-12-05'), { weekend_start: '2026-12-04', weekend_end: '2026-12-06', tuesday: '2026-12-01' })
-assert.equal(roundupWeekend('2026-12-07').weekend_start, '2026-12-04') // Monday still shows last Tuesday's weekend
+// Mock/UI window is Thu–Sun. (Live social_roundup_get is still Fri–Sun per the contract.)
+assert.deepEqual(roundupWeekend('2026-12-08'), { weekend_start: '2026-12-10', weekend_end: '2026-12-13', tuesday: '2026-12-08' })
+assert.deepEqual(roundupWeekend('2026-12-05'), { weekend_start: '2026-12-03', weekend_end: '2026-12-06', tuesday: '2026-12-01' })
+assert.equal(roundupWeekend('2026-12-07').weekend_start, '2026-12-03') // Monday still shows last Tuesday's weekend
 console.log('adminShareFilters ok')

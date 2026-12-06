@@ -221,6 +221,7 @@ function mockCancel(id) {
   s.posts = s.posts.map(p => (p.status === 'scheduled' ? { ...p, status: 'cancelled' } : p)); s.status = 'cancelled'; s.scheduled_for = null
   return { id, status: 'cancelled' }
 }
+// Mock only: Thu–Sun, same window as the weekend chips. The live RPC still returns Fri–Sun (contract §7.12).
 async function mockRoundup() {
   const w = roundupWeekend(today())
   const existing = [...mock.sets.values()].find(s => s.kind === 'roundup' && s.weekend_start === w.weekend_start)

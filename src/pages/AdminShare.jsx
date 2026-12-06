@@ -1,6 +1,6 @@
 // /admin/share : admin-only flyer group sharing. Filter events (venue / promoter / DJ / dates, combinable), pick up
 // to 10, reorder, preview, caption, then post or schedule to the brand Facebook Page and Instagram, or download.
-// "Weekly roundup" shows the Tuesday-built Fri–Sun draft for approval. Backend: Code Guardian's social_* contract,
+// "Weekly roundup" shows the Tuesday-built weekend draft for approval. Backend: Code Guardian's social_* contract,
 // reached only through lib/adminShareApi.js (which falls back to a mock until the backend is deployed).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -125,7 +125,7 @@ function Roundup({ meta }) {
   if (!r) return (
     <Section title="Weekly roundup">
       <p className="text-sm text-gray-300">This weekend’s draft ({formatDay(w.weekend_start)} – {formatDay(w.weekend_end)}) isn’t ready yet.</p>
-      <p className="mt-1 text-sm text-gray-400">It’s built every Tuesday at 9 AM Detroit time from the Fri–Sun flyers, and waits here for your approval. Nothing posts on its own.</p>
+      <p className="mt-1 text-sm text-gray-400">It’s built every Tuesday at 9 AM Detroit time from the Thursday–Sunday flyers, and waits here for your approval. Nothing posts on its own.</p>
     </Section>
   )
   return (

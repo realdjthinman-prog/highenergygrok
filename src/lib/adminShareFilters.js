@@ -75,17 +75,16 @@ export function facetOptions(cards, filter, today) {
   return out
 }
 
-// Quick date chips. Weekend = Fri–Sun (same as the Tuesday roundup). On Fri/Sat/Sun "This weekend" starts today.
+// Quick date chips. Weekend = Thu–Sun in Detroit time, matching the original site.
+// On Thu/Fri/Sat/Sun "This weekend" starts today (the remaining days of that window).
 export function weekendRange(today, which = 'this') {
   const [y, m, d] = today.split('-').map(Number)
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay() // 0 Sun .. 6 Sat
-  let fri
-  if (dow === 0) fri = addDays(today, -2)
-  else if (dow === 6) fri = addDays(today, -1)
-  else fri = addDays(today, 5 - dow)
-  if (which === 'next') fri = addDays(fri, 7)
-  const from = which === 'this' && today > fri ? today : fri
-  return { date_from: from, date_to: addDays(fri, 2) }
+  // This week's Thursday: upcoming on Mon–Wed, already started (or today) on Thu–Sun.
+  let thu = addDays(today, dow === 0 ? -3 : 4 - dow)
+  if (which === 'next') thu = addDays(thu, 7)
+  const from = which === 'this' && today > thu ? today : thu
+  return { date_from: from, date_to: addDays(thu, 3) }
 }
 
 export function quickChipActive(filter, today, which) {
@@ -167,11 +166,14 @@ export function platformProblem(platforms, count, max = MAX_SET) {
   return ''
 }
 
-// This week's roundup weekend (contract §7.10 / §7.12): the Friday after the most recent Tuesday, through Sunday.
-// Tue Dec 8 -> Fri 11..Sun 13. On Sat Dec 5 the most recent Tuesday is Dec 1 -> Fri 4..Sun 6.
+// Mock/UI helper for the weekend window after the most recent Tuesday, through Sunday.
+// The chips and the mock roundup use Thu–Sun (original site, user 2026-12-05). The live backend
+// contract (feat/admin-social-posting §7.10 / §7.12) is still Fri–Sun; when social_roundup_get
+// is deployed, the screen shows the dates the RPC returns and does not rewrite them.
+// Tue Dec 8 -> Thu 10..Sun 13. On Sat Dec 5 the most recent Tuesday is Dec 1 -> Thu 3..Sun 6.
 export function roundupWeekend(todayKeyStr) {
   const [y, m, d] = todayKeyStr.split('-').map(Number)
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay()
   const tue = addDays(todayKeyStr, -((dow - 2 + 7) % 7))
-  return { weekend_start: addDays(tue, 3), weekend_end: addDays(tue, 5), tuesday: tue }
+  return { weekend_start: addDays(tue, 2), weekend_end: addDays(tue, 5), tuesday: tue }
 }
