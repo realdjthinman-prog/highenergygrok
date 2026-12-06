@@ -29,4 +29,10 @@ r=$(q -At -f ../deploy/multi-date/check_multi_date.sql); [[ $r == ok\|t\|t\|t\|t
 out=$(q -f multi_date_test.sql 2>&1) || { echo "$out" | grep -E "ERROR|assert|CONTEXT" | head -8; echo "FAIL: multi_date_test.sql"; exit 1; }
 echo "$out" | grep -q "PASSED" || { echo "$out" | tail -5; echo "FAIL: did not pass"; exit 1; }
 echo "$out" | grep PASSED
+# undo, then the migration again: both leave a working schema
+q -f ../deploy/multi-date/multi_date_range_undo.sql; q -f ../deploy/multi-date/multi_date_range_undo.sql
+r2=$(q -At -c "select count(*) from information_schema.columns where table_name='events' and column_name in ('end_date','event_dates')"); [[ $r2 == 0 ]] || { echo "FAIL: undo left columns"; exit 1; }
+q -c "select 1 where not (public.he_editable_columns() && array['end_date','event_dates'])" >/dev/null
+q -f ../deploy/multi-date/multi_date_range.sql
+r=$(q -At -f ../deploy/multi-date/check_multi_date.sql); [[ $r == ok\|t\|t\|t\|t ]] || { echo "FAIL: check after undo + redo ($r)"; exit 1; }
 echo "multi_date_range: migration idempotent, tests pass ($r)"
