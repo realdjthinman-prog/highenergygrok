@@ -4,6 +4,7 @@ import { collapseSeries, visibilityFilters } from './feed'
 import { resolveEventId } from './eventMerge'
 import { calmTitle } from './text'
 import { buildLineupMap, withLineup } from './lineup'
+import { applyPrimaryMedia } from './primaryMedia'
 
 // People on each event, from event_people (confirmed), joined to people.name, best-billed first. ONE small query for the
 // whole feed covers both roles:
@@ -51,12 +52,14 @@ export async function loadEvents({ focusId: askedId } = {}) {
     .order('event_date', { ascending: true })
     .limit(FEED_LIMIT)
   if (error) return { events: [], error: error.message || 'Could not load events' }
-  const { upcoming, past } = collapseSeries(withPeople(data || [], await orgs), todayKey('America/Detroit'))
+  // an owner-chosen cover replaces the flyer shown on the card (no cover -> the row is untouched)
+  const covered = await applyPrimaryMedia(supabase, data || [])
+  const { upcoming, past } = collapseSeries(withPeople(covered, await orgs), todayKey('America/Detroit'))
   let rows = [...past, ...upcoming]
   // A shared link always lands on its event, even if that row was collapsed away or hidden.
   if (focusId && !rows.some(e => e.id === focusId)) {
     const { data: one } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
-    if (one && one.status !== 'removed' && !one.removed_at) rows = [...rows, ...withPeople([one], await orgs)] // removed by its owner: not shown
+    if (one && one.status !== 'removed' && !one.removed_at) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
   }
   return { events: sortChronological(rows), error: '', focusId }
 }

@@ -70,11 +70,15 @@ export function eventMediaItems(ev, rows = []) {
   const out = []
   const main = flyerItem(ev)
   if (main) out.push(main)
+  // With a cover chosen, `main` is the cover; the event's own main flyer follows it (see lib/primaryMedia.js).
+  const o = ev?.flyer_original ? flyerItem({ ...ev, ...ev.flyer_original }) : null
+  const original = o ? { ...o, key: 'flyer-main' } : null
+  if (original && original.src !== main?.src) out.push(original)
   const list = Array.isArray(rows) ? rows : []
   const items = list.map(r => rowItem(r, ev)).filter(Boolean)
   const byOrder = (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || String(a.created_at).localeCompare(String(b.created_at))
   const flyers = list.filter(r => r?.is_flyer).sort(byOrder).map(r => items.find(i => i.key === r.id)).filter(Boolean)
-  const seen = new Set(main ? [main.src] : [])
+  const seen = new Set([main?.src, main?.animated, original?.src, original?.animated].filter(Boolean))
   for (const i of [...flyers, ...items.filter(i => i.role !== 'flyer' && i.type !== 'audio'), ...items.filter(i => i.role !== 'flyer' && i.type === 'audio')]) {
     if (seen.has(i.src)) continue // the main flyer also stored as a promo row
     seen.add(i.src)

@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { loadOccurrences, loadSeriesInfo, cadenceLabel, lineupPreview, seriesStatusNote } from '../lib/series'
 import { formatDay } from '../lib/eventTime'
 import { RefreshIcon } from './Icons'
+import { applyPrimaryMedia } from '../lib/primaryMedia'
 
 // The occurrence a series card is showing. The feed gives one card per series (its representative occurrence);
 // previous / next swap the card to the neighbouring occurrence, each with its own flyer and details.
@@ -36,7 +37,7 @@ export function useSeriesOccurrence(baseEv, selected) {
     if (!o) return
     if (o.id === baseEv.id) return setShown(null)
     const { data } = await supabase.from('events').select('*').eq('id', o.id).maybeSingle()
-    if (data) setShown(data)
+    if (data) setShown((await applyPrimaryMedia(supabase, [data]))[0])
   }
   return { ev, list, prev, next, go, info, isSeries: !!group }
 }

@@ -13,6 +13,7 @@ import { eventTitle } from './src/lib/text.js'
 import { entertainersOf } from './src/lib/entertainers.js'
 import { flyerAbsolute } from './src/lib/flyer.js'
 import { ogVideoUrl } from './src/lib/flyerMedia.js'
+import { withPrimaryMedia } from './src/lib/primaryMedia.js'
 
 // Path-only matcher (Vercel matchers don't take query conditions). Scoped to /e/* so normal page loads never
 // invoke it.
@@ -62,6 +63,24 @@ export async function fetchEvent(id, fetchImpl = fetch) {
     const ev = Array.isArray(rows) && rows[0] ? rows[0] : null
     return ev && (ev.status === 'removed' || ev.removed_at) ? null : ev // a removed event shares like a missing one
   } catch { return null } finally { clearTimeout(timer) }
+}
+
+// The owner-chosen cover (events.primary_media_id) is what the preview should show instead of the main flyer. One public RPC
+// (approved rows only); fails open: any error means "no cover" and the main flyer is used.
+export async function applyCover(ev, fetchImpl = fetch) {
+  if (!ev?.primary_media_id) return ev
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 2000)
+  try {
+    const res = await fetchImpl(`${SUPABASE_URL}/rest/v1/rpc/event_primary_media`, {
+      method: 'POST', signal: ctl.signal,
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ p_event_ids: [ev.id] }),
+    })
+    if (!res.ok) return ev
+    const rows = await res.json()
+    return withPrimaryMedia(ev, Array.isArray(rows) ? rows.find(r => r.event_id === ev.id) : null)
+  } catch { return ev } finally { clearTimeout(timer) }
 }
 
 // og:description -> "Sat, Dec 12 at 9 PM – 2 AM · Club Caribbean, Detroit · With DJ A, DJ B and 2 more"
@@ -135,7 +154,7 @@ export default async function middleware(request) {
     const to = await resolveMergedId(id)
     if (to !== id) return new Response(null, { status: 301, headers: { location: `${origin}/e/${encodeURIComponent(to)}`, 'cache-control': 'public, max-age=0, s-maxage=3600' } })
   }
-  const ev = ID.test(id) ? await fetchEvent(id) : null
+  const ev = ID.test(id) ? await applyCover(await fetchEvent(id)) : null
   const html = renderPreviewHtml({ ev, id, origin })
   return new Response(html, {
     status: 200,

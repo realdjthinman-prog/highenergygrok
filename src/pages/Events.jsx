@@ -45,6 +45,8 @@ export default function Events() {
 
   useEffect(() => { load(focusId) }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = () => { setFocusId(null); load() }
+  // An owner / admin edit or a new cover: swap that one event in place (no reload, so the swiper stays where it is).
+  const onEventChanged = useCallback((next) => setEvents(list => list.map(e => (e.id === next.id ? next : e))), [])
 
   // No manual refresh button: coming back to the app after 10+ minutes reloads the list.
   useEffect(() => {
@@ -102,7 +104,7 @@ export default function Events() {
         <p className="px-4 py-10 text-center text-sm text-muted-foreground">No events match “{query.trim()}”.</p>
       ) : (
         <div className="min-h-0 flex-1">
-          <EventSwiper key={`${epoch}:${q}`} events={shown} focusId={q ? null : focusId} />
+          <EventSwiper key={`${epoch}:${q}`} events={shown} focusId={q ? null : focusId} onEventChanged={onEventChanged} />
         </div>
       )}
     </div>
