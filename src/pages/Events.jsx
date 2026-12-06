@@ -2,41 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { loadEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
-import { SearchIcon, CloseIcon } from '../components/Icons'
+import { closeSearch, useEventSearch } from '../lib/eventSearch'
 import { eventTitle } from '../lib/text'
 import { entertainersOf } from '../lib/follow'
 import { organizersOf } from '../lib/organizer'
 
 // The original's page shell: fixed inset-0 with 64px (+ notch) above for the header and the bottom tab bar below,
-// overflow hidden, a flex column of [compact search | tab strip + scrolling card]. (Deviation: the bottom reserve is
-// the tab bar's real height including the home-indicator inset, not a bare 56px.)
+// overflow hidden, a flex column of [tab strip + scrolling card]. (Deviations: the compact search bar is gone, search is
+// an icon in the top bar; and the bottom reserve is the tab bar's real height including the home-indicator inset.)
 const SHELL = 'fixed inset-0 z-30 flex flex-col overflow-hidden pt-[calc(4rem+env(safe-area-inset-top))] pb-[var(--tabbar)]'
-
-// Compact search, as in the original (event-search-bar.tsx compact variant): h-8 input in a 49px blurred bar.
-function SearchBar({ value, onChange }) {
-  return (
-    <div className="border-b border-border bg-ink/95 backdrop-blur-sm">
-      <div className="mx-auto w-full max-w-xl px-4 py-2">
-        <div className="relative">
-          <SearchIcon className="absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" width="16" height="16" />
-          <input
-            type="search"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder="Search events, venues, performers..."
-            aria-label="Search events, venues, performers"
-            className="h-8 w-full rounded-md border border-input bg-transparent pl-8 pr-8 text-sm placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none"
-          />
-          {value && (
-            <button type="button" onClick={() => onChange('')} aria-label="Clear search" className="absolute right-1 top-0 flex h-8 w-8 items-center justify-center text-muted-foreground">
-              <CloseIcon width="14" height="14" />
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
 
 const matches = (ev, q) => {
   const hay = [eventTitle(ev), ev.venue, ev.venue_address, ev.city, ...organizersOf(ev), ev.description, ...entertainersOf(ev).map(e => e.name)].filter(Boolean).join(' ').toLowerCase()
@@ -48,7 +22,8 @@ export default function Events() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [params] = useSearchParams()
-  const [query, setQuery] = useState('')
+  const { query } = useEventSearch()
+  useEffect(() => closeSearch, []) // leaving the page leaves search; coming back starts clean
   const [q, setQ] = useState('')
   useEffect(() => { const t = setTimeout(() => setQ(query.trim().toLowerCase()), 200); return () => clearTimeout(t) }, [query])
   const shown = useMemo(() => (q ? events.filter(e => matches(e, q)) : events), [events, q])
@@ -123,7 +98,6 @@ export default function Events() {
   return (
     <div className={SHELL}>
       <h1 className="sr-only">Events</h1>
-      <SearchBar value={query} onChange={setQuery} />
       {shown.length === 0 ? (
         <p className="px-4 py-10 text-center text-sm text-muted-foreground">No events match “{query.trim()}”.</p>
       ) : (

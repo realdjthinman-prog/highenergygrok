@@ -3,6 +3,8 @@ import { EventsIcon, PlusIcon, TicketIcon, UserIcon } from './Icons'
 import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
 import Toaster from './Toaster'
+import { SearchButton, SearchField } from './HeaderSearch'
+import { useEventSearch } from '../lib/eventSearch'
 
 const TABS = [
   { to: '/', label: 'Events', Icon: EventsIcon, end: true },
@@ -12,14 +14,25 @@ const TABS = [
 ]
 
 function TopBar() {
+  const { pathname } = useLocation()
+  const { open: searching } = useEventSearch()
+  const onEvents = pathname === '/'
+  if (onEvents && searching) {
+    return (
+      <header className="sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)]">
+        <SearchField />
+      </header>
+    )
+  }
   return (
     <header className="sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)]">
-      {/* The original's header: 64px, profile on the left, logo on the right (phones). Desktop keeps logo left + nav. */}
-      <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4">
+      {/* Phones: 64px, profile on the left, wordmark centred (the original has it on the right), and on the events screen
+          a Search icon on the right. Desktop keeps logo left + nav. */}
+      <div className="relative mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4">
         <Link to="/profile" className="-ml-2 flex h-11 w-11 items-center justify-center rounded-md text-foreground md:hidden" aria-label="Profile">
           <UserIcon width="20" height="20" />
         </Link>
-        <Link to="/" className="-mr-1 flex min-h-[44px] shrink-0 items-center px-1 md:order-first md:-ml-1 md:mr-0" aria-label="High Energy Events home">
+        <Link to="/" className="absolute left-1/2 flex min-h-[44px] shrink-0 -translate-x-1/2 items-center px-1 md:static md:left-auto md:order-first md:-ml-1 md:mr-0 md:translate-x-0" aria-label="High Energy Events home">
           <img src="/logo-wordmark.png" alt="High Energy" width="193" height="48" className="h-5 w-auto min-w-[60px] md:h-12" draggable="false" />
         </Link>
         {/* Desktop nav; on phones the bottom tab bar takes over. */}
@@ -33,6 +46,7 @@ function TopBar() {
             <PlusIcon width="18" height="18" /> Create Event
           </NavLink>
         </nav>
+        {onEvents && <SearchButton />}
       </div>
     </header>
   )

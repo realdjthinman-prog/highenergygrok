@@ -3,19 +3,20 @@ import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
-import { initialIndex, eventStatus, dateKey, todayKey, cardDateLine, minPriceLabel } from '../lib/eventTime'
+import { initialIndex, eventStatus, dateKey, todayKey, minPriceLabel } from '../lib/eventTime'
 import { useFollows, followedOn, nextFollowedIndex } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { copyText } from '../lib/clipboard'
 import { saveFlyer } from '../lib/shareFlyer'
 import { shareStory } from '../lib/storyImage'
-import { eventTitle, calmTitle, looksLikeAddress } from '../lib/text'
+import { eventTitle } from '../lib/text'
 import { externalUrl } from '../lib/url'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import { loadSavedIds, toggleSaved, withSaved, missingTable } from '../lib/savedEvents'
-import ShareSheet from './ShareSheet'
+import { fillProgress, REDUCED_FILL } from '../lib/scrollFill'
+import ShareFloat from './ShareFloat'
 import SignInPanel from './SignInPanel'
 import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon, CloseIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
@@ -57,6 +58,9 @@ export default function EventSwiper({ events, focusId }) {
   // The occurrence on screen (a series card can step to another date); the floating actions act on it.
   const [activeEv, setActiveEv] = useState(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [shareMounted, setShareMounted] = useState(false)
+  const actionsRef = useRef(null)
+  const shareBtnRef = useRef(null)
   const [signInFor, setSignInFor] = useState(null)
   const [saved, setSaved] = useState(() => new Set())
   useEffect(() => {
@@ -162,7 +166,25 @@ export default function EventSwiper({ events, focusId }) {
   }, [selected, events])
 
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0 }, [selected])
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setMenuOpen(false); setShareMounted(false) }, [selected])
+
+  // The action pills fill in with the card's scroll: one passive, rAF-throttled listener writes --fill (0..1) on the bar,
+  // CSS does the rest (index.css .fill-pill), so scrolling never re-renders React. The one page scroller is reset and
+  // re-measured for every card (its height follows the card on screen), so each card has its own 0..1 progress.
+  // Reduced motion: a fixed mid state, no listener.
+  const hasActions = !!(activeEv || cur)
+  useEffect(() => {
+    const sc = scrollRef.current
+    const bar = actionsRef.current
+    if (!sc || !bar) return undefined
+    if (reduced) { bar.style.setProperty('--fill', String(REDUCED_FILL)); return undefined }
+    let raf = 0
+    const paint = () => { raf = 0; bar.style.setProperty('--fill', fillProgress(sc.scrollTop, sc.scrollHeight, sc.clientHeight).toFixed(3)) }
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(paint) }
+    paint()
+    sc.addEventListener('scroll', onScroll, { passive: true })
+    return () => { sc.removeEventListener('scroll', onScroll); if (raf) cancelAnimationFrame(raf) }
+  }, [reduced, selected, slideH, hasActions])
 
   // Warm the viewer's high-res copy for the event on screen once the swipe has settled (idle, low priority).
   useEffect(() => {
@@ -226,7 +248,7 @@ export default function EventSwiper({ events, focusId }) {
 
   const copyLink = useCallback(async (ev) => {
     const ok = await copyText(buildEventShare(ev, new Date()).copyText)
-    say(ok ? 'Link copied. Paste it anywhere' : 'Couldn’t copy the link')
+    say(ok ? 'Copied' : 'Couldn’t copy the link')
   }, [say])
 
   // Calendar = save the event to the user's own in-app calendar (user_calendar_entries), not an .ics file.
@@ -250,10 +272,15 @@ export default function EventSwiper({ events, focusId }) {
   const actSaved = actEv ? saved.has(actEv.id) : false
   const actTickets = actEv ? externalUrl(actEv.ticket_url) : ''
   const actPrice = actEv ? minPriceLabel(actEv) : ''
-  const actVenue = actEv?.venue ? calmTitle(actEv.venue) : ''
-  const actSub = actEv ? [cardDateLine(actEv, now), actVenue && !looksLikeAddress(actVenue) ? actVenue : ''].filter(Boolean).join(' · ') : ''
-  const pill = 'pointer-events-auto relative flex h-14 min-w-0 flex-1 items-center justify-center rounded-2xl border border-white/20 bg-black/65 text-white/95 shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl backdrop-saturate-150 transition-transform active:scale-[0.97]'
-  const pillGold = '!border-primary/50 !bg-primary/40 !text-primary'
+  const pill = 'fill-pill pointer-events-auto relative flex h-14 min-w-0 flex-1 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
+  const pillGold = '!border-primary/50 !bg-primary/40 !text-primary' // calendar saved
+  const closeShare = useCallback(() => setMenuOpen(false), [])
+  const onShareExited = useCallback(() => setShareMounted(false), [])
+  const toggleShare = useCallback(() => {
+    markCueSeen()
+    if (menuOpen) setMenuOpen(false)
+    else { setShareMounted(true); setMenuOpen(true) }
+  }, [markCueSeen, menuOpen])
 
   const jumpFollowed = useCallback(() => {
     const i = nextFollowedIndex(events, follows.keys, selected, eventStatus, new Date())
@@ -306,44 +333,51 @@ export default function EventSwiper({ events, focusId }) {
 
       {/* Floating actions for the card on screen: icon-only, 56px frosted pills hovering just above the tab bar (no solid
           band). The card scrolls up behind them; the page's bottom padding lets its last line clear them. */}
+      {actEv && shareMounted && (
+        <div className="share-hit" onClick={closeShare} aria-hidden="true" data-testid="share-dim" />
+      )}
       {actEv && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-3.5 py-2.5" data-testid="card-actions">
-          <div className="mx-auto flex w-full max-w-xl gap-2.5" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}>
-            <button type="button" onClick={() => { markCueSeen(); setMenuOpen(true) }} aria-haspopup="dialog" aria-label="Share" data-testid="share-bar"
-              className={`${pill} ${pillGold} ${!cueSeen ? 'anim-share-cue' : ''}`}>
-              <ShareIcon width="28" height="28" />
-            </button>
+        <div ref={actionsRef} className={`pointer-events-none absolute inset-x-0 bottom-0 px-3.5 py-2.5 ${shareMounted ? 'z-50' : 'z-30'}`} data-testid="card-actions">
+          {shareMounted && <div className={`share-shade ${menuOpen ? '' : 'is-off'}`} aria-hidden="true" data-testid="share-shade" />}
+          <div className="mx-auto flex w-full max-w-xl gap-2.5" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
+            onClickCapture={(e) => { if (menuOpen && !e.target.closest?.('[data-share-wrap]')) closeShare() }}>
+            <div className="relative flex min-w-0 flex-1" data-share-wrap="">
+              <button ref={shareBtnRef} type="button" onPointerDown={(e) => { if (!menuOpen) e.preventDefault() }} onClick={toggleShare} aria-expanded={menuOpen} aria-controls={shareMounted ? 'share-float' : undefined} aria-label="Share" data-testid="share-bar"
+                className={`${pill} fill-pill-gold w-full ${shareMounted ? 'fill-pill-open' : ''} ${!cueSeen ? 'anim-share-cue' : ''}`}>
+                <ShareIcon width="28" height="28" />
+              </button>
+              {shareMounted && (
+                <ShareFloat
+                  open={menuOpen}
+                  hasFlyer={!!actEv.flyer_url}
+                  originRef={shareBtnRef}
+                  onFriend={() => share(actEv)}
+                  onStory={() => storyImage(actEv)}
+                  onSave={() => saveImage(actEv)}
+                  onCopy={() => copyLink(actEv)}
+                  onClose={closeShare}
+                  onExited={onShareExited}
+                  returnFocusRef={shareBtnRef}
+                />
+              )}
+            </div>
             {actUpcoming ? (
               <button type="button" onClick={() => toggleCalendar(actEv)} aria-pressed={actSaved} aria-label={actSaved ? 'Saved to your calendar' : 'Save to your calendar'} data-testid="rail-calendar"
-                className={`${pill} ${actSaved ? pillGold : ''}`}>
+                className={`${pill} action-side ${actSaved ? pillGold : ''} ${shareMounted ? 'share-recess' : ''}`}>
                 {actSaved ? <CalendarCheckIcon width="28" height="28" /> : <CalendarPlusIcon width="28" height="28" />}
               </button>
             ) : (
-              <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={pill}>
+              <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`${pill} action-side ${shareMounted ? 'share-recess' : ''}`}>
                 <ClapperboardIcon width="28" height="28" />
               </Link>
             )}
             {actUpcoming && actTickets && (
-              <a href={actTickets} target="_blank" rel="noopener noreferrer" aria-label={actPrice ? `Tickets, ${actPrice}` : 'Tickets'} data-testid="rail-tickets" className={pill}>
+              <a href={actTickets} target="_blank" rel="noopener noreferrer" aria-label={actPrice ? `Tickets, ${actPrice}` : 'Tickets'} data-testid="rail-tickets" className={`${pill} action-side ${shareMounted ? 'share-recess' : ''}`}>
                 <TicketIcon width="28" height="28" />
               </a>
             )}
           </div>
         </div>
-      )}
-
-      {menuOpen && actEv && (
-        <ShareSheet
-          title={eventTitle(actEv)}
-          sub={actSub}
-          thumb={actEv.flyer_url ? flyerSrc(actEv.flyer_url, { w: 320 }) : ''}
-          hasFlyer={!!actEv.flyer_url}
-          onFriend={() => share(actEv)}
-          onStory={() => storyImage(actEv)}
-          onSave={() => saveImage(actEv)}
-          onCopy={() => copyLink(actEv)}
-          onClose={() => setMenuOpen(false)}
-        />
       )}
 
       {signInFor && createPortal(
