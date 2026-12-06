@@ -58,3 +58,6 @@ Do section A first (step 4 removes the old copies; the import relies on that so 
 ## People / venues (incremental)
 - Venues: production has 49 venues, all already live (same ids as the development dump; the development dump had one extra, Big Pink). The 47 new events link through the existing venue map (33 get a venue; the rest have none, as before). No new venue rows are needed.
 - People: the 47 new events have 0 event_people links yet. Production has 544 users / 2450 event_participants (the dump had 528 / 2732); a COPY-format export of users (secrets removed), user_roles, event_participants, venue_managers and user_merge_history is saved outside the repo at /workspace/he-migration/prod-export-2026-12-04/prod-subset.sql. The incremental people pass (new users -> people, new participants -> event_people for the 47 events, never changing the 451 existing people) is the next piece; it is not part of this list yet.
+
+## Admin event tools (feat/admin-event-tools)
+See [docs/admin-event-tools/DEPLOY.md](https://github.com/realdjthinman-prog/highenergygrok/blob/feat/admin-event-tools/docs/admin-event-tools/DEPLOY.md). Re-run `20261213000000_admin_event_tools.sql` after any re-run of `20261209000000_auth_ownership.sql`.

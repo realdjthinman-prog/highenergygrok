@@ -164,7 +164,7 @@ function EventSlide({
           </>
         )}
         {cancelled && (
-          <span className={`absolute left-2 right-2 top-2 rounded-md px-3 py-2 text-center text-sm font-bold uppercase tracking-wide ${ev.status === 'cancelled' ? 'bg-red-600 text-white' : 'bg-amber-500 text-black'}`}>{ev.status}</span>
+          <span className={`absolute left-2 right-2 top-2 rounded-md px-3 py-2 text-center text-sm font-bold uppercase tracking-wide ${ev.status === 'cancelled' ? 'bg-red-600 text-white' : 'bg-amber-500 text-black'}`}>{ev.status}{ev.status_reason && <span className="mt-0.5 block text-xs font-normal normal-case tracking-normal">{ev.status_reason}</span>}</span>
         )}
       </button>
 
