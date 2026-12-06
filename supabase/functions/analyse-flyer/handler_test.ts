@@ -52,7 +52,7 @@ Deno.test("analyse-flyer: legacy + new fields, venue timezone via (mock) Nominat
   assertEquals(out.end_time, "03:00");
   assertEquals(out.venue_address, "100 Main St");
   assertEquals(out.ig_tags, ["clubnova"]);
-  assertEquals(out.ticket_pricing_tiers[0].quantity, 100);
+  assertEquals(out.ticket_pricing_tiers[0].quantity, undefined); // no invented quantity
   assertEquals(out.ticket_price_raw, "GA $20");
   assertEquals(out.ticket_pricing_tiers[0].name, "GA"); // label passed through untouched
   assertEquals(out._partial, false);

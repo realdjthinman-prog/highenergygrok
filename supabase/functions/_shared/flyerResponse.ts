@@ -2,7 +2,7 @@
  * flyerResponse.ts — builds the JSON returned by `analyse-flyer`.
  *
  * Keeps the legacy fields the React form already reads (event_date, start_time, end_time,
- * venue_address, ig_tags without "@", tiers with quantity, _partial) and adds the new
+ * venue_address, ig_tags without "@", tiers as printed, _partial) and adds the new
  * date/timezone fields (date_info, occurrences, tz, tz_source, needs_review, warnings, confidence).
  */
 import type { ProcessedDateInfo } from "./dateTz.ts";
@@ -11,8 +11,21 @@ import type { PeopleResult } from "./organizerMarks.ts";
 // deno-lint-ignore no-explicit-any
 type Flyer = Record<string, any>;
 
-/** Default seat count for a tier the model found (the form requires a quantity; flyers never print one). */
-export const DEFAULT_TIER_QUANTITY = 100;
+/**
+ * Tiers exactly as printed. NOTHING is invented: no default quantity (flyers never print one, and the form does not need one),
+ * and a tier with no printed price keeps price null (null is "not listed", never 0 / Free; 0 is only for a printed FREE).
+ */
+export function printedTiers(raw: unknown): Flyer[] {
+  const out: Flyer[] = [];
+  for (const t of Array.isArray(raw) ? raw : []) {
+    if (!t || typeof t !== "object") continue;
+    const { quantity, price, ...rest } = t as Flyer;
+    const n = price === null || price === undefined || price === "" || typeof price === "boolean" ? NaN : Number(price);
+    const q = Number(quantity);
+    out.push({ ...rest, price: Number.isFinite(n) && n >= 0 ? n : null, ...(quantity != null && quantity !== "" && Number.isFinite(q) && q > 0 ? { quantity: q } : {}) });
+  }
+  return out;
+}
 
 const timePart = (local: string | null | undefined) => (local ? local.slice(11, 16) : "");
 
@@ -57,8 +70,8 @@ export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo, peo
     ticket_url: flyer.ticket_url ?? "",
     age_restriction: flyer.age_restriction ?? "",
     dress_code: flyer.dress_code ?? "",
-    category: flyer.category ?? "",
-    ticket_pricing_tiers: tiers.map((t: Flyer) => ({ ...t, quantity: t.quantity ?? DEFAULT_TIER_QUANTITY, price: t.price ?? 0 })),
+    category: flyer.category === "other" ? "" : (flyer.category ?? ""), // "other" = the model could not tell: leave it unset, do not guess
+    ticket_pricing_tiers: printedTiers(tiers),
     // Auto-filled people: organizers/entertainers/hosts/sponsors read from text AND logos that cleared the confidence bar.
     entertainers: people?.entertainers ?? flyer.entertainers ?? [],
     promoters: people?.promoters ?? flyer.promoters ?? [],

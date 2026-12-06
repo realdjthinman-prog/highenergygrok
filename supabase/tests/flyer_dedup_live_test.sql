@@ -83,6 +83,30 @@ begin
 end $$;
 reset role;
 
+-- ── prices: an updated flyer that prints no prices never overwrites real prices and never adds a default tier ──
+insert into public.events (id, title, venue, venue_address, event_date, start_time, performers, ticket_pricing_tiers, status, owner_id, legacy_id, main_page_status, inserted_via)
+values ('44444444-4444-4444-8444-444444444444', 'Priced Night', 'Club Test', '100 Main St', '2026-12-26 00:00+00', '21:00', 'Zed One',
+        '[{"label":"Door","price":10}]', 'active', '00000000-0000-4000-a000-000000000001', 'legacy-2', 'approved', 'legacy');
+select pg_temp.as_user('authenticated', '00000000-0000-4000-a000-000000000001'); set local role authenticated;
+do $$
+declare o text := '00000000-0000-4000-a000-000000000001'; e uuid := '44444444-4444-4444-8444-444444444444'; x jsonb; t jsonb;
+begin
+  x := pg_temp.submit(o, 'p1.jpg', pg_temp.sha('b1'), '1010101010101010', '{"title":"Priced Night v2","event_date":"2026-12-26","ticket_pricing_tiers":null,"performers":["Zed One","Zed Two"]}',
+         '[{"name":"Zed One","role":"entertainer"},{"name":"Zed Two","role":"entertainer"}]');
+  assert x->>'action' = 'added_promo' and (x->>'event_id')::uuid = e, 'p1 flyer with no prices attaches: ' || x::text;
+  x := pg_temp.submit(o, 'p2.jpg', pg_temp.sha('b2'), '2020202020202020', '{"title":"Priced Night v3","event_date":"2026-12-26","ticket_pricing_tiers":[{"name":"General Admission","price":null}],"performers":["Zed One","Zed Three"]}',
+         '[{"name":"Zed One","role":"entertainer"},{"name":"Zed Three","role":"entertainer"}]');
+  assert x->>'action' = 'added_promo', 'p2 flyer with an unpriced tier attaches: ' || x::text;
+  assert not (x->'diff'->'material' @> '[{"field":"ticket_pricing_tiers"}]') and not (x->'diff'->'additive' @> '[{"field":"ticket_pricing_tiers"}]'), 'no price change in the diff: ' || x::text;
+  select ticket_pricing_tiers into t from public.events where id = e;
+  assert t = '[{"label":"Door","price":10}]'::jsonb, 'real prices untouched, no General Admission added: ' || t::text;
+  -- a brand-new event with no printed prices is saved with no tiers at all
+  x := pg_temp.submit(o, 'p3.jpg', pg_temp.sha('b3'), '3030303030303030', '{"title":"No Price Night","event_date":"2027-03-06","ticket_pricing_tiers":null,"performers":["Q R"]}', '[{"name":"Q R","role":"entertainer"}]');
+  assert x->>'action' = 'created', 'p3: ' || x::text;
+  assert (select ticket_pricing_tiers is null from public.events where id = (x->>'event_id')::uuid), 'no tiers invented on a new event';
+end $$;
+reset role;
+
 -- ── a non-owner adds a flyer with a new DJ + tags: pending, owner approves, text column updated ──
 select pg_temp.as_user('authenticated', '00000000-0000-4000-a000-000000000002'); set local role authenticated;
 do $$

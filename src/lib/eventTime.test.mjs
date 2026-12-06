@@ -35,7 +35,9 @@ console.log('eventTime tests OK')
 
 // glance + ticket price
 assert.equal(T.ticketPriceLabel({ ticket_price: 10 }), '$10')
-assert.equal(T.ticketPriceLabel({ ticket_price: 0 }), 'Free')
+assert.equal(T.ticketPriceLabel({ ticket_price: 0 }), '') // a bare 0 is the old default for "no price", not FREE
+assert.equal(T.ticketPriceLabel({ ticket_price: 0, ticket_price_raw: 'FREE' }), 'Free')
+assert.equal(T.ticketPriceLabel({ ticket_pricing_tiers: [{ name: 'GA', price: null }] }), '')
 assert.equal(T.ticketPriceLabel({ ticket_pricing_tiers: [{ price: 20 }, { price: 40 }] }), '$20–40')
 assert.equal(T.ticketPriceLabel({ ticket_pricing_tiers: [{ price: 0 }, { price: 25 }] }), 'Free–$25')
 assert.equal(T.ticketPriceLabel({}), '')

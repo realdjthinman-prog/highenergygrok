@@ -105,10 +105,10 @@ ${PEOPLE_RULES}
 
 OTHER FIELDS:
 - title: the event's name as printed (the headline event, not the venue or a single artist unless that is the event's name). null if no clear name.
-- description: a concise factual summary (max ~400 characters) of useful printed details that have no dedicated field (theme, doors time, parking, extra dates, special notes). Plain text. Do not add marketing language or anything not on the flyer. null if there is nothing to add.
+- description: the printed details that have no dedicated field (theme, doors time, parking, extra dates, special notes), copied as printed, in the flyer's own words and order (max ~400 characters; stop at the limit rather than paraphrasing). Do NOT summarize, rewrite, add marketing language or add anything that is not on the flyer. Plain text. null if there is nothing to add.
 - age_restriction: as printed ("21+", "18+", "All Ages"); otherwise null.
 - dress_code: as printed ("Cocktail attire", "All white"); otherwise null.
-- category: exactly one of the enum values in the schema that best fits the flyer's printed content; use "other" when unsure.
+- category: exactly one of the enum values in the schema that best fits the flyer's printed content; use "other" when the printed content does not clearly fit any other value (it is stored as 'not set').
 - genre_tags: up to 8 short lowercase music/vibe genres ONLY when printed or unmistakable from the printed text ("afrobeats", "hip hop", "house"). Empty array if none.
 - table_reservation_info: if the flyer mentions bottle service, VIP tables, or table reservations, return { text, contact, url } where text is the printed wording, contact is a phone number/handle/email exactly as printed, url is a printed URL; each null if absent. If nothing about tables is printed, set the whole object to null.
 

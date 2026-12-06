@@ -13,6 +13,7 @@ import SubmitResult from '../components/SubmitResult'
 import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
 import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
+import { cleanTiers, tierPriceText } from '../lib/tiers'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 
 // Public anon key (same one as src/lib/supabase.js); not a secret.
@@ -181,7 +182,9 @@ export default function CreateEvent() {
     description: '', ticket_url: '', age_restriction: '', dress_code: '',
     category: '', promoter: ''
   })
-  const [tiers, setTiers] = useState([{ name: 'General Admission', price: 0, quantity: 100 }])
+  // Only tiers the flyer prints (or the user types). No default tier: a made-up "General Admission, free, 100" is exactly the kind of
+  // thing the event must never contain.
+  const [tiers, setTiers] = useState([])
   const [entertainers, setEntertainers] = useState([])
   const [promoters, setPromoters] = useState([])
   const [hosts, setHosts] = useState([])
@@ -327,7 +330,7 @@ export default function CreateEvent() {
       setForm(nextForm)
       setOriginal(nextForm)
 
-      if (Array.isArray(data.ticket_pricing_tiers) && data.ticket_pricing_tiers.length) setTiers(data.ticket_pricing_tiers)
+      setTiers(cleanTiers(data.ticket_pricing_tiers)) // none printed -> none (also clears the tiers of an earlier flyer)
       if (Array.isArray(data.entertainers)) setEntertainers(data.entertainers)
       if (Array.isArray(data.promoters)) setPromoters(data.promoters)
       if (Array.isArray(data.hosts)) setHosts(data.hosts)
@@ -470,7 +473,8 @@ export default function CreateEvent() {
 
   function updateTier(i, field, value) {
     const next = [...tiers]
-    next[i][field] = field === 'name' ? value : Number(value)
+    // a cleared box means "not printed" (null), never 0 / Free
+    next[i] = { ...next[i], [field]: field === 'name' ? value : (value === '' ? null : Number(value)) }
     setTiers(next)
   }
 
@@ -500,6 +504,7 @@ export default function CreateEvent() {
       }).catch(() => null)
       const browserSha = shaRef.current?.file === file && uploadFile === file ? shaRef.current.sha : null
 
+      const printedTiers = cleanTiers(tiers)
       const { startsAt, endsAt } = formInstants(form.event_date, form.start_time, form.end_time, dateMeta?.tz)
 
       const event = {
@@ -517,8 +522,8 @@ export default function CreateEvent() {
         ends_at: endsAt,
         needs_review: !!dateMeta?.needs_review,
         ticket_url: form.ticket_url || null,
-        ticket_pricing_tiers: tiers,
-        ticketing_mode: tiers.some(t => t.price > 0) ? 'in_app' : 'display',
+        ticket_pricing_tiers: printedTiers.length ? printedTiers : null, // only what the flyer prints; none -> null
+        ticketing_mode: 'display', // tickets are sold elsewhere (the flyer's link); the app does not sell them
         status: 'active',
         promoter: form.promoter || (promoters[0] || null),
         performers: entertainers.length ? entertainers : null,
@@ -823,7 +828,7 @@ export default function CreateEvent() {
           <div className="border border-white/10 rounded-card p-4">
             <div className="flex justify-between mb-3">
               <span className="font-medium">Ticket Tiers</span>
-              <button type="button" onClick={() => setTiers([...tiers, { name: 'Tier', price: 0, quantity: 50 }])} className="touch -my-2 -mr-2 px-3 text-sm font-semibold text-brand">+ Add</button>
+              <button type="button" onClick={() => setTiers([...tiers, { name: '', price: null, quantity: null }])} className="touch -my-2 -mr-2 px-3 text-sm font-semibold text-brand">+ Add</button>
             </div>
             {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
             <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs text-gray-400 px-1">
@@ -835,13 +840,13 @@ export default function CreateEvent() {
               <div key={i} className="grid grid-cols-2 sm:grid-cols-12 gap-2 mb-2 text-sm">
                 <input
                   aria-label={`Tier ${i + 1} label`}
-                  value={t.name}
+                  value={t.name ?? ''}
                   onChange={e => updateTier(i, 'name', e.target.value)}
                   placeholder="Tier label (exact, from flyer)"
                   className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${String(t.name || '').trim() && !lowConf('ticket_pricing_tiers') ? '' : 'ring-2 ring-amber-400'}`}
                 />
-                <input aria-label={`Tier ${i + 1} price`} type="number" value={t.price} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
-                <input aria-label={`Tier ${i + 1} quantity`} type="number" value={t.quantity} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price ?? ''} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price (blank = not printed)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                <input aria-label={`Tier ${i + 1} quantity`} type="number" min="1" value={t.quantity ?? ''} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
                 <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="touch text-red-400 sm:col-span-1 justify-self-start sm:justify-self-center" aria-label={`Remove tier ${i + 1}`}>✕</button>
               </div>
             ))}
@@ -891,7 +896,7 @@ export default function CreateEvent() {
             <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
             <SeriesControl match={seriesMatch} choice={seriesChoice} onChoice={setSeriesChoice} eventDate={form.event_date} venue={form.venue} />
             {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}
-            <p><span className="text-gray-400">Tiers:</span> {tiers.map(t => `${t.name} ($${t.price})`).join(', ')}</p>
+            <p><span className="text-gray-400">Tiers:</span> {cleanTiers(tiers).map(t => `${t.name || 'Ticket'} (${tierPriceText(t)})`).join(', ') || 'none printed'}</p>
             {form.ticket_url && <p><span className="text-gray-400">Tickets:</span> {form.ticket_url}</p>}
             {peopleLines}
           </div>
