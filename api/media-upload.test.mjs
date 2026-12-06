@@ -17,16 +17,17 @@ assert.match(validateFiles([], U), /one or two/); assert.match(validateFiles([f(
 const res = () => ({ statusCode: 0, headers: {}, setHeader(k, v) { this.headers[k] = v }, end(b) { this.body = JSON.parse(b) } })
 const req = (body, auth = 'Bearer user-token') => ({ method: 'POST', headers: { authorization: auth }, body })
 const asUser = async t => (t === 'user-token' ? { id: U, token: t } : null)
+const creator = async () => true
 
-let out = res(); await handler(req({ files: [f()] }), out, { env: { ...ENV, MEDIA_STORAGE: '' }, userFromToken: asUser })
+let out = res(); await handler(req({ files: [f()] }), out, { env: { ...ENV, MEDIA_STORAGE: '' }, userFromToken: asUser, canCreate: creator })
 assert.equal(out.statusCode, 503); assert.equal(out.body.code, 'r2_off', 'flag off -> client falls back to Supabase')
-out = res(); await handler(req({ files: [f()] }), out, { env: { ...ENV, R2_SECRET_ACCESS_KEY: '' }, userFromToken: asUser })
+out = res(); await handler(req({ files: [f()] }), out, { env: { ...ENV, R2_SECRET_ACCESS_KEY: '' }, userFromToken: asUser, canCreate: creator })
 assert.equal(out.statusCode, 503, 'R2 env incomplete -> still Supabase')
-out = res(); await handler(req({ files: [f()] }, ''), out, { env: ENV, userFromToken: asUser }); assert.equal(out.statusCode, 401)
+out = res(); await handler(req({ files: [f()] }, ''), out, { env: ENV, userFromToken: asUser, canCreate: creator }); assert.equal(out.statusCode, 401)
 out = res(); await handler({ method: 'GET', headers: {} }, out, { env: ENV }); assert.equal(out.statusCode, 405)
-out = res(); await handler(req({ files: [f({ size: 60e6 })] }), out, { env: ENV, userFromToken: asUser }); assert.equal(out.statusCode, 400)
+out = res(); await handler(req({ files: [f({ size: 60e6 })] }), out, { env: ENV, userFromToken: asUser, canCreate: creator }); assert.equal(out.statusCode, 400)
 
-out = res(); await handler(req(JSON.stringify({ files: [f(), f({ path: `u/${U}/1700-ab.mov`, contentType: 'video/quicktime', size: 2000 })] })), out, { env: ENV, userFromToken: asUser })
+out = res(); await handler(req(JSON.stringify({ files: [f(), f({ path: `u/${U}/1700-ab.mov`, contentType: 'video/quicktime', size: 2000 })] })), out, { env: ENV, userFromToken: asUser, canCreate: creator })
 assert.equal(out.statusCode, 200)
 const [a, b] = out.body.files
 assert.equal(a.publicUrl, `${ENV.R2_PUBLIC_BASE}/u/${U}/1700-ab.jpg`)
@@ -39,3 +40,20 @@ assert.deepEqual(a.headers, { 'content-type': 'image/jpeg', 'if-none-match': '*'
 assert.equal(b.headers['content-type'], 'video/quicktime')
 assert.ok(!JSON.stringify(out.body).includes('SECRET'))
 console.log('media-upload tests passed')
+
+// role-gated create: only admins / approved promoters / venues get upload URLs (asked as the caller)
+let asked = null
+out = res(); await handler(req({ files: [f()] }), out, { env: ENV, userFromToken: asUser, canCreate: async t => { asked = t; return false } })
+assert.equal(out.statusCode, 403); assert.equal(out.body.code, 'he_cannot_create'); assert.equal(asked, 'user-token', 'checked with the caller\'s token')
+assert.ok(!out.body.files, 'no upload URL')
+out = res(); await handler(req({ files: [f()] }), out, { env: ENV, userFromToken: asUser, canCreate: async () => { throw new Error('he_can_create failed (404)') } })
+assert.equal(out.statusCode, 502, 'check failing -> fails closed (not 503, which would mean R2 off)'); assert.equal(out.body.code, 'gate_unavailable')
+out = res(); await handler(req({ files: [f()] }), out, { env: ENV, userFromToken: asUser, canCreate: async () => 'true' })
+assert.equal(out.statusCode, 403, 'only a real true passes')
+out = res(); await handler(req({ files: [f()] }), out, { env: { ...ENV, MEDIA_STORAGE: '' }, userFromToken: asUser, canCreate: async () => false })
+assert.equal(out.statusCode, 503, 'R2 off still says r2_off first (the Supabase bucket policy gates that path)')
+// default checker: POST /rest/v1/rpc/he_can_create with the user's token
+let seen = null
+const fakeFetch = async (url, init) => { seen = { url, init }; return new Response('true', { status: 200 }) }
+out = res(); await handler(req({ files: [f()] }), out, { env: ENV, userFromToken: asUser, fetch: fakeFetch, r2: { presignPut: async () => 'https://acct.r2.cloudflarestorage.com/x', publicUrl: p => p } })
+assert.equal(out.statusCode, 200); assert.match(seen.url, /\/rest\/v1\/rpc\/he_can_create$/); assert.equal(seen.init.headers.Authorization, 'Bearer user-token')

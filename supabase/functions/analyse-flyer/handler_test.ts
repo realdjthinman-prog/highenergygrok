@@ -26,7 +26,7 @@ function deps(over: Partial<Deps> = {}): Deps & { calls: string[] } {
   return {
     calls,
     now: () => REF,
-    env: (n) => ({ XAI_API_KEY: "test-key" } as Record<string, string>)[n],
+    env: (n) => ({ XAI_API_KEY: "test-key", ANALYSE_GATE: "off" } as Record<string, string>)[n],
     fetch: ((url: string, _init: RequestInit) => {
       calls.push(String(url));
       if (String(url).includes("api.x.ai")) {
@@ -71,7 +71,7 @@ Deno.test("analyse-flyer: legacy + new fields, venue timezone via (mock) Nominat
 Deno.test("analyse-flyer: Google geocoder used when GOOGLE_MAPS_API_KEY is set", async () => {
   const calls: string[] = [];
   const d = deps({
-    env: (n) => ({ XAI_API_KEY: "k", GOOGLE_MAPS_API_KEY: "g" } as Record<string, string>)[n],
+    env: (n) => ({ XAI_API_KEY: "k", GOOGLE_MAPS_API_KEY: "g", ANALYSE_GATE: "off" } as Record<string, string>)[n],
     fetch: ((url: string) => {
       calls.push(String(url));
       if (String(url).includes("api.x.ai")) {
@@ -124,7 +124,7 @@ const MATCH = {
 function matchDeps(rpc: (init: RequestInit) => Response | Promise<Response>) {
   const seen: { url: string; init: RequestInit }[] = [];
   const d = deps({
-    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://proj.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "srk" } as Record<string, string>)[n],
+    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://proj.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "srk", ANALYSE_GATE: "off" } as Record<string, string>)[n],
     fetch: ((url: string, init: RequestInit) => {
       const u = String(url);
       if (u.includes("api.x.ai")) {
@@ -268,7 +268,7 @@ Deno.test("analyse-flyer: organizer read from a logo is auto-filled, canonicaliz
   let grokBody = "";
   let matchBody = "";
   const d = deps({
-    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "svc" } as Record<string, string>)[n],
+    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "svc", ANALYSE_GATE: "off" } as Record<string, string>)[n],
     fetch: ((url: string, init?: RequestInit) => {
       const u = String(url);
       if (u.includes("api.x.ai")) {
@@ -296,4 +296,76 @@ Deno.test("analyse-flyer: organizer read from a logo is auto-filled, canonicaliz
   // only auto-filled people are matched against the database
   assertEquals(JSON.parse(matchBody).p_people.map((p: { name: string; role: string }) => `${p.role}:${p.name}`), ["entertainer:DJ A", "promoter:High Energy Sound"]);
   clearRosterCache();
+});
+
+// ---- posting access (role-gated create): checked before any Grok call ----
+function gated(may: boolean | number, extraEnv: Record<string, string> = {}) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const env = { XAI_API_KEY: "k", SUPABASE_URL: "https://p.supabase.co", SUPABASE_ANON_KEY: "anon-key", ...extraEnv } as Record<string, string>;
+  const d = deps({
+    env: (n) => env[n],
+    fetch: ((url: string, init: RequestInit) => {
+      calls.push({ url: String(url), init });
+      if (String(url).includes("/rpc/he_may_analyse")) {
+        return Promise.resolve(typeof may === "number" ? new Response("{}", { status: may }) : new Response(JSON.stringify(may)));
+      }
+      if (String(url).includes("api.x.ai")) return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(flyer) } }] })));
+      return Promise.resolve(new Response("[]"));
+    }) as unknown as typeof fetch,
+  });
+  return { d, calls };
+}
+const authed = (body: unknown, token = "user-jwt") =>
+  new Request("http://x/analyse-flyer", { method: "POST", body: JSON.stringify(body), headers: token ? { Authorization: `Bearer ${token}` } : {} });
+
+Deno.test("analyse-flyer gate: no token / anon key -> 401 sign_in, no Grok call", async () => {
+  for (const token of ["", "anon-key"]) {
+    const { d, calls } = gated(true);
+    const res = await createHandler(d)(authed({ imageBase64: "AAAA" }, token));
+    assertEquals(res.status, 401);
+    assertEquals((await res.json()).code, "sign_in");
+    assert(!calls.some((c) => c.url.includes("api.x.ai")));
+  }
+});
+
+Deno.test("analyse-flyer gate: signed in without access -> 403 he_cannot_create, no Grok call", async () => {
+  const { d, calls } = gated(false);
+  const res = await createHandler(d)(authed({ imageBase64: "AAAA" }));
+  assertEquals(res.status, 403);
+  const out = await res.json();
+  assertEquals(out.code, "he_cannot_create");
+  assert(typeof out.error === "string" && out.error.length > 0);
+  assert(!calls.some((c) => c.url.includes("api.x.ai")));
+  const check = calls.find((c) => c.url === "https://p.supabase.co/rest/v1/rpc/he_may_analyse")!;
+  assertEquals((check.init!.headers as Record<string, string>).Authorization, "Bearer user-jwt", "asks as the caller");
+  assertEquals(JSON.parse(String(check.init!.body)), { p_event_id: null });
+});
+
+Deno.test("analyse-flyer gate: creator -> 200; event_id passed through for an owner's re-read", async () => {
+  const { d, calls } = gated(true);
+  const id = "cccccccc-0000-4000-8000-000000000005";
+  const res = await createHandler(d)(authed({ imageBase64: "AAAA", event_id: id }));
+  assertEquals(res.status, 200);
+  assertEquals(JSON.parse(String(calls.find((c) => c.url.includes("he_may_analyse"))!.init!.body)), { p_event_id: id });
+  assert(calls.some((c) => c.url.includes("api.x.ai")));
+  const bad = gated(true);
+  await createHandler(bad.d)(authed({ imageBase64: "AAAA", event_id: "1; drop" }));
+  assertEquals(JSON.parse(String(bad.calls.find((c) => c.url.includes("he_may_analyse"))!.init!.body)), { p_event_id: null }, "non-uuid ignored");
+});
+
+Deno.test("analyse-flyer gate: expired JWT -> 401; check failing or not configured -> 503 (fails closed); ANALYSE_GATE=off skips", async () => {
+  let g = gated(401);
+  let res = await createHandler(g.d)(authed({ imageBase64: "AAAA" }));
+  assertEquals(res.status, 401);
+  g = gated(500);
+  res = await createHandler(g.d)(authed({ imageBase64: "AAAA" }));
+  assertEquals(res.status, 503);
+  assertEquals((await res.json()).code, "gate_unavailable");
+  assert(!g.calls.some((c) => c.url.includes("api.x.ai")));
+  g = gated(true, { SUPABASE_ANON_KEY: "" });
+  res = await createHandler(g.d)(authed({ imageBase64: "AAAA" }));
+  assertEquals(res.status, 503);
+  g = gated(false, { ANALYSE_GATE: "off" });
+  res = await createHandler(g.d)(authed({ imageBase64: "AAAA" }));
+  assertEquals(res.status, 200);
 });

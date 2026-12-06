@@ -17,6 +17,12 @@
  *                                   are returned as `suggestions` for the user to confirm instead of being filled in
  *   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   set automatically by Supabase; used for the match_entities RPC and the
  *                                   known-names roster (people table) given to the model as a spelling/identity aid
+ *   SUPABASE_ANON_KEY               set automatically by Supabase; used for the posting-access check (he_may_analyse)
+ *   ANALYSE_GATE                    optional; "off" skips the posting-access check (emergency / local tests only)
+ *
+ * Access (role-gated create, _shared/creatorGate.ts): admins and approved promoters / venues only, or the manager of
+ * `event_id` when re-reading that event's flyer. 401 {code: sign_in} / 403 {code: he_cannot_create} / 503 {code: gate_unavailable},
+ * checked before any Grok call.
  *
  * After the AI call the venue and people are matched against the database (match_entities RPC). The response keeps
  * every existing field and adds `matches` ({venue, people[]}, each with decision / candidates / reason) and `match_error`.
@@ -26,6 +32,7 @@ import { type Geocoder, googleGeocoder, nominatimGeocoder, processDateInfo, type
 import { buildAnalyseResponse } from "../_shared/flyerResponse.ts";
 import { matchEntities } from "../_shared/matchEntities.ts";
 import { parseAnalyseRequest } from "../_shared/analyseRequest.ts";
+import { checkCreator } from "../_shared/creatorGate.ts";
 import { autofillMin, loadRoster, peopleFromFlyer, type Roster } from "../_shared/organizerMarks.ts";
 
 export const CORS_HEADERS = {
@@ -84,6 +91,8 @@ export function createHandler(deps: Deps) {
     } catch {
       return json({ error: "Invalid JSON body" }, 400);
     }
+    const denied = await checkCreator(req, body, deps);
+    if (denied) return json(denied.body, denied.status);
     const parsed = parseAnalyseRequest(body);
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
     const { imageUrls, mediaKind } = parsed.value;
