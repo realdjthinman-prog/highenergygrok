@@ -1,0 +1,179 @@
+# Import events from Instagram / Facebook: UI contract
+
+Branch `feat/social-flyer-import`. Backend: migration `20261219000000_social_flyer_import.sql`, `api/social-import/[action].js`,
+`api/_lib/socialImport.js` (pure helpers) and `api/_lib/socialImportSync.js` (Graph, storage, sync).
+
+**Who can use it:** admins and approved promoters and venues, the same `he_can_create()` that gates `/create`. Anyone signed in
+can still see and disconnect their own connections after losing the role. They just can't connect, sync or draft.
+
+**What the flow looks like:**
+1. **Connect:** Connect Facebook → Meta's dialog → back to `/import?connected=N`.
+2. **Sync:** connected accounts are synced on connect, by the Facebook Page webhook, by the daily cron, and by **Sync now**.
+3. **Review the list:** `list_import_items` shows the posts our classifier thinks are flyers, each with a "Make this an event?"
+   card. Each card offers **Make event** or **Dismiss**.
+4. **Make event:** `POST /api/social-import/draft` runs the existing flyer analysis (analyse-flyer) on our copy of the image.
+   It returns the same JSON that `/create` already maps into the form. The user reviews it and publishes through the normal
+   create path (`submit_flyer`).
+5. **Link:** after publishing, `link_import_item_event(item, event)` marks the item published. It also stores the IG / FB link
+   on the event (`events.instagram_post_url` / `facebook_post_url`), but only when that field is empty.
+
+**Rules (same as the flyer flow):**
+- Event fields come only from the flyer analysis. The post caption is shown for context but is never merged into the form.
+- Only the year may be inferred (analyse-flyer already flags this with `year_inferred`).
+- Nothing is invented.
+
+**Feature flag:** while `META_IMPORT_ENABLED` is unset, `GET /api/social-import/status` returns `enabled: false`. Hide the entry
+point in that case.
+
+## Errors
+
+**HTTP endpoints** return `{ error: <code>, message }`.
+
+**RPCs** raise a PostgREST error. The stable code is in `error.details`, the same convention as roles-badges:
+- `supabase.rpc(...)` → `error.details`
+- SQLSTATE → `error.code`
+
+| code | where | meaning / UI copy |
+|---|---|---|
+| `sign_in` (401) | all | not signed in |
+| `he_cannot_create` (403) | connect, sync, draft, `import_item_for_draft` | "Only admins and approved promoters or venues can import events. Ask for access from your profile." (link to the role request) |
+| `gate_unavailable` (502/503) | connect, sync, draft | access check failed; try again |
+| `import_disabled` (503) | connect, sync, draft | feature is off |
+| `meta_not_configured` (503) | connect, sync | env missing (admin problem) |
+| `provider_unavailable` (400) | connect `provider: instagram` | Instagram Login not set up; use Facebook |
+| `validation` (400) | all | bad input |
+| `not_found` (404) | item / connection RPCs, draft, disconnect | not yours or gone |
+| `too_soon` (429) | sync | synced < 2 min ago |
+| `no_media` (422) | draft | our image copy is missing |
+| `analysis_failed` (502) | draft | analyse-flyer failed; offer "upload the flyer instead" (normal `/create`) |
+| `already_published` (409) | dismiss, draft | item already became an event |
+| `already_linked` (409) | link | item linked to a different event |
+| `not_event_owner` (403) | link | event isn't yours |
+| `not_dismissed` (409) | restore | only dismissed items restore |
+
+**Callback redirect errors** come back as `META_IMPORT_RETURN_PATH?error=<code>`:
+
+| code | UI copy |
+|---|---|
+| `access_denied` | "You cancelled the Facebook dialog." |
+| `csrf` / `bad_state` / `state_expired` | "That sign-in link expired, try again." |
+| `no_pages` | "We didn't find a Facebook Page you manage. Instagram needs to be a Business/Creator account linked to a Facebook Page." |
+| `no_account`, `meta_error`, `no_code`, `db_error` | "Facebook didn't finish connecting, try again." |
+| `account_taken` | "This account is already connected by another High Energy user." |
+| `he_cannot_create` | as above |
+| `import_disabled`, `meta_not_configured` | feature is off |
+
+Success: `?connected=<n>` (n accounts, e.g. 2 = the Page plus its Instagram account), optionally `&skipped=account_taken,...`.
+
+## HTTP endpoints (`Authorization: Bearer <supabase access token>`)
+
+### `GET /api/social-import/status` (signed in)
+Response:
+```
+{ enabled, dry_run, configured, missing: [env names], providers: ['facebook'] | ['facebook','instagram'],
+  classifier: 'vision'|'heuristic', webhook_ready, graph_version }
+```
+
+### `POST /api/social-import/connect` (creator)
+Body `{ provider?: 'facebook' (default) | 'instagram' }`. Response `{ url, provider, expires_in: 600, dry_run? }`.
+- Call it with `fetch` (same origin, so the CSRF cookie `he_si_csrf` is stored). Then do `window.location.assign(url)`.
+- Don't open the URL in a new tab from another origin: the cookie has to be present when Meta redirects back.
+- `instagram` works only when `providers` includes it (Instagram Login, optional). Otherwise Instagram is connected through
+  Facebook.
+
+### `GET /api/social-import/callback` (Meta redirects here)
+Not called by the UI. It ends with a 302 to `META_IMPORT_RETURN_PATH` (default `/import`), with `?connected=` or `?error=` (see
+above). The UI route `/import` should read those params, show a toast and clean the URL.
+
+### `POST /api/social-import/sync` (creator)
+Body `{ connection_id?: uuid }`, which syncs all of your active connections when omitted. Response:
+```
+{ results: [{ id, platform, status: 'ok'|'error'|'reauth_needed'|'skipped_no_access', fetched, new, flyers, skipped, more, error?, item_errors? }], dry_run? }
+```
+- `429 too_soon` when every connection synced less than 2 minutes ago.
+- Takes up to ~45 s (image copies plus classification). Show a spinner, then reload the list.
+- `more: true` means some posts are left for the next run.
+
+### `POST /api/social-import/draft` (creator, owner of the item)
+Body `{ item_id: uuid, media_index?: int (default cover_index; for carousels let the user pick the slide), refresh?: bool }`.
+Response:
+```
+{ item_id, status: 'drafted', cached: bool, media_index,
+  analysis: <the analyse-flyer response, unchanged: title, event_date, start_time, end_time, end_date, event_dates, venue, ...,
+             entertainers, promoters, hosts, matches, raw_date_text, year_inferred, needs_review, confidence, warnings, ...>,
+  flyer: { key, url, mime, width, height, sha256 },       // our copy, in the user's own u/<uid>/ folder
+  source: { platform, permalink, caption, posted_at, source_column: 'instagram_post_url'|'facebook_post_url' } }
+```
+- A repeat call returns the cached analysis (`cached: true`, no new Grok call) unless `refresh: true` or another `media_index`.
+- **Create flow wiring.** Open `/create` in "imported" mode. Most of it is a refactor of `analyzeFlyer()` in
+  `CreateEvent.jsx` so it takes data that already exists:
+  1. Pass `analysis` through the existing `data → nextForm / setTiers / setEntertainers / setDateMeta / applyMatches` code.
+     Skip the upload and the analyse-flyer call.
+  2. Use `flyer.url` as the preview.
+  3. For publishing, either send `flyer.url` as `flyer_url` (the key is already in the user's own upload folder, so the
+     ownership, fingerprint and cleanup rules all accept it), or `fetch(flyer.url)` to a Blob and go through the normal upload.
+     The first avoids a second upload.
+  4. After a successful publish, call `link_import_item_event(item_id, new_event_id)`.
+  5. Show `source.caption` read-only ("From your post"), plus a link to `source.permalink`.
+
+### `POST /api/social-import/disconnect` (owner or admin)
+Body `{ connection_id }`. Response:
+```
+{ id, status: 'revoked', items_deleted, images_deleted, meta_revoked: bool, meta_note }
+```
+- Deletes the token and every item that did not become an event, along with our image copies.
+- Items that became events stay, as does the link stored on the event.
+- For Pages, the app's webhook subscription is removed. Tell the user they can also remove "High Energy" under Facebook
+  Settings → Business Integrations.
+
+## RPCs (supabase-js, signed in)
+
+### `my_social_connections()`
+Returns rows:
+```
+{ id, platform: 'instagram'|'facebook_page', auth_kind: 'facebook_login'|'instagram_login', account_id, username, display_name,
+  page_id, status: 'active'|'reauth_needed'|'error', token_expires_at, data_access_expires_at, last_synced_at, last_sync_error,
+  sync_requested_at, created_at, counts: { new, new_other, dismissed, drafted, published } }
+```
+- Revoked connections are not listed.
+- There is **no token** in any row, and none can be read from any table.
+- `status = 'reauth_needed'` (or `data_access_expires_at` within 7 days): show **Reconnect**, which calls `connect` again and
+  updates the same row.
+
+### `list_import_items(p_status = 'new', p_connection_id = null, p_include_other = false, p_limit = 50, p_before = null, p_all = false)`
+Returns rows:
+```
+{ id, connection_id, owner_id, platform, media_id, source: 'post'|'story', media_type, permalink, caption,
+  media: [{ key, url, mime, width, height, sha256, child_id, media_type }], cover_index, posted_at, flyer_score, is_flyer,
+  classify_method: 'heuristic'|'vision', classify_reason, status, event_id, has_analysis, drafted_at, published_at, account_username }
+```
+- `p_status`: `new | dismissed | drafted | published | all`.
+- Non-flyers are hidden unless `p_include_other`. Offer an "Show other posts" toggle, since the classifier can miss.
+- Newest first. Page with `p_before = <posted_at of the last row>`.
+- `p_all` works for admins only and lists everyone's items.
+- `media[].url` is our permanent copy. Never use Instagram CDN links: they expire.
+- Stories (`source: 'story'`) disappear from Instagram after 24 h. Our copy stays.
+
+### Item actions
+- **`dismiss_import_item(p_item_id)`** → `{ id, status: 'dismissed' }`.
+- **`restore_import_item(p_item_id)`** → `{ id, status: 'new' | 'drafted' }`.
+- **`link_import_item_event(p_item_id, p_event_id)`** → `{ id, status: 'published', event_id, source_link_set }`. The caller must
+  own the item and the event (or be an admin). It never overwrites an existing `instagram_post_url` / `facebook_post_url`.
+- **`import_item_for_draft(p_item_id)`** is what `/draft` uses. The UI doesn't need it.
+
+### `social_import_deletion_status(p_code)`
+Public (anon). Returns `{ status: 'completed'|'received'|'unknown', ... }`, backing the Meta data deletion status page
+(`GET /api/social-import/deletion-status?code=`).
+
+## Suggested screens
+1. **Profile → Connected accounts** (creators only):
+   - Connect Facebook / Instagram button.
+   - A list from `my_social_connections` showing username, status, last sync and counts.
+   - Per row: **Sync now**, **Reconnect** (when needed), **Disconnect**.
+2. **`/import`: "Make these events?"**
+   - Cards from `list_import_items()` showing the cover image, caption excerpt, posted date and a link to the post.
+   - Each card has **Make event** (→ draft → `/create`) and **Dismiss**.
+   - Tabs: New, Drafted, Dismissed, Published. A "Show other posts" toggle.
+   - Empty state: "We check your accounts when you connect, when you post on your Facebook Page, and once a day. New
+     Instagram posts show up on the next check, or tap Sync now."
+3. A badge with `counts.new` on the nav entry.
