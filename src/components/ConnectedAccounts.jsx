@@ -7,7 +7,10 @@ import { accountLabel, connectionState, reconnectDays, importErrorCode, newCount
 import { when } from '../lib/roles'
 import { showToast } from '../lib/toast'
 import { BusinessOnlyNotice, ConnectButton, ImportErrorNote } from './ConnectBox'
-import { InstagramIcon, FacebookIcon, ChevronRightIcon, ImportIcon } from './Icons'
+import { useShareStatus, useShareConnections } from '../lib/shareStore'
+import { accountState, missingLine } from '../lib/socialShare'
+import { ShareConnectButton } from './share/ShareSheet'
+import { InstagramIcon, FacebookIcon, ChevronRightIcon, ImportIcon, CheckIcon, ShareIcon } from './Icons'
 
 const PILL = {
   active: ['bg-primary/15 text-primary ring-primary/35', 'Connected'],
@@ -24,7 +27,7 @@ function Pill({ state }) {
   )
 }
 
-function Row({ c, canCreate, onChanged }) {
+function Row({ c, canCreate, onChanged, sc = null, onShareChanged }) {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -64,6 +67,11 @@ function Row({ c, canCreate, onChanged }) {
             : <p className="mt-2 text-orange-200/80">Reconnecting needs posting access. Request it below.</p>}
         </div>
       )}
+      {sc && (accountState(sc) === 'ready' ? (
+        <p className="mt-2.5 flex items-center gap-1.5 text-xs text-primary" data-testid="share-on"><CheckIcon width="13" height="13" /> Sharing is on{sc.last_shared_at ? <span className="text-gray-400"> · last shared {when(sc.last_shared_at)}</span> : <span className="text-gray-400"> · not shared to yet</span>}</p>
+      ) : (
+        <p className="mt-2.5 text-xs leading-snug text-orange-300" data-testid="share-off"><span className="font-semibold">Sharing is off.</span> <span className="text-orange-200/80">{missingLine(sc)}</span></p>
+      ))}
       {state === 'error' && c.last_sync_error && <p className="mt-2.5 text-xs text-red-300">Last check didn’t finish. We’ll try again on the next sync.</p>}
 
       {!confirming ? (
@@ -93,6 +101,12 @@ export default function ConnectedAccounts() {
   const status = useImportStatus(!!auth.user)
   const { conns, error: loadError, reload } = useConnections(!!auth.user && !!status?.enabled)
   const [connectError, setConnectError] = useState('')
+  const shareSt = useShareStatus(!!auth.user)
+  const shareOn = !!shareSt?.enabled
+  const share = useShareConnections(!!auth.user && shareOn)
+  const shareById = new Map((share.conns || []).map(s => [s.id, s]))
+  const staleShare = (conns || []).map(c => shareById.get(c.id)).filter(sc => sc && accountState(sc) === 'reconnect')
+  const lastShared = (share.conns || []).map(s => s.last_shared_at).filter(Boolean).sort().pop() || null
   const { hash } = useLocation()
   useEffect(() => { if (hash === '#accounts' && conns) document.getElementById('accounts')?.scrollIntoView({ block: 'start' }) }, [hash, conns])
   if (!auth.user || !status) return null
@@ -115,7 +129,7 @@ export default function ConnectedAccounts() {
           <div className="space-y-3.5 p-4">
             <div>
               <p className="flex items-center gap-2 font-medium text-gray-100"><ImportIcon width="18" height="18" className="text-brand" /> Turn your posts into events</p>
-              <p className="mt-1.5 text-sm text-gray-400">Connect the Facebook Page you manage and its Instagram account. We find the flyers in your posts and you decide which ones become events. We only read your posts; we never post for you.</p>
+              <p className="mt-1.5 text-sm text-gray-400">Connect the Facebook Page you manage and its Instagram account. We find the flyers in your posts and you decide which ones become events. {shareOn ? 'We only post when you tap Post, and only what you picked.' : 'We only read your posts; we never post for you.'}</p>
             </div>
             <BusinessOnlyNotice />
             {canCreate ? (
@@ -135,7 +149,22 @@ export default function ConnectedAccounts() {
           </div>
         ) : (
           <>
-            <ul>{conns.map(c => <Row key={c.id} c={c} canCreate={canCreate} onChanged={reload} />)}</ul>
+            <ul>{conns.map(c => <Row key={c.id} c={c} canCreate={canCreate} onChanged={reload} sc={shareOn ? shareById.get(c.id) || null : null} onShareChanged={share.reload} />)}</ul>
+            {shareOn && staleShare.length > 0 && (
+              <div className="border-t border-white/10 p-4" data-testid="share-reconnect-note">
+                <div className="rounded-control border border-orange-400/35 bg-orange-500/10 p-3.5 text-[13px] leading-snug text-orange-100">
+                  <p><span className="font-semibold">Turn on sharing.</span> Reconnect once and Facebook will ask to let High Energy post to your {conns.length === 1 ? 'account' : 'accounts'}. We only post when you tap Post. Nothing you’ve imported is lost.</p>
+                  {canCreate ? <div className="mt-3"><ShareConnectButton label="Reconnect to enable sharing" onDone={share.reload} onError={setConnectError} /></div> : <p className="mt-2 text-orange-200/80">Sharing needs posting access. Request it below.</p>}
+                </div>
+              </div>
+            )}
+            {shareOn && (
+              <Link to="/shares" className="flex min-h-[56px] items-center gap-3 border-t border-white/10 px-4 py-3" data-testid="open-shares">
+                <ShareIcon width="20" height="20" className="shrink-0 text-brand" />
+                <span className="min-w-0 flex-1"><span className="block font-medium">Shares</span><span className="block text-xs text-gray-400">{lastShared ? `Last shared ${when(lastShared)}` : 'What you’ve posted to Instagram and Facebook'}</span></span>
+                <ChevronRightIcon width="18" height="18" className="shrink-0 text-gray-400" />
+              </Link>
+            )}
             {fresh > 0 && (
               <Link to="/import" className="flex min-h-[56px] items-center justify-between gap-3 border-t border-white/10 bg-primary/10 px-4 py-3 text-primary" data-testid="review-new">
                 <span className="font-semibold">Review {fresh} new flyer{fresh === 1 ? '' : 's'}</span>

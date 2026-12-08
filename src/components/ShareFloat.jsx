@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { InstagramIcon } from './Icons'
 import {
   layoutShareArc,
   shareArcExitMs,
@@ -27,6 +28,7 @@ export default function ShareFloat({
   onFriend,
   onSave,
   onCopy,
+  onSocial,
   onClose,
   onExited,
   returnFocusRef,
@@ -40,6 +42,8 @@ export default function ShareFloat({
     { key: 'friend', label: 'Send to a friend', Icon: SendIcon, run: onFriend },
     hasFlyer && { key: 'save', label: 'Save to Photos', Icon: DownloadIcon, run: onSave },
     { key: 'copy', label: 'Copy link', Icon: LinkIcon, run: onCopy },
+    // owners / admins with sharing switched on: post this event to their own Instagram / Facebook
+    onSocial && { key: 'social', label: 'Post to Instagram and Facebook', Icon: (p) => <InstagramIcon width="26" height="26" {...p} />, run: onSocial },
   ].filter(Boolean)
 
   const measure = () => {
