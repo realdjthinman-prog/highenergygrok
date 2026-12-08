@@ -143,14 +143,18 @@ const MOCK_ANALYSIS = {
 /** GET /status -> { enabled, dry_run, ... }. A missing backend counts as "off": hide the entry points. */
 export async function importStatus() {
   if (IMPORT_MOCK) return delay({ enabled: mock().st !== 'disabled', dry_run: true, configured: true, providers: ['facebook'] }, 80)
-  try { return await http('status', { method: 'GET' }) } catch { return { enabled: false } }
+  try { return await http('status', { method: 'GET' }) } catch (e) { return { enabled: false, unavailable: true, code: e?.code || 'error' } }
 }
 export async function myConnections() {
   if (IMPORT_MOCK) {
     if (mock().st === 'load-error') throw new ImportError('network')
     return delay(mock().conns.map(c => ({ ...c, counts: { ...c.counts } })), 220)
   }
-  return (await rpc('my_social_connections', {})) || []
+  const d = await rpc('my_social_connections', {})
+  if (d == null) return []
+  if (Array.isArray(d)) return d
+  if (Array.isArray(d.connections)) return d.connections
+  return typeof d === 'object' && d.id ? [d] : []
 }
 export async function listItems(status = 'new', { includeOther = false } = {}) {
   if (IMPORT_MOCK) {

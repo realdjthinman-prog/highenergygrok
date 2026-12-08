@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { disconnect, IMPORT_MOCK } from '../lib/socialImportApi'
-import { useImportStatus, useConnections } from '../lib/useSocialImport'
+import { useImportStatus, useConnections, statusUnavailable } from '../lib/useSocialImport'
 import { accountLabel, connectionState, reconnectDays, importErrorCode, newCount, platformName } from '../lib/socialImport'
 import { when } from '../lib/roles'
 import { showToast } from '../lib/toast'
@@ -91,12 +91,15 @@ function Row({ c, canCreate, onChanged }) {
 export default function ConnectedAccounts() {
   const auth = useAuth()
   const status = useImportStatus(!!auth.user)
-  const { conns, error: loadError, reload } = useConnections(!!auth.user && !!status?.enabled)
+  // The list only needs sign-in. Ask for it when import is on, and also when the status check itself failed, so a failed
+  // status call can't hide accounts that are connected.
+  const { conns, error: loadError, reload } = useConnections(!!auth.user && (!!status?.enabled || statusUnavailable(status)))
   const [connectError, setConnectError] = useState('')
   const { hash } = useLocation()
   useEffect(() => { if (hash === '#accounts' && conns) document.getElementById('accounts')?.scrollIntoView({ block: 'start' }) }, [hash, conns])
   if (!auth.user || !status) return null
-  if (!status.enabled && !conns?.length) return null // switched off: no entry point
+  if (!status.enabled && !statusUnavailable(status) && !conns?.length) return null // switched off: no entry point
+  if (statusUnavailable(status) && !conns?.length) return null // status unknown and nothing connected: no entry point
   const latest = auth.access?.latest_request
   const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
   const canCreate = auth.canCreate

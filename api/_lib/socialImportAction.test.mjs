@@ -282,4 +282,83 @@ let state, nonce
   const o = await call(req('POST', '/api/social-import/sync', { body: {}, headers: auth }), { env: BASE_ENV, fetch: fakeNet().fetch, svc: db.svc, userFromToken: user() })
   assert.equal(o.statusCode, 429); assert.equal(o.json().error, 'too_soon')
 }
+// ── callback: me/accounts empty -> Pages through the business portfolio ──
+async function connectState(env = BASE_ENV) {
+  const o = await call(req('POST', '/api/social-import/connect', { body: { provider: 'facebook' }, headers: auth }), { env, fetch: fakeNet().fetch, svc: fakeDb().svc, userFromToken: user() })
+  return { state: new URL(o.json().url).searchParams.get('state'), nonce: /he_si_csrf=([^;]+)/.exec(o.headers['set-cookie'])[1] }
+}
+// graph: `biz` describes the business portfolio; `perms` the /me/permissions rows
+function bizNet({ accounts = [], businesses = [], owned = {}, client = {}, pageTokens = {}, perms } = {}) {
+  const calls = []
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url); calls.push(u)
+    const J = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json' } })
+    if (u.hostname !== 'graph.facebook.com') throw new Error(`unexpected fetch ${u.hostname}`)
+    const p = u.pathname.replace(/^\/v\d+\.\d+\//, '')
+    if (p === 'oauth/access_token') return J({ access_token: 'EAALONGUSERTOKEN1234567890abcdef', expires_in: 5184000 })
+    if (p === 'me') return J({ id: '5550001', name: 'Promo' })
+    if (p === 'me/permissions') return J({ data: perms || [{ permission: 'pages_show_list', status: 'granted' }, { permission: 'instagram_basic', status: 'granted' }, { permission: 'business_management', status: 'declined' }] })
+    if (p === 'debug_token') return J({ data: {} })
+    if (p === 'me/accounts') return J({ data: accounts })
+    if (p === 'me/businesses') return J({ data: businesses })
+    let m = /^(\d+)\/(owned_pages|client_pages)$/.exec(p)
+    if (m) return J({ data: (m[2] === 'owned_pages' ? owned : client)[m[1]] || [] })
+    m = /^(\d+)$/.exec(p)
+    if (m && u.searchParams.get('fields')?.startsWith('access_token')) return pageTokens[m[1]] ? J(pageTokens[m[1]]) : J({ error: { message: 'no access', code: 100 } }, 400)
+    if (p.endsWith('/subscribed_apps')) return J({ success: true })
+    return J({ error: { message: `no route ${p}`, code: 100 } }, 400)
+  }
+  return { fetch, calls }
+}
+{
+  const { state, nonce } = await connectState()
+  const cb = (net, db, logs) => call(req('GET', `/api/social-import/callback?code=abc&state=${encodeURIComponent(state)}`, { headers: { cookie: `he_si_csrf=${nonce}` } }),
+    { env: BASE_ENV, fetch: net.fetch, svc: db.svc, store: store(), waitUntil: () => {}, log: (o) => logs.push(o) })
+  const IG = { id: '17841400000000009', username: 'biz_ig', name: 'Biz IG' }
+
+  // 1. empty me/accounts, business-owned Page with its token -> connected (Page + linked IG)
+  let db = fakeDb(), logs = []
+  let net = bizNet({ businesses: [{ id: '900', name: 'Portfolio' }], owned: { 900: [{ id: '778', name: 'Biz Page', access_token: 'EAABIZPAGETOKEN1234567890abcdef', instagram_business_account: IG }] } })
+  let o = await cb(net, db, logs)
+  assert.equal(o.headers.location, 'https://highenergy.app/import?connected=2', o.headers.location)
+  assert.deepEqual(db.conns.map(c => [c.platform, c.account_id]), [['facebook_page', '778'], ['instagram', '17841400000000009']])
+  assert.equal(openToken(db.conns[0].token_ciphertext, KEY), 'EAABIZPAGETOKEN1234567890abcdef')
+  assert.equal(logs.filter(l => l.callback_no_pages).length, 0)
+
+  // 2. business Page without access_token (client_pages) -> token via GET /{page-id}; same page in owned + client listed once
+  db = fakeDb(); logs = []
+  net = bizNet({ businesses: [{ id: '900' }], owned: { 900: [{ id: '779', name: 'Shared Page' }] }, client: { 900: [{ id: '779', name: 'Shared Page' }] },
+    pageTokens: { 779: { id: '779', access_token: 'EAADIRECTPAGETOKEN1234567890abc' } } })
+  o = await cb(net, db, logs)
+  assert.equal(o.headers.location, 'https://highenergy.app/import?connected=1', o.headers.location)
+  assert.equal(db.conns.length, 1); assert.equal(openToken(db.conns[0].token_ciphertext, KEY), 'EAADIRECTPAGETOKEN1234567890abc')
+  assert.equal(net.calls.filter(u => u.pathname.endsWith('/779') && u.searchParams.get('fields')?.startsWith('access_token')).length, 1, 'one token lookup')
+
+  // 3. nothing anywhere -> no_pages with missing= (declined business_management, absent pages_read_engagement), diagnostics logged, no tokens
+  db = fakeDb(); logs = []
+  net = bizNet({ businesses: [{ id: '900' }] })
+  o = await cb(net, db, logs)
+  assert.equal(o.headers.location, 'https://highenergy.app/import?error=no_pages&missing=business_management%2Cpages_read_engagement', o.headers.location)
+  const d = logs.find(l => l.callback_no_pages)
+  assert.deepEqual([d.me_accounts, d.businesses, d.business_pages], [0, 1, 0])
+  assert.deepEqual(d.granted, ['pages_show_list', 'instagram_basic']); assert.deepEqual(d.declined, ['business_management'])
+  assert.ok(!JSON.stringify(logs).includes('EAA'), 'no tokens in logs')
+
+  // 4. me/accounts has a usable Page -> no business lookup at all
+  db = fakeDb(); logs = []
+  net = bizNet({ accounts: [{ id: '777', name: 'Club Page', access_token: 'EAAPAGETOKEN1234567890abcdefgh' }], businesses: [{ id: '900' }] })
+  o = await cb(net, db, logs)
+  assert.equal(o.headers.location, 'https://highenergy.app/import?connected=1')
+  assert.ok(!net.calls.some(u => u.pathname.endsWith('/me/businesses')), 'fallback only when needed')
+
+  // 5. business edge errors are tolerated (still no_pages, error noted without tokens)
+  db = fakeDb(); logs = []
+  const base = bizNet({ businesses: [{ id: '900' }] })
+  const failing = { fetch: async (url, init) => /\/900\/(owned|client)_pages/.test(new URL(url).pathname) ? new Response(JSON.stringify({ error: { message: 'Unsupported get request', code: 100 } }), { status: 400 }) : base.fetch(url, init) }
+  o = await cb(failing, db, logs)
+  assert.match(o.headers.location, /error=no_pages/)
+  assert.equal(logs.find(l => l.callback_no_pages).lookup_errors.length, 2)
+}
+
+
 console.log('social-import action: all tests passed')

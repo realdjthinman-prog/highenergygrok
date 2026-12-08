@@ -1,9 +1,9 @@
-// Link-preview picture (api/flyer.js og=1, used by middleware.js as og:image). Run: node api/flyerOg.test.mjs
+// Link-preview picture (api/flyer.js og=1, used by middleware.js as og:image). Run: node src/lib/flyerOg.test.mjs
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
-import { parseRequest, encodeOgJpeg, OG_MAX_BYTES, OG_EDGE } from './flyer.js'
-import { flyerOgImage, ogImageSize } from '../src/lib/flyer.js'
-const { default: handler } = await import('./flyer.js')
+import { parseRequest, encodeOgJpeg, OG_MAX_BYTES, OG_EDGE } from '../../api/flyer.js'
+import { flyerOgImage, ogImageSize } from './flyer.js'
+const { default: handler } = await import('../../api/flyer.js')
 
 // request parsing: og only for plain image requests
 assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&og=1').og, true)
