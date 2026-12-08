@@ -44,7 +44,7 @@ export function useShareStatus(enabled = true) {
     if (!enabled) return
     if (statusCache) { setS(statusCache); return }
     let live = true
-    shareStatus().then(r => { statusCache = r; if (live) setS(r) }, () => { if (live) setS({ enabled: false }) })
+    shareStatus().then(r => { if (!r?.unavailable) statusCache = r; if (live) setS(r) }, () => { if (live) setS({ enabled: false }) })
     return () => { live = false }
   }, [enabled])
   return s

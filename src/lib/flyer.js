@@ -88,6 +88,24 @@ export function flyerAbsolute(url) {
   return LEGACY_ORIGIN + path
 }
 
+// The link-preview picture for /e/<id> (og:image): our proxy's compressed JPEG (long edge <= 800 px, < 250 KB; see api/flyer.js og=1)
+// as an absolute URL on `origin`, because WhatsApp & co. drop thumbnails over ~300 KB. A flyer we can't proxy (another host) keeps
+// its own address. '' when there is no flyer.
+export function flyerOgImage(url, origin) {
+  const src = flyerSrc(url)
+  if (!src) return ''
+  if (!src.startsWith('/api/flyer')) return src
+  return `${String(origin || '').replace(/\/+$/, '')}${src}${src.includes('?') ? '&' : '?'}og=1`
+}
+// Size that picture will have, from the stored flyer size (events.flyer_width / flyer_height): fit inside 800x800, no enlarging.
+// null when the size isn't known (never guessed).
+export function ogImageSize(width, height, edge = 800) {
+  const w = Number(width), h = Number(height)
+  if (!(w > 0) || !(h > 0)) return null
+  const k = Math.min(1, edge / Math.max(w, h))
+  return { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) }
+}
+
 // ---- from the legacy import (people-venues-matching) ----
 export const FLYER_ORIGIN = import.meta.env?.VITE_FLYER_ORIGIN || LEGACY_ORIGIN
 

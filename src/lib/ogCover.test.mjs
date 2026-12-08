@@ -15,18 +15,18 @@ assert.equal(await applyCover(null), null)
 let c = await applyCover(ev, reply([{ event_id: ev.id, media_id: 'm2', media_type: 'image', url: SB + 'promo.jpg' }]))
 assert.match(reply.url, /\/rest\/v1\/rpc\/event_primary_media$/); assert.deepEqual(JSON.parse(reply.body), { p_event_ids: [ev.id] })
 let html = renderPreviewHtml({ ev: c, id: ev.id, origin: 'https://app.test' })
-assert.match(html, /og:image" content="https:\/\/amcigukirevotwxzjlxq\.supabase\.co\/storage\/v1\/object\/public\/flyers\/u\/me\/promo\.jpg"/)
+assert.match(html, /og:image" content="https:\/\/app\.test\/api\/flyer\?s=u%2Fme%2Fpromo\.jpg&amp;og=1"/) // our compressed copy of the cover
 assert.ok(!html.includes('main.jpg'), 'the main flyer is not in the preview when a cover is chosen')
 
 // a video cover -> og:image is its still, og:video its MP4
 c = await applyCover(ev, reply([{ event_id: ev.id, media_id: 'm2', media_type: 'video', url: SB + 'v.mp4', poster_url: SB + 'v-poster.jpg' }]))
 html = renderPreviewHtml({ ev: c, id: ev.id, origin: 'https://app.test' })
-assert.match(html, /og:image" content="[^"]*v-poster\.jpg"/); assert.match(html, /og:video" content="[^"]*v\.mp4"/)
+assert.match(html, /og:image" content="[^"]*v-poster\.jpg&amp;og=1"/); assert.match(html, /og:video" content="[^"]*v\.mp4"/)
 
 // fall back to the main flyer: the cover is gone / not approved (no row), the request fails, or the network is down
 for (const impl of [reply([]), reply(null, false), reply({ message: 'boom' }), async () => { throw new Error('offline') }]) {
   const r = await applyCover(ev, impl)
   assert.equal(r.flyer_url, ev.flyer_url)
-  assert.match(renderPreviewHtml({ ev: r, id: ev.id, origin: 'https://app.test' }), /og:image" content="[^"]*main\.jpg"/)
+  assert.match(renderPreviewHtml({ ev: r, id: ev.id, origin: 'https://app.test' }), /og:image" content="[^"]*main\.jpg&amp;og=1"/)
 }
 console.log('ogCover tests passed')

@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { listItems, dismissItem, restoreItem, syncNow, IMPORT_MOCK } from '../lib/socialImportApi'
 import { useImportStatus, useConnections } from '../lib/useSocialImport'
 import { useShareSelection, useShareStatus } from '../lib/shareStore'
 import {
-  TABS, tabFromParam, parseReturn, connectedText, tabCounts, lastSynced, cooldownLeftMs, clock, syncSummary,
+  TABS, tabFromParam, connectedText, tabCounts, lastSynced, cooldownLeftMs, clock, syncSummary,
   connectionState, accountLabel, importErrorCode, importErrorText, itemCover, sourceLabel,
 } from '../lib/socialImport'
 import { when } from '../lib/roles'
+import { captureReturn, clearStash, hasReturn, returnBanner, stripReturnParams } from '../lib/importReturn'
 import { showToast } from '../lib/toast'
 import { Hero } from './CreateGate'
 import { BusinessOnlyNotice, ConnectButton, ImportErrorNote } from '../components/ConnectBox'
@@ -152,8 +153,10 @@ export default function ImportFlyers() {
   const allowed = auth.canCreate
   const { conns, error: connError, reload } = useConnections(!!status?.enabled)
   const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
-  const ret = useMemo(() => parseReturn(window.location.search), []) // read once; the URL is cleaned right after
-  const [banner, setBanner] = useState(ret.error || (ret.skipped.includes('account_taken') ? 'account_taken' : ''))
+  // Read the OAuth return from the URL, or from the sessionStorage stash if an earlier mount already cleaned the URL.
+  const [ret] = useState(() => captureReturn(window.location.search))
+  const [banner, setBanner] = useState(() => returnBanner(ret))
+  const [connectedNote, setConnectedNote] = useState(() => ret.connected || 0)
   const [other, setOther] = useState(false)
   const [items, setItems] = useState(null)
   const [listError, setListError] = useState('')
@@ -161,19 +164,6 @@ export default function ImportFlyers() {
   const [syncNote, setSyncNote] = useState('')
   const [now, setNow] = useState(Date.now())
   const didReturn = useRef(false)
-
-  // OAuth return: toast on success, banner on error, then clean the URL (other params, like the preview ones, stay).
-  useEffect(() => {
-    if (didReturn.current) return
-    didReturn.current = true
-    // after the first paint: the Toaster (a sibling further down AppShell) subscribes in an effect that runs after this one
-    if (ret.connected) setTimeout(() => showToast({ text: connectedText(ret.connected), ms: 6000 }), 60)
-    if (ret.connected || ret.error || ret.skipped.length) {
-      const next = new URLSearchParams(window.location.search)
-      for (const k of ['connected', 'error', 'skipped']) next.delete(k)
-      setParams(next, { replace: true })
-    }
-  }, [ret, setParams])
 
   const load = useCallback(async () => {
     setListError('')
@@ -211,13 +201,45 @@ export default function ImportFlyers() {
     if (how === 'reload') load()
   }
 
+  // OAuth return, handled only once the gates have passed (signed in, access and status known). Then: success toast,
+  // reload connections + items so the new account shows without a refresh, and only after that clean the URL and the stash.
+  const gatesPassed = !!auth.ready && !!auth.user && !!auth.accessReady && !!status
+  useEffect(() => {
+    if (!gatesPassed || !hasReturn(ret)) return
+    if (!didReturn.current) {
+      didReturn.current = true
+      if (ret.connected) {
+        showToast({ text: connectedText(ret.connected), ms: 6000 })
+        reload()
+        if (status.enabled) load()
+      }
+    }
+    // next tick: this render (with the banner / success note) has been committed. No cleanup on purpose: StrictMode runs
+    // effects twice, and cancelling here would skip the clean-up on the second run.
+    setTimeout(() => {
+      const before = new URLSearchParams(window.location.search)
+      const next = stripReturnParams(window.location.search)
+      if (next.toString() !== before.toString()) setParams(next, { replace: true })
+      clearStash()
+    }, 0)
+  }, [gatesPassed, ret, status, reload, load, setParams])
+
   const setTab = (k) => { const n = new URLSearchParams(params); if (k === 'new') n.delete('tab'); else n.set('tab', k); setParams(n, { replace: true }) }
 
   // ---- gates -------------------------------------------------------------------------------------------------
-  if (!auth.ready || !auth.accessReady || !status) return <p className="mx-auto max-w-xl p-6 text-sm text-gray-400" role="status">Checking your access…</p>
+  const returnNote = banner ? <ImportErrorNote code={banner} onDismiss={() => setBanner('')} /> : null
+  if (!auth.ready || !auth.accessReady || !status) {
+    return (
+      <div className="mx-auto max-w-xl space-y-4 p-6">
+        {returnNote}
+        <p className="text-sm text-gray-400" role="status">Checking your access…</p>
+      </div>
+    )
+  }
   if (!status.enabled) {
     return (
       <div className="mx-auto max-w-md space-y-5" data-testid="import-off">
+        {returnNote}
         <Hero title="Import is coming soon">Importing flyers from Instagram and Facebook isn’t switched on yet. You can still upload a flyer to post an event.</Hero>
         <Link to="/create" className="flex min-h-[48px] items-center justify-center rounded-control bg-brand font-bold text-brand-fg">Upload a flyer</Link>
       </div>
@@ -241,6 +263,12 @@ export default function ImportFlyers() {
         <p className="text-sm text-gray-400">Flyers we found in your Instagram and Facebook posts. You choose which ones become events.</p>
       </div>
 
+      {connectedNote > 0 && (
+        <div className="flex items-start gap-3 rounded-control border border-primary/30 bg-primary/10 p-3.5 text-sm text-gray-100" role="status" data-testid="import-connected-note">
+          <p className="min-w-0 flex-1">{connectedText(connectedNote)}</p>
+          <button type="button" onClick={() => setConnectedNote(0)} className="shrink-0 text-xs font-semibold text-primary" aria-label="Dismiss">Dismiss</button>
+        </div>
+      )}
       {banner && <ImportErrorNote code={banner} onDismiss={() => setBanner('')} />}
 
       {shareSt?.enabled && picks > 0 && (

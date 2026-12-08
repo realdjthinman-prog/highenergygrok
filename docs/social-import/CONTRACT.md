@@ -58,6 +58,15 @@ point in that case.
 | `access_denied` | "You cancelled the Facebook dialog." |
 | `csrf` / `bad_state` / `state_expired` | "That sign-in link expired, try again." |
 | `no_pages` | "We didn't find a Facebook Page you manage. Instagram needs to be a Business/Creator account linked to a Facebook Page." |
+
+**`no_pages` diagnostics.** When `me/accounts` returns no usable Page, the callback looks for Pages through the user's
+business portfolios: `me/businesses`, then `{business-id}/owned_pages` and `{business-id}/client_pages`. A Page listed there
+without an `access_token` gets one from `GET /{page-id}?fields=access_token,…` with the user token. Pages are de-duplicated by
+id. The fallback is capped: 2 result pages per edge, 5 businesses, 10 token lookups, 20 s in total. If there is still nothing,
+the redirect is `/import?error=no_pages&missing=<scopes>`. `missing` lists which of `pages_show_list`, `business_management`,
+`pages_read_engagement` and `instagram_basic` Facebook did **not** grant (comma-joined). The frontend's `parseReturn` ignores
+`missing`. The server log line `callback_no_pages` has the granted and declined scopes and the counts (me/accounts, businesses,
+business pages, Pages found, Pages without a token). It has no tokens.
 | `no_account`, `meta_error`, `no_code`, `db_error` | "Facebook didn't finish connecting, try again." |
 | `account_taken` | "This account is already connected by another High Energy user." |
 | `he_cannot_create` | as above |

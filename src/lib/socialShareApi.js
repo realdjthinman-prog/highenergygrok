@@ -135,7 +135,7 @@ export async function shareStatus() {
     const st = mock().st
     return delay(st === 'disabled' ? { enabled: false, dry_run: false, connect_enabled: false } : st === 'share-off-connect-on' ? { enabled: false, dry_run: false, connect_enabled: true } : { enabled: true, dry_run: st === 'dry-run', connect_enabled: true, max_per_day: SHARE_DEFAULT_PER_DAY, max_items: SHARE_MAX_ITEMS, max_accounts: SHARE_MAX_ACCOUNTS }, 80)
   }
-  try { return normalizeShareStatus(await http('status', { method: 'GET' })) } catch { return { enabled: false, dry_run: false, connect_enabled: false } }
+  try { return normalizeShareStatus(await http('status', { method: 'GET' })) } catch { return { enabled: false, dry_run: false, connect_enabled: false, unavailable: true } } // unavailable: a failed check, not cached
 }
 /** rpc my_share_connections → [{ id, platform, auth_kind, account_id, username, display_name, status, can_publish, needs_reconnect, missing_scopes, last_shared_at }] */
 export async function myShareConnections() {

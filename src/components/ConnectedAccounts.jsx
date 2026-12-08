@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { disconnect, IMPORT_MOCK } from '../lib/socialImportApi'
-import { useImportStatus, useConnections } from '../lib/useSocialImport'
+import { useImportStatus, useConnections, statusUnavailable } from '../lib/useSocialImport'
 import { accountLabel, connectionState, reconnectDays, importErrorCode, newCount, platformName } from '../lib/socialImport'
 import { when } from '../lib/roles'
 import { showToast } from '../lib/toast'
@@ -103,7 +103,9 @@ export default function ConnectedAccounts() {
   // the card keys off connect_enabled (POST connect works: import OR share on, Meta configured); share rows off share_enabled.
   // Older /status bodies without connect_enabled fall back to the import flag.
   const connectOn = !!(status && (typeof status.connect_enabled === 'boolean' ? status.connect_enabled : (shareSt?.connect_enabled || status.enabled)))
-  const { conns, error: loadError, reload } = useConnections(!!auth.user && connectOn)
+  // The list only needs sign-in. Ask for it when connecting is on, and also when the status check itself failed, so a failed
+  // status call can't hide accounts that are connected.
+  const { conns, error: loadError, reload } = useConnections(!!auth.user && (connectOn || statusUnavailable(status)))
   const [connectError, setConnectError] = useState('')
   const shareOn = !!shareSt?.enabled
   const share = useShareConnections(!!auth.user && shareOn)
@@ -113,7 +115,7 @@ export default function ConnectedAccounts() {
   const { hash } = useLocation()
   useEffect(() => { if (hash === '#accounts' && conns) document.getElementById('accounts')?.scrollIntoView({ block: 'start' }) }, [hash, conns])
   if (!auth.user || !status || !shareSt) return null
-  if (!connectOn && !conns?.length) return null // connecting switched off: no entry point
+  if (!connectOn && !conns?.length) return null // connecting switched off (or status unknown) and nothing connected: no entry point
   const latest = auth.access?.latest_request
   const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
   const canCreate = auth.canCreate

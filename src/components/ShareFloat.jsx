@@ -14,7 +14,7 @@ const SendIcon = svg(<><path d="M21 3 10.5 13.5" /><path d="M21 3l-6.5 18-4-7.5L
 const DownloadIcon = svg(<><path d="M12 4v11M8 11l4 4 4-4" /><path d="M5 19h14" /></>)
 const LinkIcon = svg(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1" /></>)
 
-// The ways to send an event out (Send, Save when there is a flyer, and Copy link), as
+// The ways to send an event out (Send, Save when there is a flyer, Copy link and WhatsApp), as
 // 52px glassy circles on a shallow arc that bubbles out of the Share pill (replaces
 // the old bottom sheet and the vertical stack). Instagram Story is not in this menu.
 // Anchored inside the Share wrap; positions are measured from the pill and clamped
@@ -45,7 +45,7 @@ export default function ShareFloat({
     { key: 'copy', label: 'Copy link', Icon: LinkIcon, run: onCopy },
     // owners / admins with sharing switched on: post this event to their own Instagram / Facebook
     onSocial && { key: 'social', label: 'Post to Instagram and Facebook', Icon: (p) => <InstagramIcon width="26" height="26" {...p} />, run: onSocial },
-    // client-only: opens WhatsApp with this event's text and link ready (no backend, no account)
+    // opens WhatsApp with the name, date, venue and link ready; the link card (picture, name, date, venue) comes from /e/<id>
     onWhatsApp && { key: 'whatsapp', label: 'Share on WhatsApp', Icon: (p) => <WhatsAppIcon width="26" height="26" {...p} />, run: onWhatsApp },
   ].filter(Boolean)
 

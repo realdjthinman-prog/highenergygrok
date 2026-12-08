@@ -1,64 +1,59 @@
 import assert from 'node:assert/strict'
-import { buildWhatsAppShare, whatsappUrl, WA_CTA, WA_CTA_PAST, WA_URL_MAX } from './whatsappShare.js'
+import { buildWhatsAppShare, eventBlock, whatsappUrl, eventLink, WA_URL_MAX, WA_BASE } from './whatsappShare.js'
 
 const now = new Date('2026-12-08T12:00:00-05:00')
-const A = { id: 'a', title: 'Bashment Party', event_date: '2026-12-12', start_time: '22:00:00', venue: 'The Norwood', entertainers: [{ name: 'High Energy Sound' }, { name: 'Blakito' }] }
-const B = { id: 'b', title: 'Jeans & Blazers', event_date: '2026-12-12', description: 'Dress code: jeans and blazers.\nDoors at 9.', venue: '876 Community Center' }
-const C = { id: 'c', title: 'Ugly Sweater Party', event_date: '2026-12-19', start_time: '21:00:00', venue: 'The Village', ticket_pricing_tiers: [{ name: 'Advance', price: 10 }, { name: 'Door', price: 15 }] }
-const P = { id: 'p', title: 'Scorpio Sting', event_date: '2026-11-14', venue: 'The Village' }
+const A = { id: 'a', title: 'BEST OF THE BEST 2026', event_date: '2026-12-12T00:00:00+00:00', start_time: '21:00', venue: 'Club Caribbean', description: 'must never appear', performers: ['DJ X'], ticket_pricing_tiers: [{ name: 'Door', price: 15 }] }
+const B = { id: 'b', title: 'Bashment Party', event_date: '2026-12-12', start_time: '22:00:00', venue: 'The Norwood' }
+const C = { id: 'c', title: 'Ugly Sweater Party', event_date: '2026-12-19', venue: 'The Village' }
 
-// empty description -> the original's emoji field lines, then the link
+// one event: name, date + 12h time, venue, link on its own line. No description / price / performers / CTA.
 let r = buildWhatsAppShare([A], { now })
-assert.equal(r.text, ['*Bashment Party*', '📅 Sat, Dec 12', '📍 The Norwood', '⏰ 10 PM', '🎵 High Energy Sound, Blakito', 'https://highenergy.app/e/a', '', WA_CTA].join('\n'))
+assert.equal(r.text, ['*Best of the Best 2026*', '📅 Sat, Dec 12 at 9 PM', '📍 Club Caribbean', 'https://highenergy.app/e/a'].join('\n'))
+for (const bad of ['must never appear', 'DJ X', '$15', /free/i, /don.t miss/i, /were you there/i, '🎟', '💵', '🎵']) assert.ok(typeof bad === 'string' ? !r.text.includes(bad) : !bad.test(r.text), String(bad))
+assert.equal(r.trimmed, false); assert.equal(r.tooLong, false)
 
-// field skipping: no venue, time, price, performers -> those lines are gone; no invented price / "Free"
-r = buildWhatsAppShare([{ id: 'x', title: 'No Frills', event_date: '2026-12-20' }], { now })
-assert.equal(r.text, ['*No Frills*', '📅 Sun, Dec 20', 'https://highenergy.app/e/x', '', WA_CTA].join('\n'))
-assert.doesNotMatch(r.text, /free/i)
-r = buildWhatsAppShare([{ ...C, ticket_pricing_tiers: [{ name: 'General Admission', price: 0 }] }], { now })
-assert.doesNotMatch(r.text, /💵/)
+// empty fields are skipped: no start time -> date only; no venue -> no venue line; no date -> no date line
+assert.equal(buildWhatsAppShare([C], { now }).text, ['*Ugly Sweater Party*', '📅 Sat, Dec 19', '📍 The Village', 'https://highenergy.app/e/c'].join('\n'))
+assert.equal(buildWhatsAppShare([{ id: 'x', title: 'No Venue', event_date: '2026-12-20', start_time: '19:30' }], { now }).text, ['*No Venue*', '📅 Sun, Dec 20 at 7:30 PM', 'https://highenergy.app/e/x'].join('\n'))
+assert.equal(buildWhatsAppShare([{ id: 'y', title: 'Just A Name' }], { now }).text, ['*Just A Name*', 'https://highenergy.app/e/y'].join('\n'))
+assert.equal(buildWhatsAppShare([{ id: 'z', title: 'T', event_date: '2026-12-20', venue: '   ' }], { now }).text.includes('📍'), false)
+// city is added only when real, and not repeated
+assert.match(eventBlock({ ...B, city: 'Detroit' }, { now }), /📍 The Norwood, Detroit/)
+assert.match(eventBlock({ ...B, venue: 'Club Alpha, Detroit', city: 'Detroit' }, { now }), /📍 Club Alpha, Detroit\n/)
 
-// real printed tiers show
-r = buildWhatsAppShare([C], { now })
-assert.match(r.text, /💵 Advance \$10 · Door \$15/)
-
-// description verbatim, with the bold title · date head, even for one event
-r = buildWhatsAppShare([B], { now })
-assert.equal(r.text, ['*Jeans & Blazers* · Sat, Dec 12', 'Dress code: jeans and blazers.', 'Doors at 9.', 'https://highenergy.app/e/b', '', WA_CTA].join('\n'))
-
-// picked order kept; first event's link is the first link in the text
-r = buildWhatsAppShare([C, A, B], { now })
-const links = r.text.match(/https:\/\/\S+/g)
-assert.deepEqual(links, ['https://highenergy.app/e/c', 'https://highenergy.app/e/a', 'https://highenergy.app/e/b'])
-assert.ok(r.text.indexOf('*Ugly Sweater Party*') < r.text.indexOf('*Bashment Party*'))
-
-// past CTA only when every picked event is past
-assert.ok(buildWhatsAppShare([P], { now }).text.endsWith(WA_CTA_PAST))
-assert.ok(buildWhatsAppShare([P, A], { now }).text.endsWith(WA_CTA))
+// several events: blocks in picked order separated by a blank line; the first pick's link is the first link
+r = buildWhatsAppShare([B, A, C], { now })
+assert.deepEqual(r.text.match(/https:\/\/\S+/g), ['https://highenergy.app/e/b', 'https://highenergy.app/e/a', 'https://highenergy.app/e/c'])
+assert.equal(r.text.split('\n\n').length, 3)
+assert.ok(r.text.startsWith('*Bashment Party*'))
+assert.ok(r.text.indexOf('*Bashment Party*') < r.text.indexOf('*Best of the Best 2026*'))
 
 // origin: always highenergy.app, never vercel
-r = buildWhatsAppShare([A, B], { now, origin: 'https://highenergy.app/' })
-assert.doesNotMatch(r.url, /vercel/)
-assert.match(r.text, /https:\/\/highenergy\.app\/e\/a/)
+r = buildWhatsAppShare([A, B], { now })
+assert.doesNotMatch(r.url, /vercel/); assert.match(r.url, /^https:\/\/api\.whatsapp\.com\/send\?text=/); assert.equal(WA_BASE.includes('wa.me'), false)
+assert.equal(eventLink({ id: 'q' }), 'https://highenergy.app/e/q'); assert.equal(eventLink({}), '')
+assert.equal(eventLink({ id: 'q' }, 'https://x.example/'), 'https://x.example/e/q')
 
-// length: long descriptions are trimmed evenly with "…", every link and the CTA survive, encoded URL < 2000
-const long = 'A long description line about the party and the music. '.repeat(60)
-const short = 'Short note.'
-r = buildWhatsAppShare([{ ...A, description: long }, { ...B, description: short }, { ...C, description: long }], { now })
-assert.equal(r.trimmed, true)
-assert.equal(r.tooLong, false)
-assert.ok(r.url.length <= WA_URL_MAX, r.url.length)
-assert.equal((r.text.match(/…/g) || []).length, 2) // only the two long ones were cut
-assert.ok(r.text.includes(short))                   // the short one keeps its even share whole
-assert.deepEqual(r.text.match(/https:\/\/\S+/g), ['https://highenergy.app/e/a', 'https://highenergy.app/e/b', 'https://highenergy.app/e/c'])
-assert.ok(r.text.endsWith(WA_CTA))
-assert.equal(whatsappUrl(r.text), r.url)
+// markup safety: * in a title can't break the bold; names are one line
+assert.match(eventBlock({ id: 'k', title: 'A *B*\n C' }, { now }), /^\*A B C\*\n/)
 
-// emoji cost 3 bytes -> 9 encoded chars; still under the limit
-const emoji = '🔥🎶 Party! '.repeat(400)
-r = buildWhatsAppShare([{ ...A, description: emoji }, { ...B, description: emoji }], { now })
-assert.ok(r.url.length <= WA_URL_MAX, r.url.length)
+// emoji + punctuation survive the encoding (api.whatsapp.com keeps them; wa.me does not)
+assert.ok(whatsappUrl('📅 — é').includes('%F0%9F%93%85'))
 
-// flyer uploads without an event are skipped
+// 10 events with long names and venues: stays under the limit by dropping detail in steps, every link survives
+const many = Array.from({ length: 10 }, (_, i) => ({ id: `d0000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, title: `Afro + Dancehall Christmas Bash Number ${i + 1} Edition`, event_date: '2026-12-25', start_time: '22:00', venue: 'The Office Ultra Lounge Detroit Downtown' }))
+const full = buildWhatsAppShare(many.slice(0, 3), { now }); assert.equal(full.trimmed, false)
+r = buildWhatsAppShare(many, { now })
+assert.equal(r.trimmed, true); assert.equal(r.tooLong, false); assert.ok(r.url.length <= WA_URL_MAX, r.url.length)
+assert.equal(r.text.match(/https:\/\/\S+/g).length, 10)
+assert.deepEqual(r.text.match(/https:\/\/\S+/g), many.map(e => `https://highenergy.app/e/${e.id}`))
+assert.ok(r.text.includes('*Afro + Dancehall Christmas Bash Number 1 Edition*') || r.text.includes('…'), 'titles kept or cut with …')
+// the steps in order: a tighter limit drops emoji first, then times, then venues
+const l1 = buildWhatsAppShare(many, { now, maxUrl: 2600 }); assert.ok(!l1.text.includes('📅') && l1.text.includes(' at 10 PM'))
+const l2 = buildWhatsAppShare(many, { now, maxUrl: 2300 }); assert.ok(!l2.text.includes(' at ') && l2.text.includes('The Office'))
+const l3 = buildWhatsAppShare(many, { now, maxUrl: 1900 }); assert.ok(!l3.text.includes('The Office') && l3.text.includes('Dec 25'))
+
+// rows without an id (uploads without an event) are skipped; nothing to share -> empty text
 assert.equal(buildWhatsAppShare([{ flyer_key: 'u/1/x.jpg' }, A], { now }).text.match(/https:\/\/\S+/g).length, 1)
+assert.equal(buildWhatsAppShare([], { now }).text, '')
 console.log('whatsappShare tests ok')
