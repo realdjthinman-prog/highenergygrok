@@ -29,7 +29,7 @@ function PlatformChip({ item }) {
   )
 }
 
-function ImportCard({ item, tab, onChanged }) {
+function ImportCard({ item, tab, onChanged, readOnly = false }) {
   const nav = useNavigate()
   const media = Array.isArray(item.media) ? item.media : []
   const [slide, setSlide] = useState(Number.isInteger(item.cover_index) ? item.cover_index : 0)
@@ -95,7 +95,7 @@ function ImportCard({ item, tab, onChanged }) {
       <div className="flex gap-2 border-t border-white/10 p-3">
         {(tab === 'new' || tab === 'drafted') && (
           <>
-            <button type="button" onClick={make} disabled={!!busy} className="min-h-[48px] flex-1 rounded-control bg-brand font-bold text-brand-fg disabled:opacity-60" data-testid="make-event">{tab === 'drafted' ? 'Continue' : 'Make event'}</button>
+            <button type="button" onClick={make} disabled={!!busy || readOnly} aria-disabled={readOnly || undefined} title={readOnly ? 'Making an event needs posting access' : undefined} className="min-h-[48px] flex-1 rounded-control bg-brand font-bold text-brand-fg disabled:opacity-40" data-testid="make-event">{tab === 'drafted' ? 'Continue' : 'Make event'}</button>
             <button type="button" onClick={() => run('dismiss')} disabled={!!busy} className="min-h-[48px] rounded-control bg-raised px-5 text-sm font-medium disabled:opacity-60" data-testid="dismiss">{busy === 'dismiss' ? '…' : 'Dismiss'}</button>
           </>
         )}
@@ -148,6 +148,7 @@ export default function ImportFlyers() {
   const status = useImportStatus(!!auth.user)
   const allowed = auth.canCreate
   const { conns, error: connError, reload } = useConnections(!!status?.enabled)
+  const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
   const ret = useMemo(() => parseReturn(window.location.search), []) // read once; the URL is cleaned right after
   const [banner, setBanner] = useState(ret.error || (ret.skipped.includes('account_taken') ? 'account_taken' : ''))
   const [other, setOther] = useState(false)
@@ -176,7 +177,7 @@ export default function ImportFlyers() {
     try { setItems(await listItems(tab, { includeOther: other && tab === 'new' })) }
     catch (e) { setListError(importErrorCode(e) || 'network'); setItems([]) }
   }, [tab, other])
-  useEffect(() => { if (status?.enabled && allowed) { setItems(null); load() } }, [status?.enabled, allowed, load])
+  useEffect(() => { if (status?.enabled) { setItems(null); load() } }, [status?.enabled, load])
 
   const counts = tabCounts(conns)
   const left = cooldownLeftMs(lastSynced(conns), now)
@@ -219,7 +220,6 @@ export default function ImportFlyers() {
       </div>
     )
   }
-  if (!allowed) return <NotAllowed access={auth.access} />
 
   const reconnect = (conns || []).filter(c => connectionState(c) === 'reconnect')
   const tabLabelCount = (k) => (k === 'new' ? counts.new : counts[k])
@@ -229,13 +229,22 @@ export default function ImportFlyers() {
       <div>
         <div className="flex items-center justify-between">
           <Link to="/profile#accounts" className="text-sm text-gray-400">← Profile</Link>
-          {conns?.length > 0 && <Link to="/profile#accounts" className="text-sm font-medium text-primary" data-testid="manage-accounts">Manage accounts</Link>}
+          <div className="flex items-center gap-4">
+            {!allowed && <Link to="/create" className="text-sm font-medium text-primary" data-testid="request-access-link">{pendingReq ? 'View request' : 'Request access'}</Link>}
+            {conns?.length > 0 && <Link to="/profile#accounts" className="text-sm font-medium text-primary" data-testid="manage-accounts">Manage accounts</Link>}
+          </div>
         </div>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">Make these events?</h1>
         <p className="text-sm text-gray-400">Flyers we found in your Instagram and Facebook posts. You choose which ones become events.</p>
       </div>
 
       {banner && <ImportErrorNote code={banner} onDismiss={() => setBanner('')} />}
+
+      {!allowed && (
+        <div className="flex gap-2.5 rounded-control border border-primary/30 bg-primary/10 p-3 text-[13px] leading-snug text-gray-200" role="status" data-testid="import-readonly">
+          <p><span className="font-semibold text-primary">View only.</span> You can still see your imported posts, dismiss or restore them, and disconnect accounts. Syncing and making events need posting access, so ask for access from your profile.</p>
+        </div>
+      )}
 
       {conns === null ? (
         <div className="h-[76px] animate-pulse rounded-card bg-surface" role="status" aria-label="Loading your accounts" />
@@ -247,14 +256,16 @@ export default function ImportFlyers() {
             <p className="mt-1 max-w-sm text-sm text-gray-400">Connect the Facebook Page you manage and its Instagram account. We’ll pull in the posts that look like flyers. We never post for you.</p>
           </div>
           <BusinessOnlyNotice />
-          <div><ConnectButton onError={setBanner} /></div>
+          {allowed ? <div><ConnectButton onError={setBanner} /></div> : (
+            <Link to="/create" className="ticket-sheet-get !mt-0 !min-h-[52px] !text-base" data-testid="request-access-cta">{pendingReq ? 'View my request' : 'Request access'}</Link>
+          )}
         </div>
       ) : (
         <>
           {reconnect.map(c => (
             <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-control border border-orange-400/35 bg-orange-500/10 p-3.5 text-sm text-orange-100" data-testid="reconnect-banner">
               <p className="min-w-0 flex-1"><span className="font-semibold">{accountLabel(c)} needs to be reconnected.</span> Facebook turns access off after about 90 days without use.</p>
-              <ConnectButton reconnect label="Reconnect" onError={setBanner} />
+              {allowed && <ConnectButton reconnect label="Reconnect" onError={setBanner} />}
             </div>
           ))}
           <div className="card flex items-center gap-3 p-3.5" data-testid="sync-card">
@@ -265,7 +276,7 @@ export default function ImportFlyers() {
               <p className="truncate text-sm font-medium">{conns.length === 1 ? '1 account' : `${conns.length} accounts`}</p>
               <p className="text-xs leading-snug text-gray-400">{syncing ? 'Checking now…' : lastSynced(conns) ? `Checked ${when(lastSynced(conns))}` : 'Not checked yet'}</p>
             </div>
-            <button type="button" onClick={sync} disabled={syncing || left > 0} data-testid="sync-now" aria-live="polite"
+            <button type="button" onClick={sync} disabled={syncing || left > 0 || !allowed} data-testid="sync-now" aria-live="polite"
               className="touch min-h-[44px] shrink-0 gap-2 rounded-control bg-raised px-4 text-sm font-semibold disabled:opacity-60">
               {syncing ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand border-t-transparent" aria-hidden="true" /> : <RefreshIcon width="17" height="17" className="text-brand" />}
               {syncing ? 'Checking…' : left > 0 ? `Again in ${clock(left)}` : 'Sync now'}
@@ -313,28 +324,13 @@ export default function ImportFlyers() {
               </div>
             ) : (
               <ul className="grid gap-3 md:grid-cols-2" data-testid="import-list">
-                {items.map(it => <ImportCard key={it.id} item={it} tab={tab} onChanged={changed} />)}
+                {items.map(it => <ImportCard key={it.id} item={it} tab={tab} onChanged={changed} readOnly={!allowed} />)}
               </ul>
             )}
         </>
       )}
       {connError && conns?.length === 0 && <ImportErrorNote code="network" />}
       {IMPORT_MOCK && <p className="text-center text-[11px] text-gray-500">Preview data. Nothing is sent to Facebook or Instagram.</p>}
-    </div>
-  )
-}
-
-function NotAllowed({ access }) {
-  const pending = access?.pending_request || access?.pending_requests?.[0]
-  const denied = access?.latest_request?.status === 'denied'
-  return (
-    <div className="mx-auto max-w-md space-y-5" data-testid="import-not-allowed">
-      <Hero title="Import is for promoters and venues">Only admins and approved promoters or venues can import events. Ask for access from your profile and an admin will take a look.</Hero>
-      <div className="flex flex-col gap-2">
-        <Link to="/create" className="ticket-sheet-get !mt-0 !min-h-[52px] !text-base">{pending ? 'View my request' : denied ? 'Request access again' : 'Request access'}</Link>
-        <Link to="/profile#accounts" className="flex min-h-[48px] items-center justify-center rounded-control bg-raised text-sm font-medium">Manage connected accounts</Link>
-      </div>
-      <p className="px-2 text-center text-[11px] leading-relaxed text-gray-500">You can always see and disconnect an account you connected earlier.</p>
     </div>
   )
 }

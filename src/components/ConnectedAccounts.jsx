@@ -136,13 +136,13 @@ export default function ConnectedAccounts() {
         ) : (
           <>
             <ul>{conns.map(c => <Row key={c.id} c={c} canCreate={canCreate} onChanged={reload} />)}</ul>
-            {canCreate && fresh > 0 && (
+            {fresh > 0 && (
               <Link to="/import" className="flex min-h-[56px] items-center justify-between gap-3 border-t border-white/10 bg-primary/10 px-4 py-3 text-primary" data-testid="review-new">
                 <span className="font-semibold">Review {fresh} new flyer{fresh === 1 ? '' : 's'}</span>
                 <ChevronRightIcon width="20" height="20" />
               </Link>
             )}
-            {canCreate && fresh === 0 && (
+            {fresh === 0 && (
               <Link to="/import" className="flex min-h-[52px] items-center justify-between gap-3 border-t border-white/10 px-4 py-3 text-sm text-gray-200" data-testid="open-import">
                 <span>Open Import</span><ChevronRightIcon width="18" height="18" className="text-gray-400" />
               </Link>

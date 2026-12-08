@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { errorCode, roleErrorText } from '../lib/roles'
 import { supabase } from '../lib/supabase'
-import { useNavigate, useSearchParams, useLocation } from 'react-router-dom'
+import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
 import DateRowsEditor from '../components/DateRowsEditor'
 import { addDateRow, datesFromEvent, datesList, effectiveForm, removeDateRow } from '../lib/myEvents'
@@ -17,13 +17,14 @@ import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
 import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
 import { cleanTiers, formatTier } from '../lib/tiers'
-import { draftItem, linkItemEvent, IMPORT_MOCK } from '../lib/socialImportApi'
+import { draftItem, linkItemEvent, IMPORT_MOCK, importMockState } from '../lib/socialImportApi'
 import { importErrorCode, importErrorText, sourceLabel, platformShort } from '../lib/socialImport'
 import { useImportStatus, useConnections } from '../lib/useSocialImport'
 import ImportSourcePanel, { ImportSourceBanner, ImportEntry } from '../components/ImportSource'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 
 // Public anon key (same one as src/lib/supabase.js); not a secret.
+const LINK_IMPORT_ACTIONS = new Set(['created', 'replaced', 'replaced_flyer', 'added_promo'])
 const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
 
 // Small badge shown next to the date when the analysis inferred the year or wants a second look
@@ -184,6 +185,7 @@ export default function CreateEvent() {
   const importSlide = Number.parseInt(params.get('slide') || '', 10)
   const [importCtx, setImportCtx] = useState(null) // { itemId, flyer, source }
   const [importErr, setImportErr] = useState('')
+  const [fpState, setFpState] = useState('idle') // imported flyer duplicate check: idle | checking | ok | unchecked
   const [step, setStep] = useState(importId ? 2 : 1)
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(importId ? (loc.state?.cover || null) : null) // the item's cover while /draft runs
@@ -300,7 +302,14 @@ export default function CreateEvent() {
       const r = await draftItem(importId, Number.isInteger(importSlide) ? importSlide : undefined, { refresh })
       setImportCtx({ itemId: r.item_id || importId, flyer: r.flyer, source: r.source })
       setPreview(r.flyer?.url || null); setPreviewIsVideo(false)
-      if (r.flyer?.sha256 && !IMPORT_MOCK) shaRef.current = { file: null, sha: r.flyer.sha256 } // early duplicate warning only
+      // Duplicate check: ask the signed /api/fingerprint for our stored copy (never the draft's unsigned flyer.sha256).
+      setFpState('checking')
+      if (r.flyer?.url && !IMPORT_MOCK) {
+        serverFingerprint({ url: r.flyer.url, token: auth.accessToken }).then(fp => {
+          setFpState(fp ? 'ok' : 'unchecked')
+          if (fp?.sha256) { shaRef.current = { file: null, sha: fp.sha256 }; precheckDuplicate(supabase, fp.sha256).then(h => setDupHits(h), () => {}) }
+        }, () => setFpState('unchecked'))
+      } else setFpState(IMPORT_MOCK && importMockState() === 'fp-unchecked' ? 'unchecked' : 'ok')
       if (r.analysis?.error) throw Object.assign(new Error(r.analysis.error), { code: 'analysis_failed' })
       await applyAnalysis(r.analysis || {})
     } catch (err) {
@@ -541,10 +550,12 @@ export default function CreateEvent() {
       let media, serverFp, browserSha
       if (importCtx) {
         // Imported post: the flyer is already stored in this user's own upload folder, so it is used as flyer_url as it is.
-        // storage_paths stays empty on purpose: a duplicate answer must not discard the stored copy of the import.
-        media = { flyer_url: importCtx.flyer.url, flyer_media_type: 'image', flyer_media_url: null, storage_paths: [] }
-        serverFp = IMPORT_MOCK ? null : await serverFingerprint({ url: media.flyer_url, token: auth.accessToken }).catch(() => null)
-        browserSha = importCtx.flyer.sha256 || null
+        // storage_paths carries our copy's key so cleanup can find it when the flyer is later replaced or removed.
+        media = { flyer_url: importCtx.flyer.url, flyer_media_type: 'image', flyer_media_url: null, storage_paths: importCtx.flyer.key ? [importCtx.flyer.key] : [] }
+        // Only the signed /api/fingerprint answer is used. The draft's flyer.sha256 is unsigned, so submit_flyer would ignore
+        // it: if fingerprinting fails, p_fp is null and the review step says we couldn't check for duplicates.
+        serverFp = IMPORT_MOCK ? (fpState === 'unchecked' ? null : { sha256: 'mock' }) : await serverFingerprint({ url: media.flyer_url, token: auth.accessToken }).catch(() => null)
+        browserSha = null
       } else {
         // Images upload as before. A video / animated flyer uploads its original plus a JPEG poster; flyer_url is the
         // poster (always a static image), the original is attached after publish (see attachFlyerMedia).
@@ -616,8 +627,9 @@ export default function CreateEvent() {
       submitRef.current = {
         media,
         importItemId: importCtx?.itemId || null,
+        fpUnchecked: !!importCtx && !serverFp,
         series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
-        args: { ...args, p_fp: fpForSubmit(media, serverFp, browserSha),
+        args: { ...args, p_fp: importCtx && !serverFp ? null : fpForSubmit(media, serverFp, browserSha),
                 p_extracted: { event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null } },
       }
       await sendSubmit(targetChoice(targetMode, target?.id))
@@ -637,11 +649,12 @@ export default function CreateEvent() {
     const { data: res, error: err } = IMPORT_MOCK && cur.importItemId ? { data: { action: 'created', event_id: 'mock-event' }, error: null } : await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
     if (err) throw err
     const d = describeResult(res)
-    if (discardsUpload(res)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    // an imported flyer's copy belongs to the import item, which stays Drafted on these answers: never give it back
+    if (discardsUpload(res) && !cur.importItemId) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
     if (d.navigate) {
       submitRef.current = null
       setResult(null)
-      if (d.toast) {
+      if (d.toast && !(cur.importItemId && LINK_IMPORT_ACTIONS.has(res?.action))) { // the import branch below shows its own toast
         showToast({
           text: d.title + (d.body ? `. ${d.body}` : ''),
           ...(d.undo && res.media_id ? { actionLabel: 'Undo', onAction: () => supabase.rpc('remove_event_media', { p_media_id: res.media_id })
@@ -653,14 +666,18 @@ export default function CreateEvent() {
         if (cur.series.linkTo) await linkEventSeries(res.event_id, cur.series.linkTo).catch(() => {}) // the event is saved either way
         if (cur.series.optOut) await unlinkEventSeries(res.event_id).catch(() => {})
       }
-      // Imported post: the event exists now, so mark the item published and let it fill instagram_post_url / facebook_post_url
-      // (only when empty; the database never overwrites). Never blocks the publish.
-      if (res?.action === 'created' && res.event_id && cur.importItemId) {
+      // Imported post: link it whenever the flyer landed on an event the user manages: created, replaced, replaced_flyer,
+      // added_promo (all return event_id). It marks the item published and fills instagram_post_url / facebook_post_url only
+      // when empty. pending / duplicate / nothing_new / an unanswered ask don't navigate here, so the item stays Drafted.
+      // Never blocks the publish.
+      if (LINK_IMPORT_ACTIONS.has(res?.action) && res.event_id && cur.importItemId) {
         const linked = await linkItemEvent(cur.importItemId, res.event_id).catch(() => null)
-        showToast({
-          text: linked ? `Posted.${linked.source_link_set ? ` Your ${platformShort(importCtx?.source?.platform === 'instagram' ? 'instagram' : 'facebook_page')} post is linked to the event.` : ''}` : 'Posted. We couldn’t link the post, so it stays in Drafted.',
-          actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000,
-        })
+        const platform = platformShort(importCtx?.source?.platform === 'instagram' ? 'instagram' : 'facebook_page')
+        const head = res.action === 'created' ? 'Posted' : (d.title || 'Saved')
+        const link = !linked ? ' We couldn’t link the post, so it stays in Drafted.'
+          : linked.source_link_set ? ` Your ${platform} post is linked to the event.` : ''
+        const fp = cur.fpUnchecked ? ' We couldn’t check for duplicates.' : ''
+        showToast({ text: `${head}.${link}${fp}`, actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000 })
         nav(IMPORT_MOCK ? '/import?tab=published' : `/?focus=${encodeURIComponent(res.event_id)}`)
         return
       }
@@ -680,7 +697,7 @@ export default function CreateEvent() {
   function closeResult() {
     // cancelled / done without saving: give the uploaded files back (the sweep removes them if nothing uses them)
     const cur = submitRef.current
-    if (cur && result && !['pending'].includes(result.action)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    if (cur && !cur.importItemId && result && !['pending'].includes(result.action)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
     submitRef.current = null
     setResult(null)
   }
@@ -820,11 +837,17 @@ export default function CreateEvent() {
           ) : (
             importId ? (
               <>
-                <p className="text-xl text-red-300" data-testid="import-draft-error">{importErr === 'analysis_failed' ? 'Couldn\u2019t read that flyer' : 'Couldn\u2019t open that post'}</p>
+                <p className="text-xl text-red-300" data-testid="import-draft-error">{importErr === 'analysis_failed' ? 'Couldn\u2019t read that flyer' : importErr === 'he_cannot_create' ? 'Posting access is needed' : 'Couldn\u2019t open that post'}</p>
                 {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{importErr === 'analysis_failed' ? 'Reading it didn\u2019t work this time. Try again, or upload the flyer instead.' : error}</p>}
                 <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-                  {importErr !== 'no_media' && importErr !== 'already_published' && <button type="button" onClick={() => loadImport(true)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Try again</button>}
-                  <button type="button" onClick={() => nav('/create', { replace: true })} className="px-6 py-3 bg-raised rounded-control">Upload the flyer instead</button>
+                  {importErr === 'he_cannot_create' ? (
+                    <Link to="/create" className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Request access</Link>
+                  ) : (
+                    <>
+                      {importErr !== 'no_media' && importErr !== 'already_published' && <button type="button" onClick={() => loadImport(true)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Try again</button>}
+                      <button type="button" onClick={() => nav('/create', { replace: true })} className="px-6 py-3 bg-raised rounded-control">Upload the flyer instead</button>
+                    </>
+                  )}
                   <button type="button" onClick={() => nav('/import')} className="px-6 py-3 bg-raised rounded-control">Back to import</button>
                 </div>
               </>
@@ -993,6 +1016,9 @@ export default function CreateEvent() {
             </p>
             <ReviewFlagsBanner compact />
             <DupNotice hits={dupHits} date={eff.event_date} />
+            {importCtx && fpState === 'unchecked' && (
+              <p className="text-xs text-gray-400" role="status" data-testid="fp-unchecked">Couldn’t check for duplicates. You can still publish.</p>
+            )}
             {result && (
               <SubmitResult key={JSON.stringify([result.action, result.kind, result.event_id])} result={result} busy={loading}
                 onChoose={chooseResult} onCancel={closeResult}

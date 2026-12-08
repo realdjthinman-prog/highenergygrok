@@ -12,7 +12,7 @@ export class ImportError extends Error {
 
 const search = typeof window !== 'undefined' ? window.location.search : ''
 export const IMPORT_MOCK = /[?&]importMock=1\b/.test(search)
-export const MOCK_STATES = ['items', 'empty', 'no-accounts', 'loading', 'reauth', 'cooldown', 'load-error', 'disabled', 'draft-slow', 'draft-error']
+export const MOCK_STATES = ['items', 'empty', 'no-accounts', 'loading', 'reauth', 'cooldown', 'load-error', 'disabled', 'draft-slow', 'draft-error', 'fp-unchecked', 'draft-no-access']
 export function importMockState() {
   const m = search.match(/[?&]importState=([a-z-]+)/)
   if (m && MOCK_STATES.includes(m[1])) return m[1]
@@ -207,6 +207,7 @@ export async function draftItem(itemId, mediaIndex, { refresh = false } = {}) {
     const s = mock(); const it = s.items.find(i => i.id === itemId) || s.items[0]
     await delay(null, importMockState() === 'draft-slow' ? 60000 : 1600)
     if (importMockState() === 'draft-error') throw new ImportError('analysis_failed')
+    if (importMockState() === 'draft-no-access') throw new ImportError('he_cannot_create')
     const fly = it?.media?.[mediaIndex ?? it.cover_index ?? 0] || FLY.bashment
     return { item_id: itemId, status: 'drafted', cached: false, media_index: mediaIndex ?? 0, analysis: MOCK_ANALYSIS, flyer: fly, source: { platform: it?.platform || 'instagram', permalink: it?.permalink || 'https://www.instagram.com/p/DEMO/', caption: it?.caption || MOCK_CAPTION, posted_at: it?.posted_at || ago(46), source_column: it?.platform === 'facebook_page' ? 'facebook_post_url' : 'instagram_post_url' } }
   }

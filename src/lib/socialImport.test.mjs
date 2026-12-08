@@ -30,3 +30,18 @@ assert.equal(syncSummary([{ status: 'ok', flyers: 0 }]), 'Nothing new. We’ll k
 assert.equal(newCount([{ counts: { new: 2 } }, { counts: { new: 1 } }, {}]), 3)
 assert.equal(tabFromParam('drafted'), 'drafted'); assert.equal(tabFromParam('x'), 'new')
 console.log('socialImport tests ok')
+
+// shared parser + shared copy (errorCodes.js)
+import { parseErrorCode, SHARED_ERROR_COPY } from './errorCodes.js'
+import { errorCode, roleErrorText } from './roles.js'
+assert.equal(parseErrorCode({ details: 'too_soon', code: '429' }), 'too_soon')
+assert.equal(parseErrorCode({ error: 'account_taken' }), 'account_taken')
+assert.equal(parseErrorCode({ code: 'he_cannot_create' }), 'he_cannot_create')
+assert.equal(errorCode({ error: 'gate_unavailable' }), 'gate_unavailable')
+assert.equal(importErrorCode({ details: 'he_cannot_create' }), 'he_cannot_create')
+assert.equal(roleErrorText('he_cannot_create'), SHARED_ERROR_COPY.he_cannot_create)
+assert.equal(importErrorText('he_cannot_create'), SHARED_ERROR_COPY.he_cannot_create)
+assert.equal(roleErrorText('gate_unavailable'), importErrorText('gate_unavailable'))
+assert.equal(parseReturn('?connected=0&skipped=account_taken').connected, 0)
+assert.deepEqual(parseReturn('?connected=0&skipped=account_taken').skipped, ['account_taken'])
+console.log('shared error tests ok')

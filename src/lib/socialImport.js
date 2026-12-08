@@ -1,3 +1,5 @@
+import { SHARED_ERROR_COPY, parseErrorCode } from './errorCodes.js'
+
 // Pure helpers (no React, no Supabase) for "Import events from Instagram / Facebook".
 // Shaped to docs/social-import/CONTRACT.md (feat/social-flyer-import @ 404a5a9). Errors are matched on a stable code:
 // RPCs put it in error.details, HTTP endpoints return { error: <code> }, the OAuth callback redirects with ?error=<code>.
@@ -11,9 +13,7 @@ export const tabFromParam = (v) => (TAB_KEYS.includes(v) ? v : 'new')
 
 // One line per code in the contract. Friendly, no jargon, always says what to do next.
 const COPY = {
-  sign_in: 'Sign in first, then try again.',
-  he_cannot_create: 'Only admins and approved promoters or venues can import events. Ask for access from your profile.',
-  gate_unavailable: 'We couldn’t check your access just now. Give it a minute and try again.',
+  ...SHARED_ERROR_COPY, // sign_in, he_cannot_create, gate_unavailable, network (shared with roles)
   import_disabled: 'Importing from Instagram and Facebook isn’t switched on yet.',
   meta_not_configured: 'Importing isn’t set up yet. Nothing is wrong with your account. Check back soon.',
   provider_unavailable: 'Instagram sign-in isn’t available. Connect through Facebook instead. Your Instagram comes along with your Page.',
@@ -37,7 +37,6 @@ const COPY = {
   no_code: 'Facebook didn’t finish connecting. Try again.',
   db_error: 'Facebook didn’t finish connecting. Try again.',
   account_taken: 'That account is already connected to another High Energy account. Each Instagram or Facebook account can be linked to one High Energy account at a time. Sign in to the other account to disconnect it, then connect it here.',
-  network: 'You look offline. Check your connection and try again.',
 }
 export const KNOWN_ERRORS = Object.keys(COPY)
 
@@ -49,16 +48,8 @@ const NEXT = {
 }
 export const errorNext = (code) => NEXT[code] || 'none'
 
-export function importErrorCode(err) {
-  if (!err) return ''
-  if (typeof err === 'string') return err
-  const d = typeof err.details === 'string' ? err.details.trim() : ''
-  if (d && /^[a-z_]+$/.test(d)) return d
-  if (typeof err.code === 'string' && /^[a-z][a-z_]+$/.test(err.code) && COPY[err.code]) return err.code
-  if (typeof err.error === 'string' && /^[a-z][a-z_]+$/.test(err.error)) return err.error
-  if (/failed to fetch|networkerror|load failed/i.test(String(err.message || ''))) return 'network'
-  return ''
-}
+// Shared parser (errorCodes.js): error.details for RPCs, {code} / {error} for /api responses.
+export const importErrorCode = (err) => parseErrorCode(err)
 export const importErrorText = (err, fallback = 'Something went wrong. Try again.') => COPY[importErrorCode(err)] || fallback
 
 // ---- the OAuth return: /import?connected=N[&skipped=account_taken,...] or /import?error=code ---------------------
