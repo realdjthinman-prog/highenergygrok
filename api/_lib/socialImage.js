@@ -54,7 +54,8 @@ export async function fetchFlyer(card, { fetch: fetchImpl = fetch, env = process
 }
 
 export async function composeSlide(input, size = 'feed') {
-  const { width, height } = SIZES[size] || SIZES.feed
+  // size: 'feed' | 'story' or an explicit { width, height } (share out: 1.91:1 for very wide flyers)
+  const { width, height } = (size && typeof size === 'object') ? size : (SIZES[size] || SIZES.feed)
   const src = sharp(input, { failOn: 'none', animated: false }).rotate()
   const meta = await src.metadata()
   if (!meta.width || !meta.height) throw new SlideError('no_flyer', 'the flyer is not a readable image')

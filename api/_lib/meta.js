@@ -58,11 +58,12 @@ export function metaEnv(env = process.env) {
 
 const defaultSleep = (ms) => new Promise(r => setTimeout(r, ms))
 
+// host: graph.facebook.com (Facebook Login / system user) or graph.instagram.com (Instagram Login tokens, share out).
 export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fetchImpl = fetch, dryRun = false, log = () => {}, sleep = defaultSleep,
-                              now = () => Date.now(), retries = 2 } = {}) {
+                              now = () => Date.now(), retries = 2, host = GRAPH_HOST } = {}) {
   if (!token && !dryRun) throw new GraphError('meta_not_configured', 'META_SYSTEM_USER_TOKEN is not set')
   let dry = 0
-  const base = `${GRAPH_HOST}/${version}`
+  const base = `${host}/${version}`
 
   function fake(method, path, params) {
     dry += 1

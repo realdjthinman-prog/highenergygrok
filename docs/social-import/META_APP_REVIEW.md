@@ -18,7 +18,7 @@ Request exactly these. Each needs its own use-case text and screencast. The text
 | permission | what we call | use-case text |
 |---|---|---|
 | `pages_show_list` | `GET /me/accounts` | "High Energy is an events calendar for Detroit nightlife. Promoters and venues connect their Facebook Page so we can find the event flyers they post. We use pages_show_list only to list the Pages the user manages, so they can see which Page was connected. We don't show or store Pages they didn't choose in the dialog." |
-| `pages_read_engagement` | `GET /{page-id}/posts` (message, created_time, permalink_url, full_picture, attachments) and Page name / linked Instagram account | "We read the posts on the connected Page to find event flyer images. When a post looks like a flyer, we show the Page admin a private 'Make this an event?' card on High Energy. They review the details we read from the flyer and decide whether to publish. Nothing is published automatically and we never post to the Page." |
+| `pages_read_engagement` | `GET /{page-id}/posts` (message, created_time, permalink_url, full_picture, attachments) and Page name / linked Instagram account | "We read the posts on the connected Page to find event flyer images. When a post looks like a flyer, we show the Page admin a private 'Make this an event?' card on High Energy. They review the details we read from the flyer and decide whether to publish. Nothing is published automatically. (Posting, when the user asks for it, uses pages_manage_posts, not this permission.)" |
 | `pages_manage_metadata` | `POST/DELETE /{page-id}/subscribed_apps?subscribed_fields=feed` | "We subscribe our app to the connected Page's feed webhook so a newly posted flyer shows up in the admin's import list within minutes, without us polling Facebook. We unsubscribe when the user disconnects. We don't change any other Page settings." |
 | `instagram_basic` | `GET /{ig-user-id}?fields=username,name`, `GET /{ig-user-id}/media`, `GET /{ig-user-id}/stories` | "Venues and promoters post their event flyers on the Instagram professional account linked to their Page. We read their own recent posts and stories (image, caption, permalink, time) to find flyers and offer to turn them into events on High Energy. A copy of the flyer image is kept only so the user can create the event. Unused copies are deleted when they disconnect or ask for data deletion." |
 | `business_management` | Required by Meta when the user's Page / Instagram access comes through a Business Manager (`/me/accounts` returns those Pages only with this permission) | "Many venues manage their Page and Instagram through Meta Business Manager. business_management is needed so the Pages and Instagram accounts they selected in the dialog are returned to us. We read nothing else from the business." |
@@ -27,10 +27,11 @@ Notes:
 - **Dropping `business_management`.** If the first submission is rejected over it, drop it from the configuration and the
   code (`FB_SCOPES` in `api/_lib/socialImport.js`) and resubmit. Users whose Page is managed only through a Business portfolio
   will then see `no_pages`.
-- **We don't request:**
-  - `pages_manage_posts`, `instagram_content_publish`, `pages_read_user_content` (no publishing, no reading of other people's
-    content);
-  - `instagram_manage_comments`, `instagram_manage_insights`.
+- **Publishing permissions** (`pages_manage_posts`, `instagram_content_publish`) belong to share out. They are requested only
+  when `META_SHARE_ENABLED` is on, and get their own submission: see *Share out permissions* below. Import can be approved
+  without them.
+- **We don't request:** `pages_read_user_content` (no reading of other people's content), `instagram_manage_comments`,
+  `instagram_manage_insights`.
 - **Optional Instagram Login app** (only if you enable `META_IG_APP_*`): `instagram_business_basic`, with the same use-case text
   as `instagram_basic`. It's a separate app with a separate review.
 
@@ -106,3 +107,41 @@ App dashboard → *Settings → Basic → Verification*, or Business Settings �
    ...".
 4. If Meta calls more than once, it's handled (each call gets its own code). It also works while the feature is dark, so Meta's
    automated check passes before launch.
+
+## Share out permissions (separate submission)
+
+Share out lets a promoter or venue post **their own** flyers or events from High Energy to **their own** connected Page and / or
+Instagram professional account, when they press Share. Contract: `docs/social-share/CONTRACT.md`.
+
+The code asks for these two only when `META_SHARE_ENABLED` is on (`FB_SHARE_SCOPES` in `api/_lib/socialImport.js`). Submit them on
+their own, so a rejection doesn't hold up import, which is approved separately. Both need Advanced Access, and therefore
+Business Verification.
+
+| permission | what we call | use-case text |
+|---|---|---|
+| `pages_manage_posts` | `POST /{page-id}/photos` (single photo, `published=true`), or `POST /{page-id}/photos` with `published=false` per image then `POST /{page-id}/feed` with `attached_media` (multi-photo post); `GET /{post-id}?fields=permalink_url` | "High Energy is an events calendar for Detroit nightlife. Promoters and venues upload their event flyers to High Energy. On their Page's connection screen they can pick one or several of their own flyers or events and press Share to publish them to the Facebook Page they connected, as a photo or multi-photo post. They see and can edit the caption before posting; by default it is built from the event details they entered (title, date, time, venue) plus a link to the event on highenergy.app. We post only when the user presses Share, only content they uploaded or own, and only to the Page they connected. We never post on our own, comment or message." |
+| `instagram_content_publish` | `GET /{ig-user-id}/content_publishing_limit`; `POST /{ig-user-id}/media` (`image_url` + `caption`, or `is_carousel_item` per image then `media_type=CAROUSEL` with `children`); `GET /{container-id}?fields=status_code`; `POST /{ig-user-id}/media_publish`; `GET /{media-id}?fields=permalink` | "Promoters and venues share their own event flyers from High Energy to the Instagram professional account linked to their Page: one flyer as a photo post, or 2-10 flyers as one carousel. They pick the flyers, review and edit the caption (by default built from their own event details plus the event link), and press Share. We convert images to JPEG and pad them to Instagram's 4:5 frame without cropping. We check the account's publishing limit before posting, post only when the user asks, and show them the link to the published post. We never post automatically, comment or message." |
+
+Already granted for import and needed again here: `pages_show_list`, `pages_read_engagement` (Page token), `instagram_basic`.
+Optional Instagram Login app (`META_IG_APP_*`): `instagram_business_content_publish`, with the same text as
+`instagram_content_publish`.
+
+### Screencast (share out)
+
+The share UI isn't built yet on this branch; record this once it is. Show the permission names on screen as you go.
+
+1. Sign in to highenergy.app as an approved promoter test user.
+2. Connected accounts: press **Reconnect** (or Connect). In Meta's dialog, show the Page and IG account being selected and the
+   **pages_manage_posts** and **instagram_content_publish** lines, then approve.
+3. My events: select **one** event and press Share. Show the preview (flyer, editable default caption, account picker), pick the
+   **Facebook Page**, then press Share. Open the returned link: the photo post is on the Page with that caption.
+4. Select **three** flyers / events and press Share. Pick the **Instagram** account, edit the caption, then press Share. Open the
+   link: a 3-slide carousel in the picked order, with nothing cropped.
+5. Show the share history (status and links).
+6. Disconnect, to show the user can withdraw access. Posts already published stay on Meta.
+
+Reviewer test account notes:
+- give a Page + linked IG professional account the reviewer can post to;
+- the test user must be an approved promoter (`he_can_create`);
+- mention that posts happen only on a button press.
+

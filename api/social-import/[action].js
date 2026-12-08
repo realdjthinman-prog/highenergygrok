@@ -12,16 +12,25 @@
 //   POST /api/social-import/data-deletion   Meta      signed_request -> deletes that user's connections + items, {url, confirmation_code}
 //   POST /api/social-import/deauthorize     Meta      signed_request -> same deletion (app removed)
 //   GET  /api/social-import/deletion-status ?code=    public HTML status page for a confirmation code
+//   POST /api/social-import/share-preview   creator   {items | event_ids, flyer_keys, connection_ids?, caption?} -> default caption,
+//                                                     checks, which accounts can post (docs/social-share/CONTRACT.md)
+//   POST /api/social-import/share           creator   {connection_ids, items | event_ids, flyer_keys, caption?, idempotency_key?}
+//                                                     -> one post per account (IG single / carousel, FB photo / multi-photo)
 // "creator" = signed-in Supabase user for whom he_can_create() is true (admin / approved promoter / venue); every RPC re-checks.
 // META_IMPORT_ENABLED unset = the feature is dark: connect / sync / draft / tick answer 503 import_disabled, the webhook
 // acknowledges and does nothing. Data deletion always works. META_IMPORT_DRY_RUN=1 = no Meta / Grok calls (fake accounts).
+// META_SHARE_ENABLED unset = share out is dark (share-* answer 503 share_disabled) and connect asks for the import permissions only.
+// META_SHARE_DRY_RUN=1 = share runs every check, renders the images and logs rows marked dry_run, but makes no Graph POST.
 import { waitUntil } from '@vercel/functions'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { redact } from '../_lib/meta.js'
 import {
-  authorizeUrl, checkSignature, confirmationCode, csrfCookie, importEnv, newNonce, parseSignedRequest, readCookie, CSRF_COOKIE,
-  safeEqual, sealToken, signState, verifyState, webhookTargets,
+  authorizeUrl, checkSignature, confirmationCode, csrfCookie, fbScopes, igScopes, importEnv, newNonce, openToken, parseSignedRequest, readCookie,
+  CSRF_COOKIE, safeEqual, sealToken, signState, verifyState, webhookTargets,
 } from '../_lib/socialImport.js'
+import {
+  captionIssue, contentHash, defaultCaption, graphFor, parseShareRequest, prepareImages, publishPost, shareFailure, ShareError,
+} from '../_lib/socialShare.js'
 import { exchangeFacebook, exchangeInstagram, makeStore, revokeConnection, subscribePage, syncConnection } from '../_lib/socialImportSync.js'
 import { SUPABASE_PUBLIC_FLYERS } from '../../src/lib/mediaKeys.js'
 import sharp from 'sharp'
@@ -34,7 +43,10 @@ export class ApiError extends Error { constructor(status, code, message) { super
 
 // PostgREST error -> ApiError. Codes come from error.details (role-gated-create convention).
 const STATUS_FOR = { sign_in: 401, he_cannot_create: 403, not_found: 404, validation: 400, already_published: 409, already_linked: 409,
-                     not_dismissed: 409, account_taken: 409, not_event_owner: 403 }
+                     not_dismissed: 409, account_taken: 409, not_event_owner: 403,
+                     // share out (social_share_begin)
+                     connection_not_found: 404, connection_inactive: 409, needs_reconnect: 409, not_shareable: 422, flyer_not_yours: 403,
+                     caption_too_long: 400, duplicate_share: 409, share_in_progress: 409, rate_limited: 429 }
 export function rpcError(fn, status, body) {
   const code = String(body?.details || '')
   if (STATUS_FOR[code]) return new ApiError(STATUS_FOR[code], code, String(body?.message || code))
@@ -68,6 +80,9 @@ function ctxFor(deps) {
 
 const needSvc = (ctx) => { if (!ctx.svc) throw new ApiError(500, 'not_configured', 'SUPABASE_SERVICE_ROLE_KEY is not set'); return ctx.svc }
 const needEnabled = (ctx) => { if (!ctx.cfg.enabled) throw new ApiError(503, 'import_disabled', 'Importing from Instagram / Facebook is not switched on yet') }
+// connect / callback serve both import and share out
+const needConnectable = (ctx) => { if (!ctx.cfg.enabled && !ctx.cfg.shareEnabled) throw new ApiError(503, 'import_disabled', 'Connecting Instagram / Facebook is not switched on yet') }
+const needShare = (ctx) => { if (!ctx.cfg.shareEnabled) throw new ApiError(503, 'share_disabled', 'Sharing to Instagram / Facebook is not switched on yet') }
 const needConfigured = (ctx) => {
   if (!ctx.cfg.configured) throw new ApiError(503, 'meta_not_configured', `Missing ${ctx.cfg.missing.join(', ')}`)
 }
@@ -141,12 +156,14 @@ const actions = {
     await requireUser(req, ctx)
     const c = ctx.cfg
     return { enabled: c.enabled, dry_run: c.dryRun, configured: c.configured, missing: c.missing, providers: ['facebook', ...(c.igLogin ? ['instagram'] : [])],
-             classifier: c.useVision ? 'vision' : 'heuristic', webhook_ready: !!c.verifyToken, graph_version: c.version }
+             classifier: c.useVision ? 'vision' : 'heuristic', webhook_ready: !!c.verifyToken, graph_version: c.version,
+             share: { enabled: c.shareEnabled, dry_run: c.shareDryRun, max_per_day: c.shareMaxPerDay, max_items: 10, max_accounts: 4,
+                      scopes: { facebook: fbScopes(c), instagram: igScopes(c) } } }
   },
 
   async connect(req, ctx, res) {
     method(req, 'POST')
-    needEnabled(ctx); needConfigured(ctx)
+    needConnectable(ctx); needConfigured(ctx)
     const { user } = await requireCreator(req, ctx)
     const b = (await readJson(req)) || {}
     const provider = b.provider == null ? 'facebook' : String(b.provider)
@@ -162,7 +179,7 @@ const actions = {
   async callback(req, ctx, res) {
     method(req, 'GET')
     const back = (q) => redirect(res, `${ctx.cfg.origin}${ctx.cfg.returnPath}?${new URLSearchParams(q)}`, csrfCookie(''))
-    if (!ctx.cfg.enabled) return back({ error: 'import_disabled' })
+    if (!ctx.cfg.enabled && !ctx.cfg.shareEnabled) return back({ error: 'import_disabled' })
     if (!ctx.cfg.configured) return back({ error: 'meta_not_configured' })
     const q = new URL(req.url, 'http://local').searchParams
     if (q.get('error')) return back({ error: q.get('error') === 'access_denied' ? 'access_denied' : 'meta_error' })
@@ -190,14 +207,14 @@ const actions = {
           p_data_access_expires_at: got.dataAccessExpiresAt,
         })
         done.push(a.platform)
-        if (a.platform === 'facebook_page') await subscribePage(a.account_id, a.token, ctx.cfg, { fetch: ctx.fetch })
+        if (a.platform === 'facebook_page' && ctx.cfg.enabled) await subscribePage(a.account_id, a.token, ctx.cfg, { fetch: ctx.fetch })
       } catch (e) {
         failed.push(e instanceof ApiError ? e.code : 'db_error')
       }
     }
     if (!done.length) return back({ error: failed[0] || 'db_error' })
-    // first sync in the background so the import list is filling by the time the page loads
-    try { ctx.waitUntil(syncDue(ctx, { limit: done.length, deadline: ctx.now() + BUDGET_MS }).catch(() => null)) } catch { /* not on Vercel */ }
+    // first sync in the background so the import list is filling by the time the page loads (import only)
+    if (ctx.cfg.enabled) try { ctx.waitUntil(syncDue(ctx, { limit: done.length, deadline: ctx.now() + BUDGET_MS }).catch(() => null)) } catch { /* not on Vercel */ }
     return back({ connected: String(done.length), ...(failed.length ? { skipped: failed.join(',') } : {}) })
   },
 
@@ -314,8 +331,90 @@ const actions = {
     return { synced: results.length, new: results.reduce((n, r) => n + (r.new || 0), 0), results: results.map(publicResult), ...(ctx.cfg.dryRun ? { dry_run: true } : {}) }
   },
 
-  async 'data-deletion'(req, ctx) { return deletion(req, ctx, 'data_deletion') },
-  async deauthorize(req, ctx) { return deletion(req, ctx, 'deauthorize') },
+  async 'share-preview'(req, ctx) {
+    method(req, 'POST')
+    needShare(ctx)
+    const { user, rpc } = await requireCreator(req, ctx)
+    const r = shareRequest(await readJson(req), { needConnections: false })
+    const svc = needSvc(ctx)
+    const pre = await svc('social_share_begin', { p_owner: user.id, p_req: beginBody(ctx, r, { check_only: true }) })
+    const accounts = await rpc('my_share_connections', {}).catch(() => [])
+    const platforms = (pre.posts || []).map(p => p.platform)
+    const def = defaultCaption(pre.cards, r.items, { origin: ctx.cfg.origin })
+    const caption = r.caption ?? def
+    const issue = captionIssue(caption, platforms.length ? platforms : ['instagram'])
+    return {
+      default_caption: def, caption, caption_length: caption.length, caption_issue: issue,
+      items: r.items.map(i => (i.type === 'event' ? { event_id: i.id } : { flyer_key: i.key })),
+      kind: r.items.length === 1 ? { instagram: 'photo', facebook_page: 'photo' } : { instagram: 'carousel', facebook_page: 'album' },
+      accounts: (accounts || []).map(a => ({ id: a.id, platform: a.platform, username: a.username, display_name: a.display_name, can_publish: a.can_publish,
+                                              needs_reconnect: a.needs_reconnect, missing_scopes: a.missing_scopes, selected: r.connectionIds.includes(a.id) })),
+      used_24h: pre.used_24h ?? null, max_per_day: pre.max_per_day ?? ctx.cfg.shareMaxPerDay, dry_run: ctx.cfg.shareDryRun,
+    }
+  },
+
+  async share(req, ctx) {
+    method(req, 'POST')
+    needShare(ctx); needConfigured(ctx)
+    const started = ctx.now()
+    const { user } = await requireCreator(req, ctx)
+    const r = shareRequest(await readJson(req))
+    const svc = needSvc(ctx)
+    const dry = ctx.cfg.shareDryRun
+    // checks first (no rows yet): ownership, shareable, scopes; then the caption for exactly these accounts
+    const pre = await svc('social_share_begin', { p_owner: user.id, p_req: beginBody(ctx, r, { check_only: true }) })
+    const caption = r.caption ?? defaultCaption(pre.cards, r.items, { origin: ctx.cfg.origin })
+    const issue = captionIssue(caption, (pre.posts || []).map(p => p.platform))
+    if (issue) throw new ApiError(400, issue.code, issue.message)
+    const begun = await svc('social_share_begin', { p_owner: user.id, p_req: beginBody(ctx, r, { caption, content_hash: contentHash(r.items, caption) }) })
+    if (begun.replay) return { request_id: begun.request_id, replay: true, posts: begun.posts, ...(dry ? { dry_run: true } : {}) }
+    const posts = begun.posts || []
+    const finish = async (p, ok, out) => {
+      try {
+        await svc('social_share_finish', ok
+          ? { p_id: p.id, p_status: 'posted', p_external_id: out.external_id || null, p_permalink: out.permalink || null }
+          : { p_id: p.id, p_status: 'failed', p_error_code: out.code, p_error: out.message })
+      } catch (e) { ctx.log({ share_finish_failed: p.id, status: ok ? 'posted' : 'failed' }) }  // a posted result is still reported as posted
+    }
+    const results = []
+    let urls
+    try {
+      urls = await prepareImages(r.items, begun.cards, posts.map(p => p.platform), { store: ctx.store, fetch: ctx.fetch, env: ctx.env, dryRun: dry })
+    } catch (e) {
+      const f = shareFailure(e)
+      for (const p of posts) { await finish(p, false, f); results.push(shareResult(p, 'failed', null, f)) }
+      ctx.log({ share: begun.request_id, by: user.id, failed_before_posting: f.code })
+      return { request_id: begun.request_id, replay: false, caption, posts: results, ...(dry ? { dry_run: true } : {}) }
+    }
+    const deadline = started + BUDGET_MS
+    for (const p of posts) {
+      const left = deadline - ctx.now()
+      if (left < 12000) {
+        const f = { code: 'out_of_time', message: 'Not posted: ran out of time. Share again to this account.' }
+        await finish(p, false, f); results.push(shareResult(p, 'failed', null, f)); continue
+      }
+      try {
+        const conn = await svc('social_connection_token', { p_connection_id: p.connection_id })
+        if (!conn || conn.status !== 'active' || conn.owner_id !== user.id) throw new ShareError(409, 'needs_reconnect', 'Reconnect this account')
+        const token = conn.token_ciphertext ? openToken(conn.token_ciphertext, ctx.cfg.tokenKey) : null
+        if (!token && !dry) throw new ShareError(409, 'needs_reconnect', 'Reconnect this account')
+        const graph = graphFor(p, token, { cfg: ctx.cfg, fetch: ctx.fetch, dryRun: dry, sleep: ctx.deps.sleep, now: ctx.deps.now })
+        const out = await publishPost(p, urls[p.platform], caption, graph, { maxWaitMs: Math.min(40000, left - 8000) })
+        await finish(p, true, out)
+        results.push(shareResult(p, 'posted', out))
+      } catch (e) {
+        const f = shareFailure(e)
+        if (f.markReauth) await svc('social_connection_mark', { p_id: p.connection_id, p_status: 'reauth_needed', p_error: f.message }).catch(() => null)
+        await finish(p, false, f)
+        results.push(shareResult(p, 'failed', null, f))
+      }
+    }
+    ctx.log({ share: begun.request_id, by: user.id, posts: results.map(x => `${x.platform}:${x.status}${x.error_code ? ':' + x.error_code : ''}`), dry_run: dry })
+    return { request_id: begun.request_id, replay: false, caption, posts: results, ...(dry ? { dry_run: true } : {}) }
+  },
+
+  async 'data-deletion'(req, ctx, res) { return deletion(req, ctx, 'data_deletion', res) },
+  async deauthorize(req, ctx, res) { return deletion(req, ctx, 'deauthorize', res) },
 
   async 'deletion-status'(req, ctx, res) {
     method(req, 'GET')
@@ -333,7 +432,26 @@ const actions = {
   },
 }
 
-async function deletion(req, ctx, source) {
+function shareRequest(body, opts) {
+  try { return parseShareRequest(body, opts) } catch (e) { if (e instanceof ShareError) throw new ApiError(e.status, e.code, e.message); throw e }
+}
+function beginBody(ctx, r, extra = {}) {
+  return { connection_ids: r.connectionIds, event_ids: r.eventIds, flyer_keys: r.flyerKeys, caption: r.caption ?? '', idempotency_key: r.idempotencyKey,
+           allow_repeat: r.allowRepeat, dry_run: ctx.cfg.shareDryRun, max_per_day: ctx.cfg.shareMaxPerDay, ...extra }
+}
+function shareResult(p, status, out, f) {
+  return { id: p.id, connection_id: p.connection_id, platform: p.platform, username: p.username ?? null, kind: p.kind, status,
+           permalink: out?.permalink ?? null, ...(f ? { error_code: f.code, error: f.message } : {}) }
+}
+
+// Meta checks the Data Deletion / Deauthorize callback URLs when they are saved in the dashboard; a GET / HEAD that answered 405
+// made it report "callback URL not valid". GET / HEAD now answer 200 (nothing is deleted); the real callback is the signed POST.
+async function deletion(req, ctx, source, res) {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    res.statusCode = 200; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store')
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: true, callback: source, method: 'POST signed_request' }))
+    return undefined
+  }
   method(req, 'POST')
   const form = await formBody(req)
   const data = parseSignedRequest(form?.signed_request, [ctx.cfg.appSecret, ctx.cfg.igAppSecret])

@@ -111,15 +111,15 @@
 
     <section id="social-posting">
       <h2>Our Own Social Media Posts</h2>
-      <p>High Energy admins can post or schedule public event flyers to High Energy Sound's own Facebook Page and Instagram account. This uses credentials for our own Page and account, stored on our server. It does not connect to your personal Facebook or Instagram account, and we do not post to your accounts.</p>
+      <p>High Energy admins can post or schedule public event flyers to High Energy Sound's own Facebook Page and Instagram account. This uses credentials for our own Page and account, stored on our server. It does not use your connected accounts. Posting to your own connected Page or Instagram account happens only when you ask for it, as described in <a href="#meta-share">Sharing to your connected accounts</a>.</p>
     </section>
 
     <section id="meta">
-      <h2>Connected Instagram and Facebook Accounts (Flyer Import)</h2>
-      <p>Our optional Instagram and Facebook flyer import lets admins and approved promoters and venues connect a Facebook Page, or an Instagram professional account linked to a Page, so we can find event flyers they have posted there and offer to turn them into events on High Energy. You choose whether to connect. Each Instagram or Facebook account can be connected to only one High Energy account.</p>
+      <h2>Connected Instagram and Facebook Accounts (Flyer Import and Sharing)</h2>
+      <p>Our optional Instagram and Facebook connection lets admins and approved promoters and venues connect a Facebook Page, or an Instagram professional account linked to a Page, so we can find event flyers they have posted there and offer to turn them into events on High Energy, and, if they choose, share their own flyers and events from High Energy to that Page or account. You choose whether to connect. Each Instagram or Facebook account can be connected to only one High Energy account.</p>
 
       <h3>What we receive from Meta, and why</h3>
-      <p>When you connect, you approve permissions in Meta's dialog. These are the only permissions we ask for, and we use them only to read your posts and to get updates when you post:</p>
+      <p>When you connect, you approve permissions in Meta's dialog. These are the only permissions we ask for. We use the following to read your posts and to get updates when you post:</p>
       <ul>
         <li><code>pages_show_list</code>: to list the Facebook Pages you manage, so we can see which Page was connected.</li>
         <li><code>pages_read_engagement</code>: to read posts on the connected Page (images, captions, links, and posting times) to find event flyers.</li>
@@ -127,7 +127,15 @@
         <li><code>instagram_basic</code>: to read the linked Instagram professional account's username and name, and its recent posts and stories (images, captions, links, and times), to find event flyers.</li>
         <li><code>business_management</code>: so that Pages and Instagram accounts you manage through Meta Business Manager are included when you connect. We do not read anything else from your business.</li>
       </ul>
-      <p>We do not post, comment, or send messages on your Page or Instagram account, and we do not read insights. We use what we receive only to find event flyers and offer to turn them into events. Nothing is published automatically: you review the details read from the flyer and decide whether to publish.</p>
+      <p>When sharing is available, Meta's dialog also asks for these two permissions, used only when you press Share:</p>
+      <ul>
+        <li><code>pages_manage_posts</code>: to publish the flyers or events you pick as a photo or multi-photo post on the connected Facebook Page.</li>
+        <li><code>instagram_content_publish</code>: to publish the flyers or events you pick as a photo or carousel post on the linked Instagram professional account.</li>
+      </ul>
+      <p>We never comment, send messages, follow, like, or read insights, and we never post on our own initiative. We use what we receive only to find event flyers, offer to turn them into events, and publish the posts you ask for. Nothing from an import is published automatically: you review the details read from the flyer and decide whether to publish.</p>
+
+      <h3 id="meta-share">Sharing to your connected accounts</h3>
+      <p>If you share flyers or events from High Energy, we publish one post to each connected Page or Instagram account you pick, right when you press Share. We post only flyers you uploaded or events you own, with the caption you see and can edit before posting (by default it is built from the event details on High Energy plus a link to the event). To meet Instagram's image rules we may convert a flyer to JPEG and add a blurred border so the whole flyer fits; we never crop it. We keep a record of each share (which account, which flyers or events, the caption, the time, whether it succeeded, and the link to the post) so you can see your history and so we can stop accidental double posts. Posts stay on Facebook and Instagram until you delete them there; disconnecting High Energy does not delete them.</p>
 
       <h3>What we store, and how we protect it</h3>
       <ul>
@@ -135,6 +143,7 @@
         <li>The connected account's ID, username, and display name, and the Meta user ID for your connection, which lets us match a deletion request sent by Meta.</li>
         <li>For posts and stories in your import list: our own copy of the images, the caption, the link to the original post, and when it was posted. We keep our own copy because Instagram's image links expire, and stories disappear from Instagram after 24 hours.</li>
         <li>The details read from the flyer, if you choose to make an event from an imported post.</li>
+        <li>For posts you share: the share record described above, and the post's ID and link on Facebook or Instagram.</li>
       </ul>
       <p>To decide whether a post looks like a flyer, and to read the event details when you make an event, we may send our copy of the image to xAI's Grok model. Imported posts and media are kept only to help you draft events. Only you (and High Energy admins) can see your import list.</p>
 
@@ -143,7 +152,8 @@
       <ul>
         <li>we delete the stored access token;</li>
         <li>we delete imported posts that did not become events, and our copies of their images, unless an event still uses that image;</li>
-        <li>we mark the connection as disconnected and stop syncing it.</li>
+        <li>we mark the connection as disconnected and stop syncing it;</li>
+        <li>if Meta tells us you removed our app or asked for deletion, we also delete the Facebook and Instagram post IDs and links from your share records.</li>
       </ul>
       <p>Events you already published stay on High Energy, along with the link to the original Instagram or Facebook post. You can remove an event from your events in the app.</p>
 
@@ -175,7 +185,7 @@
         <li><strong>Vercel:</strong> website hosting.</li>
         <li><strong>Cloudflare:</strong> file storage for flyer media (Cloudflare R2).</li>
         <li><strong>xAI:</strong> AI flyer analysis.</li>
-        <li><strong>Meta (Facebook and Instagram):</strong> our own Page and Instagram posts, and the optional connected-account import.</li>
+        <li><strong>Meta (Facebook and Instagram):</strong> our own Page and Instagram posts, and the optional connected-account import and sharing.</li>
         <li><strong>Google Maps Platform and OpenStreetMap:</strong> looking up venue locations to set time zones. Map links on events open Google Maps.</li>
       </ul>
       <p>We may also disclose your information if required by law, to protect our rights, or in connection with a merger, acquisition, or sale of assets.</p>

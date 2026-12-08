@@ -21,6 +21,12 @@ export const STATE_TTL_MS = 10 * 60 * 1000
 export const CSRF_COOKIE = 'he_si_csrf'
 export const FB_SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'instagram_basic', 'business_management']
 export const IG_SCOPES = ['instagram_business_basic']
+// Share out (META_SHARE_ENABLED): the publish permissions, asked for on top of the import ones. Kept apart so App Review can
+// approve import and posting separately, and import keeps working with the flag off.
+export const FB_SHARE_SCOPES = ['pages_manage_posts', 'instagram_content_publish']
+export const IG_SHARE_SCOPES = ['instagram_business_content_publish']
+export const fbScopes = (cfg) => (cfg?.shareEnabled ? [...FB_SCOPES, ...FB_SHARE_SCOPES] : FB_SCOPES)
+export const igScopes = (cfg) => (cfg?.shareEnabled ? [...IG_SCOPES, ...IG_SHARE_SCOPES] : IG_SCOPES)
 export const PROVIDERS = ['facebook', 'instagram']
 
 const t = (env, k) => (env[k] == null ? '' : String(env[k]).trim())
@@ -45,6 +51,10 @@ export function importEnv(env = process.env) {
     xaiKey: t(env, 'XAI_API_KEY') || t(env, 'GROK_API_KEY'),
     classifyModel: t(env, 'META_IMPORT_CLASSIFY_MODEL') || t(env, 'GROK_MODEL') || 'grok-4.3',
     lookbackDays: Math.min(Math.max(parseInt(t(env, 'META_IMPORT_LOOKBACK_DAYS'), 10) || 14, 1), 90),
+    // share out: same app, connections and tokens; its own switches
+    shareEnabled: on(t(env, 'META_SHARE_ENABLED')),
+    shareDryRun: on(t(env, 'META_SHARE_DRY_RUN')),
+    shareMaxPerDay: Math.min(Math.max(parseInt(t(env, 'META_SHARE_MAX_PER_DAY'), 10) || 25, 1), 500),
   }
   cfg.useVision = cfg.classifier === 'vision' || (cfg.classifier === 'auto' && !!cfg.xaiKey)
   cfg.igLogin = !!(cfg.igAppId && cfg.igAppSecret)
@@ -103,15 +113,17 @@ export function authorizeUrl(cfg, { provider, state }) {
   if (provider === 'instagram') {
     const u = new URL('https://www.instagram.com/oauth/authorize')
     u.searchParams.set('client_id', cfg.igAppId); u.searchParams.set('redirect_uri', cfg.redirectUri)
-    u.searchParams.set('response_type', 'code'); u.searchParams.set('scope', IG_SCOPES.join(',')); u.searchParams.set('state', state)
+    u.searchParams.set('response_type', 'code'); u.searchParams.set('scope', igScopes(cfg).join(',')); u.searchParams.set('state', state)
     return u.toString()
   }
   const u = new URL(`https://www.facebook.com/${cfg.version}/dialog/oauth`)
   u.searchParams.set('client_id', cfg.appId); u.searchParams.set('redirect_uri', cfg.redirectUri)
   u.searchParams.set('response_type', 'code'); u.searchParams.set('state', state)
-  // Facebook Login for Business: the configuration (config_id) carries the permissions; classic scope otherwise.
+  // Facebook Login for Business: the configuration (config_id) carries the permissions (add the publish ones to it for share);
+  // classic scope otherwise. rerequest: someone who declined a permission before (e.g. connected for import only) is asked again.
   if (cfg.configId) u.searchParams.set('config_id', cfg.configId)
-  else u.searchParams.set('scope', FB_SCOPES.join(','))
+  else u.searchParams.set('scope', fbScopes(cfg).join(','))
+  if (cfg.shareEnabled) u.searchParams.set('auth_type', 'rerequest')
   return u.toString()
 }
 
