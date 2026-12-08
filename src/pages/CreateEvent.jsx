@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { errorCode, roleErrorText } from '../lib/roles'
 import { supabase } from '../lib/supabase'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
 import DateRowsEditor from '../components/DateRowsEditor'
 import { addDateRow, datesFromEvent, datesList, effectiveForm, removeDateRow } from '../lib/myEvents'
@@ -17,6 +17,10 @@ import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
 import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
 import { cleanTiers, formatTier } from '../lib/tiers'
+import { draftItem, linkItemEvent, IMPORT_MOCK } from '../lib/socialImportApi'
+import { importErrorCode, importErrorText, sourceLabel, platformShort } from '../lib/socialImport'
+import { useImportStatus, useConnections } from '../lib/useSocialImport'
+import ImportSourcePanel, { ImportSourceBanner, ImportEntry } from '../components/ImportSource'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 
 // Public anon key (same one as src/lib/supabase.js); not a secret.
@@ -86,11 +90,11 @@ function DupNotice({ hits, date }) {
   )
 }
 
-function Stepper({ current }) {
+function Stepper({ current, first = 'Upload' }) {
   // Visual steps: 1 Upload, 2 Analyze, 3 Review. Internal form edit is a sub-view of Review.
   const visual = current === 3 ? 3 : current === 4 ? 3 : current
   const items = [
-    { n: 1, label: 'Upload' },
+    { n: 1, label: first },
     { n: 2, label: 'Analyze' },
     { n: 3, label: 'Review' },
   ]
@@ -162,6 +166,7 @@ const LOW_CONF = 0.7
 export default function CreateEvent() {
   const nav = useNavigate()
   const auth = useAuth()
+  const loc = useLocation()
   // /create?event=<id> (from My events, "Add or replace flyer"): this flyer is for that event.
   const [params] = useSearchParams()
   const targetId = params.get('event')
@@ -173,13 +178,19 @@ export default function CreateEvent() {
     supabase.from('events').select('id, title, event_date, owner_id').eq('id', targetId).maybeSingle().then(({ data }) => { if (live) setTarget(data || null) }, () => {})
     return () => { live = false }
   }, [targetId])
-  const [step, setStep] = useState(1)
+  // /create?import=<item>[&slide=n]: an Instagram / Facebook post picked on /import. /draft answers with the analyse-flyer
+  // result and our own copy of the flyer, so nothing is uploaded or analysed again (docs/social-import/CONTRACT.md).
+  const importId = params.get('import')
+  const importSlide = Number.parseInt(params.get('slide') || '', 10)
+  const [importCtx, setImportCtx] = useState(null) // { itemId, flyer, source }
+  const [importErr, setImportErr] = useState('')
+  const [step, setStep] = useState(importId ? 2 : 1)
   const [file, setFile] = useState(null)
-  const [preview, setPreview] = useState(null)
+  const [preview, setPreview] = useState(importId ? (loc.state?.cover || null) : null) // the item's cover while /draft runs
   const [previewIsVideo, setPreviewIsVideo] = useState(false)
   const [analyzeNote, setAnalyzeNote] = useState('')
   const [noEventInfo, setNoEventInfo] = useState(false)
-  const [analyzing, setAnalyzing] = useState(false)
+  const [analyzing, setAnalyzing] = useState(!!importId)
   const [dragOver, setDragOver] = useState(false)
   const [form, setForm] = useState({
     title: '', event_date: '', start_time: '', end_time: '',
@@ -280,6 +291,81 @@ export default function CreateEvent() {
     if (f) handleFile(f)
   }
 
+  // /draft (cached after the first call): the analysis, our copy of the flyer (already in the user's own folder, so it is
+  // published as flyer_url with no re-upload) and the source post. The caption is context only: never merged into fields.
+  async function loadImport(refresh = false) {
+    setAnalyzing(true); setError(''); setImportErr(''); setPartial(false); setNoEventInfo(false); setDateMeta(null)
+    setSelections({ venue: null, people: [] }); setMatchStatus('idle'); setOriginal(null); setStep(2)
+    try {
+      const r = await draftItem(importId, Number.isInteger(importSlide) ? importSlide : undefined, { refresh })
+      setImportCtx({ itemId: r.item_id || importId, flyer: r.flyer, source: r.source })
+      setPreview(r.flyer?.url || null); setPreviewIsVideo(false)
+      if (r.flyer?.sha256 && !IMPORT_MOCK) shaRef.current = { file: null, sha: r.flyer.sha256 } // early duplicate warning only
+      if (r.analysis?.error) throw Object.assign(new Error(r.analysis.error), { code: 'analysis_failed' })
+      await applyAnalysis(r.analysis || {})
+    } catch (err) {
+      const c = importErrorCode(err) || 'error'
+      setImportErr(c); setError(importErrorText(c, err?.message || 'Couldn’t open that post'))
+    } finally { setAnalyzing(false) }
+  }
+  useEffect(() => { if (importId && auth.user) loadImport() }, [importId, auth.user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The analyse-flyer answer -> the form, tiers, people, date notes, matches and the review step. Used by a flyer you pick
+  // and by an imported post (/draft returns the same JSON).
+  async function applyAnalysis(data) {
+    const nextForm = {
+      title: data.title || '',
+      event_date: data.event_date || '',
+      start_time: data.start_time || '',
+      end_time: data.end_time || '',
+      venue: data.venue || '',
+      venue_address: data.venue_address || '',
+      city: data.city || '',
+      state: data.state || '',
+      description: data.description || '',
+      ticket_url: data.ticket_url || '',
+      age_restriction: data.age_restriction || '',
+      dress_code: data.dress_code || '',
+      category: data.category || '',
+      promoter: Array.isArray(data.promoters) ? data.promoters[0] || '' : (data.promoter || ''),
+      end_date: data.end_date || '',
+      dates: datesFromEvent({ event_dates: data.event_dates }).length >= 2 ? datesFromEvent({ event_dates: data.event_dates }) : []
+    }
+    setForm(nextForm)
+    setOriginal(nextForm)
+
+    setTiers(cleanTiers(data.ticket_pricing_tiers)) // none printed -> none (also clears the tiers of an earlier flyer)
+    if (Array.isArray(data.entertainers)) setEntertainers(data.entertainers)
+    if (Array.isArray(data.promoters)) setPromoters(data.promoters)
+    if (Array.isArray(data.hosts)) setHosts(data.hosts)
+    if (Array.isArray(data.sponsors)) setSponsors(data.sponsors)
+    if (Array.isArray(data.ig_tags)) setIgTags(data.ig_tags)
+    if (Array.isArray(data.genre_tags)) setGenreTags(data.genre_tags)
+    setSuggestions({ promoters: [], entertainers: [], hosts: [], sponsors: [], ...(data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : {}) })
+
+    setDateMeta({
+      raw_date_text: data.raw_date_text || '',
+      tz: data.tz || null,
+      tz_source: data.tz_source || null,
+      needs_review: !!data.needs_review,
+      year_inferred: !!data.year_inferred,
+      dates_kept: !!data.end_date || (Array.isArray(data.event_dates) && data.event_dates.length >= 2),
+      is_range: !!data.date_info?.is_range,
+      date_count: Array.isArray(data.date_info?.dates) ? data.date_info.dates.length : 0,
+      recurring: data.date_info?.recurring || null,
+      ticket_price_raw: data.ticket_price_raw || '',
+      confidence: data.confidence && typeof data.confidence === 'object' ? data.confidence : {},
+      table_reservation_info: data.table_reservation_info || null,
+      warnings: Array.isArray(data.warnings) ? data.warnings : []
+    })
+    setPartial(!!data._partial)
+    await applyMatches(data, nextForm)
+    // A promo clip with no readable event details: low confidence, so the user fills the form in by hand.
+    setNoEventInfo(!!data.no_event_info && (data.frames_analysed || 1) > 1)
+    // Review-first: skip the long form so the user can confirm and publish immediately
+    setStep(data.no_event_info && (data.frames_analysed || 1) > 1 ? 3 : 4)
+  }
+
   async function analyzeFlyer(imageFile) {
     setAnalyzing(true)
     setError('')
@@ -323,57 +409,7 @@ export default function CreateEvent() {
       const data = JSON.parse(text)
       if (data.error) throw new Error(data.error)
 
-      const nextForm = {
-        title: data.title || '',
-        event_date: data.event_date || '',
-        start_time: data.start_time || '',
-        end_time: data.end_time || '',
-        venue: data.venue || '',
-        venue_address: data.venue_address || '',
-        city: data.city || '',
-        state: data.state || '',
-        description: data.description || '',
-        ticket_url: data.ticket_url || '',
-        age_restriction: data.age_restriction || '',
-        dress_code: data.dress_code || '',
-        category: data.category || '',
-        promoter: Array.isArray(data.promoters) ? data.promoters[0] || '' : (data.promoter || ''),
-        end_date: data.end_date || '',
-        dates: datesFromEvent({ event_dates: data.event_dates }).length >= 2 ? datesFromEvent({ event_dates: data.event_dates }) : []
-      }
-      setForm(nextForm)
-      setOriginal(nextForm)
-
-      setTiers(cleanTiers(data.ticket_pricing_tiers)) // none printed -> none (also clears the tiers of an earlier flyer)
-      if (Array.isArray(data.entertainers)) setEntertainers(data.entertainers)
-      if (Array.isArray(data.promoters)) setPromoters(data.promoters)
-      if (Array.isArray(data.hosts)) setHosts(data.hosts)
-      if (Array.isArray(data.sponsors)) setSponsors(data.sponsors)
-      if (Array.isArray(data.ig_tags)) setIgTags(data.ig_tags)
-      if (Array.isArray(data.genre_tags)) setGenreTags(data.genre_tags)
-      setSuggestions({ promoters: [], entertainers: [], hosts: [], sponsors: [], ...(data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : {}) })
-
-      setDateMeta({
-        raw_date_text: data.raw_date_text || '',
-        tz: data.tz || null,
-        tz_source: data.tz_source || null,
-        needs_review: !!data.needs_review,
-        year_inferred: !!data.year_inferred,
-        dates_kept: !!data.end_date || (Array.isArray(data.event_dates) && data.event_dates.length >= 2),
-        is_range: !!data.date_info?.is_range,
-        date_count: Array.isArray(data.date_info?.dates) ? data.date_info.dates.length : 0,
-        recurring: data.date_info?.recurring || null,
-        ticket_price_raw: data.ticket_price_raw || '',
-        confidence: data.confidence && typeof data.confidence === 'object' ? data.confidence : {},
-        table_reservation_info: data.table_reservation_info || null,
-        warnings: Array.isArray(data.warnings) ? data.warnings : []
-      })
-      setPartial(!!data._partial)
-      await applyMatches(data, nextForm)
-      // A promo clip with no readable event details: low confidence, so the user fills the form in by hand.
-      setNoEventInfo(!!data.no_event_info && (data.frames_analysed || 1) > 1)
-      // Review-first: skip the long form so the user can confirm and publish immediately
-      setStep(data.no_event_info && (data.frames_analysed || 1) > 1 ? 3 : 4)
+      await applyAnalysis(data)
     } catch (err) {
       setError(err.message || 'Analysis failed')
       if (FILE_PROBLEMS.has(err?.code)) setStep(1) // too big / too long / unsupported: pick another file
@@ -461,7 +497,7 @@ export default function CreateEvent() {
   // Ask the series matcher whenever the fields it uses change (debounced). Never blocks publishing.
   const matchedVenueId = /^[0-9a-f-]{36}$/i.test(String(selections.venue?.choice || '')) ? selections.venue.choice : null
   useEffect(() => {
-    if (step < 3 || !form.title || !eff.event_date) { setSeriesMatch(null); return }
+    if (step < 3 || !form.title || !eff.event_date || (IMPORT_MOCK && importId)) { setSeriesMatch(null); return } // the import preview makes no database calls
     let cancelled = false
     const t = setTimeout(async () => {
       const m = await previewSeriesMatch({
@@ -494,30 +530,39 @@ export default function CreateEvent() {
   }
 
   async function publish() {
-    if (!file) return setError('Flyer is required')
+    if (!file && !importCtx) return setError('Flyer is required')
     if (matchStatus === 'loading') return setError('Still checking saved venues and people. Try again in a moment.')
     const pending = unresolved(selections)
     if (pending.length) return setError(`Pick a match (or "New") for: ${pending.join(', ')}`)
     setLoading(true)
     setError('')
     try {
-      // Images upload as before. A video / animated flyer uploads its original plus a JPEG poster; flyer_url is the
-      // poster (always a static image), the original is attached after publish (see attachFlyerMedia).
-      let prepared = preparedRef.current?.file === file ? preparedRef.current.prepared : null
-      if (!prepared) {
-        prepared = await prepareFlyerMedia(file)
-        preparedRef.current = { file, prepared }
-      }
       if (!auth.user) throw new Error('Sign in to post')
-      const uploadFile = prepared.uploadFile || file // HEIC is uploaded as the browser-made JPEG
-      const media = await uploadFlyerMedia(supabase, uploadFile, prepared, { userId: auth.user.id })
-      // fingerprint of the bytes as stored (signed by the server); if the function is unavailable, the browser SHA is
-      // sent unverified and the event is still created
-      const animated = media.flyer_media_type && media.flyer_media_type !== 'image'
-      const serverFp = await serverFingerprint({
-        url: animated ? media.flyer_media_url : media.flyer_url, posterUrl: animated ? media.flyer_url : null, token: auth.accessToken,
-      }).catch(() => null)
-      const browserSha = shaRef.current?.file === file && uploadFile === file ? shaRef.current.sha : null
+      let media, serverFp, browserSha
+      if (importCtx) {
+        // Imported post: the flyer is already stored in this user's own upload folder, so it is used as flyer_url as it is.
+        // storage_paths stays empty on purpose: a duplicate answer must not discard the stored copy of the import.
+        media = { flyer_url: importCtx.flyer.url, flyer_media_type: 'image', flyer_media_url: null, storage_paths: [] }
+        serverFp = IMPORT_MOCK ? null : await serverFingerprint({ url: media.flyer_url, token: auth.accessToken }).catch(() => null)
+        browserSha = importCtx.flyer.sha256 || null
+      } else {
+        // Images upload as before. A video / animated flyer uploads its original plus a JPEG poster; flyer_url is the
+        // poster (always a static image), the original is attached after publish (see attachFlyerMedia).
+        let prepared = preparedRef.current?.file === file ? preparedRef.current.prepared : null
+        if (!prepared) {
+          prepared = await prepareFlyerMedia(file)
+          preparedRef.current = { file, prepared }
+        }
+        const uploadFile = prepared.uploadFile || file // HEIC is uploaded as the browser-made JPEG
+        media = await uploadFlyerMedia(supabase, uploadFile, prepared, { userId: auth.user.id })
+        // fingerprint of the bytes as stored (signed by the server); if the function is unavailable, the browser SHA is
+        // sent unverified and the event is still created
+        const animated = media.flyer_media_type && media.flyer_media_type !== 'image'
+        serverFp = await serverFingerprint({
+          url: animated ? media.flyer_media_url : media.flyer_url, posterUrl: animated ? media.flyer_url : null, token: auth.accessToken,
+        }).catch(() => null)
+        browserSha = shaRef.current?.file === file && uploadFile === file ? shaRef.current.sha : null
+      }
 
       const printedTiers = cleanTiers(tiers)
       const { startsAt, endsAt } = formInstants(eff.event_date, eff.start_time, eff.end_time, dateMeta?.tz)
@@ -570,6 +615,7 @@ export default function CreateEvent() {
       // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
       submitRef.current = {
         media,
+        importItemId: importCtx?.itemId || null,
         series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
         args: { ...args, p_fp: fpForSubmit(media, serverFp, browserSha),
                 p_extracted: { event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null } },
@@ -587,7 +633,8 @@ export default function CreateEvent() {
   async function sendSubmit(choice) {
     const cur = submitRef.current
     if (!cur) return
-    const { data: res, error: err } = await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
+    // ?importMock=1: nothing is published; the answer is a made-up 'created'
+    const { data: res, error: err } = IMPORT_MOCK && cur.importItemId ? { data: { action: 'created', event_id: 'mock-event' }, error: null } : await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
     if (err) throw err
     const d = describeResult(res)
     if (discardsUpload(res)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
@@ -605,6 +652,17 @@ export default function CreateEvent() {
       if (res?.action === 'created' && res.event_id && cur.series) {
         if (cur.series.linkTo) await linkEventSeries(res.event_id, cur.series.linkTo).catch(() => {}) // the event is saved either way
         if (cur.series.optOut) await unlinkEventSeries(res.event_id).catch(() => {})
+      }
+      // Imported post: the event exists now, so mark the item published and let it fill instagram_post_url / facebook_post_url
+      // (only when empty; the database never overwrites). Never blocks the publish.
+      if (res?.action === 'created' && res.event_id && cur.importItemId) {
+        const linked = await linkItemEvent(cur.importItemId, res.event_id).catch(() => null)
+        showToast({
+          text: linked ? `Posted.${linked.source_link_set ? ` Your ${platformShort(importCtx?.source?.platform === 'instagram' ? 'instagram' : 'facebook_page')} post is linked to the event.` : ''}` : 'Posted. We couldn’t link the post, so it stays in Drafted.',
+          actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000,
+        })
+        nav(IMPORT_MOCK ? '/import?tab=published' : `/?focus=${encodeURIComponent(res.event_id)}`)
+        return
       }
       nav(res?.event_id ? `/?focus=${encodeURIComponent(res.event_id)}` : '/')
       return
@@ -678,7 +736,7 @@ export default function CreateEvent() {
   return (
     <div className="max-w-2xl mx-auto pb-8">
       <h1 className="text-2xl sm:text-3xl font-bold text-brand mb-1">Create Event</h1>
-      <p className="text-gray-400 mb-4 text-sm">Upload a flyer and we&apos;ll extract the event details.</p>
+      <p className="text-gray-400 mb-4 text-sm">{importId ? 'From your post. Check the details the flyer shows, then publish.' : 'Upload a flyer and we\u2019ll extract the event details.'}</p>
       {target && (
         <fieldset className="card mb-4 space-y-2 p-3 text-sm" data-testid="target-event">
           <legend className="px-1 font-semibold">Flyer for “{target.title}”</legend>
@@ -690,7 +748,7 @@ export default function CreateEvent() {
           ))}
         </fieldset>
       )}
-      <Stepper current={step} />
+      <Stepper current={step} first={importId ? 'Import' : 'Upload'} />
 
       <input
         ref={libraryRef}
@@ -745,6 +803,7 @@ export default function CreateEvent() {
             </button>
           </div>
           {error && <p className="text-red-400 text-sm">{error}</p>}
+          {!importId && !target && <ImportEntry />}
         </div>
       )}
 
@@ -759,6 +818,17 @@ export default function CreateEvent() {
               <p className="mt-4 text-brand animate-pulse">Analyzing with Grok…</p>
             </>
           ) : (
+            importId ? (
+              <>
+                <p className="text-xl text-red-300" data-testid="import-draft-error">{importErr === 'analysis_failed' ? 'Couldn\u2019t read that flyer' : 'Couldn\u2019t open that post'}</p>
+                {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{importErr === 'analysis_failed' ? 'Reading it didn\u2019t work this time. Try again, or upload the flyer instead.' : error}</p>}
+                <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
+                  {importErr !== 'no_media' && importErr !== 'already_published' && <button type="button" onClick={() => loadImport(true)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Try again</button>}
+                  <button type="button" onClick={() => nav('/create', { replace: true })} className="px-6 py-3 bg-raised rounded-control">Upload the flyer instead</button>
+                  <button type="button" onClick={() => nav('/import')} className="px-6 py-3 bg-raised rounded-control">Back to import</button>
+                </div>
+              </>
+            ) : (
             <>
               <p className="text-xl text-red-300">Couldn&apos;t read that flyer</p>
               {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{error}</p>}
@@ -774,6 +844,7 @@ export default function CreateEvent() {
                 </button>
               </div>
             </>
+            )
           )}
         </div>
       )}
@@ -909,6 +980,7 @@ export default function CreateEvent() {
 
       {step === 4 && (
         <div className="space-y-6">
+          {importCtx && <ImportSourceBanner source={importCtx.source} />}
           {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-64 object-contain rounded-control" />}
           <div className="bg-surface rounded-card p-5 space-y-2 text-sm">
             <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
@@ -935,6 +1007,7 @@ export default function CreateEvent() {
             {form.ticket_url && <p><span className="text-gray-400">Tickets:</span> {form.ticket_url}</p>}
             {peopleLines}
           </div>
+          {importCtx && <ImportSourcePanel source={importCtx.source} />}
           {error && <p className="text-red-400 text-sm">{error}</p>}
           <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
             <button type="button" onClick={() => setStep(3)} className="px-6 py-3 bg-raised rounded-control">Edit</button>

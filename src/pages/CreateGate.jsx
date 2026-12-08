@@ -19,7 +19,7 @@ export default function CreateGate() {
   if (auth.accessError) return <GateError code={auth.accessError} onRetry={auth.refreshAccess} />
   // Before the roles migration is live my_access is missing (access null): keep the old rule, admins only.
   const view = auth.access ? gateView({ user: auth.user, access: auth.access }) : (auth.isAdmin ? 'create' : 'request')
-  if (view === 'create') return <CreateEvent />
+  if (view === 'create') return <CreateEvent key={new URLSearchParams(loc.search).get('import') || 'upload'} />
   return <AccessScreen view={view} access={auth.access} refresh={auth.refreshAccess} />
 }
 
@@ -32,7 +32,7 @@ function GateError({ code, onRetry }) {
   )
 }
 
-function Hero({ title, children }) {
+export function Hero({ title, children }) {
   return (
     <div className="flex flex-col items-center px-2 pt-2 text-center">
       <span className="flex h-14 w-14 items-center justify-center rounded-full border border-primary/40 bg-primary/10 text-primary shadow-[0_0_24px_rgb(232_186_48/0.18)]"><ZapIcon width="26" height="26" /></span>
