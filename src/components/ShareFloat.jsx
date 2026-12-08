@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { InstagramIcon } from './Icons'
+import { InstagramIcon, WhatsAppIcon } from './Icons'
 import {
   layoutShareArc,
   shareArcExitMs,
@@ -29,6 +29,7 @@ export default function ShareFloat({
   onSave,
   onCopy,
   onSocial,
+  onWhatsApp,
   onClose,
   onExited,
   returnFocusRef,
@@ -44,6 +45,8 @@ export default function ShareFloat({
     { key: 'copy', label: 'Copy link', Icon: LinkIcon, run: onCopy },
     // owners / admins with sharing switched on: post this event to their own Instagram / Facebook
     onSocial && { key: 'social', label: 'Post to Instagram and Facebook', Icon: (p) => <InstagramIcon width="26" height="26" {...p} />, run: onSocial },
+    // client-only: opens WhatsApp with this event's text and link ready (no backend, no account)
+    onWhatsApp && { key: 'whatsapp', label: 'Share on WhatsApp', Icon: (p) => <WhatsAppIcon width="26" height="26" {...p} />, run: onWhatsApp },
   ].filter(Boolean)
 
   const measure = () => {

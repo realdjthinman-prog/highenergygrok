@@ -19,6 +19,7 @@ import { savedStore, useSaved } from '../lib/savedStore'
 import { showToast } from '../lib/toast'
 import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
 import ShareFloat from './ShareFloat'
+import { shareOnWhatsApp } from './share/WhatsAppShare'
 import { canManageEvent } from '../lib/eventPerms'
 import { shareSelection, useShareStatus, toShareItem } from '../lib/shareStore'
 import { shareBlock } from '../lib/socialShare'
@@ -398,6 +399,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                   onSave={() => saveImage(actEv)}
                   onCopy={() => copyLink(actEv)}
                   onSocial={shareStatus?.enabled && canCreate && canManageEvent(actEv, { userId: uid, isAdmin }) && !shareBlock(actEv) ? () => shareSelection.open([toShareItem(actEv)]) : null}
+                  onWhatsApp={actEv?.id ? () => shareOnWhatsApp([actEv]) : null}
                   onClose={closeShare}
                   onExited={onShareExited}
                   returnFocusRef={shareBtnRef}

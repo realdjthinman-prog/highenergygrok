@@ -1,3 +1,4 @@
+import WhatsAppRow from './WhatsAppShare'
 import { importErrorText } from '../../lib/socialImport'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -146,6 +147,7 @@ function AccountsStep({ conns, picked, setPicked, canCreate, reload, items, onAd
       {maxHit && <p className="px-1 text-xs text-orange-300" role="status">You can post to up to {SHARE_MAX_ACCOUNTS} accounts at a time.</p>}
       {err && <ShareErrorNote code={err} onDismiss={() => setErr('')} />}
       {!none && !allStale && ready.length > 0 && stale.length === 0 && conns.length < SHARE_MAX_ACCOUNTS && <p className="px-1 text-center text-[11px] text-gray-500">Need another account? Connect it from Profile → Connected accounts.</p>}
+      <WhatsAppRow items={items} />
     </div>
   )
 }
@@ -194,6 +196,7 @@ function PreviewStep({ items, accounts, conns, status, edited, setEdited, previe
           )}
         </div>
       </div>
+      <WhatsAppRow items={items} />
     </div>
   )
 }

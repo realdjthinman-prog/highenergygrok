@@ -238,3 +238,13 @@ export const shareMockConnections = () => (SHARE_MOCK ? mock().conns : null)
 
 /** A flyer URL as an <img src>. Mock flyers are plain R2 URLs; real ones go through the app's flyer proxy. */
 export const shareImg = (url, w) => (!url ? '' : SHARE_MOCK ? url : flyerSrc(url, { w }))
+
+/** Full event rows for the client-only WhatsApp text (description, date/time, venue, lineup, printed tiers). Read-only. */
+export async function whatsappEventsByIds(ids) {
+  const uniq = [...new Set((ids || []).filter(Boolean))]
+  if (!uniq.length) return {}
+  if (SHARE_MOCK) return Object.fromEntries(uniq.map(id => [id, evById(id)]).filter(([, e]) => e))
+  const { data, error } = await supabase.from('events').select('*').in('id', uniq)
+  if (error) throw error
+  return Object.fromEntries((data || []).map(e => [e.id, e]))
+}
