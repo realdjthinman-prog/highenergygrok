@@ -12,6 +12,7 @@ import { userLabel } from '../lib/authCore'
 import MediaMovePanel from '../components/MediaMovePanel'
 import BadgeRow from '../components/BadgeRow'
 import { listRoleRequests } from '../lib/rolesApi'
+import ConnectedAccounts from '../components/ConnectedAccounts'
 
 function Row({ children, ...p }) {
   return <div className="flex items-center justify-between gap-3 border-t border-white/10 first:border-t-0 px-4 py-3 min-h-[56px]" {...p}>{children}</div>
@@ -114,6 +115,8 @@ export default function Profile() {
       )}
 
       <Entertainers />
+
+      <ConnectedAccounts />
 
       {auth.isAdmin && <MediaMovePanel />}
 

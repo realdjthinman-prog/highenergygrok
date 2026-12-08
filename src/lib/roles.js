@@ -1,3 +1,5 @@
+import { SHARED_ERROR_COPY, parseErrorCode } from './errorCodes.js'
+
 // Pure helpers (no React, no Supabase) for role-gated create, access requests, badges and the verified mark.
 // Shaped to docs/roles-badges/CONTRACT.md (feat/role-gated-create @ b24c8fb). Match errors on error.details.
 
@@ -13,9 +15,7 @@ export const RESERVED_WORDS = ['admin', 'administrator', 'moderator', 'staff', '
 
 // ---- errors ------------------------------------------------------------------------------------------------
 const COPY = {
-  sign_in: 'Sign in first, then try again.',
-  he_cannot_create: 'Posting events is open to approved promoters and venues. Request access below and we’ll take a look.',
-  gate_unavailable: 'We couldn’t check your access just now. Give it a minute and try again.',
+  ...SHARED_ERROR_COPY, // sign_in, he_cannot_create, gate_unavailable, network (shared with social import)
   bad_role: 'Pick Promoter or Venue.',
   bad_ig_handle: 'That Instagram handle doesn’t look right. Use @yourname or your instagram.com link.',
   note_too_long: `Keep the note under ${NOTE_MAX} characters.`,
@@ -35,19 +35,16 @@ const COPY = {
   badge_limit: `You can have up to ${MAX_BADGES} badges.`,
   bad_badges: 'Those badges couldn’t be saved. Try again.',
   follow_limit: 'You’re following the most you can right now.',
-  network: 'You look offline. Check your connection and try again.',
 }
 
 // Stable code from a supabase-js error ({code, message, details}), an API JSON body ({code}) or a thrown Error.
+// The shared parser (errorCodes.js) plus this feature's own fallbacks.
 export function errorCode(err) {
-  if (!err) return ''
-  if (typeof err === 'string') return err
-  const d = typeof err.details === 'string' ? err.details.trim() : ''
-  if (d && /^[a-z_]+$/.test(d)) return d
-  if (typeof err.code === 'string' && /^[a-z][a-z_]+$/.test(err.code)) return err.code // API JSON {code:"he_cannot_create"}
+  const c = parseErrorCode(err)
+  if (c) return c
+  if (!err || typeof err === 'string') return ''
   const m = String(err.message || '')
   if (/admins only/i.test(m)) return 'not_admin'
-  if (/failed to fetch|networkerror|load failed/i.test(m)) return 'network'
   const known = Object.keys(COPY).find(k => m.includes(k))
   return known || ''
 }
