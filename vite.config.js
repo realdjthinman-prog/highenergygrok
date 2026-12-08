@@ -39,7 +39,8 @@ export default defineConfig({
         navigateFallback: '/index.html',
         // Share links (/e/<id>) are plain navigations the app redirects client-side; never let the worker
         // treat the Vercel middleware / preview assets as app shell.
-        navigateFallbackDenylist: [/^\/api\//, /^\/og-default\.png$/],
+        // Legal pages are standalone static HTML: let the browser fetch them from the network instead of the app shell.
+        navigateFallbackDenylist: [/^\/api\//, /^\/og-default\.png$/, /^\/(privacy|privacy-policy|terms|terms-of-service)\/?(\?|$)/],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
