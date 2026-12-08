@@ -83,9 +83,32 @@ async function dryImage(url) {
   return sharp(Buffer.from(svg)).jpeg({ quality: 80 }).toBuffer()
 }
 
+// ── Pages through a business portfolio (fallback when me/accounts is empty) ──
+const PAGE_FIELDS = 'id,name,access_token,tasks,instagram_business_account{id,username,name}'
+const MAX_BIZ_PAGES = 2        // me/businesses: at most 2 result pages
+const MAX_BUSINESSES = 5       // businesses looked into
+const MAX_EDGE_PAGES = 2       // owned_pages / client_pages: at most 2 result pages each
+const MAX_TOKEN_LOOKUPS = 10   // GET /{page-id}?fields=access_token
+const FALLBACK_BUDGET_MS = 20000   // the whole business-portfolio fallback (the callback function allows 60 s in total)
+export const DIAG_SCOPES = ['pages_show_list', 'business_management', 'pages_read_engagement', 'instagram_basic']
+
+// GET an edge, following paging.cursors.after for at most maxPages pages. Errors are noted (redacted) and give what we have.
+async function listEdge(user, path, params, maxPages, note, where) {
+  const out = []
+  let after = null
+  for (let i = 0; i < maxPages; i++) {
+    let r
+    try { r = await user('GET', path, after ? { ...params, after } : params) } catch (e) { note(where, e); break }
+    out.push(...(Array.isArray(r?.data) ? r.data : []))
+    after = r?.paging?.next ? r.paging?.cursors?.after : null
+    if (!after) break
+  }
+  return out
+}
+
 // ── OAuth exchanges ──
 // Facebook Login for Business -> { metaUserId, userToken, expiresAt, dataAccessExpiresAt, scopes, accounts: [{platform, account_id, ...token}] }
-export async function exchangeFacebook(code, cfg, { fetch: fetchImpl = fetch, dryRun = false, seed = 'x' } = {}) {
+export async function exchangeFacebook(code, cfg, { fetch: fetchImpl = fetch, dryRun = false, seed = 'x', now = () => Date.now() } = {}) {
   const dry = dryRun ? dryGraph(seed) : undefined
   const app = graphClient({ version: cfg.version, fetch: fetchImpl, dryRun, dry })
   const short = await app('GET', 'oauth/access_token', { client_id: cfg.appId, client_secret: cfg.appSecret, redirect_uri: cfg.redirectUri, code })
@@ -103,18 +126,73 @@ export async function exchangeFacebook(code, cfg, { fetch: fetchImpl = fetch, dr
     const s = Number(dbg?.data?.data_access_expires_at)
     if (s > 0) dataAccessExpiresAt = new Date(s * 1000).toISOString()
   } catch { /* optional */ }
-  const pages = await user('GET', 'me/accounts', { fields: 'id,name,access_token,tasks,instagram_business_account{id,username,name}', limit: 50 })
+  const diag = { me_accounts: 0, businesses: 0, business_pages: 0, page_token_lookups: 0, lookup_errors: [] }
+  const found = new Map()   // page id -> page object (with access_token when known)
+  const add = (list) => {
+    for (const p of Array.isArray(list) ? list : []) {
+      const id = String(p?.id || '')
+      if (!/^[0-9]+$/.test(id)) continue
+      const prev = found.get(id)
+      // keep the copy that has a Page token / the linked IG account
+      if (!prev) found.set(id, { ...p })
+      else {
+        const merged = { ...prev }
+        for (const [k, v] of Object.entries(p)) if ((merged[k] == null || merged[k] === '') && v != null && v !== '') merged[k] = v
+        found.set(id, merged)
+      }
+    }
+  }
+  const note = (where, e) => diag.lookup_errors.push(`${where}: ${redact(String(e?.message || e), userToken).slice(0, 120)}`)
+
+  const mine = await user('GET', 'me/accounts', { fields: PAGE_FIELDS, limit: 50 }).catch(e => { note('me/accounts', e); return { data: [] } })
+  diag.me_accounts = (mine?.data || []).length
+  add(mine?.data)
+  let businesses = []
+  const deadline = now() + FALLBACK_BUDGET_MS
+  const timedOut = () => { if (now() < deadline) return false; if (!diag.lookup_errors.includes('fallback: time budget reached')) diag.lookup_errors.push('fallback: time budget reached'); return true }
+  if (![...found.values()].some(p => p.access_token)) {
+    // Pages owned by (or shared with) a business portfolio are often missing from me/accounts. Look them up through
+    // me/businesses -> owned_pages / client_pages (needs business_management).
+    businesses = await listEdge(user, 'me/businesses', { fields: 'id,name', limit: 25 }, MAX_BIZ_PAGES, note, 'me/businesses')
+    diag.businesses = businesses.length
+    for (const b of businesses.slice(0, MAX_BUSINESSES)) {
+      if (!/^[0-9]+$/.test(String(b?.id || ''))) continue
+      for (const edge of ['owned_pages', 'client_pages']) {
+        if (timedOut()) break
+        const list = await listEdge(user, `${b.id}/${edge}`, { fields: PAGE_FIELDS, limit: 25 }, MAX_EDGE_PAGES, note, edge)
+        diag.business_pages += list.length
+        add(list)
+      }
+    }
+    // Page tokens can be missing on the business edges: ask for the Page directly with the user token.
+    for (const p of [...found.values()]) {
+      if (p.access_token || diag.page_token_lookups >= MAX_TOKEN_LOOKUPS || timedOut()) continue
+      diag.page_token_lookups += 1
+      try {
+        const d = await user('GET', String(p.id), { fields: 'access_token,name,instagram_business_account{id,username,name}' })
+        if (d?.access_token) p.access_token = d.access_token
+        if (!p.name && d?.name) p.name = d.name
+        if (!p.instagram_business_account && d?.instagram_business_account) p.instagram_business_account = d.instagram_business_account
+      } catch (e) { note(`page ${p.id} token`, e) }
+    }
+  }
   const accounts = []
-  for (const p of pages?.data || []) {
-    if (!/^[0-9]+$/.test(String(p?.id || '')) || !p.access_token) continue
+  for (const p of found.values()) {
+    if (!p.access_token) continue
     accounts.push({ platform: 'facebook_page', account_id: String(p.id), username: null, display_name: p.name || null, page_id: null, token: p.access_token, token_kind: 'page', expires_at: null })
     const ig = p.instagram_business_account
     if (ig && /^[0-9]+$/.test(String(ig.id || ''))) {
       accounts.push({ platform: 'instagram', account_id: String(ig.id), username: ig.username || null, display_name: ig.name || null, page_id: String(p.id), token: p.access_token, token_kind: 'page', expires_at: null })
     }
   }
+  const permRows = Array.isArray(perms?.data) ? perms.data : []
+  diag.granted = scopes
+  diag.declined = permRows.filter(p => p.status !== 'granted').map(p => String(p.permission)).slice(0, 40)
+  diag.pages_found = found.size
+  diag.pages_without_token = [...found.values()].filter(p => !p.access_token).length
+  diag.missing = DIAG_SCOPES.filter(x => !scopes.includes(x))
   return { metaUserId: me?.id ? String(me.id) : null, userToken, expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 1000).toISOString() : null,
-           dataAccessExpiresAt, scopes, accounts }
+           dataAccessExpiresAt, scopes, accounts, diag }
 }
 
 // Instagram Login -> { metaUserId, accounts: [one instagram account with an ig_user token] }
