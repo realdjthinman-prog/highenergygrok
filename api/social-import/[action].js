@@ -215,7 +215,17 @@ const actions = {
       ctx.log({ callback_failed: v.userId, error: redact(String(e?.message || e)).slice(0, 200) })
       return back({ error: 'meta_error' })
     }
-    if (!got.accounts.length) return back({ error: v.provider === 'facebook' ? 'no_pages' : 'no_account' })
+    if (!got.accounts.length) {
+      if (v.provider !== 'facebook') return back({ error: 'no_account' })
+      // Diagnostics for no_pages: ids-free, token-free. missing = the import scopes Facebook did not grant.
+      const d = got.diag || {}
+      const missing = (d.missing || []).filter(x => /^[a-z_]+$/.test(x))
+      ctx.log({ callback_no_pages: v.userId, granted: d.granted || got.scopes || [], declined: d.declined || [], me_accounts: d.me_accounts ?? null,
+                businesses: d.businesses ?? null, business_pages: d.business_pages ?? null, pages_found: d.pages_found ?? null,
+                pages_without_token: d.pages_without_token ?? null, page_token_lookups: d.page_token_lookups ?? null,
+                ...(d.lookup_errors?.length ? { lookup_errors: d.lookup_errors } : {}) })
+      return back({ error: 'no_pages', ...(missing.length ? { missing: missing.join(',') } : {}) })
+    }
     const done = [], failed = []
     for (const a of got.accounts) {
       try {
