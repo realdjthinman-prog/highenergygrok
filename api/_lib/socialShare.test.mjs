@@ -6,11 +6,11 @@ import handler from '../social-import/[action].js'
 import { authorizeUrl, importEnv, sealToken } from './socialImport.js'
 import { GraphError } from './meta.js'
 import {
-  captionIssue, contentHash, defaultCaption, frameFor, parseShareRequest, prepareImages, render, shareFailure, ShareError, FRAME_PORTRAIT,
+  captionIssue, contentHash, defaultCaption, evenTrim, frameFor, parseShareRequest, prepareImages, render, shareFailure, ShareError, FRAME_PORTRAIT,
 } from './socialShare.js'
 
 const UID = '00000000-0000-4000-a000-000000000002'
-const EV1 = 'eeeeeeee-0000-4000-9000-000000000001', EV2 = 'eeeeeeee-0000-4000-9000-000000000002'
+const EV1 = 'eeeeeeee-0000-4000-9000-000000000001', EV2 = 'eeeeeeee-0000-4000-9000-000000000002', EV3 = 'eeeeeeee-0000-4000-9000-000000000003'
 const IGC = '11111111-0000-4000-8000-000000000001', FBC = '11111111-0000-4000-8000-000000000002'
 const KEY = Buffer.alloc(32, 7).toString('base64')
 const R2 = 'https://pub-0123456789abcdef0123456789abcdef.r2.dev'
@@ -70,6 +70,36 @@ const dims = async (b) => { const m = await sharp(b).metadata(); return [m.width
   assert.ok(c.includes(`https://highenergy.app/e/${EV1}`) && c.includes(`https://highenergy.app/e/${EV2}`), 'event links on highenergy.app')
   assert.ok(!/general admission/i.test(c) && !/#/.test(c), 'no generic tier label, no hashtags: ' + c)
   assert.equal(defaultCaption(cards, [{ type: 'key', key: `u/${UID}/a.jpg` }], { origin: 'https://highenergy.app' }), '', 'an upload alone adds nothing')
+}
+
+// ── captions from the event descriptions (user, 2026-12-08) ──
+{
+  const now = new Date('2026-12-08T12:00:00Z'), O = { origin: 'https://highenergy.app', now }
+  const L1 = `https://highenergy.app/e/${EV1}`, L2 = `https://highenergy.app/e/${EV2}`, L3 = `https://highenergy.app/e/${EV3}`
+  const cards = [{ id: EV1, title: 'Promo Friday', event_date: '2026-12-11', start_time: '21:00', venue: 'Club A', description: '  Doors 9 PM. All night techno.\nNo re-entry.  ' },
+                 { id: EV2, title: 'Promo Saturday', event_date: '2026-12-12', venue: 'Club A', description: 'Saturday house party' },
+                 { id: EV3, title: 'No Desc Sunday', event_date: '2026-12-13', start_time: '20:00', venue: 'Hall B', description: '   ' }]
+  const it = (...ids) => ids.map(id => ({ type: 'event', id }))
+  const one = defaultCaption(cards, it(EV1), O)
+  assert.equal(one, `Doors 9 PM. All night techno.\nNo re-entry.\n\n${L1}`, 'one event: description verbatim (trimmed) + blank line + link')
+  const oneEmpty = defaultCaption(cards, it(EV3), O)
+  assert.equal(oneEmpty, `No Desc Sunday\nSun, Dec 13 at 8 PM\nHall B\n${L3}`, 'empty description: built-from-fields fallback')
+  const two = defaultCaption(cards, [{ type: 'event', id: EV2 }, { type: 'key', key: `u/${UID}/a.jpg` }, { type: 'event', id: EV1 }], O)
+  assert.equal(two, `Promo Saturday · Sat, Dec 12\nSaturday house party\n${L2}\n\nPromo Friday · Fri, Dec 11\nDoors 9 PM. All night techno.\nNo re-entry.\n${L1}`, 'several: picked order, title · date / description / link')
+  const mixed = defaultCaption(cards, it(EV1, EV3), O)
+  assert.equal(mixed, `Promo Friday · Fri, Dec 11\nDoors 9 PM. All night techno.\nNo re-entry.\n${L1}\n\nNo Desc Sunday\nSun, Dec 13 at 8 PM\nHall B\n${L3}`, 'mixed: fallback only for the empty one')
+  // over 2200: descriptions trimmed evenly with an ellipsis; title lines and links stay
+  const big = [0, 1, 2].map(i => ({ id: `eeeeeeee-0000-4000-9000-00000000010${i}`, title: `Big ${i}`, event_date: '2026-12-1' + i, description: (i === 1 ? 'short ' : 'lorem ipsum ').repeat(400).slice(0, i === 1 ? 300 : 3000) }))
+  const fitted = defaultCaption(big, it(...big.map(c => c.id)), O)
+  assert.ok(fitted.length <= 2200, 'within IG limit: ' + fitted.length)
+  for (const c of big) { assert.ok(fitted.includes(`${c.title} · `), 'title line kept'); assert.ok(fitted.includes(`https://highenergy.app/e/${c.id}`), 'link kept') }
+  assert.ok(fitted.includes('short short short') && fitted.includes(big[1].description.trim()), 'a short description is not cut')
+  assert.equal((fitted.match(/\u2026/g) || []).length, 2, 'the two long descriptions are trimmed')
+  const long = fitted.split('\n\n')
+  assert.ok(Math.abs(long[0].length - long[2].length) <= 1, 'trimmed evenly')
+  const oneBig = defaultCaption([big[0]], it(big[0].id), O)
+  assert.ok(oneBig.length <= 2200 && oneBig.endsWith(`\u2026\n\nhttps://highenergy.app/e/${big[0].id}`), 'one long description trimmed, link kept')
+  assert.ok(!/#/.test(fitted))
   assert.equal(captionIssue('x'.repeat(2201), ['facebook_page']), null)
   assert.equal(captionIssue('x'.repeat(2201), ['facebook_page', 'instagram']).code, 'caption_too_long')
   assert.equal(captionIssue(Array.from({ length: 31 }, (_, i) => `#t${i}`).join(' '), ['instagram']).code, 'too_many_hashtags')
@@ -98,7 +128,7 @@ const dims = async (b) => { const m = await sharp(b).metadata(); return [m.width
 
 // ── fakes ──
 const CARDS = [{ id: EV1, title: 'Promo Friday', event_date: '2026-12-11', start_time: '21:00', venue: 'Club A', flyer_url: `${R2}/u/${UID}/a.jpg` },
-               { id: EV2, title: 'Promo Saturday', event_date: '2026-12-12', venue: 'Club A', flyer_url: `${R2}/u/${UID}/b.jpg` }]
+               { id: EV2, title: 'Promo Saturday', event_date: '2026-12-12', venue: 'Club A', flyer_url: `${R2}/u/${UID}/b.jpg`, description: 'Saturday house party. Doors 10 PM.' }]
 function fakeDb({ beginError = null, replay = false } = {}) {
   const db = { calls: [], finished: [], marked: [] }
   const conns = {
@@ -272,6 +302,7 @@ const SHARE = { connection_ids: [IGC, FBC], items: [{ event_id: EV1 }, { flyer_k
   assert.equal(o.statusCode, 200, o.body)
   assert.ok(j.default_caption.indexOf('Promo Saturday') < j.default_caption.indexOf('Promo Friday'))
   assert.equal(j.caption_issue, null); assert.deepEqual(j.kind, { instagram: 'carousel', facebook_page: 'album' })
+  assert.equal(j.default_caption, `Promo Saturday · Sat, Dec 12\nSaturday house party. Doors 10 PM.\nhttps://highenergy.app/e/${EV2}\n\nPromo Friday\nFri, Dec 11 at 9 PM\nClub A\nhttps://highenergy.app/e/${EV1}`, 'preview default = description captions')
   assert.deepEqual(j.accounts.map(a => [a.username, a.can_publish, a.needs_reconnect, a.selected]), [['club_ig', true, false, true], ['old_ig', false, true, false]])
   assert.equal(j.used_24h, 3)
   assert.ok(db.calls.every(([fn, a]) => fn === 'social_share_begin' && a.p_req.check_only), 'preview writes nothing')

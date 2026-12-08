@@ -58,11 +58,51 @@ Where the rendered files go:
 
 ### Caption
 
-- **Default:** one block per picked **event**, in order, built from the event row only (`src/lib/socialCaption.js` `buildCaption`).
-  - Includes: title, date, time, venue, lineup, real ticket tiers (never the generic "General Admission $0"), and
-    `https://highenergy.app/e/<id>`.
-  - No hashtags, no AI copy, no brand boilerplate.
+- **Default** (user, 2026-12-08: "captions from the event descriptions"): one block per picked **event**, in the picked
+  order, blocks separated by a blank line. Built from the event row only.
+
+  | picked events | block |
+  |---|---|
+  | one event, has a description | `<events.description, verbatim, trimmed>` + blank line + `<link>` (no title line) |
+  | several events, has a description | `<title> · <date>` + newline + `<description>` + newline + `<link>` |
+  | any event with an empty description | the earlier built-from-fields block (`socialCaption.eventBlock`): title, date and time, venue, lineup, real ticket tiers (never the generic "General Admission $0"), link |
+
+  - `<link>` is `https://highenergy.app/e/<id>`.
+  - The date is the app's short date ("Fri, Dec 11"), with the year only when it isn't this year.
+  - **Length:** if the whole default is over Instagram's 2200 characters, the descriptions are trimmed evenly and each cut
+    one ends in "…". Texts that fit their even share stay whole. Title lines and links are never dropped. If the fixed parts
+    alone are over 2200 (many events), the default is over the limit and `caption_issue` says so. Facebook uses the same text.
+  - No hashtags, no AI copy, no invented text.
   - Uploads without an event add nothing, because we know nothing about them that isn't on the image.
+
+  Examples (test fixtures):
+  ```
+  Doors 9 PM. All night techno.
+  No re-entry.
+
+  https://highenergy.app/e/<friday id>
+  ```
+  ```
+  Promo Saturday · Sat, Dec 12
+  Saturday house party
+  https://highenergy.app/e/<saturday id>
+
+  Promo Friday · Fri, Dec 11
+  Doors 9 PM. All night techno.
+  No re-entry.
+  https://highenergy.app/e/<friday id>
+  ```
+  ```
+  Promo Friday · Fri, Dec 11
+  Doors 9 PM. All night techno.
+  No re-entry.
+  https://highenergy.app/e/<friday id>
+
+  No Desc Sunday
+  Sun, Dec 13 at 8 PM
+  Hall B
+  https://highenergy.app/e/<sunday id>
+  ```
 - **User caption:** `caption` replaces the default (`""` = no caption).
   - Line breaks are normalised, control characters dropped and whitespace trimmed.
   - Instagram: ≤ 2200 characters and ≤ 30 hashtags. Facebook: ≤ 5000 (our cap).
@@ -103,6 +143,7 @@ Response:
                  "needs_reconnect": false, "missing_scopes": [], "selected": true }],
   "used_24h": 3, "max_per_day": 25, "dry_run": false }
 ```
+`default_caption` in this example is for an event with no description (see Caption).
 - `caption_issue` is `null` or `{ code: caption_too_long | too_many_hashtags, message }`.
 - With no connections it's checked against Instagram's limits.
 

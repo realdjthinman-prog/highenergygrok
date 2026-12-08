@@ -20,7 +20,8 @@ import { createHash } from 'node:crypto'
 import sharp from 'sharp'
 import { createGraph, GraphError, GRAPH_HOST, MAX_SLIDES, redact } from './meta.js'
 import { composeSlide, fetchFlyer, SlideError } from './socialImage.js'
-import { buildCaption, IG_CAPTION_MAX, MAX_HASHTAGS } from '../../src/lib/socialCaption.js'
+import { eventBlock, IG_CAPTION_MAX, MAX_HASHTAGS } from '../../src/lib/socialCaption.js'
+import { formatDateRange } from '../../src/lib/eventTime.js'
 import { SUPABASE_PUBLIC_FLYERS } from '../../src/lib/mediaKeys.js'
 
 export const SHARE_MAX_ITEMS = MAX_SLIDES          // IG carousel: 2..10; FB multi-photo: same cap
@@ -85,12 +86,63 @@ export function parseShareRequest(b, { needConnections = true } = {}) {
   }
 }
 
-// Default caption: one block per picked event, in the picked order, from the event rows only (socialCaption.buildCaption, no
-// hashtags). Uploaded flyers without an event add nothing (we know nothing about them that is not on the image).
-export function defaultCaption(cards, items, { origin, now } = {}) {
+const trimText = (s) => String(s ?? '').replace(/\r\n?/g, '\n').trim()
+const eventLink = (card, origin) => (card?.id ? `${String(origin || '').replace(/\/+$/, '')}/e/${encodeURIComponent(card.id)}` : '')
+const ELLIPSIS = '\u2026'
+
+// Short title line for a multi-event caption: the stored title (not the display fallbacks of eventTitle) + the event date.
+export function titleDateLine(card, now = new Date()) {
+  return [trimText(card?.title).replace(/\s+/g, ' '), formatDateRange(card, now)].filter(Boolean).join(' \u00b7 ')
+}
+
+// Fit the trimmable texts into `room` characters: texts that fit their even share stay whole, the rest are cut to the even
+// share with an ellipsis (water-filling). Each cut text gets at most `room_i - 1` characters plus "\u2026".
+export function evenTrim(texts, room) {
+  const chars = texts.map(t => Array.from(t))
+  const out = chars.map(c => c.join(''))
+  if (chars.reduce((n, c) => n + c.length, 0) <= room) return out
+  const order = chars.map((c, i) => [c.length, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  let left = Math.max(0, room), k = order.length
+  for (const [len, i] of order) {
+    const share = Math.floor(left / k)
+    if (len <= share) { left -= len; k -= 1; continue }
+    // cut this and every longer text: an even budget each (remainder one by one), minus the ellipsis
+    const rest = order.slice(order.length - k)
+    rest.forEach(([, j], n) => {
+      const budget = share + (n < left % k ? 1 : 0)
+      out[j] = budget <= 0 ? '' : chars[j].slice(0, Math.max(0, budget - 1)).join('').trimEnd() + ELLIPSIS
+    })
+    break
+  }
+  return out
+}
+
+// Default caption (user, 2026-12-08: "captions from the event descriptions"). One block per picked event, picked order.
+//   one event:      <description verbatim, trimmed>\n\n<link>       (no title line)
+//   several events: <title \u00b7 date>\n<description>\n<link>    per event, blocks separated by a blank line
+//   empty description: that event falls back to the built-from-fields block (socialCaption.eventBlock: title, date/time,
+//                      venue, lineup, tickets, link)
+// Uploads without an event add nothing. Blocks are joined with a blank line. If the whole caption is over Instagram's 2200
+// characters, the descriptions are trimmed evenly with "\u2026"; title lines and links are never dropped. No AI copy, no
+// hashtags, no invented text.
+export function defaultCaption(cards, items, { origin, now = new Date(), max = IG_CAPTION_MAX } = {}) {
   const byId = new Map((Array.isArray(cards) ? cards : []).map(c => [String(c.id).toLowerCase(), c]))
   const ordered = items.filter(i => i.type === 'event').map(i => byId.get(i.id)).filter(Boolean)
-  return buildCaption(ordered, { includeHashtags: false, origin, now })
+  const several = ordered.length > 1
+  const blocks = ordered.map(card => {
+    const desc = trimText(card.description)
+    const link = eventLink(card, origin)
+    if (!desc) return { fixed: eventBlock(card, { origin, now }), desc: null }
+    if (!several) return { pre: '', desc, post: link ? `\n\n${link}` : '' }
+    const head = titleDateLine(card, now)
+    return { pre: head ? `${head}\n` : '', desc, post: link ? `\n${link}` : '' }
+  })
+  const render = (texts) => blocks.map((b, i) => (b.desc === null ? b.fixed : `${b.pre}${texts[i]}${b.post}`)).filter(Boolean).join('\n\n').trim()
+  const descs = blocks.map(b => b.desc ?? '')
+  const full = render(descs)
+  if (full.length <= max || !descs.some(Boolean)) return full
+  const fixed = full.length - descs.reduce((n, d) => n + d.length, 0)
+  return render(evenTrim(descs, max - fixed))
 }
 
 // -> null or { code, message } for the platforms in this share
