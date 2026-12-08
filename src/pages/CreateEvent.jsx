@@ -622,6 +622,9 @@ export default function CreateEvent() {
 
       const people = flyerPeople({ entertainers, hosts, promoters })
       const args = publishPayload({ event, form: eff, tz: dateMeta?.tz, selections, people, original })
+      // Imported post: track our stored copy on the event through p_event.storage_paths, even when p_fp is null (the
+      // submit_flyer wrapper merges it into p_fp.storage_paths). Landing in p_extracted too is harmless.
+      if (importCtx?.flyer?.key) args.p_event = { ...args.p_event, storage_paths: [importCtx.flyer.key] }
       // submit_flyer (signed-in only) decides: new event, already posted, promo flyer for an existing event, or a
       // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
       submitRef.current = {
@@ -649,8 +652,8 @@ export default function CreateEvent() {
     const { data: res, error: err } = IMPORT_MOCK && cur.importItemId ? { data: { action: 'created', event_id: 'mock-event' }, error: null } : await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
     if (err) throw err
     const d = describeResult(res)
-    // an imported flyer's copy belongs to the import item, which stays Drafted on these answers: never give it back
-    if (discardsUpload(res) && !cur.importItemId) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    // Imported flyers too: the sweep keeps any path referenced by social_import_items.media[].key (CONTRACT "Storage cleanup").
+    if (discardsUpload(res)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
     if (d.navigate) {
       submitRef.current = null
       setResult(null)
@@ -697,7 +700,7 @@ export default function CreateEvent() {
   function closeResult() {
     // cancelled / done without saving: give the uploaded files back (the sweep removes them if nothing uses them)
     const cur = submitRef.current
-    if (cur && !cur.importItemId && result && !['pending'].includes(result.action)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
+    if (cur && result && !['pending'].includes(result.action)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
     submitRef.current = null
     setResult(null)
   }
