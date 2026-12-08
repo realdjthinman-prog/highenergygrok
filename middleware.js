@@ -11,7 +11,7 @@ import { next } from '@vercel/functions'
 import { formatDay, formatTimeRange } from './src/lib/eventTime.js'
 import { eventTitle } from './src/lib/text.js'
 import { entertainersOf } from './src/lib/entertainers.js'
-import { flyerAbsolute } from './src/lib/flyer.js'
+import { flyerAbsolute, flyerOgImage, ogImageSize } from './src/lib/flyer.js'
 import { ogVideoUrl } from './src/lib/flyerMedia.js'
 import { withPrimaryMedia } from './src/lib/primaryMedia.js'
 
@@ -98,8 +98,14 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
   const description = found ? describeEvent(ev, now) || TAGLINE : TAGLINE
   // Legacy rows hold a site-relative path that lives on highenergy.app; flyerAbsolute makes it absolute.
   const flyer = found ? flyerAbsolute(ev.flyer_url) : ''
+  // og:image is our compressed copy of the flyer (JPEG, long edge <= 800 px, < 250 KB): WhatsApp drops or shrinks thumbnails over
+  // ~300 KB and many flyers are bigger. A flyer on another host keeps its own address (we can't proxy it).
   // For a video flyer flyer_url is its poster JPEG, so og:image is already the poster. og:video is added for MP4 only.
-  const image = flyer || `${origin}/og-default.png`
+  const proxied = found ? flyerOgImage(ev.flyer_url, origin) : ''
+  const image = proxied || `${origin}/og-default.png`
+  const isOurs = !!proxied && proxied.startsWith(`${origin}/api/flyer`)
+  const imgSize = isOurs ? ogImageSize(ev.flyer_width, ev.flyer_height) : (proxied ? null : { width: 1200, height: 630 })
+  const imgType = isOurs ? 'image/jpeg' : (proxied ? '' : 'image/png')
   const video = found ? ogVideoUrl(ev) : ''
   const url = found ? `${origin}/e/${encodeURIComponent(id)}` : origin + '/'
   const imageAlt = flyer ? `Flyer for ${title}` : SITE
@@ -120,6 +126,10 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${esc(url)}">
 <meta property="og:image" content="${esc(image)}">
+<meta property="og:image:secure_url" content="${esc(image)}">${imgType ? `
+<meta property="og:image:type" content="${imgType}">` : ''}${imgSize ? `
+<meta property="og:image:width" content="${imgSize.width}">
+<meta property="og:image:height" content="${imgSize.height}">` : ''}
 <meta property="og:image:alt" content="${esc(imageAlt)}">${video ? `
 <meta property="og:video" content="${esc(video)}">
 <meta property="og:video:secure_url" content="${esc(video)}">

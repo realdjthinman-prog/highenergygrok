@@ -15,7 +15,7 @@ assert.equal(flyerAbsolute('/storage/flyers/a.jpeg'), 'https://highenergy.app/st
 assert.equal(flyerAbsolute('https://x.supabase.co/a.png'), 'https://x.supabase.co/a.png')
 // proxy only fetches known legacy paths
 const { parseRequest } = await import('../../api/flyer.js')
-assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { url: 'https://highenergy.app/storage/flyers/a.jpeg', key: '/storage/flyers/a.jpeg', w: 960, download: false, name: 'flyer', raw: false })
+assert.deepEqual(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg'), { url: 'https://highenergy.app/storage/flyers/a.jpeg', key: '/storage/flyers/a.jpeg', w: 960, download: false, name: 'flyer', raw: false, og: false })
 assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=99999').w, 1920)
 // widths snap up to 320/480/640/960/1280/1920; the source is always the original, never a thumbnail
 for (const [ask, got] of [[1, 320], [400, 480], [480, 480], [481, 640], [900, 960], [1000, 1280], [1600, 1920]]) assert.equal(parseRequest('/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg&w=' + ask).w, got, String(ask))
@@ -37,13 +37,22 @@ const html = renderPreviewHtml({ ev, id: 'abc-1', origin: 'https://hes.example',
 for (const needle of [
   '<meta property="og:title" content="Afro Plus Dancehall &quot;Bash&quot; &lt;3">',
   '<meta property="og:description" content="Sat, Dec 12 at 9 PM – 2 AM · The Office Ultra Lounge, Detroit · With DJ A, B Sound, C and 2 more">',
-  '<meta property="og:image" content="https://highenergy.app/storage/flyers/img_2838.jpeg">',
+  '<meta property="og:image" content="https://hes.example/api/flyer?u=%2Fstorage%2Fflyers%2Fimg_2838.jpeg&amp;og=1">',
+  '<meta property="og:image:secure_url" content="https://hes.example/api/flyer?u=%2Fstorage%2Fflyers%2Fimg_2838.jpeg&amp;og=1">',
+  '<meta property="og:image:type" content="image/jpeg">',
   '<meta property="og:url" content="https://hes.example/e/abc-1">',
   '<meta name="twitter:card" content="summary_large_image">',
   '<meta name="theme-color" content="#080808">',
 ]) assert.ok(html.includes(needle), 'missing ' + needle)
 assert.ok(!html.includes('<3"'), 'title is escaped')
+// og:image size/type: known only when the flyer size is stored (never guessed); the default card has its own size
+assert.ok(!html.includes('og:image:width'), 'no stored size -> no width/height')
+const sized = renderPreviewHtml({ ev: { ...ev, flyer_width: 1200, flyer_height: 1500 }, id: 'abc-1', origin: 'https://hes.example', now })
+for (const needle of ['<meta property="og:image:width" content="640">', '<meta property="og:image:height" content="800">']) assert.ok(sized.includes(needle), needle)
+const other = renderPreviewHtml({ ev: { ...ev, flyer_url: 'https://cdn.example/a.png', flyer_width: 1200, flyer_height: 1500 }, id: 'abc-1', origin: 'https://hes.example', now })
+assert.ok(other.includes('og:image" content="https://cdn.example/a.png"') && !other.includes('og:image:type') && !other.includes('og:image:width'), 'foreign host: used as is, nothing claimed about it')
 const generic = renderPreviewHtml({ ev: null, id: 'zzz', origin: 'https://hes.example', now })
+assert.ok(generic.includes('og:image:width" content="1200"') && generic.includes('og:image:type" content="image/png"'))
 assert.ok(generic.includes('og:image" content="https://hes.example/og-default.png"') && generic.includes('og:title" content="High Energy Events"'), 'unknown event -> branded fallback')
 const noFlyer = renderPreviewHtml({ ev: { ...ev, flyer_url: null }, id: 'abc-1', origin: 'https://hes.example', now })
 assert.ok(noFlyer.includes('og:image" content="https://hes.example/og-default.png"'), 'no flyer -> branded fallback')
