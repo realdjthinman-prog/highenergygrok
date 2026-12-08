@@ -17,6 +17,10 @@
     "api/social/[action].js": {
       "maxDuration": 60,
       "memory": 1024
+    },
+    "api/social-import/[action].js": {
+      "maxDuration": 60,
+      "memory": 1024
     }
   },
   "crons": [
@@ -27,6 +31,10 @@
     {
       "path": "/api/social/tick",
       "schedule": "0 14 * * *"
+    },
+    {
+      "path": "/api/social-import/tick",
+      "schedule": "30 13 * * *"
     }
   ],
   "rewrites": [
