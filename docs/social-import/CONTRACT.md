@@ -113,6 +113,8 @@ Response:
   3. For publishing, either send `flyer.url` as `flyer_url` (the key is already in the user's own upload folder, so the
      ownership, fingerprint and cleanup rules all accept it), or `fetch(flyer.url)` to a Blob and go through the normal upload.
      The first avoids a second upload.
+  3b. Pass the stored copy's path to `submit_flyer` as `p_event.storage_paths: [flyer.key]`, whether or not fingerprinting
+     worked. See "Storage cleanup" below.
   4. After a successful publish, call `link_import_item_event(item_id, new_event_id)`.
   5. Show `source.caption` read-only ("From your post"), plus a link to `source.permalink`.
 
@@ -121,7 +123,8 @@ Body `{ connection_id }`. Response:
 ```
 { id, status: 'revoked', items_deleted, images_deleted, meta_revoked: bool, meta_note }
 ```
-- Deletes the token and every item that did not become an event, along with our image copies.
+- Deletes the token and every item that did not become an event, along with our image copies, except copies an event or
+  event_media still uses (see "Storage cleanup" below).
 - Items that became events stay, as does the link stored on the event.
 - For Pages, the app's webhook subscription is removed. Tell the user they can also remove "High Energy" under Facebook
   Settings → Business Integrations.
@@ -177,3 +180,69 @@ Public (anon). Returns `{ status: 'completed'|'received'|'unknown', ... }`, back
    - Empty state: "We check your accounts when you connect, when you post on your Facebook Page, and once a day. New
      Instagram posts show up on the next check, or tap Sync now."
 3. A badge with `counts.new` on the nav entry.
+
+## Storage cleanup of imported flyer copies
+
+The import copies each post's images into the owner's folder (`u/<uid>/social-ig-…` / `social-fb-…`). Two rules keep those
+copies safe. Both are applied by `20261219000000_social_flyer_import.sql`.
+
+### 1. `discard_uploads` is safe for imported flyers
+The create page calls `discard_uploads(p_paths)` when `submit_flyer` answers `duplicate` or `nothing_new`, or when the user
+cancels an "ask". For imported flyers the UI can call it exactly as for normal uploads. Don't special-case it.
+
+How it's safe:
+- `discard_uploads` still queues the path in `public.storage_cleanup`, with the same return count as before.
+- The daily sweep (`api/storage-sweep.js` → `storage_cleanup_due`) asks `he_storage_referenced(path)` before deleting.
+- `he_storage_referenced` now also counts a path that appears in any `social_import_items.media[].key`, whatever the item's
+  status (new, dismissed, drafted or published; a dismissed item can be restored).
+- The queued row is closed with `kept_reason = 'still referenced'`, and the file stays.
+
+The import's own lifecycle deletes these files:
+- **When:** on disconnect (`POST /api/social-import/disconnect`) and on Meta data deletion / deauthorize.
+- **Which items:** the non-published items of the connection are deleted.
+- **Which files:** `social_connection_disconnect` returns `storage_keys` only for copies that nothing uses any more. It leaves
+  out a copy still used by:
+  - a published item of that connection,
+  - an event (`flyer_url`, `flyer_media_url`, `flyer_storage_paths`),
+  - `event_media` (url, poster, storage_paths; rejected rows don't count).
+
+  The API deletes the returned keys from storage right away.
+- **Queued rows:** open `storage_cleanup` rows for those unused keys have their 24 h grace period ended, so the next sweep
+  removes anything the API's best-effort delete missed.
+
+Undo (`social_flyer_import_undo.sql`) restores main's `he_storage_referenced` (events + event_media only).
+
+### 2. Tracking the stored copy on the event without a fingerprint: `p_event.storage_paths`
+`submit_flyer` records the files of the posted flyer in `events.flyer_storage_paths` / `event_media.storage_paths` only from
+`p_fp.storage_paths`. When `/api/fingerprint` fails and the UI sends `p_fp: null`, the imported copy was never recorded. Then,
+when the event's flyer is later replaced (or a promo flyer removed), the old file is never queued for cleanup.
+
+New, backward-compatible input: **`p_event.storage_paths`**, a JSON array of storage paths, inside the existing `p_event`
+object.
+
+```js
+supabase.rpc('submit_flyer', {
+  p_event: { ...event, storage_paths: [flyer.key] },   // imported: the stored copy's key
+  p_fp: fp /* or null when fingerprinting failed */,
+  ...
+})
+```
+
+- **Signature unchanged.** `submit_flyer` keeps its 7-argument signature. The migration moves the original function to
+  `he_private.submit_flyer_core` and puts a wrapper with the same name and signature in `public`.
+  - The wrapper merges `p_event.storage_paths` into `p_fp.storage_paths`. If `p_fp` is null, it builds an unsigned
+    `{storage_paths}` that stores no fingerprint.
+  - Then it calls the original.
+  - Calls without the key behave exactly as before. An 8th parameter wasn't possible: PostgreSQL would make 7-argument calls
+    ambiguous.
+- **Own folder only.** Only paths matching `^u/<auth.uid()>/<file>$` are kept. Other users' folders, `..`, subfolders and
+  legacy paths are ignored silently.
+- **Not stored as event data.** `publish_event` ignores unknown `p_event` keys, so `storage_paths` never becomes an events
+  column.
+- **Where it's recorded:**
+  - new event → `events.flyer_storage_paths`;
+  - promo flyer / pending → `event_media.storage_paths`;
+  - replace primary → the new file's paths.
+- **Answers that save nothing** (`duplicate`, `nothing_new`, `ask`) record nothing. The UI's `discard_uploads` call is then
+  harmless for imported copies (rule 1).
+- **Undo** drops the wrapper and moves the original `submit_flyer` back to `public`.

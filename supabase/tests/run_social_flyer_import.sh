@@ -27,12 +27,19 @@ r=$(q -At -c "select concat_ws('|',
   has_function_privilege('authenticated', 'public.social_import_upsert_item(uuid,jsonb)', 'execute'),
   has_function_privilege('authenticated', 'public.social_connection_disconnect(uuid,uuid)', 'execute'),
   has_function_privilege('anon', 'public.social_import_deletion_status(text)', 'execute'),
-  has_function_privilege('authenticated', 'public.list_import_items(text,uuid,boolean,integer,timestamptz,boolean)', 'execute'))")
-[ "$r" = "0|f|f|f|f|f|f|f|f|t|t" ] || { echo "FAIL: grants $r"; exit 1; }
+  has_function_privilege('authenticated', 'public.list_import_items(text,uuid,boolean,integer,timestamptz,boolean)', 'execute'),
+  -- storage: sweep sees imported copies; the 8-arg submit_flyer exists and is closed to anon
+  position('social_import_items' in pg_get_functiondef('public.he_storage_referenced(text)'::regprocedure)) > 0,
+  has_function_privilege('authenticated', 'public.submit_flyer(jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)', 'execute'),
+  to_regprocedure('he_private.submit_flyer_core(jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)') is not null) ")
+[ "$r" = "0|f|f|f|f|f|f|f|f|t|t|t|t|t" ] || { echo "FAIL: grants $r"; exit 1; }
 echo "   grants: no token column for clients, no client writes, service RPCs closed ($r)"
 for i in 1 2; do q -f $D/social_flyer_import_undo.sql; done
 r=$(q -At -c "select concat_ws('|', to_regclass('public.social_connections') is null, to_regclass('he_private.social_tokens') is null, to_regprocedure('public.list_import_items(text,uuid,boolean,integer,timestamptz,boolean)') is null)")
 [ "$r" = "t|t|t" ] || { echo "FAIL: undo left $r"; exit 1; }
+r=$(q -At -c "select concat_ws('|', position('social_import_items' in pg_get_functiondef('public.he_storage_referenced(text)'::regprocedure)) = 0, to_regprocedure('he_private.submit_flyer_core(jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)') is null, to_regprocedure('public.submit_flyer(jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)') is not null)")
+[ "$r" = "t|t|t" ] || { echo "FAIL: undo did not restore main's storage check / submit_flyer ($r)"; exit 1; }
+echo "   undo: main's he_storage_referenced back, core moved back, 7-arg kept ($r)"
 echo "   undo: tables and RPCs gone ($r)"
 q -f $M/20261219000000_social_flyer_import.sql
 r=$(q -At -f $D/check_social_flyer_import.sql); [ "$r" = "ok|t|t|t|t" ] || { echo "FAIL: check after undo + redo ($r)"; exit 1; }

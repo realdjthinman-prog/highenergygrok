@@ -19,12 +19,24 @@
 --      social_import_known_media, social_import_upsert_item, social_import_item_drafted, social_import_delete_meta_user.
 --   6. events.instagram_post_url / facebook_post_url (already on live from the original import; added here if missing): the
 --      post an event was imported from. link_import_item_event fills it when it is empty.
+--   7. Storage cleanup: he_storage_referenced (used by the sweep storage_cleanup_due) also counts social_import_items.media[].key,
+--      so discard_uploads can never get an imported copy deleted while its item exists. social_connection_disconnect returns only
+--      copies nothing uses any more.
+--   8. submit_flyer: the original 7-arg function moves to he_private.submit_flyer_core; a public.submit_flyer wrapper with the same
+--      signature also accepts p_event->'storage_paths' (own u/<uid>/ folder only), so stored copies are tracked without a fingerprint.
+--      Depends on 20261209020000_flyer_dedup_engine.sql (submit_flyer, storage_cleanup) and 20261210000000_r2_media.sql.
 -- Errors follow the role-gated-create convention: SQLSTATE + a stable code in error.details (PostgREST "details").
 
 do $$
 begin
   if to_regprocedure('public.he_can_create(uuid)') is null then raise exception 'run 20261217000000_role_gated_create.sql first'; end if;
   if to_regprocedure('public.he_is_admin()') is null then raise exception 'run 20261209000000_auth_ownership.sql first'; end if;
+  if to_regprocedure('public.he_storage_referenced(text)') is null or to_regclass('public.storage_cleanup') is null then
+    raise exception 'run 20261209020000_flyer_dedup_engine.sql and 20261210000000_r2_media.sql first';
+  end if;
+  if to_regprocedure('public.submit_flyer(jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)') is null then
+    raise exception 'run 20261209020000_flyer_dedup_engine.sql first (submit_flyer)';
+  end if;
 end $$;
 
 create schema if not exists he_private;
@@ -358,10 +370,18 @@ begin
     raise exception 'No such connection' using errcode = 'P0002', detail = 'not_found';
   end if;
   delete from he_private.social_tokens where connection_id = p_id;
-  select coalesce(jsonb_agg(m->>'key') filter (where m->>'key' is not null), '[]') into keys
-    from public.social_import_items i, jsonb_array_elements(i.media) m where i.connection_id = p_id and i.status <> 'published';
+  select coalesce(jsonb_agg(distinct m->>'key') filter (where m->>'key' is not null), '[]') into keys
+    from public.social_import_items i, jsonb_array_elements(case when jsonb_typeof(i.media) = 'array' then i.media else '[]' end) m
+   where i.connection_id = p_id and i.status <> 'published';
   delete from public.social_import_items where connection_id = p_id and status <> 'published';
   get diagnostics n = row_count;
+  -- The API deletes the returned keys right away (not through the sweep), so drop every key that is still used: by a published
+  -- item of this connection, by an event (e.g. an imported flyer published but never linked with link_import_item_event), or by
+  -- event_media. Such a file is left to the sweep, which deletes it later only once nothing references it. Rows already queued by
+  -- discard_uploads for a file that is now unused are pulled forward (grace period over) so the next sweep removes it.
+  select coalesce(jsonb_agg(k), '[]') into keys from jsonb_array_elements_text(keys) k where not public.he_storage_referenced(k);
+  update public.storage_cleanup sc set not_before = least(sc.not_before, now())
+   where sc.done_at is null and sc.path in (select jsonb_array_elements_text(keys));
   update public.social_connections set status = 'revoked', disconnected_at = now(), sync_requested_at = null, updated_at = now() where id = p_id;
   return jsonb_build_object('id', p_id, 'platform', c.platform, 'account_id', c.account_id, 'page_id', c.page_id, 'auth_kind', c.auth_kind,
                             'items_deleted', n, 'storage_keys', keys, 'was', c.status);
@@ -440,6 +460,74 @@ begin
    where confirmation_code = p_code;
   return jsonb_build_object('confirmation_code', p_code, 'connections_deleted', nc, 'items_deleted', ni, 'storage_keys', keys, 'connections', conns);
 end $$;
+
+-- ───────────── 7. storage cleanup vs imported flyers ─────────────
+-- The sweep (api/storage-sweep.js -> storage_cleanup_due) asks he_storage_referenced(path) before deleting a queued file.
+-- Imported flyer copies (social_import_items.media[].key) are referenced as long as their item exists, whatever its status
+-- (new / dismissed / drafted / published; a dismissed item can be restored). So the app's discard_uploads (duplicate,
+-- nothing new, cancelled ask) may queue an imported copy, and the sweep closes that row with kept_reason 'still referenced'.
+-- The import owns these files: they are deleted by disconnect / Meta data deletion (social_connection_disconnect above),
+-- unless an event or event_media still uses them.
+-- Same as 20261210000000_r2_media.sql, plus the social_import_items clause.
+create or replace function public.he_storage_referenced(p_path text) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.events e where e.flyer_url like '%/flyers/' || p_path or e.flyer_media_url like '%/flyers/' || p_path
+                                                  or e.flyer_url like '%/' || p_path or e.flyer_media_url like '%/' || p_path
+                                                  or p_path = any (e.flyer_storage_paths))
+      or exists (select 1 from public.event_media m where m.status <> 'rejected'
+                   and (m.url like '%/flyers/' || p_path or m.poster_url like '%/flyers/' || p_path
+                        or m.url like '%/' || p_path or m.poster_url like '%/' || p_path or p_path = any (m.storage_paths)))
+      or (p_path is not null and exists (select 1 from public.social_import_items i,
+                                                jsonb_array_elements(case when jsonb_typeof(i.media) = 'array' then i.media else '[]' end) m
+                                          where m->>'key' = p_path))
+$$;
+revoke all on function public.he_storage_referenced(text) from public, anon, authenticated;
+
+-- ───────────── 8. storage_paths without a fingerprint ─────────────
+-- submit_flyer (7 arguments, 20261209020000) records the caller's bucket objects of the posted flyer
+-- (events.flyer_storage_paths / event_media.storage_paths) only from p_fp->'storage_paths'. When fingerprinting fails the app may
+-- send p_fp = null, and an imported copy would then never be tracked for later cleanup (flyer replaced / promo removed).
+-- An 8th argument is not possible without ambiguity problems: PostgreSQL requires parameters after a defaulted one to have
+-- defaults, and an 8-arg overload whose last parameter has a default makes 7-argument calls ambiguous.
+-- So the 7-arg submit_flyer is RENAMED to he_private.submit_flyer_core (same oid: its body, owner and grants are kept) and a new
+-- public.submit_flyer with the SAME 7-argument signature takes its place. It merges p_event->'storage_paths' (a JSON array of
+-- paths) into p_fp.storage_paths and calls the core. Calls without that key behave exactly as before. Only paths in the caller's
+-- own u/<auth.uid()>/ folder are kept (same rule as he_store_primary_fp). publish_event ignores unknown p_event keys, so
+-- storage_paths is never written to the events row.
+do $$
+begin
+  if to_regprocedure('he_private.submit_flyer_core(jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)') is null then
+    alter function public.submit_flyer(jsonb, jsonb, jsonb, jsonb, jsonb, jsonb, jsonb) set schema he_private;
+    alter function he_private.submit_flyer(jsonb, jsonb, jsonb, jsonb, jsonb, jsonb, jsonb) rename to submit_flyer_core;
+  end if;
+end $$;
+
+create or replace function public.submit_flyer(
+  p_event jsonb, p_venue jsonb default null, p_people jsonb default '[]'::jsonb, p_corrections jsonb default '[]'::jsonb,
+  p_fp jsonb default null, p_extracted jsonb default null, p_choice jsonb default null)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare fp jsonb := p_fp; uid text := coalesce(auth.uid()::text, ''); own text[]; merged jsonb;
+begin
+  if jsonb_typeof(p_event->'storage_paths') = 'array' then
+    select coalesce(array_agg(distinct x), '{}') into own
+      from jsonb_array_elements_text(p_event->'storage_paths') x
+     where uid <> '' and x ~ ('^u/' || uid || '/[A-Za-z0-9._~%@+-]{1,200}$');
+    if own <> '{}' then
+      if fp is null or jsonb_typeof(fp) <> 'object' then fp := '{}'::jsonb; end if;
+      select coalesce(jsonb_agg(v order by o), '[]') into merged from (
+        select v, min(o) o from (
+          select e.v, e.o from jsonb_array_elements(case when jsonb_typeof(fp->'storage_paths') = 'array' then fp->'storage_paths' else '[]' end)
+                                              with ordinality e(v, o)
+          union all
+          select to_jsonb(p), 1000 + n from unnest(own) with ordinality u(p, n)
+        ) s group by v) d;
+      fp := fp || jsonb_build_object('storage_paths', merged);
+    end if;
+  end if;
+  return he_private.submit_flyer_core(p_event, p_venue, p_people, p_corrections, fp, p_extracted, p_choice);
+end $$;
+revoke all on function public.submit_flyer(jsonb, jsonb, jsonb, jsonb, jsonb, jsonb, jsonb) from public, anon;
+grant execute on function public.submit_flyer(jsonb, jsonb, jsonb, jsonb, jsonb, jsonb, jsonb) to authenticated, service_role;
 
 -- ───────────── grants ─────────────
 revoke all on function public.he_si_need_user(), public.my_social_connections(),

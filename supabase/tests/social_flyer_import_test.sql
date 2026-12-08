@@ -26,7 +26,7 @@ grant execute on function pg_temp.up(text, text, text, text) to service_role;
 create or replace function pg_temp.item(mid text, flyer boolean) returns jsonb language sql as $f$
   select jsonb_build_object('media_id', mid, 'source', 'post', 'media_type', 'IMAGE', 'permalink', 'https://www.instagram.com/p/' || mid || '/',
     'caption', 'Fri 12/18 doors 9pm', 'posted_at', '2026-12-05T20:00:00Z', 'is_flyer', flyer, 'flyer_score', case when flyer then 0.9 else 0.1 end,
-    'classify_method', 'heuristic', 'media', jsonb_build_array(jsonb_build_object('key', 'u/00000000-0000-4000-b000-000000000002/social/ig-' || mid || '-0.jpg',
+    'classify_method', 'heuristic', 'media', jsonb_build_array(jsonb_build_object('key', 'u/00000000-0000-4000-b000-000000000002/social-ig-' || mid || '-0.jpg',
     'url', 'https://media.example/u/x.jpg', 'mime', 'image/jpeg')))
 $f$;
 grant execute on function pg_temp.item(text, boolean) to service_role;
@@ -163,6 +163,86 @@ end $$;
 reset role;
 insert into public.user_roles (user_id, role) values ('00000000-0000-4000-b000-000000000002', 'promoter');
 
+-- ── G. storage cleanup: imported copies are protected while their item exists ──
+select pg_temp.as_user('authenticated', '00000000-0000-4000-b000-000000000002'); set local role authenticated;
+do $$
+declare o text := '00000000-0000-4000-b000-000000000002'; k2 text; k3 text; n int;
+begin
+  select m->>'key' into k2 from public.social_import_items i, jsonb_array_elements(i.media) m where i.id = (select v from ids where k = 'm2');
+  select m->>'key' into k3 from public.social_import_items i, jsonb_array_elements(i.media) m where i.id = (select v from ids where k = 'm3');
+  -- the app gives the upload back on duplicate / nothing_new / cancelled ask: still queued (same count as before) ...
+  n := public.discard_uploads(array[k2, k3, 'u/' || o || '/plain-upload.jpg', 'u/00000000-0000-4000-b000-000000000004/other.jpg']);
+  assert n = 3, 'discard_uploads queues own paths only, imported copies included: ' || n;
+  perform public.dismiss_import_item((select v from ids where k = 'm3'));
+end $$;
+reset role;
+update public.storage_cleanup set not_before = now() - interval '1 minute' where path like 'u/00000000-0000-4000-b000-000000000002/%';
+select pg_temp.as_user('service_role'); set local role service_role;
+do $$
+declare o text := '00000000-0000-4000-b000-000000000002'; paths text[];
+begin
+  select array_agg(path) into paths from public.storage_cleanup_due(100);
+  assert 'u/' || o || '/plain-upload.jpg' = any (paths), 'a normal unused upload is still swept: ' || paths;
+  assert not ('u/' || o || '/social-ig-m2-0.jpg' = any (paths)), 'imported copy (new item) kept';
+  assert not ('u/' || o || '/social-ig-m3-0.jpg' = any (paths)), 'imported copy (dismissed item) kept';
+end $$;
+reset role;
+do $$ begin
+  assert (select kept_reason from public.storage_cleanup where path = 'u/00000000-0000-4000-b000-000000000002/social-ig-m2-0.jpg' and done_at is not null) = 'still referenced', 'kept_reason';
+end $$;
+
+-- ── H. submit_flyer with p_event.storage_paths: tracked without a fingerprint, own folder only ──
+select pg_temp.as_user('authenticated', '00000000-0000-4000-b000-000000000002'); set local role authenticated;
+do $$
+declare o text := '00000000-0000-4000-b000-000000000002'; k2 text := 'u/00000000-0000-4000-b000-000000000002/social-ig-m2-0.jpg';
+        x jsonb; e uuid; sp text[];
+begin
+  -- fingerprinting failed: p_fp null, paths passed separately
+  x := public.submit_flyer(jsonb_build_object('title', 'Imported Night', 'event_date', '2026-12-20', 'venue', 'Club Import',
+         'flyer_url', 'https://abc.supabase.co/storage/v1/object/public/flyers/' || k2,
+         'storage_paths', jsonb_build_array(k2, 'u/00000000-0000-4000-b000-000000000004/social-ig-x-0.jpg', 'u/' || o || '/../escape.jpg', 'legacy/old.jpg')),
+       null, '[]'::jsonb, '[]'::jsonb, null, null, null);
+  assert x->>'action' = 'created', 'created with p_event.storage_paths: ' || x::text; e := (x->>'event_id')::uuid;
+  insert into ids values ('imp_ev', e);
+  sp := (select flyer_storage_paths from public.events where id = e);
+  assert sp = array[k2], 'only the caller''s own folder is recorded: ' || sp;
+  assert (select flyer_hash from public.events where id = e) is null, 'no fingerprint stored';
+  -- no storage_paths key: unchanged behaviour, no paths recorded when p_fp is null
+  x := public.submit_flyer(jsonb_build_object('title', 'Plain Night', 'event_date', '2027-01-20', 'venue', 'Club Plain',
+         'flyer_url', 'https://abc.supabase.co/storage/v1/object/public/flyers/u/' || o || '/plain2.jpg'));
+  assert x->>'action' = 'created', 'created via 7-arg: ' || x;
+  assert (select flyer_storage_paths from public.events where id = (x->>'event_id')::uuid) = '{}', 'without storage_paths: nothing recorded';
+end $$;
+reset role;
+-- promo path: imported copy added as a promo flyer to another event, fingerprint missing
+select pg_temp.as_user('service_role'); set local role service_role;
+do $$ begin
+  perform public.social_import_upsert_item((select v from ids where k = 'conn'), pg_temp.item('m4', true));
+end $$;
+reset role;
+select pg_temp.as_user('authenticated', '00000000-0000-4000-b000-000000000002'); set local role authenticated;
+do $$
+declare o text := '00000000-0000-4000-b000-000000000002'; k4 text := 'u/00000000-0000-4000-b000-000000000002/social-ig-m4-0.jpg'; x jsonb;
+begin
+  x := public.submit_flyer(jsonb_build_object('title', 'Other', 'event_date', '2026-12-19', 'venue', 'Hall',
+         'flyer_url', 'https://abc.supabase.co/storage/v1/object/public/flyers/' || k4, 'storage_paths', jsonb_build_array(k4)),
+       null, '[]'::jsonb, '[]'::jsonb, jsonb_build_object('flyer_media_type', 'image', 'storage_paths', jsonb_build_array('u/' || o || '/from-fp.jpg')),
+       null, jsonb_build_object('action', 'add_promo', 'event_id', 'dddddddd-0000-4000-8000-000000000001'));
+  assert x->>'action' in ('added_promo', 'pending'), 'promo with p_event.storage_paths: ' || x::text;
+  assert (select storage_paths @> array[k4, 'u/' || o || '/from-fp.jpg'] and cardinality(storage_paths) = 2 from public.event_media where id = (x->>'media_id')::uuid),
+    'promo row records p_fp paths + p_storage_paths: ' || (select storage_paths from public.event_media where id = (x->>'media_id')::uuid);
+end $$;
+reset role;
+select pg_temp.as_user('anon'); set local role anon;
+do $$ begin
+  assert not has_function_privilege('anon', 'public.submit_flyer(jsonb,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)', 'execute'), 'anon cannot call submit_flyer';
+end $$;
+reset role;
+do $$ begin
+  assert not has_schema_privilege('authenticated', 'he_private', 'usage') and not has_schema_privilege('anon', 'he_private', 'usage'),
+    'clients cannot reach the core directly (no usage on he_private)';
+end $$;
+
 -- ── F. disconnect + Meta data deletion ──
 select pg_temp.as_user('service_role'); set local role service_role;
 do $$
@@ -171,7 +251,10 @@ begin
   assert pg_temp.err(format($q$select public.social_connection_disconnect(%L, '00000000-0000-4000-b000-000000000004')$q$, (select v from ids where k = 'conn'))) = 'P0002:not_found',
     'only the owner (or an admin) disconnects';
   j := public.social_connection_disconnect((select v from ids where k = 'conn'), '00000000-0000-4000-b000-000000000002');
-  assert (j->>'items_deleted')::int = 2 and jsonb_array_length(j->'storage_keys') = 2, 'non-published items deleted with their keys: ' || j;
+  -- m2, m3, m4 deleted; m2's copy is the flyer of imp_ev (published without linking) and m4's copy is a promo flyer on
+  -- dddd...0001, so neither is returned for deletion. Only m3's unused copy is.
+  assert (j->>'items_deleted')::int = 3, 'non-published items deleted: ' || j::text;
+  assert j->'storage_keys' = '["u/00000000-0000-4000-b000-000000000002/social-ig-m3-0.jpg"]'::jsonb, 'only unused copies returned: ' || j::text;
   assert (select count(*) from public.social_import_items where connection_id = (select v from ids where k = 'conn')) = 1, 'published item kept';
   assert not exists (select 1 from he_private.social_tokens where connection_id = (select v from ids where k = 'conn')), 'token deleted';
   -- the account is free again
