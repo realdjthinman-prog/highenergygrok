@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import sharp from 'sharp'
-import handler from '../social-import/[action].js'
-import { authorizeUrl, importEnv, sealToken } from './socialImport.js'
+import handler, { offendingItem } from '../social-import/[action].js'
+import { authorizeUrl, importEnv, safeReturnTo, sealToken, signState, verifyState, withQuery } from './socialImport.js'
 import { GraphError } from './meta.js'
 import {
   captionIssue, contentHash, defaultCaption, evenTrim, frameFor, parseShareRequest, prepareImages, render, shareFailure, ShareError, FRAME_PORTRAIT,
@@ -325,3 +325,71 @@ const SHARE = { connection_ids: [IGC, FBC], items: [{ event_id: EV1 }, { flyer_k
   }
 }
 console.log('socialShare: all tests passed')
+
+// ── return_to on connect: allow-listed relative paths, carried in the signed state ──
+{
+  for (const ok of ['/me/events?share=1', '/profile', '/import', '/', '/me/calendar?tab=upcoming&x=1']) assert.equal(safeReturnTo(ok), ok, ok)
+  for (const no of ['//evil.example', '/\\evil.example', 'https://evil.example/me/events', 'me/events', '/admin/access', '/me/events#x', '/me/events?a=b%2Fc',
+                    '/../profile', '/me/events?', '/me/events?a=<b>', ' /profile', '/' + 'a'.repeat(300)]) assert.equal(safeReturnTo(no), null, no)
+  assert.equal(withQuery('/me/events?share=1', { connected: '2' }), '/me/events?share=1&connected=2')
+  assert.equal(withQuery('/import', { error: 'csrf' }), '/import?error=csrf')
+  const secret = 's'.repeat(40)
+  const st = signState({ userId: UID, provider: 'facebook', nonce: 'n1', returnTo: '/me/events?share=1' }, secret)
+  assert.equal(verifyState(st, { secret, cookieNonce: 'n1' }).returnTo, '/me/events?share=1')
+  assert.deepEqual([verifyState(st, { secret, cookieNonce: 'other' }).code, verifyState(st, { secret, cookieNonce: 'other' }).returnTo], ['csrf', '/me/events?share=1'])
+  assert.equal(verifyState(signState({ userId: UID, provider: 'facebook', nonce: 'n1' }, secret), { secret, cookieNonce: 'n1' }).returnTo, undefined)
+
+  const dryEnv = { ...ENV, META_IMPORT_DRY_RUN: '1' }
+  let o = await call(req('POST', '/api/social-import/connect', { body: { return_to: 'https://evil.example/' }, headers: auth }), { env: dryEnv, fetch: fakeNet().fetch, svc: fakeDb().svc })
+  assert.equal(o.statusCode, 400); assert.equal(o.json().error, 'validation')
+  o = await call(req('POST', '/api/social-import/connect', { body: { return_to: '/me/events?share=1' }, headers: auth }), { env: dryEnv, fetch: fakeNet().fetch, svc: fakeDb().svc })
+  assert.equal(o.statusCode, 200, o.body)
+  const state = new URL(o.json().url).searchParams.get('state')
+  const nonce = /he_si_csrf=([^;]+)/.exec(o.headers['set-cookie'])[1]
+  const cb = (qs, cookie) => call(req('GET', `/api/social-import/callback?${qs}`, { headers: cookie ? { cookie: `he_si_csrf=${cookie}` } : {} }), { env: dryEnv, fetch: fakeNet().fetch, svc: fakeDb().svc, store: store(), waitUntil: () => {} })
+  o = await cb(`error=access_denied&state=${encodeURIComponent(state)}`, nonce)
+  assert.equal(o.headers.location, 'https://highenergy.app/me/events?share=1&error=access_denied', 'denied -> return_to')
+  o = await cb(`code=DRYRUN&state=${encodeURIComponent(state)}`, 'wrong')
+  assert.equal(o.headers.location, 'https://highenergy.app/me/events?share=1&error=csrf', 'csrf -> return_to (signed state)')
+  o = await cb(`code=DRYRUN&state=${encodeURIComponent(state)}`, nonce)
+  assert.match(o.headers.location, /^https:\/\/highenergy\.app\/me\/events\?share=1&(connected=\d|error=[a-z_]+)$/, o.headers.location)
+  o = await call(req('POST', '/api/social-import/connect', { body: {}, headers: auth }), { env: dryEnv, fetch: fakeNet().fetch, svc: fakeDb().svc })
+  const s2 = new URL(o.json().url).searchParams.get('state')
+  o = await cb(`error=access_denied&state=${encodeURIComponent(s2)}`)
+  assert.equal(o.headers.location, 'https://highenergy.app/import?error=access_denied', 'no return_to -> default')
+}
+
+// ── status: flat share flags + connect_enabled ──
+{
+  let o = await call(req('GET', '/api/social-import/status', { headers: auth }), { env: { ...ENV, META_IMPORT_ENABLED: '' }, fetch: fakeNet().fetch })
+  let j = o.json()
+  assert.equal(j.enabled, false); assert.equal(j.share_enabled, true); assert.equal(j.share_dry_run, false); assert.equal(j.connect_enabled, true)
+  o = await call(req('GET', '/api/social-import/status', { headers: auth }), { env: { ...ENV, META_SHARE_ENABLED: '', META_IMPORT_ENABLED: '1', META_IMPORT_STATE_SECRET: '' }, fetch: fakeNet().fetch })
+  j = o.json()
+  assert.equal(j.share_enabled, false); assert.equal(j.connect_enabled, false, 'missing state secret')
+}
+
+// ── offending item in errors ──
+{
+  assert.deepEqual(offendingItem('{"event_id": "eeeeeeee-0000-4000-9000-000000000001"}'), { event_id: EV1 })
+  assert.deepEqual(offendingItem(`{"flyer_key": "u/${UID}/x.jpg"}`), { flyer_key: `u/${UID}/x.jpg` })
+  assert.equal(offendingItem('{"event_id": "nope"}'), null); assert.equal(offendingItem(''), null); assert.equal(offendingItem(null), null)
+  // the service RPC call fails the way PostgREST reports a raised exception: details = code, hint = offending item
+  const net = fakeNet()
+  const fetch = async (url, init) => new URL(url).pathname === '/rest/v1/rpc/social_share_begin'
+    ? new Response(JSON.stringify({ code: '22023', details: 'not_shareable', hint: `{"event_id": "${EV2}"}`, message: 'This event cannot be shared' }), { status: 400, headers: { 'content-type': 'application/json' } })
+    : net.fetch(url, init)
+  const svc = undefined
+  const o = await call(req('POST', '/api/social-import/share-preview', { body: { event_ids: [EV2] }, headers: auth }), { env: { ...ENV, SUPABASE_SERVICE_ROLE_KEY: 'svc' }, svc, fetch })
+  assert.equal(o.statusCode, 422)
+  assert.deepEqual(o.json().details, { event_id: EV2 })
+  assert.equal(o.json().error, 'not_shareable')
+}
+
+// ── item order: the picked order of `items` is kept (events and uploads interleaved) ──
+{
+  const r = parseShareRequest({ connection_ids: [IGC], items: [{ event_id: EV2 }, { flyer_key: `u/${UID}/a.jpg` }, { event_id: EV1 }] })
+  assert.deepEqual(r.items.map(i => i.id || i.key), [EV2, `u/${UID}/a.jpg`, EV1])
+  const e = parseShareRequest({ connection_ids: [IGC], event_ids: [EV2, EV1] })
+  assert.deepEqual(e.eventIds, [EV2, EV1])
+}

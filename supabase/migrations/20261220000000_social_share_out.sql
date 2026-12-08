@@ -171,12 +171,12 @@ begin
   -- events: own (admins: any), shareable (live, not hidden / cancelled / postponed, has a flyer)
   for e in select x.id, ev.owner_id, ev.id is not null as found, public.he_social_shareable(x.id) as ok
              from unnest(ev_ids) x(id) left join public.events ev on ev.id = x.id loop
-    if not e.found then raise exception 'No such event' using errcode = 'P0002', detail = 'not_found'; end if;
+    if not e.found then raise exception 'No such event' using errcode = 'P0002', detail = 'not_found', hint = jsonb_build_object('event_id', e.id)::text; end if;
     if not adm and e.owner_id is distinct from p_owner then
-      raise exception 'You can only share your own events' using errcode = '42501', detail = 'not_event_owner';
+      raise exception 'You can only share your own events' using errcode = '42501', detail = 'not_event_owner', hint = jsonb_build_object('event_id', e.id)::text;
     end if;
     if not e.ok then
-      raise exception 'This event cannot be shared (hidden, cancelled, postponed, removed or no flyer)' using errcode = '22023', detail = 'not_shareable';
+      raise exception 'This event cannot be shared (hidden, cancelled, postponed, removed or no flyer)' using errcode = '22023', detail = 'not_shareable', hint = jsonb_build_object('event_id', e.id)::text;
     end if;
   end loop;
 
@@ -184,7 +184,7 @@ begin
   foreach k in array keys loop
     if k !~* '^u/[0-9a-f-]{36}/[A-Za-z0-9._~%@+\-]{1,200}\.(jpe?g|png|webp|avif|gif)$' or k like '%..%'
        or (not adm and split_part(k, '/', 2) <> p_owner::text) then
-      raise exception 'You can only share flyers you uploaded' using errcode = '42501', detail = 'flyer_not_yours';
+      raise exception 'You can only share flyers you uploaded' using errcode = '42501', detail = 'flyer_not_yours', hint = jsonb_build_object('flyer_key', k)::text;
     end if;
   end loop;
 

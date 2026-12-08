@@ -21,6 +21,11 @@ declare st text; dt text; msg text;
 begin execute sql; return null;
 exception when others then get stacked diagnostics st = returned_sqlstate, dt = pg_exception_detail, msg = message_text;
   return st || ':' || coalesce(nullif(dt, ''), msg); end $f$;
+create or replace function pg_temp.hint(sql text) returns text language plpgsql as $f$
+declare h text;
+begin execute sql; return null;
+exception when others then get stacked diagnostics h = pg_exception_hint; return h; end $f$;
+grant execute on function pg_temp.hint(text) to service_role;
 grant execute on function pg_temp.err(text) to anon, authenticated, service_role;
 create temp table ids (k text primary key, v uuid); grant all on ids to anon, authenticated, service_role;
 create or replace function pg_temp.up(owner text, platform text, acct text, scopes text) returns uuid language plpgsql as $f$
@@ -84,6 +89,11 @@ begin
   assert pg_temp.begin_err(p, pg_temp.req(array[ig], '["eeeeeeee-0000-4000-9000-000000000001","eeeeeeee-0000-4000-9000-000000000001"]')) = '22023:validation', 'duplicate item';
   assert pg_temp.begin_err(p, pg_temp.req(array[ig], '["eeeeeeee-0000-4000-9000-000000000003"]')) = '42501:not_event_owner', 'someone else''s event';
   assert pg_temp.begin_err(p, pg_temp.req(array[ig], '["eeeeeeee-0000-4000-9000-000000000004"]')) = '22023:not_shareable', 'cancelled';
+  -- the offending item comes back in the HINT (the API returns it as details.event_id / details.flyer_key)
+  assert pg_temp.hint(format('select public.social_share_begin(%L, %L)', p, pg_temp.req(array[ig], '["eeeeeeee-0000-4000-9000-000000000003"]'))) = '{"event_id": "eeeeeeee-0000-4000-9000-000000000003"}', 'owner hint';
+  assert pg_temp.hint(format('select public.social_share_begin(%L, %L)', p, pg_temp.req(array[ig], '["eeeeeeee-0000-4000-9000-000000000004"]'))) = '{"event_id": "eeeeeeee-0000-4000-9000-000000000004"}', 'shareable hint';
+  assert pg_temp.hint(format('select public.social_share_begin(%L, %L)', p, pg_temp.req(array[ig], '["eeeeeeee-0000-4000-9000-0000000000ff"]'))) = '{"event_id": "eeeeeeee-0000-4000-9000-0000000000ff"}', 'not found hint';
+  assert pg_temp.hint(format('select public.social_share_begin(%L, %L)', p, pg_temp.req(array[ig], '[]', '["u/00000000-0000-4000-c000-000000000004/x.jpg"]'))) = '{"flyer_key": "u/00000000-0000-4000-c000-000000000004/x.jpg"}', 'flyer hint';
   assert pg_temp.begin_err(p, pg_temp.req(array[ig], '[]', '["u/00000000-0000-4000-c000-000000000004/x.jpg"]')) = '42501:flyer_not_yours', 'other folder';
   assert pg_temp.begin_err(p, pg_temp.req(array[ig], '[]', '["u/00000000-0000-4000-c000-000000000002/x.mp4"]')) = '42501:flyer_not_yours', 'not an image';
   assert pg_temp.begin_err(p, pg_temp.req(array[ig], '[]', '["legacy/storage/flyers/x.jpg"]')) = '42501:flyer_not_yours', 'legacy key';
@@ -161,6 +171,16 @@ begin
   assert pg_temp.err('update public.social_shares set status = ''posted''') like '42501:%', 'no client writes';
 end $$;
 reset role;
+-- a user who lost create access still reads their own share history and connections
+delete from public.user_roles where user_id = '00000000-0000-4000-c000-000000000002';
+select pg_temp.as_user('authenticated', '00000000-0000-4000-c000-000000000002'); set local role authenticated;
+do $$ begin
+  assert not public.he_can_create(auth.uid()), 'no create access now';
+  assert (select count(*) from public.my_shares()) > 0, 'my_shares works without create access';
+  assert (select count(*) from public.my_share_connections()) = 3, 'my_share_connections works without create access';
+end $$;
+reset role;
+insert into public.user_roles (user_id, role) values ('00000000-0000-4000-c000-000000000002', 'promoter');
 select pg_temp.as_user('authenticated', '00000000-0000-4000-c000-000000000004'); set local role authenticated;
 do $$ begin
   assert (select count(*) from public.my_shares()) = 0 and (select count(*) from public.social_shares) = 0, 'others see nothing';

@@ -26,7 +26,7 @@ import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } fro
 import { redact } from '../_lib/meta.js'
 import {
   authorizeUrl, checkSignature, confirmationCode, csrfCookie, fbScopes, igScopes, importEnv, newNonce, openToken, parseSignedRequest, readCookie,
-  CSRF_COOKIE, safeEqual, sealToken, signState, verifyState, webhookTargets,
+  CSRF_COOKIE, RETURN_TO_PATHS, safeEqual, safeReturnTo, sealToken, signState, verifyState, webhookTargets, withQuery,
 } from '../_lib/socialImport.js'
 import {
   captionIssue, contentHash, defaultCaption, graphFor, parseShareRequest, prepareImages, publishPost, shareFailure, ShareError,
@@ -39,7 +39,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BUDGET_MS = 50000
 const SYNC_NOW_MIN_MS = 2 * 60 * 1000
 
-export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code } }
+export class ApiError extends Error {
+  constructor(status, code, message, details = null) { super(message); this.status = status; this.code = code; this.details = details }
+}
 
 // PostgREST error -> ApiError. Codes come from error.details (role-gated-create convention).
 const STATUS_FOR = { sign_in: 401, he_cannot_create: 403, not_found: 404, validation: 400, already_published: 409, already_linked: 409,
@@ -49,9 +51,18 @@ const STATUS_FOR = { sign_in: 401, he_cannot_create: 403, not_found: 404, valida
                      caption_too_long: 400, duplicate_share: 409, share_in_progress: 409, rate_limited: 429 }
 export function rpcError(fn, status, body) {
   const code = String(body?.details || '')
-  if (STATUS_FOR[code]) return new ApiError(STATUS_FOR[code], code, String(body?.message || code))
+  if (STATUS_FOR[code]) return new ApiError(STATUS_FOR[code], code, String(body?.message || code), offendingItem(body?.hint))
   if (status === 401 || body?.code === '42501' || /permission denied/i.test(String(body?.message || ''))) return new ApiError(403, 'forbidden', 'Not allowed')
   return new ApiError(502, 'db_error', `${fn} failed (${status})`)
+}
+
+// social_share_begin puts the offending item in the Postgres HINT as JSON: {"event_id": "..."} or {"flyer_key": "..."}.
+export function offendingItem(hint) {
+  if (typeof hint !== 'string' || !hint.startsWith('{')) return null
+  let j = null; try { j = JSON.parse(hint) } catch { return null }
+  if (j && typeof j.event_id === 'string' && UUID.test(j.event_id)) return { event_id: j.event_id }
+  if (j && typeof j.flyer_key === 'string' && j.flyer_key.length <= 260) return { flyer_key: j.flyer_key }
+  return null
 }
 
 function makeRpc(key, fetchImpl, asUser = false) {
@@ -158,7 +169,9 @@ const actions = {
     return { enabled: c.enabled, dry_run: c.dryRun, configured: c.configured, missing: c.missing, providers: ['facebook', ...(c.igLogin ? ['instagram'] : [])],
              classifier: c.useVision ? 'vision' : 'heuristic', webhook_ready: !!c.verifyToken, graph_version: c.version,
              share: { enabled: c.shareEnabled, dry_run: c.shareDryRun, max_per_day: c.shareMaxPerDay, max_items: 10, max_accounts: 4,
-                      scopes: { facebook: fbScopes(c), instagram: igScopes(c) } } }
+                      scopes: { facebook: fbScopes(c), instagram: igScopes(c) } },
+             // flat share flags; connect_enabled: POST connect works when import or share is on and Meta is configured
+             share_enabled: c.shareEnabled, share_dry_run: c.shareDryRun, connect_enabled: (c.enabled || c.shareEnabled) && c.configured }
   },
 
   async connect(req, ctx, res) {
@@ -169,8 +182,13 @@ const actions = {
     const provider = b.provider == null ? 'facebook' : String(b.provider)
     if (provider !== 'facebook' && provider !== 'instagram') throw new ApiError(400, 'validation', 'provider is facebook or instagram')
     if (provider === 'instagram' && !ctx.cfg.igLogin) throw new ApiError(400, 'provider_unavailable', 'Instagram Login is not set up; connect through Facebook')
+    let returnTo = null
+    if (b.return_to != null && b.return_to !== '') {
+      returnTo = safeReturnTo(b.return_to)
+      if (!returnTo) throw new ApiError(400, 'validation', `return_to must be one of ${RETURN_TO_PATHS.join(', ')} (optionally with a simple ?query)`)
+    }
     const nonce = newNonce()
-    const state = signState({ userId: user.id, provider, nonce, now: ctx.now() }, ctx.cfg.stateSecret)
+    const state = signState({ userId: user.id, provider, nonce, now: ctx.now(), returnTo }, ctx.cfg.stateSecret)
     const url = ctx.cfg.dryRun ? `${ctx.cfg.redirectUri}?code=DRYRUN&state=${encodeURIComponent(state)}` : authorizeUrl(ctx.cfg, { provider, state })
     res.setHeader('set-cookie', csrfCookie(nonce))
     return { url, provider, expires_in: 600, ...(ctx.cfg.dryRun ? { dry_run: true } : {}) }
@@ -178,12 +196,13 @@ const actions = {
 
   async callback(req, ctx, res) {
     method(req, 'GET')
-    const back = (q) => redirect(res, `${ctx.cfg.origin}${ctx.cfg.returnPath}?${new URLSearchParams(q)}`, csrfCookie(''))
+    const q = new URL(req.url, 'http://local').searchParams
+    const v = verifyState(q.get('state') || '', { secret: ctx.cfg.stateSecret, cookieNonce: readCookie(req, CSRF_COOKIE), now: ctx.now() })
+    // return_to (allow-listed, carried in the signed state) when there is one, else META_IMPORT_RETURN_PATH; connected / error appended
+    const back = (qq) => redirect(res, `${ctx.cfg.origin}${withQuery(v.returnTo || ctx.cfg.returnPath, qq)}`, csrfCookie(''))
     if (!ctx.cfg.enabled && !ctx.cfg.shareEnabled) return back({ error: 'import_disabled' })
     if (!ctx.cfg.configured) return back({ error: 'meta_not_configured' })
-    const q = new URL(req.url, 'http://local').searchParams
     if (q.get('error')) return back({ error: q.get('error') === 'access_denied' ? 'access_denied' : 'meta_error' })
-    const v = verifyState(q.get('state') || '', { secret: ctx.cfg.stateSecret, cookieNonce: readCookie(req, CSRF_COOKIE), now: ctx.now() })
     if (!v.ok) return back({ error: v.code })
     const code = q.get('code') || ''
     if (!code || code.length > 2000) return back({ error: 'no_code' })
@@ -474,7 +493,7 @@ export default async function handler(req, res, deps = {}) {
     const out = await fn(req, ctx, res)
     if (out !== undefined && !res.writableEnded) return sendJson(res, 200, out)
   } catch (e) {
-    if (e instanceof ApiError) return sendJson(res, e.status, { error: e.code, message: e.message })
+    if (e instanceof ApiError) return sendJson(res, e.status, { error: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) })
     ctx.log({ action, error: redact(String(e?.message || e)).slice(0, 300) })
     return sendJson(res, 500, { error: 'server_error', message: 'Something went wrong' })
   }

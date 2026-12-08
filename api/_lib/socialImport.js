@@ -77,9 +77,27 @@ export function safeEqual(a, b) {
 // ── OAuth state + CSRF nonce ──
 export function newNonce() { return b64u(randomBytes(18)) }
 
-export function signState({ userId, provider, nonce, now = Date.now() }, secret) {
+// Where the OAuth callback may send the browser back to (POST connect {return_to}). Same-origin relative paths only, from
+// this list; an optional query of simple key=value pairs (e.g. ?share=1). No fragments, no //, no encoded slashes.
+export const RETURN_TO_PATHS = ['/', '/import', '/profile', '/me/events', '/me/calendar', '/calendar', '/create']
+export function safeReturnTo(raw) {
+  if (typeof raw !== 'string' || !raw || raw.length > 200) return null
+  if (!raw.startsWith('/') || raw.startsWith('//') || /[\\#\s]/.test(raw) || /%2f|%5c|%0d|%0a/i.test(raw) || raw.includes('..')) return null
+  const qi = raw.indexOf('?')
+  const path = qi < 0 ? raw : raw.slice(0, qi)
+  const query = qi < 0 ? '' : raw.slice(qi + 1)
+  if (!RETURN_TO_PATHS.includes(path)) return null
+  if (qi >= 0) {
+    if (!query) return null
+    for (const kv of query.split('&')) if (!/^[A-Za-z0-9_-]{1,40}(=[A-Za-z0-9._~-]{0,80})?$/.test(kv)) return null
+  }
+  return raw
+}
+export const withQuery = (path, q) => `${path}${path.includes('?') ? '&' : '?'}${new URLSearchParams(q)}`
+
+export function signState({ userId, provider, nonce, now = Date.now(), returnTo = null }, secret) {
   if (!secret || secret.length < 32) throw new Error('META_IMPORT_STATE_SECRET must be at least 32 characters')
-  const payload = b64u(JSON.stringify({ u: userId, p: provider, n: nonce, t: now }))
+  const payload = b64u(JSON.stringify({ u: userId, p: provider, n: nonce, t: now, ...(returnTo ? { r: returnTo } : {}) }))
   return `${payload}.${b64u(createHmac('sha256', secret).update(payload).digest())}`
 }
 
@@ -91,9 +109,12 @@ export function verifyState(state, { secret, cookieNonce, now = Date.now(), ttl 
   let p
   try { p = JSON.parse(unb64u(payload).toString('utf8')) } catch { return { ok: false, code: 'bad_state' } }
   if (!p || !/^[0-9a-f-]{36}$/i.test(p.u || '') || !PROVIDERS.includes(p.p) || typeof p.n !== 'string' || !Number.isFinite(p.t)) return { ok: false, code: 'bad_state' }
-  if (now - p.t > ttl || p.t - now > 60_000) return { ok: false, code: 'state_expired' }
-  if (!safeEqual(p.n, cookieNonce)) return { ok: false, code: 'csrf' }
-  return { ok: true, userId: p.u, provider: p.p, nonce: p.n }
+  const returnTo = typeof p.r === 'string' ? safeReturnTo(p.r) : null
+  const rt = returnTo ? { returnTo } : {}
+  if (now - p.t > ttl || p.t - now > 60_000) return { ok: false, code: 'state_expired', ...rt }
+  // returnTo is kept on csrf / expiry failures too: the state is signed by us, so it is safe to use for the redirect only
+  if (!safeEqual(p.n, cookieNonce)) return { ok: false, code: 'csrf', ...rt }
+  return { ok: true, userId: p.u, provider: p.p, nonce: p.n, ...rt }
 }
 
 export function readCookie(req, name) {

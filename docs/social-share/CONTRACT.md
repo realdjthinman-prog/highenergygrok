@@ -18,6 +18,9 @@ stays at 6 of the Hobby plan's 12.
 
 ## Multi-select rules
 
+**Events-only v1 is fine.** `event_ids` / `items: [{event_id}]` work without any `flyer_key`. `flyer_key` support stays in the
+backend for later.
+
 | picked | Instagram | Facebook Page |
 |---|---|---|
 | 1 flyer / event | single image post | single photo post (`/photos`) |
@@ -27,6 +30,9 @@ stays at 6 of the Hobby plan's 12.
 Other limits:
 - 1-4 accounts per share. One post per account.
 - Items keep the order they were picked in. That's the carousel order, the album order and the caption order.
+  - Send `items` to control the order across events and uploads.
+  - `event_ids` + `flyer_keys` puts all events first, then all uploads.
+  - Each list keeps its own order, and the SQL keeps that order too.
 - Mix events and uploads freely.
 - Same item twice → `validation`.
 
@@ -118,8 +124,13 @@ Base: `/api/social-import/`. Auth: `Authorization: Bearer <Supabase access token
 ```json
 { "...import fields": "...",
   "share": { "enabled": true, "dry_run": false, "max_per_day": 25, "max_items": 10, "max_accounts": 4,
-             "scopes": { "facebook": ["pages_show_list", "...", "pages_manage_posts", "instagram_content_publish"], "instagram": ["instagram_business_basic", "instagram_business_content_publish"] } } }
+             "scopes": { "facebook": ["pages_show_list", "...", "pages_manage_posts", "instagram_content_publish"], "instagram": ["instagram_business_basic", "instagram_business_content_publish"] } },
+  "share_enabled": true, "share_dry_run": false, "connect_enabled": true }
 ```
+- `enabled` / `dry_run` (top level) are **import**.
+- `share_enabled` / `share_dry_run` are share out, the same values as `share.enabled` / `share.dry_run`.
+- `connect_enabled` is true when `POST connect` works: import **or** share is on, and the Meta app is configured.
+- So a Profile card that offers Connect / Reconnect should key off `connect_enabled`, not `enabled`.
 
 ### `POST share-preview` (creator)
 Request:
@@ -193,6 +204,12 @@ Order of work:
   - Use it to show Share / Reconnect per account.
 - Table `social_shares`: select-only through RLS (own rows; admins all). No client writes.
 
+Notes:
+- `my_share_connections().id` is `social_connections.id`, the same id `my_social_connections` returns. Use it in
+  `connection_ids`.
+- Neither `my_shares` nor `my_share_connections` checks create access. Any signed-in user gets their own rows; users without
+  access simply have none. Sharing itself (`share-preview`, `share`) needs `he_can_create`.
+
 `unknown` means a row stayed in `posting` for more than 15 minutes (the function died mid-call). Meta may or may not have
 published it: the user should check the account. A later `posted` still wins.
 
@@ -204,7 +221,7 @@ published it: the user should check the account. A later `posted` still wins.
 | `he_cannot_create` | 403 | not admin / approved promoter / venue |
 | `share_disabled` | 503 | `META_SHARE_ENABLED` off |
 | `meta_not_configured` | 503 | app id / secret / state secret / token key missing |
-| `validation` | 400 | body shape: 0 or > 4 accounts, 0 or > 10 items, duplicates, bad key format, bad idempotency key |
+| `validation` | 400 | body shape: 0 or > 4 accounts, 0 or > 10 items, duplicates, bad key format, bad idempotency key, bad `return_to` |
 | `caption_too_long` | 400 | IG > 2200, FB > 5000 |
 | `too_many_hashtags` | 400 | IG > 30 hashtags |
 | `connection_not_found` | 404 | not your connection (or gone) |
@@ -222,6 +239,32 @@ published it: the user should check the account. A later `posted` still wins.
 | per post: `meta_timeout` | | IG still processing the images after the wait. Nothing published; retry later |
 | per post: `meta_error` | | other Graph error, e.g. IG container `ERROR`. Nothing is published with fewer slides |
 | per post: `out_of_time` | | not reached within the function budget. Nothing posted |
+
+**Offending item.** When one picked item causes the error (`not_found`, `not_event_owner`, `not_shareable`, `flyer_not_yours`),
+the response also carries that item:
+```json
+{ "error": "not_shareable", "message": "This event cannot be shared (hidden, cancelled, postponed, removed or no flyer)",
+  "details": { "event_id": "uuid" } }
+```
+or `"details": { "flyer_key": "u/<id>/…" }`. `details` is only present for these four codes. The first offending item in the
+picked order is reported.
+
+## Connect with a return path (`return_to`)
+
+`POST /api/social-import/connect { provider?, return_to? }` (creator):
+- `return_to` is carried in the **signed** OAuth state.
+- The callback redirects to `https://highenergy.app<return_to>`, adding `?connected=n[&skipped=…]` or `?error=code`. If
+  `return_to` already has a query, they are appended with `&`, e.g. `/me/events?share=1&connected=1`.
+- Without `return_to`, the behaviour is as before: `META_IMPORT_RETURN_PATH` (default `/import`).
+- Allowed (`safeReturnTo`): the paths `/`, `/import`, `/profile`, `/me/events`, `/me/calendar`, `/calendar`, `/create`, each
+  optionally followed by `?<key>[=<value>]` pairs. Keys are `[A-Za-z0-9_-]{1,40}`; values are `[A-Za-z0-9._~-]{0,80}`.
+- Refused with `400 validation`:
+  - absolute URLs and protocol-relative `//…`;
+  - backslashes, fragments (`#`), `..`;
+  - encoded `/`, `\`, CR or LF;
+  - any path not on the list.
+- Errors that happen after Meta returns a signed state (access denied, csrf, expired) also go back to `return_to`. A state
+  whose signature doesn't check out goes to the default path.
 
 ## Reconnect flow
 
@@ -253,6 +296,16 @@ With `META_SHARE_ENABLED` off:
 
 Connect also works when only share is on (`META_IMPORT_ENABLED` off). Then the callback doesn't subscribe the Page webhook and
 doesn't start a sync.
+
+## Duplicate guard vs retries
+
+The 24 h duplicate guard matches rows for that connection with the same content hash and status **`posting`, `posted` or
+`unknown`**.
+- **Failed rows don't block.** A retry of a failed account with a new idempotency key goes through.
+- **`unknown` blocks on purpose.** The outcome is unknown, so the UI should ask "check the account first" and offer
+  `allow_repeat: true`.
+- **Retrying only the failed accounts:** send just those `connection_ids`, with a new idempotency key. Re-sending the whole
+  request would hit `duplicate_share` for the accounts that already posted.
 
 ## Dry run
 
