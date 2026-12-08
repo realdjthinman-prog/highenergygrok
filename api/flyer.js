@@ -23,6 +23,12 @@
 //          Save can fetch the bytes. Only a storage.googleapis.com target is followed (no open redirect).
 //          ?s=...&raw=1 redirects to the public Supabase file (no poster substitution).
 //
+//   GET /api/flyer?r=<key>&og=1
+//       -> the link-preview picture (og:image of /e/<id>, built by middleware.js): a baseline JPEG, long edge <= 800 px,
+//          under ~250 KB, flattened on the app's dark background. WhatsApp (and some others) drop or shrink thumbnails
+//          over ~300 KB, and many flyers are 400-500 KB+; the JPEG keeps the whole flyer, never cropped. Works with
+//          u= / s= / r= like the rest.
+//
 // Always fetches the FULL-SIZE original (never the old app's "-thumb.webp" 800px thumbnail), then builds a WebP at
 // the requested width with sharp. The width snaps up to one of WIDTHS and is never larger than the source (no
 // upscaling), so small originals just come back at their own size. Only a fixed set of paths on highenergy.app and
@@ -40,6 +46,12 @@ const DEFAULT_W = 960
 const QUALITY = 78
 const MAX_BYTES = 25 * 1024 * 1024
 const FN_LIMIT = 4_400_000 // Vercel function responses are capped at ~4.5 MB
+// Link-preview picture (og=1): long edge in px, byte budget, and the JPEG qualities / edges tried until it fits.
+export const OG_EDGE = 800
+export const OG_MAX_BYTES = 250 * 1024
+export const OG_BG = '#080808'
+const OG_QUALITIES = [84, 76, 68, 60, 52, 44]
+const OG_EDGES = [OG_EDGE, 680, 560, 480]
 
 function r2Base(env = process.env) {
   const b = String(env.R2_PUBLIC_BASE || '').replace(/\/+$/, '')
@@ -68,11 +80,12 @@ export function parseRequest(reqUrl) {
   const w = snapWidth(q.get('w'))
   const download = q.get('download') === '1'
   const raw = q.get('raw') === '1'
+  const og = q.get('og') === '1' && !download && !raw
   const name = (q.get('name') || 'flyer').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'flyer'
   const u = q.get('u')
   if (u != null) {
     if (!ALLOWED.test(u) || u.includes('..') || u.includes('//') || THUMB.test(u)) return null
-    return { url: ORIGIN + u, key: u, w, download, name, raw }
+    return { url: ORIGIN + u, key: u, w, download, name, raw, og }
   }
   const r = q.get('r')
   if (r != null) {
@@ -80,7 +93,7 @@ export function parseRequest(reqUrl) {
     const key = posterKeyForVideo(r)
     const base = r2Base()
     const fallback = key.startsWith('legacy/') ? ORIGIN + key.slice(6) : SUPABASE_FLYERS + key
-    return { url: base ? `${base}/${key}` : fallback, key, w, download, name }
+    return { url: base ? `${base}/${key}` : fallback, key, w, download, name, og }
   }
   const s = q.get('s')
   if (s != null) {
@@ -88,7 +101,7 @@ export function parseRequest(reqUrl) {
     // A video flyer is stored as <stem>.mp4 plus <stem>-poster.jpg; asking the proxy for the video gives the poster.
     // (An animated GIF / WebP is resized by sharp as its first frame, i.e. also a still poster.)
     const key = raw ? s : posterKeyForVideo(s)
-    return { url: SUPABASE_FLYERS + key, key, w, download, name, raw }
+    return { url: SUPABASE_FLYERS + key, key, w, download, name, raw, og }
   }
   return null
 }
@@ -100,6 +113,22 @@ export const CACHE = 'public, max-age=31536000, s-maxage=31536000, stale-while-r
 export const RAW_CACHE = 'public, max-age=600, s-maxage=1800'
 export const RAW_TARGET = /^https:\/\/storage\.googleapis\.com\/[^\s]+$/
 const EXT = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' }
+
+// The link-preview JPEG: whole flyer (fit inside OG_EDGE x OG_EDGE, never cropped or enlarged), flattened on the dark
+// background (transparent PNGs), baseline (the most compatible for crawlers), and under OG_MAX_BYTES by lowering the
+// quality first, then the size. -> { data, width, height }
+export async function encodeOgJpeg(sharp, input, { maxBytes = OG_MAX_BYTES } = {}) {
+  let last = null
+  for (const edge of OG_EDGES) {
+    const base = sharp(input, { failOn: 'none' }).rotate().resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true, kernel: 'lanczos3' }).flatten({ background: OG_BG })
+    for (const quality of OG_QUALITIES) {
+      const { data, info } = await base.clone().jpeg({ quality, progressive: false, optimiseCoding: true, chromaSubsampling: '4:2:0' }).toBuffer({ resolveWithObject: true })
+      last = { data, width: info.width, height: info.height }
+      if (data.length <= maxBytes) return last
+    }
+  }
+  return last
+}
 
 export default async function handler(req, res) {
   const parsed = parseRequest(req.url)
@@ -149,6 +178,20 @@ export default async function handler(req, res) {
         'cross-origin-resource-policy': 'cross-origin',
         'x-content-type-options': 'nosniff',
       })
+    }
+
+    if (parsed.og) {
+      try {
+        const sharp = (await import('sharp')).default
+        const o = await encodeOgJpeg(sharp, body)
+        return send(200, o.data, {
+          'content-type': 'image/jpeg',
+          'cache-control': CACHE,
+          'cross-origin-resource-policy': 'cross-origin',
+          'x-content-type-options': 'nosniff',
+          'x-og-size': `${o.width}x${o.height}`,
+        })
+      } catch { return send(502, 'Preview image failed', { 'content-type': 'text/plain', 'cache-control': 'public, s-maxage=60' }) }
     }
 
     let outType = type

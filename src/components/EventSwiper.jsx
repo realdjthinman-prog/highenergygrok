@@ -22,6 +22,7 @@ import ShareFloat from './ShareFloat'
 import TicketSheet from './TicketSheet'
 import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
+import { shareOnWhatsApp } from '../lib/whatsappShare'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
 import StickyHeadingBar from './StickyHeadingBar'
@@ -282,6 +283,15 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
     else setNotice('')
   }, [say])
 
+  // WhatsApp: the event's name, date, venue and link in one message; WhatsApp builds the picture card from the link.
+  // Called straight from the tap, so the new tab opens before any await (pop-up blockers allow it).
+  const whatsApp = useCallback(async (ev) => {
+    markCueSeen()
+    const r = await shareOnWhatsApp([ev])
+    if (r === 'copied') say('WhatsApp didn’t open. The message is copied; paste it in WhatsApp')
+    else if (r === 'blocked' || r === 'empty') say('Couldn’t open WhatsApp. Allow pop-ups and try again')
+  }, [markCueSeen, say])
+
   const copyLink = useCallback(async (ev) => {
     const ok = await copyText(buildEventShare(ev, new Date()).copyText)
     say(ok ? 'Copied' : 'Couldn’t copy the link')
@@ -393,6 +403,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                   onFriend={() => share(actEv)}
                   onSave={() => saveImage(actEv)}
                   onCopy={() => copyLink(actEv)}
+                  onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
                   onClose={closeShare}
                   onExited={onShareExited}
                   returnFocusRef={shareBtnRef}

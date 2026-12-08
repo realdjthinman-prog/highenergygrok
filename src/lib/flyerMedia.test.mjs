@@ -140,13 +140,14 @@ const { renderPreviewHtml } = await import('../../middleware.js')
 const base = { id: 'abc', title: 'Promo Night', event_date: '2026-12-12', flyer_url: SB + '1-x-poster.jpg' }
 const html = (ev) => renderPreviewHtml({ ev, id: 'abc', origin: 'https://app.example', now: new Date('2026-12-01T12:00:00Z') })
 let h = html({ ...base, flyer_media_type: 'video', flyer_media_url: SB + '1-x.mp4' })
-assert.ok(h.includes(`<meta property="og:image" content="${SB}1-x-poster.jpg">`))
+const OGP = 'https://app.example/api/flyer?s=1-x-poster.jpg&amp;og=1' // og:image = our compressed copy of the poster
+assert.ok(h.includes(`<meta property="og:image" content="${OGP}">`))
 assert.ok(h.includes(`<meta property="og:video" content="${SB}1-x.mp4">`)); assert.ok(h.includes('og:video:type" content="video/mp4"'))
-assert.ok(h.includes(`twitter:image" content="${SB}1-x-poster.jpg"`))
+assert.ok(h.includes(`twitter:image" content="${OGP}"`))
 h = html({ ...base, flyer_media_type: 'video', flyer_media_url: SB + '1-x.mov' })
 assert.ok(h.includes('og:image') && !h.includes('og:video'), '.mov: poster only')
 h = html({ ...base, flyer_media_type: 'gif', flyer_media_url: SB + '1-x.gif' })
-assert.ok(h.includes(`og:image" content="${SB}1-x-poster.jpg"`) && !h.includes('og:video'), 'gif: poster only')
+assert.ok(h.includes(`og:image" content="${OGP}"`) && !h.includes('og:video'), 'gif: poster only')
 assert.ok(!html(base).includes('og:video'), 'image flyer unchanged')
 assert.equal(M.ogVideoUrl({ flyer_media_type: 'video', flyer_media_url: 'http://insecure/x.mp4' }), '')
 

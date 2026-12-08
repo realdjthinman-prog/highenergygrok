@@ -27,3 +27,5 @@ export const ExternalIcon = (p) => (<svg {...base} {...p}><path d="M14 4h6v6M20 
 export const ImportIcon = (p) => (<svg {...base} {...p}><path d="M12 3v11M8 10l4 4 4-4" /><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></svg>)
 export const LayersIcon = (p) => (<svg {...base} {...p}><rect x="8" y="8" width="12" height="12" rx="2.5" /><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8" /></svg>)
 export const ChevronRightIcon = (p) => (<svg {...base} {...p}><path d="m9 6 6 6-6 6" /></svg>)
+// WhatsApp: speech bubble with a handset, same stroke style as the other icons (not the filled brand logo).
+export const WhatsAppIcon = (p) => (<svg {...base} {...p}><path d="M4.2 19.8 5.3 16A8 8 0 1 1 8 18.7l-3.8 1.1Z" /><path d="M9.2 8.3c.3-.2.6-.1.8.2l.7 1.3c.1.3.1.5-.1.7l-.5.5c.4 1 1.3 1.9 2.4 2.4l.5-.6c.2-.2.5-.3.7-.1l1.3.7c.3.2.4.5.2.8-.4.7-1.1 1-1.8.8-2.3-.6-4.2-2.5-4.9-4.8-.2-.7.1-1.5.7-1.9Z" /></svg>)
