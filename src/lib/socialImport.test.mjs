@@ -45,3 +45,5 @@ assert.equal(roleErrorText('gate_unavailable'), importErrorText('gate_unavailabl
 assert.equal(parseReturn('?connected=0&skipped=account_taken').connected, 0)
 assert.deepEqual(parseReturn('?connected=0&skipped=account_taken').skipped, ['account_taken'])
 console.log('shared error tests ok')
+// no_pages may carry missing=<scopes not granted>; unknown params are ignored
+assert.deepEqual(parseReturn('?error=no_pages&missing=business_management%2Cpages_read_engagement'), { connected: 0, skipped: [], error: 'no_pages' })
