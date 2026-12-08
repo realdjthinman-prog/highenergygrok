@@ -99,9 +99,12 @@ function Row({ c, canCreate, onChanged, sc = null, onShareChanged }) {
 export default function ConnectedAccounts() {
   const auth = useAuth()
   const status = useImportStatus(!!auth.user)
-  const { conns, error: loadError, reload } = useConnections(!!auth.user && !!status?.enabled)
-  const [connectError, setConnectError] = useState('')
   const shareSt = useShareStatus(!!auth.user)
+  // the card keys off connect_enabled (POST connect works: import OR share on, Meta configured); share rows off share_enabled.
+  // Older /status bodies without connect_enabled fall back to the import flag.
+  const connectOn = !!(status && (typeof status.connect_enabled === 'boolean' ? status.connect_enabled : (shareSt?.connect_enabled || status.enabled)))
+  const { conns, error: loadError, reload } = useConnections(!!auth.user && connectOn)
+  const [connectError, setConnectError] = useState('')
   const shareOn = !!shareSt?.enabled
   const share = useShareConnections(!!auth.user && shareOn)
   const shareById = new Map((share.conns || []).map(s => [s.id, s]))
@@ -109,8 +112,8 @@ export default function ConnectedAccounts() {
   const lastShared = (share.conns || []).map(s => s.last_shared_at).filter(Boolean).sort().pop() || null
   const { hash } = useLocation()
   useEffect(() => { if (hash === '#accounts' && conns) document.getElementById('accounts')?.scrollIntoView({ block: 'start' }) }, [hash, conns])
-  if (!auth.user || !status) return null
-  if (!status.enabled && !conns?.length) return null // switched off: no entry point
+  if (!auth.user || !status || !shareSt) return null
+  if (!connectOn && !conns?.length) return null // connecting switched off: no entry point
   const latest = auth.access?.latest_request
   const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
   const canCreate = auth.canCreate

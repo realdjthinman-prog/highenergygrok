@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { shareImg } from '../../lib/socialShareApi'
 import { InstagramIcon, FacebookIcon, CloseIcon, ChevronRightIcon } from '../Icons'
-import { IG_MAX_HASHTAGS, countHashtags, captionLimit, sharePlatformName } from '../../lib/socialShare'
+import { IG_MAX_HASHTAGS, countHashtags, captionLimit, sharePlatformName, itemKey } from '../../lib/socialShare'
 
 // "How it will look" mocks. They are only an approximation of each app (labelled so), built from the same slides and
 // caption the share will send. Instagram: every slide is padded to 4:5 with a soft blurred copy of the flyer (never
@@ -69,7 +69,7 @@ export function FacebookPost({ items, account, caption }) {
 /** Slides in post order, one tap to select, then move or remove. Items keep the order they are listed in. */
 export function OrderStrip({ items, onMove, onRemove, disabled, flag = '' }) {
   const [sel, setSel] = useState(0)
-  const flagged = flag ? items.findIndex(i => i.event_id === flag) : -1
+  const flagged = flag ? items.findIndex(i => itemKey(i) === flag) : -1
   const at = Math.min(flagged >= 0 ? flagged : sel, items.length - 1)
   return (
     <section aria-label="Slide order" data-testid="order-strip">

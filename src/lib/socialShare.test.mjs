@@ -4,8 +4,9 @@ import {
   toggleItem, moveItem, pickNumber, itemKey, itemRequest, shareBlock,
   accountState, defaultAccountIds, toggleAccount, missingLine, postKind,
   countHashtags, captionIssue, captionLimit, newIdempotencyKey, summarizePosts, retryIds, resultTitle, groupShares, kindLabel,
+  shareOffendingItem, safeReturnTo, SHARE_RETURN_TO, normalizeShareStatus, SHARE_DEFAULT_PER_DAY, SHARE_MAX_ITEMS, SHARE_MAX_ACCOUNTS,
 } from './socialShare.js'
-import { SHARED_ERROR_COPY } from './errorCodes.js'
+import { SHARED_ERROR_COPY, parseErrorCode, parseOffendingItem } from './errorCodes.js'
 
 // every code in docs/social-share/CONTRACT.md has copy (request-level and per-post)
 for (const c of ['sign_in', 'he_cannot_create', 'share_disabled', 'meta_not_configured', 'validation', 'caption_too_long', 'too_many_hashtags', 'connection_not_found', 'connection_inactive', 'needs_reconnect', 'not_found', 'not_event_owner', 'not_shareable', 'flyer_not_yours', 'duplicate_share', 'share_in_progress', 'rate_limited', 'no_flyer', 'meta_rate_limited', 'meta_timeout', 'meta_error', 'out_of_time', 'gate_unavailable', 'network']) assert.ok(SHARE_KNOWN_ERRORS.includes(c), c)
@@ -70,4 +71,31 @@ assert.equal(summarizePosts([{ status: 'failed' }]).state, 'none')
 assert.equal(resultTitle(summarizePosts([{ status: 'posted' }, { status: 'posted' }])), 'Posted to 2 accounts')
 assert.equal(resultTitle(summarizePosts(posts)), 'Posted to 1 of 3')
 assert.equal(groupShares([{ id: '1', request_id: 'r', created_at: 'x' }, { id: '2', request_id: 'r' }, { id: '3', request_id: 's' }]).length, 2)
+
+// ---- Code Guardian 661502c ------------------------------------------------------------------------------------
+// shared parser: an OBJECT details (share-out offending item) is skipped; the code still comes from `error`
+assert.equal(parseErrorCode({ error: 'not_shareable', message: 'x', details: { event_id: 'e1' } }), 'not_shareable')
+assert.equal(parseErrorCode({ error: 'flyer_not_yours', details: { flyer_key: 'u/1/a.jpg' } }), 'flyer_not_yours')
+assert.equal(parseErrorCode({ details: 'sign_in', message: 'x' }), 'sign_in')            // RPC: string details still first
+assert.equal(parseErrorCode({ code: 'P0001', details: 'he_cannot_create' }), 'he_cannot_create')
+assert.equal(parseErrorCode({ code: 'validation' }), 'validation')
+assert.deepEqual(parseOffendingItem({ error: 'not_shareable', details: { event_id: 'e1' } }), { event_id: 'e1' })
+assert.deepEqual(parseOffendingItem({ error: 'flyer_not_yours', details: { flyer_key: 'u/1/a.jpg' } }), { flyer_key: 'u/1/a.jpg' })
+assert.deepEqual(parseOffendingItem({ details: '{"event_id":"e2"}' }), { event_id: 'e2' })
+assert.deepEqual(parseOffendingItem({ details: 'not_found', hint: '{"flyer_key":"u/1/b.jpg"}' }), { flyer_key: 'u/1/b.jpg' })
+assert.deepEqual(shareOffendingItem(Object.assign(new Error('x'), { event_id: 'e3' })), { event_id: 'e3' })
+assert.equal(parseOffendingItem({ details: 'sign_in' }), null)
+
+// return_to allow-list mirrors the backend
+assert.equal(safeReturnTo(SHARE_RETURN_TO), '/me/events?share=1')
+assert.equal(safeReturnTo('/profile'), '/profile')
+assert.equal(safeReturnTo('/import?tab=new'), '/import?tab=new')
+for (const bad of ['https://evil.com', '//evil.com', '/admin', '/me/events#x', '/me/events?a=b&', '/me/events?a=<b>', '/../profile', '/me/events\\x', '/me/events?']) assert.equal(safeReturnTo(bad), null, bad)
+
+// /status flags
+assert.deepEqual(normalizeShareStatus({ enabled: true, share_enabled: false, share_dry_run: false, connect_enabled: true }), { enabled: false, dry_run: false, connect_enabled: true, max_per_day: SHARE_DEFAULT_PER_DAY, max_items: SHARE_MAX_ITEMS, max_accounts: SHARE_MAX_ACCOUNTS })
+const ns = normalizeShareStatus({ enabled: false, share: { enabled: true, dry_run: true } })
+assert.equal(ns.enabled, true); assert.equal(ns.dry_run, true); assert.equal(ns.connect_enabled, true)
+assert.equal(normalizeShareStatus(null).enabled, false)
+assert.equal(normalizeShareStatus({ enabled: true }).connect_enabled, true) // old body: import on
 console.log('socialShare tests ok')

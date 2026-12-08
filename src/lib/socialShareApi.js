@@ -6,8 +6,9 @@
 // picks the scenario (see MOCK_STATES). Use it together with ?rolesMock=1&rolesState=promoter (the access gate) and
 // ?importMock=1 (the Connected accounts card on Profile).
 import { supabase } from './supabase'
-import { buildCaption } from './socialCaption'
-import { captionIssue, shareErrorCode, accountState, postKind, platformKey, SHARE_MAX_ITEMS, SHARE_MAX_ACCOUNTS, SHARE_DEFAULT_PER_DAY } from './socialShare'
+import { eventBlock } from './socialCaption'
+import { formatDateRange } from './eventTime'
+import { normalizeShareStatus, captionIssue, shareErrorCode, shareOffendingItem, accountState, postKind, platformKey, SHARE_MAX_ITEMS, SHARE_MAX_ACCOUNTS, SHARE_DEFAULT_PER_DAY } from './socialShare'
 import { MOCK_USER } from './rolesApi'
 import { flyerSrc } from './flyer'
 
@@ -17,7 +18,7 @@ export class ShareError extends Error {
 
 const search = typeof window !== 'undefined' ? window.location.search : ''
 export const SHARE_MOCK = /[?&]shareMock=1\b/.test(search)
-export const MOCK_STATES = ['ready', 'reconnect', 'one-account', 'no-accounts', 'disabled', 'dry-run', 'slow', 'partial', 'all-failed', 'duplicate', 'rate-limited', 'in-progress', 'not-shareable', 'flaky-network', 'empty-history']
+export const MOCK_STATES = ['ready', 'reconnect', 'one-account', 'no-accounts', 'disabled', 'share-off-connect-on', 'dry-run', 'slow', 'partial', 'all-failed', 'unknown', 'duplicate', 'rate-limited', 'in-progress', 'not-shareable', 'flaky-network', 'empty-history']
 export function shareMockState() {
   const m = search.match(/[?&]shareState=([a-z-]+)/)
   if (m && MOCK_STATES.includes(m[1])) return m[1]
@@ -48,7 +49,7 @@ async function http(action, { method = 'POST', body } = {}) {
     })
   } catch (e) { throw new ShareError('network', e?.message) }
   const j = await res.json().catch(() => null)
-  if (!res.ok) throw new ShareError(shareErrorCode(j) || (res.status === 404 ? 'share_disabled' : 'error'), j?.message, { event_id: j?.event_id || '' })
+  if (!res.ok) throw new ShareError(shareErrorCode(j) || (res.status === 404 ? 'share_disabled' : 'error'), j?.message, shareOffendingItem(j) || {})
   return j
 }
 async function rpc(name, args) {
@@ -130,12 +131,11 @@ function mock() {
 // ---- status / connections ----------------------------------------------------------------------------------
 /** GET /status → the `share` block. A missing backend, 503 share_disabled or a 404 all count as "off": hide every entry point. */
 export async function shareStatus() {
-  const off = { enabled: false }
   if (SHARE_MOCK) {
     const st = mock().st
-    return delay(st === 'disabled' ? off : { enabled: true, dry_run: st === 'dry-run', max_per_day: SHARE_DEFAULT_PER_DAY, max_items: SHARE_MAX_ITEMS, max_accounts: SHARE_MAX_ACCOUNTS }, 80)
+    return delay(st === 'disabled' ? { enabled: false, dry_run: false, connect_enabled: false } : st === 'share-off-connect-on' ? { enabled: false, dry_run: false, connect_enabled: true } : { enabled: true, dry_run: st === 'dry-run', connect_enabled: true, max_per_day: SHARE_DEFAULT_PER_DAY, max_items: SHARE_MAX_ITEMS, max_accounts: SHARE_MAX_ACCOUNTS }, 80)
   }
-  try { const j = await http('status', { method: 'GET' }); return j?.share?.enabled ? { max_per_day: SHARE_DEFAULT_PER_DAY, max_items: SHARE_MAX_ITEMS, max_accounts: SHARE_MAX_ACCOUNTS, ...j.share } : off } catch { return off }
+  try { return normalizeShareStatus(await http('status', { method: 'GET' })) } catch { return { enabled: false, dry_run: false, connect_enabled: false } }
 }
 /** rpc my_share_connections → [{ id, platform, auth_kind, account_id, username, display_name, status, can_publish, needs_reconnect, missing_scopes, last_shared_at }] */
 export async function myShareConnections() {
@@ -150,7 +150,25 @@ export function mockFinishReconnect() {
 
 // ---- preview / share ---------------------------------------------------------------------------------------
 const cardOf = (it) => { const e = evById(it.event_id); return e ? { ...e, entertainers: e.entertainers, promoters: e.promoters } : null }
-const defaultCaption = (items) => buildCaption(items.map(cardOf).filter(Boolean), { origin: 'https://highenergy.app', now: new Date('2026-12-08T12:00:00-05:00') })
+// Mock of the backend's default caption (share-out contract, "Caption"): one block per picked event, picked order.
+//   one event:      <description verbatim>\n\n<link>
+//   several events: <title · date>\n<description>\n<link>   per event, blocks separated by a blank line
+//   no description: that event falls back to the built-from-fields block (eventBlock)
+// The real caption is always the `default_caption` of share-preview; this only feeds the mock.
+const trimText = (s) => String(s ?? '').replace(/\r\n?/g, '\n').trim()
+function defaultCaption(items) {
+  const now = new Date('2026-12-08T12:00:00-05:00'); const origin = 'https://highenergy.app'
+  const cards = items.map(cardOf).filter(Boolean)
+  const several = cards.length > 1
+  return cards.map(card => {
+    const desc = trimText(card.description)
+    const link = card.id ? `${origin}/e/${encodeURIComponent(card.id)}` : ''
+    if (!desc) return eventBlock(card, { origin, now })
+    if (!several) return `${desc}\n\n${link}`
+    const head = [trimText(card.title).replace(/\s+/g, ' '), formatDateRange(card, now)].filter(Boolean).join(' \u00b7 ')
+    return `${head}\n${desc}\n${link}`
+  }).filter(Boolean).join('\n\n').trim()
+}
 
 /** POST share-preview → { default_caption, caption, caption_length, caption_issue, items, kind, accounts, used_24h, max_per_day, dry_run } */
 export async function sharePreview({ items, connectionIds = [], caption = null }) {
@@ -189,8 +207,9 @@ export async function shareNow({ items, connectionIds, caption = null, idempoten
       const kind = postKind(items.length, c.platform)
       const fail = st === 'all-failed' || (st === 'partial' && first && c.platform === 'facebook_page')
       const dry = st === 'dry-run'
-      return { id: uuid(), connection_id: c.id, platform: c.platform, username: c.platform === 'instagram' ? c.username : c.display_name, kind, status: fail ? 'failed' : 'posted',
-        permalink: fail || dry ? null : MOCK_LINKS[platformKey(c.platform)](i + 1), ...(fail ? { error_code: st === 'all-failed' ? (i ? 'meta_rate_limited' : 'meta_timeout') : 'meta_error', error: 'mock' } : {}) }
+      const lost = st === 'unknown' && c.platform === 'facebook_page'
+      return { id: uuid(), connection_id: c.id, platform: c.platform, username: c.platform === 'instagram' ? c.username : c.display_name, kind, status: fail ? 'failed' : lost ? 'unknown' : 'posted',
+        permalink: fail || dry || lost ? null : MOCK_LINKS[platformKey(c.platform)](i + 1), ...(fail ? { error_code: st === 'all-failed' ? (i ? 'meta_rate_limited' : 'meta_timeout') : 'meta_error', error: 'mock' } : {}) }
     })
     const out = { request_id: uuid(), replay: false, caption: caption == null ? defaultCaption(items) : caption, posts, ...(st === 'dry-run' ? { dry_run: true } : {}) }
     s.keys.set(idempotencyKey, out)

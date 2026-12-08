@@ -55,7 +55,8 @@ function Group({ g, events }) {
   )
 }
 
-// /shares: everything you've shared out (rpc my_shares). Admins can switch to everyone's.
+// /shares: everything you've shared out (rpc my_shares). Sign-in only (no can_create), so someone whose access lapsed
+// still sees what they posted. Hidden only while the share feature is off. Admins can switch to everyone's.
 export default function ShareHistory() {
   const auth = useAuth()
   const status = useShareStatus(!!auth.user)

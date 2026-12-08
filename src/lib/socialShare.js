@@ -1,4 +1,4 @@
-import { SHARED_ERROR_COPY, parseErrorCode } from './errorCodes.js'
+import { SHARED_ERROR_COPY, parseErrorCode, parseOffendingItem } from './errorCodes.js'
 
 // Pure helpers (no React, no Supabase) for "Share to Instagram / Facebook".
 // Shaped to docs/social-share/CONTRACT.md (feat/social-share-out @ 29aa925). Errors are matched on a stable code:
@@ -156,7 +156,7 @@ export const resultTitle = (s, dry = false) => (dry ? 'Test run finished' : s.st
 
 /** A history row's status → pill label. 'unknown' = stuck in posting > 15 min: Meta may or may not have published it. */
 export const STATUS_LABEL = { posting: 'Posting', posted: 'Posted', failed: 'Not posted', unknown: 'Check account' }
-export const UNKNOWN_COPY = 'We lost track of this one. It may or may not have posted, so check the account before sharing again.'
+export const UNKNOWN_COPY = 'We lost track of this one. It may or may not have posted, so check the account first before sharing again.'
 /** Rows from my_shares share one request_id per tap: group them (newest first, order kept). */
 export function groupShares(rows) {
   const out = []; const by = new Map()
@@ -166,4 +166,41 @@ export function groupShares(rows) {
     by.get(k).rows.push(r)
   }
   return out
+}
+
+export const shareOffendingItem = (err) => parseOffendingItem(err)
+
+// ---- return path after Meta's dialog (POST connect { return_to }) ---------------------------------------------
+// Mirror of the backend's safeReturnTo: same-origin path on the allow-list, optional simple ?key=value pairs.
+export const RETURN_TO_PATHS = ['/', '/import', '/profile', '/me/events', '/me/calendar', '/calendar', '/create']
+export const SHARE_RETURN_TO = '/me/events?share=1'
+export function safeReturnTo(raw) {
+  if (typeof raw !== 'string' || !raw || raw.length > 200) return null
+  if (!raw.startsWith('/') || raw.startsWith('//') || /[\\#\s]/.test(raw) || /%2f|%5c|%0d|%0a/i.test(raw) || raw.includes('..')) return null
+  const qi = raw.indexOf('?')
+  const path = qi < 0 ? raw : raw.slice(0, qi)
+  const query = qi < 0 ? '' : raw.slice(qi + 1)
+  if (!RETURN_TO_PATHS.includes(path)) return null
+  if (qi >= 0) {
+    if (!query) return null
+    for (const kv of query.split('&')) if (!/^[A-Za-z0-9_-]{1,40}(=[A-Za-z0-9._~-]{0,80})?$/.test(kv)) return null
+  }
+  return raw
+}
+
+// ---- status ----------------------------------------------------------------------------------------------------
+/** GET /status body -> { enabled: share_enabled, dry_run: share_dry_run, connect_enabled, max_per_day, max_items, max_accounts }.
+ *  Flat share_enabled / share_dry_run / connect_enabled are the current contract; the older nested `share` block and the
+ *  top-level import `enabled` are fallbacks. connect_enabled: POST connect works (import OR share is on, Meta configured). */
+export function normalizeShareStatus(j) {
+  const off = { enabled: false, dry_run: false, connect_enabled: false }
+  if (!j || typeof j !== 'object') return off
+  const nested = j.share && typeof j.share === 'object' ? j.share : {}
+  const on = typeof j.share_enabled === 'boolean' ? j.share_enabled : nested.enabled === true
+  const dry = typeof j.share_dry_run === 'boolean' ? j.share_dry_run : nested.dry_run === true
+  const connect = typeof j.connect_enabled === 'boolean' ? j.connect_enabled : !!(j.enabled || on)
+  return {
+    enabled: on, dry_run: dry, connect_enabled: connect,
+    max_per_day: nested.max_per_day ?? SHARE_DEFAULT_PER_DAY, max_items: nested.max_items ?? SHARE_MAX_ITEMS, max_accounts: nested.max_accounts ?? SHARE_MAX_ACCOUNTS,
+  }
 }

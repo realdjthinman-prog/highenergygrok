@@ -1,3 +1,4 @@
+import { importErrorText } from '../../lib/socialImport'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
@@ -9,7 +10,7 @@ import { showToast } from '../../lib/toast'
 import {
   accountState, readyAccounts, needReconnect, missingLine, toggleAccount, defaultAccountIds, SHARE_MAX_ACCOUNTS, itemRequest, itemKey, platformKey,
   captionIssue, newIdempotencyKey, summarizePosts, retryIds, postRetry, resultTitle, shareErrorCode, shareErrorText, shareNext, sharePlatformName, kindLabel, postKind,
-  SHARE_COPY, UNKNOWN_COPY, SHARE_DEFAULT_PER_DAY,
+  SHARE_COPY, UNKNOWN_COPY, SHARE_DEFAULT_PER_DAY, shareOffendingItem, safeReturnTo, SHARE_RETURN_TO,
 } from '../../lib/socialShare'
 import { InstagramPost, FacebookPost, OrderStrip, CaptionBox } from './SharePreview'
 import { InstagramIcon, FacebookIcon, CloseIcon, CheckIcon, ChevronRightIcon, ExternalIcon, RefreshIcon } from '../Icons'
@@ -19,13 +20,15 @@ const Spinner = ({ className = '' }) => <span className={`inline-block h-4 w-4 a
 
 // Connect / Reconnect for share. Share rides on the import connections, so this is the same POST /connect; the backend
 // adds the publish scopes (and auth_type=rerequest) by itself while sharing is on. In mock mode the round trip is faked.
-export function ShareConnectButton({ label = 'Reconnect', reconnect = true, className = '', onError, onDone }) {
+// returnTo: where Meta's callback should send the user back. The share flow always asks for '/me/events?share=1' so the
+// picks (kept in sessionStorage) come back with them; Profile passes its own.
+export function ShareConnectButton({ label = 'Reconnect', reconnect = true, className = '', onError, onDone, returnTo = SHARE_RETURN_TO }) {
   const [busy, setBusy] = useState(false)
   async function go() {
     setBusy(true); onError?.('')
     try {
       if (SHARE_MOCK) { await new Promise(r => setTimeout(r, 1100)); mockFinishReconnect(); showToast({ text: 'Preview: Facebook’s dialog would open here, then bring you straight back.', ms: 3200 }); onDone?.() }
-      else { await startConnect('facebook'); return } // the page is leaving for Meta; keep the spinner
+      else { await startConnect('facebook', { returnTo: safeReturnTo(returnTo) }); return } // the page is leaving for Meta; keep the spinner
     } catch (e) { onError?.(shareErrorCode(e) || 'error') }
     setBusy(false)
   }
@@ -163,8 +166,8 @@ function PreviewStep({ items, accounts, conns, status, edited, setEdited, previe
       {status?.dry_run && <p className="rounded-control border border-primary/30 bg-primary/10 p-3 text-[13px] leading-snug text-gray-200" data-testid="dry-run-note"><span className="font-semibold text-primary">Test mode.</span> Nothing is sent to Instagram or Facebook.</p>}
       {error && (
         <ShareErrorNote code={error} maxPerDay={status?.max_per_day} onDismiss={() => setError('')} onRetry={onRetry} onRepeat={onRepeat}>
-          {badId && items.find(i => i.event_id === badId) && (
-            <button type="button" onClick={() => { shareSelection.remove(items.find(i => i.event_id === badId)); setError('') }} className="mt-2.5 min-h-[40px] rounded-control bg-raised px-4 text-sm font-semibold" data-testid="remove-bad">Take “{items.find(i => i.event_id === badId).title}” off this share</button>
+          {badId && items.find(i => itemKey(i) === badId) && (
+            <button type="button" onClick={() => { shareSelection.remove(items.find(i => itemKey(i) === badId)); setError('') }} className="mt-2.5 min-h-[40px] rounded-control bg-raised px-4 text-sm font-semibold" data-testid="remove-bad">Take “{items.find(i => itemKey(i) === badId).title || 'this flyer'}” off this share</button>
           )}
         </ShareErrorNote>
       )}
@@ -219,7 +222,7 @@ function PostingStep({ accounts, count, slow }) {
 }
 
 // ---- step 4: result -----------------------------------------------------------------------------------------------
-function ResultStep({ posts, dry, accounts, count, retrying, onRetry, onRetryAll, onDone, onHistory, canCreate, onReload }) {
+function ResultStep({ posts, dry, accounts, count, retrying, blocked = {}, onRetry, onRetryAll, onDone, onHistory, canCreate, onReload }) {
   const s = summarizePosts(posts)
   const failedRetryable = retryIds(posts).length
   return (
@@ -248,7 +251,18 @@ function ResultStep({ posts, dry, accounts, count, retrying, onRetry, onRetryAll
                 </a>
               )}
               {p.status === 'posted' && !p.permalink && !dry && <p className="mt-2 text-xs text-gray-400">Posted. {sharePlatformName(p.platform)} didn’t give us a link, so open the app to see it.</p>}
-              {p.status === 'unknown' && <p className="mt-2.5 text-[13px] leading-snug text-orange-200">{UNKNOWN_COPY}</p>}
+              {p.status === 'unknown' && (
+                <div className="mt-2.5 space-y-2.5" data-testid="unknown-note">
+                  <p className="text-[13px] leading-snug text-orange-200">{UNKNOWN_COPY}</p>
+                  {!blocked[p.connection_id] && <button type="button" onClick={() => onRetry([p.connection_id], { allowRepeat: true })} disabled={busy} className="min-h-[44px] rounded-control bg-raised px-5 text-sm font-semibold disabled:opacity-60" data-testid="post-anyway-unknown">{busy ? 'Posting…' : 'I checked, post it anyway'}</button>}
+                </div>
+              )}
+              {blocked[p.connection_id] && (
+                <div className="mt-2.5 space-y-2.5 rounded-control border border-orange-400/35 bg-orange-500/10 p-3" data-testid="retry-blocked">
+                  <p className="text-[13px] leading-snug text-orange-100">This account already got this set. Check the account first; it may have posted even though we lost track.</p>
+                  <button type="button" onClick={() => onRetry([p.connection_id], { allowRepeat: true })} disabled={busy} className="min-h-[44px] rounded-control bg-raised px-5 text-sm font-semibold disabled:opacity-60" data-testid="post-anyway-retry">Post it again anyway</button>
+                </div>
+              )}
               {p.status === 'failed' && (
                 <div className="mt-2.5 space-y-2.5">
                   <p className="text-[13px] leading-snug text-red-200" data-testid="post-error">{shareErrorText(p.error_code, { platform: p.platform, fallback: SHARE_COPY.meta_error })}</p>
@@ -284,6 +298,7 @@ export default function ShareSheet() {
   const [retrying, setRetrying] = useState([])
   const [slow, setSlow] = useState(false)
   const [badId, setBadId] = useState('')
+  const [blocked, setBlocked] = useState({}) // retry of a failed account refused with duplicate_share (an unknown earlier post blocks)
   const key = useRef(null)
   const started = useRef(false)
   const items = sel.items
@@ -299,6 +314,7 @@ export default function ShareSheet() {
     if (conns.length === 1 && accountState(conns[0]) === 'ready') setStep('preview')
   }, [sel.open, conns])
   useEffect(() => { if (sel.open && items.length === 0) shareSelection.close() }, [sel.open, items.length])
+  useEffect(() => { if (!sel.open) { shareSelection.setReturnError(''); shareSelection.setReturnConnected(0) } }, [sel.open])
   useEffect(() => { if (!sel.open) return undefined; const k = (e) => { if (e.key === 'Escape' && step !== 'posting') shareSelection.close() }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k) }, [sel.open, step])
   useEffect(() => { if (step !== 'posting') { setSlow(false); return undefined } const t = setTimeout(() => setSlow(true), 12000); return () => clearTimeout(t) }, [step])
 
@@ -315,10 +331,13 @@ export default function ShareSheet() {
   const issue = captionIssue(caption, platforms)
   const canPost = step === 'preview' && !!preview && !issue && accounts.length > 0 && items.length > 0
 
-  async function send(ids, { allowRepeat = false, merge = false } = {}) {
-    if (!key.current) key.current = newIdempotencyKey() // one key per tap; reused only to retry the SAME tap after a network error
-    setError('')
+  async function send(ids, { allowRepeat = false, merge = false, freshKey = false } = {}) {
+    // one key per tap; reused only to retry the SAME tap after a network error. A retry of just the failed accounts is a new
+    // request, so it always gets a NEW key (freshKey): the failed rows don't block, and posted accounts aren't re-sent.
+    if (freshKey || !key.current) key.current = newIdempotencyKey()
+    setError(''); setBadId('')
     if (merge) setRetrying(ids); else setStep('posting')
+    if (allowRepeat) setBlocked(b => { const n = { ...b }; ids.forEach(i => delete n[i]); return n })
     try {
       const r = await shareNow({ items: items.map(itemRequest), connectionIds: ids, caption: edited, idempotencyKey: key.current, allowRepeat })
       key.current = null
@@ -329,8 +348,9 @@ export default function ShareSheet() {
     } catch (e) {
       const c = shareErrorCode(e) || 'error'
       if (c !== 'network') key.current = null
-      setError(c); setBadId(e?.event_id || '')
+      setError(c); const off = shareOffendingItem(e); setBadId(off ? itemKey(off) : '')
       if (!merge) setStep('preview')
+      else if (c === 'duplicate_share') setBlocked(b => ({ ...b, ...Object.fromEntries(ids.map(i => [i, true])) }))
       else showToast({ text: shareErrorText(c, { maxPerDay: status?.max_per_day }), ms: 4500 })
     } finally { setRetrying([]) }
   }
@@ -352,13 +372,25 @@ export default function ShareSheet() {
           {step !== 'posting' ? <button type="button" onClick={() => shareSelection.close()} aria-label="Close" className="flex h-11 w-11 items-center justify-center text-gray-300" data-testid="share-close"><CloseIcon width="18" height="18" /></button> : <span className="w-11" />}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-2">
+          {sel.returnConnected > 0 && !sel.returnError && step === 'accounts' && (
+            <div className="mb-3 flex items-center gap-2.5 rounded-control border border-emerald-400/30 bg-emerald-500/10 p-3.5 text-sm text-emerald-100" role="status" data-testid="share-return-connected">
+              <p className="min-w-0 flex-1">{sel.returnConnected === 1 ? 'Connected 1 account.' : `Connected ${sel.returnConnected} accounts.`} Back to your share.</p>
+              <button type="button" onClick={() => shareSelection.setReturnConnected(0)} aria-label="Dismiss" className="text-xs font-medium text-primary">Dismiss</button>
+            </div>
+          )}
+          {sel.returnError && step === 'accounts' && (
+            <div className="mb-3 rounded-control border border-red-400/30 bg-red-500/10 p-3.5 text-sm text-red-100" role="alert" data-testid="share-return-error" data-code={sel.returnError}>
+              <p>{importErrorText(sel.returnError, 'Facebook didn’t finish connecting. Try again.')}</p>
+              <button type="button" onClick={() => shareSelection.setReturnError('')} className="mt-1.5 text-xs font-medium text-primary">Dismiss</button>
+            </div>
+          )}
           {conns === null && step === 'accounts' ? <div className="space-y-3" role="status" aria-label="Loading accounts"><div className="h-12 animate-pulse rounded-control bg-black/30" /><div className="h-40 animate-pulse rounded-card bg-black/30" /></div>
             : step === 'accounts' ? <AccountsStep conns={conns || []} picked={picked} setPicked={setPicked} canCreate={auth.canCreate} reload={reload} items={items} onAddMore={() => { shareSelection.close(); shareSelection.start(); nav('/me/events') }} />
             : step === 'preview' ? <PreviewStep items={items} accounts={accounts} conns={conns || []} status={status} edited={edited} setEdited={setEdited} preview={preview} previewError={previewError} busy={false} error={error} setError={setError} badId={badId}
                 onRetry={() => (error ? send(picked) : loadPreview())} onRepeat={() => send(picked, { allowRepeat: true })} />
             : step === 'posting' ? <PostingStep accounts={accounts} count={items.length} slow={slow} />
-            : <ResultStep posts={posts} dry={dry} accounts={conns || []} count={items.length} retrying={retrying} canCreate={auth.canCreate} onReload={reload}
-                onRetry={(ids) => send(ids, { merge: true })} onRetryAll={() => send(retryIds(posts), { merge: true })} onDone={done} onHistory={() => { done(); nav('/shares') }} />}
+            : <ResultStep posts={posts} dry={dry} accounts={conns || []} count={items.length} retrying={retrying} blocked={blocked} canCreate={auth.canCreate} onReload={reload}
+                onRetry={(ids, o) => send(ids, { merge: true, freshKey: true, ...(o || {}) })} onRetryAll={() => send(retryIds(posts), { merge: true, freshKey: true })} onDone={done} onHistory={() => { done(); nav('/shares') }} />}
         </div>
         <div className="shrink-0 border-t border-white/10 px-4 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3" data-testid="share-footer">
           {step === 'accounts' && (

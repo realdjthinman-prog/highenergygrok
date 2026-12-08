@@ -8,7 +8,7 @@ import { shareStatus, myShareConnections } from './socialShareApi.js'
 // selection mode is on, and whether the Share sheet is open. Kept in sessionStorage so the trip to Meta's dialog (Reconnect)
 // and back doesn't lose the picks. Items carry just what the UI shows: { event_id, title, when, venue, flyer_url }.
 const KEY = 'he-share-picks'
-let state = { items: [], selecting: false, open: false, notice: '' }
+let state = { items: [], selecting: false, open: false, notice: '', returnError: '', returnConnected: 0 }
 const subs = new Set()
 try { const raw = sessionStorage.getItem(KEY); if (raw) { const items = JSON.parse(raw); if (Array.isArray(items)) state = { ...state, items: items.slice(0, SHARE_MAX_ITEMS) } } } catch { /* private mode / bad json */ }
 function set(next) {
@@ -32,6 +32,8 @@ export const shareSelection = {
   open(items) { set({ open: true, notice: '', ...(items ? { items: items.slice(0, SHARE_MAX_ITEMS) } : {}) }) },
   close() { set({ open: false }) },
   dismissNotice() { set({ notice: '' }) },
+  setReturnError(code) { if (state.returnError !== code) set({ returnError: code || '' }) },
+  setReturnConnected(n) { if (state.returnConnected !== n) set({ returnConnected: n || 0 }) },
 }
 
 // GET /status → { enabled } once per page. null while loading; off (or no backend yet) → hide every entry point.
