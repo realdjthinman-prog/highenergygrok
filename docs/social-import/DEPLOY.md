@@ -90,7 +90,7 @@ rate limits apply. The caption is never fed into event fields.
 |---|---|
 | `META_IMPORT_ENABLED` | `true` to turn it on (unset = dark) |
 | `META_IMPORT_DRY_RUN` | `true` = fake Meta: the whole flow works with fake accounts and posts and no Meta calls. Use it on Preview first |
-| `META_APP_ID`, `META_APP_SECRET` | the existing Meta app (already set for admin posting) |
+| `META_IMPORT_APP_ID`, `META_IMPORT_APP_SECRET` | the import app's App ID and App Secret (App settings → Basic). If unset, falls back to `META_APP_ID` / `META_APP_SECRET`, the admin-posting app. **Don't overwrite `META_APP_*`:** admin posting's system-user token belongs to that app |
 | `META_IMPORT_CONFIG_ID` | Facebook Login for Business configuration id (step 3). Optional: without it, classic scopes are requested |
 | `META_IMPORT_STATE_SECRET` | random, ≥ 32 chars: `openssl rand -hex 32` |
 | `META_IMPORT_TOKEN_KEY` | 32 bytes, base64 or hex: `openssl rand -base64 32`. **Don't rotate it casually:** existing tokens become unreadable and users must reconnect |

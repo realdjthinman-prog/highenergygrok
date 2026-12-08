@@ -31,7 +31,8 @@ export function importEnv(env = process.env) {
   const cfg = {
     enabled: on(t(env, 'META_IMPORT_ENABLED')),
     dryRun: on(t(env, 'META_IMPORT_DRY_RUN')),
-    appId: t(env, 'META_APP_ID'), appSecret: t(env, 'META_APP_SECRET'),
+    // META_IMPORT_APP_* = a separate Meta app for import; falls back to the admin-posting app's META_APP_*
+    appId: t(env, 'META_IMPORT_APP_ID') || t(env, 'META_APP_ID'), appSecret: t(env, 'META_IMPORT_APP_SECRET') || t(env, 'META_APP_SECRET'),
     configId: t(env, 'META_IMPORT_CONFIG_ID'),
     igAppId: t(env, 'META_IG_APP_ID'), igAppSecret: t(env, 'META_IG_APP_SECRET'),
     stateSecret: t(env, 'META_IMPORT_STATE_SECRET'), tokenKey: t(env, 'META_IMPORT_TOKEN_KEY'),
@@ -47,7 +48,7 @@ export function importEnv(env = process.env) {
   }
   cfg.useVision = cfg.classifier === 'vision' || (cfg.classifier === 'auto' && !!cfg.xaiKey)
   cfg.igLogin = !!(cfg.igAppId && cfg.igAppSecret)
-  const need = { META_APP_ID: cfg.appId, META_APP_SECRET: cfg.appSecret, META_IMPORT_STATE_SECRET: cfg.stateSecret.length >= 32 ? 'ok' : '',
+  const need = { META_IMPORT_APP_ID: cfg.appId, META_IMPORT_APP_SECRET: cfg.appSecret, META_IMPORT_STATE_SECRET: cfg.stateSecret.length >= 32 ? 'ok' : '',
                  META_IMPORT_TOKEN_KEY: keyBytes(cfg.tokenKey) ? 'ok' : '' }
   cfg.missing = Object.entries(need).filter(([, v]) => !v).map(([k]) => k)
   cfg.configured = cfg.missing.length === 0
