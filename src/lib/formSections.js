@@ -14,7 +14,7 @@ export const SECTIONS = [
   { id: 'venue', label: 'Venue' },
   { id: 'lineup', label: 'Lineup' },
   { id: 'tickets', label: 'Tickets' },
-  { id: 'rsvp', label: 'Free reservations' },
+  { id: 'rsvp', label: 'RSVP' },
   { id: 'details', label: 'Details' },
   { id: 'status', label: 'Status' },
 ]

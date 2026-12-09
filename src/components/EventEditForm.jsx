@@ -129,7 +129,8 @@ export function Form({ ev, people, onSaved, onCancel, onPatched }) {
 
   // Sections open by themselves when something in them is invalid (after a failed save) or a cancelled / postponed event has no reason.
   const bad = sectionsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {})
-  const sec = (id, title, summary, children) => <FormSection id={id} title={title} summary={summary} problem={bad.has(id)} defaultOpen={sectionStartsOpen(id)}>{children}</FormSection>
+  // the RSVP section (with the admin's Sell tickets row) starts open when the event has no outside ticket link
+  const sec = (id, title, summary, children) => <FormSection id={id} title={title} summary={summary} problem={bad.has(id)} defaultOpen={sectionStartsOpen(id) || (id === 'rsvp' && !form.ticket_url?.trim())}>{children}</FormSection>
 
   return (
     <form onSubmit={save} className="space-y-2 p-4" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-form" noValidate>
@@ -193,15 +194,15 @@ export function Form({ ev, people, onSaved, onCancel, onPatched }) {
               className="mt-2 inline-flex min-h-[40px] items-center gap-1 rounded-full px-3 text-brand ring-1 ring-brand/40"><PlusIcon width="16" height="16" /><TicketIcon width="18" height="18" /></button>
           )}
         </fieldset>
-        <SellTickets ev={ev} onChange={(v) => { setSell(v); onPatched?.({ ...ev, sell_tickets: v }) }} />
       </>)}
-      {sec('rsvp', 'Free reservations (RSVP)', rsvpSummary(form),
+      {sec('rsvp', 'RSVP', rsvpSummary(form),
         <fieldset className="text-sm" data-testid="rsvp-fields">
-          <legend className="sr-only">Free reservations (RSVP)</legend>
+          <legend className="sr-only">RSVP</legend>
           <label className="mt-1 flex min-h-[44px] items-center gap-3 rounded-control bg-raised px-3">
             <input type="checkbox" checked={!!form.rsvp_enabled} onChange={e => set('rsvp_enabled', e.target.checked)} className="h-5 w-5 accent-[hsl(var(--brand))]" data-testid="rsvp-enabled" />
-            <span>Take free reservations on the event page</span>
+            <span>Take RSVPs on the event page</span>
           </label>
+          {!form.ticket_url?.trim() && <SellTickets ev={ev} onChange={(v) => { setSell(v); if (v) set('rsvp_enabled', true); onPatched?.({ ...ev, sell_tickets: v }) }} />}
           {form.rsvp_enabled && (
             <label className="mt-2 block">
               <span className="text-gray-400">Limit (optional, guests in all)</span>
