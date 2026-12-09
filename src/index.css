@@ -22,6 +22,8 @@
 }
 @media (max-width: 767px) {
   :root { --tabbar: calc(3.5rem + env(safe-area-inset-bottom)); }
+  /* Phone events screen: no bottom tab bar, so the reserved space is only the home-indicator inset. */
+  :root[data-no-tabbar] { --tabbar: env(safe-area-inset-bottom); }
 }
 
 @layer base {
@@ -423,9 +425,68 @@
   background: hsl(var(--brand) / 0.88);
   border-color: rgb(255 255 255 / 0.28);
 }
-/* A bottom sheet is up: the dim no longer darkens the flyer. The flyer is lifted above the dim (FlyerStage) and the dim is
-   clipped to start at the sheet's top edge, so the space above the sheet stays bright. */
-body[data-sheet-open] .badge-sheet-dim { clip-path: inset(var(--sheet-top, 0px) 0 0 0); }
+/* ---- Floating layers --------------------------------------------------------------------------------------------------
+   Bottom sheets (.float-sheet) float UP over the screen, inset from the edges, with a dim behind. Nothing behind them moves.
+   Panels attached to the top (.top-drop: menu, search) float DOWN from the button that opened them. All of it only animates
+   transform + opacity (compositor-only), and the dim is a plain fill. prefers-reduced-motion is handled by the global rule. */
+@keyframes float-up   { from { opacity: 0; transform: translate3d(0, 28px, 0) scale(0.98) } to { opacity: 1; transform: none } }
+@keyframes float-down { from { opacity: 1; transform: none } to { opacity: 0; transform: translate3d(0, 28px, 0) scale(0.98) } }
+@keyframes drop-in    { from { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.96) } to { opacity: 1; transform: none } }
+@keyframes drop-out   { from { opacity: 1; transform: none } to { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.96) } }
+@keyframes row-drop   { from { opacity: 0; transform: translate3d(0, -6px, 0) } to { opacity: 1; transform: none } }
+@keyframes row-rise   { from { opacity: 0; transform: translate3d(0, 10px, 0) } to { opacity: 1; transform: none } }
+@keyframes fade-in    { from { opacity: 0 } to { opacity: 1 } }
+@keyframes fade-out   { from { opacity: 1 } to { opacity: 0 } }
+
+.float-sheet-dim { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / 0.42); animation: fade-in 180ms ease-out both; }
+.float-sheet-dim.is-closing { animation: fade-out 160ms ease-in both; }
+.float-sheet {
+  position: fixed;
+  left: 10px; right: 10px;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  z-index: 71;
+  margin: 0 auto;
+  max-width: 30rem;
+  padding: 0.55rem 1.1rem 1rem;
+  border-radius: 1.5rem;
+  color: #f6ecd0;
+  background: linear-gradient(180deg, rgb(38 31 15), rgb(10 8 5));
+  border: 1px solid rgb(232 186 48 / 0.42);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.16);
+  outline: none;
+  transform-origin: 50% 100%;
+  animation: float-up 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.float-sheet-scroll { max-height: min(72dvh, calc(100dvh - 96px)); overflow-y: auto; overscroll-behavior: contain; }
+.float-sheet.is-closing { animation: float-down 170ms cubic-bezier(0.4, 0, 1, 1) both; }
+.share-item { animation: row-rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 28ms + 60ms); }
+.float-sheet.is-closing .share-item { animation: none; }
+
+.events-top-controls.is-open { z-index: 45; }
+.top-drop-dim { position: fixed; inset: 0; background: rgb(0 0 0 / 0.3); animation: fade-in 160ms ease-out both; }
+.top-drop-dim.is-closing { animation: fade-out 150ms ease-in both; }
+.top-drop {
+  position: absolute;
+  top: calc(100% + 2px);
+  z-index: 2;
+  overflow: hidden;
+  border-radius: 1.25rem;
+  color: #f6ecd0;
+  background: linear-gradient(180deg, rgb(34 28 14 / 0.96), rgb(10 8 5 / 0.97));
+  border: 1px solid rgb(232 186 48 / 0.38);
+  box-shadow: 0 14px 40px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.14);
+  animation: drop-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.top-drop.is-closing { animation: drop-out 150ms cubic-bezier(0.4, 0, 1, 1) both; }
+.top-drop-right { right: 0; width: 13.5rem; transform-origin: 100% 0; }
+.top-drop-left { left: 0; transform-origin: 0 0; }
+.top-drop-search { width: min(calc(100vw - 76px), 24rem); }
+.top-drop-row { display: flex; align-items: center; gap: 0.85rem; min-height: 50px; padding: 0 1rem 0 0.8rem; color: #fff; border-top: 1px solid rgb(255 255 255 / 0.08); animation: row-drop 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 24ms + 40ms); }
+.top-drop-row:first-child { border-top: 0; }
+.top-drop-row:active { background: rgb(255 255 255 / 0.06); }
+.top-drop-ico { display: flex; height: 2rem; width: 2rem; align-items: center; justify-content: center; border-radius: 9999px; background: rgb(255 255 255 / 0.1); color: hsl(var(--brand)); }
+.top-drop-row.is-accent .top-drop-ico { background: hsl(var(--brand)); color: hsl(var(--brand-fg)); }
+.top-drop.is-closing .top-drop-row { animation: none; }
 
 /* ---- Deal pill attention animation (preview: ?pillAnim=flip | shimmer) ------------------------------------------ */
 /* Flip: a vertical slide inside the pill between the deal (top) and the printed price (below). 6s loop = hold 2.52s + slide

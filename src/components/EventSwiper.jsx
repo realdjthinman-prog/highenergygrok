@@ -18,7 +18,7 @@ import { missingTable } from '../lib/savedEvents'
 import { savedStore, useSaved } from '../lib/savedStore'
 import { showToast } from '../lib/toast'
 import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
-import ShareFloat from './ShareFloat'
+import ShareSheet from './ShareSheet'
 import TicketSheet from './TicketSheet'
 import ReserveSheet from './ReserveSheet'
 import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
@@ -30,8 +30,6 @@ import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
 import StickyHeadingBar from './StickyHeadingBar'
 import EventsTopControls from './EventsTopControls'
-import FlyerStage from './FlyerStage'
-import DateFilterSheet from './DateFilterSheet'
 import { buildTabs } from '../lib/timelineTabs'
 import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 
@@ -44,7 +42,7 @@ import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 
 const NO_VERIFIED = { people: new Set() }
 
-export default function EventSwiper({ events, focusId, onEventChanged, dateTabs = [], dateFilter = null, onDateFilter, filterOpen = false, setFilterOpen }) {
+export default function EventSwiper({ events, focusId, onEventChanged }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
     const f = focusId ? events.findIndex(e => e.id === focusId) : -1
@@ -89,8 +87,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
   const editChanged = useCallback((next) => { setEditing(next); onEventChanged?.(next) }, [onEventChanged])
   // The occurrence on screen (a series card can step to another date); the floating actions act on it.
   const [activeEv, setActiveEv] = useState(null)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [shareMounted, setShareMounted] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   const [ticketOpen, setTicketOpen] = useState(false)
   // The compact reserve sheet (RSVP pill). ?reserve=1 (the old /reserve/:id link, e.g. after signing in) opens it too.
   const [reserveOpen, setReserveOpen] = useState(false)
@@ -126,20 +123,20 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
 
   // The carousel is as tall as the card on screen (not the tallest of ~280 cards), so scrolling stops right after
   // its description clears the floating actions instead of running on into empty space.
+  // The height is written at most a few times per swipe, NEVER per animation frame: it used to be re-eased on every Embla
+  // 'scroll' tick, and each write re-laid-out and repainted the whole 250-slide track (the swipe stutter). Now: at the
+  // finger-down / when the target changes it grows to the tallest of the cards that can slide in (nothing is clipped, and the
+  // extra strip under a shorter card is just page background), and once the spring has settled it shrinks to the card on screen.
+  const movingRef = useRef(false)
+  const fromRef = useRef(home)
   const applyHeight = useCallback(() => {
     const vp = viewportRef.current
     const hs = heightsRef.current
     if (!vp || !embla) return
-    const n = embla.scrollSnapList().length
     const at = embla.selectedScrollSnap()
-    const base = hs.get(at)
-    if (!base) return
-    const f = n > 1 ? Math.min(n - 1, Math.max(0, embla.scrollProgress() * (n - 1))) : 0
-    const lo = Math.floor(f), hi = Math.min(n - 1, lo + 1), k = f - lo
-    const a = hs.get(lo) || base, b = hs.get(hi) || base
-    const h = Math.round(a + (b - a) * k)
-    // A jump across several cards (heading arrows) has no measured heights in between: ease instead of popping.
-    vp.style.transition = hs.has(lo) && hs.has(hi) ? 'none' : 'height 200ms ease'
+    let h = hs.get(at)
+    if (!h) return
+    if (movingRef.current) for (const i of [fromRef.current, at - 1, at + 1]) { const v = hs.get(i); if (v && v > h) h = v }
     if (h !== lastH.current) { lastH.current = h; vp.style.height = `${h}px` }
   }, [embla])
 
@@ -148,23 +145,31 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
     const engine = embla.internalEngine()
     // Do not update React mid-drag (heading, video, height). Wait until the finger is up / the spring has settled.
     const applySelect = () => startTransition(() => setSelected(embla.selectedScrollSnap()))
-    const onSelect = () => { if (!engine.dragHandler.pointerDown()) applySelect() }
+    const onSelect = () => { movingRef.current = true; applyHeight(); if (!engine.dragHandler.pointerDown()) applySelect() }
+    let tail = 0
+    const onDown = () => { clearTimeout(tail); fromRef.current = embla.selectedScrollSnap(); movingRef.current = true; applyHeight() }
+    const onSettle = () => { clearTimeout(tail); movingRef.current = false; fromRef.current = embla.selectedScrollSnap(); applySelect(); applyHeight() }
     // Finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets).
     const onScroll = () => {
-      applyHeight()
       if (engine.dragHandler.pointerDown()) return
       const gap = engine.target.get() - engine.location.get()
       if (gap !== 0 && Math.abs(gap) < 0.5) embla.scrollTo(embla.selectedScrollSnap(), true)
     }
-    const onRelease = () => { engine.scrollBody.useDuration(reduced ? 4 : RELEASE_DURATION).useBaseFriction() }
+    const onRelease = () => {
+      engine.scrollBody.useDuration(reduced ? 4 : RELEASE_DURATION).useBaseFriction()
+      clearTimeout(tail); tail = setTimeout(onSettle, 1400) // a tap with no drag may never emit 'settle'
+    }
+    embla.on('pointerDown', onDown)
     embla.on('select', onSelect)
-    embla.on('settle', applySelect)
+    embla.on('settle', onSettle)
     embla.on('scroll', onScroll)
     embla.on('pointerUp', onRelease)
     applySelect()
     return () => {
+      clearTimeout(tail)
+      embla.off('pointerDown', onDown)
       embla.off('select', onSelect)
-      embla.off('settle', applySelect)
+      embla.off('settle', onSettle)
       embla.off('scroll', onScroll)
       embla.off('pointerUp', onRelease)
     }
@@ -214,7 +219,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
   }, [selected, events, embla, applyHeight])
 
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setMenuOpen(false); setShareMounted(false); setTicketOpen(false) }, [selected])
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setShareOpen(false); setTicketOpen(false) }, [selected])
 
   // One passive, rAF-throttled listener writes --fill (0..1) on the action bar and --heading-fade (1..0) on the
   // floating heading, so scrolling never re-renders React. The pills fill in over the whole scroll; the heading,
@@ -325,14 +330,8 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
   const actTicket = actEv ? ticketAction(actEv, typeof window !== 'undefined' ? window.location.origin : '') : { show: false, label: '', mode: 'noop', tiers: [], link: { kind: 'none' } }
   const pill = 'fill-pill pointer-events-auto relative flex h-14 min-w-0 flex-1 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
   const pillGold = '!border-primary/50 !bg-primary/40 !text-primary' // calendar saved
-  const closeShare = useCallback(() => setMenuOpen(false), [])
-  const onShareExited = useCallback(() => setShareMounted(false), [])
-  const toggleShare = useCallback(() => {
-    markCueSeen()
-    setTicketOpen(false)
-    if (menuOpen) setMenuOpen(false)
-    else { setShareMounted(true); setMenuOpen(true) }
-  }, [markCueSeen, menuOpen])
+  const closeShare = useCallback(() => setShareOpen(false), [])
+  const openShare = useCallback(() => { markCueSeen(); setTicketOpen(false); setShareOpen(true) }, [markCueSeen])
 
   const closeTickets = useCallback(() => setTicketOpen(false), [])
   // RSVP pill: signed in -> the compact sheet over the card; signed out -> sign in, which comes back to /reserve/:id and on to
@@ -340,7 +339,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
   const rsvpQuery = searchParams.get('reserve') === '1'
   const pillAnimOff = pillAnimDisabled(`?${searchParams.toString()}`)   // ?pillAnim=off for tests / debugging
   const openReserve = useCallback(() => {
-    setMenuOpen(false); setShareMounted(false); setTicketOpen(false)
+    setShareOpen(false); setTicketOpen(false)
     if (!user) { setSignInOpen(true); return }
     setReserveOpen(true)
   }, [user, actEv, navigate])
@@ -365,7 +364,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
     else if (link?.kind === 'external' && link.href) window.open(link.href, '_blank', 'noopener,noreferrer')
   }, [navigate])
   const onTickets = useCallback(() => {
-    if (actTicket.mode === 'sheet') { setMenuOpen(false); setShareMounted(false); setTicketOpen(o => !o) }
+    if (actTicket.mode === 'sheet') { setShareOpen(false); setTicketOpen(o => !o) }
     else if (actTicket.mode === 'link') goTicketLink(actTicket.link)
   }, [actTicket, goTicketLink])
 
@@ -386,9 +385,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
         onNext={(t) => embla?.scrollTo(t.first)}
       />
       </div>
-      <EventsTopControls onFilter={setFilterOpen ? () => setFilterOpen(true) : undefined} filterActive={!!dateFilter} />
-      {filterOpen && <DateFilterSheet tabs={dateTabs} active={dateFilter} onPick={(id) => { onDateFilter?.(id); setFilterOpen(false) }} onClose={() => setFilterOpen(false)} />}
-      <FlyerStage watch={selected} />
+      <EventsTopControls />
       <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">
@@ -419,44 +416,25 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
 
       {/* Floating actions for the card on screen: icon-only, 56px frosted pills hovering just above the tab bar (no solid
           band). The card scrolls up behind them; the page's bottom padding lets its last line clear them. */}
-      {actEv && shareMounted && (
-        <div className="share-hit" onClick={closeShare} aria-hidden="true" data-testid="share-dim" />
-      )}
       {actEv && (
-        <div ref={actionsRef} className={`pointer-events-none absolute inset-x-0 bottom-0 px-3.5 py-2.5 ${shareMounted || ticketOpen ? 'z-50' : 'z-30'}`} data-testid="card-actions">
-          {shareMounted && <div className={`share-shade ${menuOpen ? '' : 'is-off'}`} aria-hidden="true" data-testid="share-shade" />}
+        <div ref={actionsRef} className={`pointer-events-none absolute inset-x-0 bottom-0 px-3.5 py-2.5 ${ticketOpen ? 'z-50' : 'z-30'}`} data-testid="card-actions">
           <div className="mx-auto flex w-full max-w-xl gap-2.5" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
             onClickCapture={(e) => {
-              if (menuOpen && !e.target.closest?.('[data-share-wrap]')) closeShare()
               if (ticketOpen && !e.target.closest?.('[data-ticket-wrap]')) closeTickets()
             }}>
             <div className={`relative flex min-w-0 ${actUpcoming && actTicket.show && (actTicket.pillText || '').length > 16 ? 'flex-[0.8]' : 'flex-1'}`} data-share-wrap="">
-              <button ref={shareBtnRef} type="button" onPointerDown={(e) => { if (!menuOpen) e.preventDefault() }} onClick={toggleShare} aria-expanded={menuOpen} aria-controls={shareMounted ? 'share-float' : undefined} aria-label="Share" data-testid="share-bar"
-                className={`${pill} fill-pill-gold w-full ${shareMounted ? 'fill-pill-open' : ''} ${!cueSeen ? 'anim-share-cue' : ''}`}>
+              <button ref={shareBtnRef} type="button" onClick={openShare} aria-haspopup="dialog" aria-expanded={shareOpen} aria-label="Share" data-testid="share-bar"
+                className={`${pill} fill-pill-gold w-full ${!cueSeen ? 'anim-share-cue' : ''}`}>
                 <ShareIcon width="28" height="28" />
               </button>
-              {shareMounted && (
-                <ShareFloat
-                  open={menuOpen}
-                  hasFlyer={!!actEv.flyer_url}
-                  originRef={shareBtnRef}
-                  onFriend={() => share(actEv)}
-                  onSave={() => saveImage(actEv)}
-                  onCopy={() => copyLink(actEv)}
-                  onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
-                  onClose={closeShare}
-                  onExited={onShareExited}
-                  returnFocusRef={shareBtnRef}
-                />
-              )}
             </div>
             {actUpcoming ? (
               <button type="button" onClick={() => toggleCalendar(actEv)} aria-pressed={actSaved} aria-label={actSaved ? 'Saved to your calendar' : 'Save to your calendar'} data-testid="rail-calendar"
-                className={`${pill} action-side ${actSaved ? pillGold : ''} ${shareMounted ? 'share-recess' : ''}`}>
+                className={`${pill} action-side ${actSaved ? pillGold : ''}`}>
                 {actSaved ? <CalendarCheckIcon width="28" height="28" /> : <CalendarPlusIcon width="28" height="28" />}
               </button>
             ) : (
-              <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`${pill} action-side ${shareMounted ? 'share-recess' : ''}`}>
+              <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`${pill} action-side`}>
                 <ClapperboardIcon width="28" height="28" />
               </Link>
             )}
@@ -469,7 +447,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
               const pillAnim = pillAnimFor({ deal: actTicket.dealFace, canFlip: actTicket.canFlip }, { disabled: pillAnimOff })
               const ariaText = pillAnim === 'flip' ? `${actTicket.dealFace}, ${actTicket.priceFace}` : pillText
               const aria = isRsvp ? ['Reserve', ariaText].filter(Boolean).join(', ') : (ariaText ? `Tickets, ${ariaText}` : 'Tickets')
-              const cls = `${pill} action-side px-1.5 ${ticketOpen ? 'fill-pill-open' : ''} ${shareMounted ? 'share-recess' : ''}`
+              const cls = `${pill} action-side px-1.5 ${ticketOpen ? 'fill-pill-open' : ''}`
               const textCls = 'min-w-0 break-words text-center text-[15px] font-semibold leading-tight tracking-tight'
               const flip = pillAnim === 'flip'
               const shimmer = pillAnim === 'shimmer'
@@ -521,6 +499,17 @@ export default function EventSwiper({ events, focusId, onEventChanged, dateTabs 
       {flyer && <MediaViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} />}
 
       {editing && <EventEditSheet ev={editing} onClose={closeEdit} onChanged={editChanged} />}
+      {shareOpen && actEv && (
+        <ShareSheet
+          hasFlyer={!!actEv.flyer_url}
+          onFriend={() => share(actEv)}
+          onSave={() => saveImage(actEv)}
+          onCopy={() => copyLink(actEv)}
+          onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
+          onClose={closeShare}
+          returnFocusRef={shareBtnRef}
+        />
+      )}
       {reserveOpen && actEv && user && <ReserveSheet ev={actEv} onClose={closeReserve} />}
       {signInOpen && !user && <SignInSheet onClose={closeSignIn} />}
     </section>

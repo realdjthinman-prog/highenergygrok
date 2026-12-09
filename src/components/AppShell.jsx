@@ -91,7 +91,11 @@ function TopBar() {
   )
 }
 
+// Phones: the main events screen has no bottom tab bar (the ☰ menu at the top right of the flyer has Events, Calendar, My
+// Tickets, Profile and Create). Every other page keeps it. Desktop never had it.
 function TabBar() {
+  const { pathname } = useLocation()
+  if (pathname === '/') return null
   return (
     <nav
       className="md:hidden fixed inset-x-0 bottom-0 z-40 glass border-t border-white/10 pb-[env(safe-area-inset-bottom)]"
@@ -133,6 +137,12 @@ function SavedSync() {
 
 export default function AppShell({ children }) {
   const { pathname } = useLocation()
+  useEffect(() => {
+    const root = document.documentElement
+    if (pathname === '/') root.setAttribute('data-no-tabbar', '')
+    else root.removeAttribute('data-no-tabbar')
+    return () => root.removeAttribute('data-no-tabbar')
+  }, [pathname])
   return (
     <div className={pathname === '/' ? '' : 'min-h-[100dvh]'}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>

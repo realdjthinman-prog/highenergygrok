@@ -7,19 +7,6 @@ import { closeSearch, useEventSearch } from '../lib/eventSearch'
 import { eventTitle } from '../lib/text'
 import { entertainersOf } from '../lib/follow'
 import { organizersOf } from '../lib/organizer'
-import { buildTabs } from '../lib/timelineTabs'
-
-// Phones (< 768px, Tailwind md). The date-group filter only exists there.
-function usePhone() {
-  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches)
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 767px)')
-    const on = () => setPhone(mq.matches)
-    mq.addEventListener('change', on)
-    return () => mq.removeEventListener('change', on)
-  }, [])
-  return phone
-}
 
 // The original's page shell: fixed inset-0 with 64px (+ notch) above for the header and the bottom tab bar below,
 // overflow hidden, a flex column of [tab strip + scrolling card]. (Deviations: the compact search bar is gone, search is
@@ -44,19 +31,7 @@ export default function Events() {
   useEffect(() => { const t = setTimeout(() => setQ(query.trim().toLowerCase()), 200); return () => clearTimeout(t) }, [query])
   const shown = useMemo(() => (q ? events.filter(e => matches(e, q)) : events), [events, q])
 
-  // Date-group filter (the groups that used to be written above the flyer). The groups come from the same buildTabs as before,
-  // built on the searched list. Phones only: on desktop the heading bar still shows the groups.
-  const [dateFilter, setDateFilter] = useState(null)
-  const [filterOpen, setFilterOpen] = useState(false)
-  const now = useMemo(() => new Date(), [shown]) // eslint-disable-line react-hooks/exhaustive-deps
-  const dateTabs = useMemo(() => {
-    const all = buildTabs(shown, now).filter(t => t.id !== 'upcoming')
-    // Filter chips: what is on now and coming up first (in date order), then the past, most recent first.
-    return [...all.filter(t => t.section !== 'then'), ...all.filter(t => t.section === 'then').reverse()]
-  }, [shown, now])
-  const phone = usePhone()
-  const activeTab = phone && dateFilter ? dateTabs.find(t => t.id === dateFilter) : null
-  const filtered = useMemo(() => (activeTab ? activeTab.items.map(i => shown[i]).filter(Boolean) : shown), [activeTab, shown])
+  const filtered = shown
 
   // A shared link (?focus=<id>) only applies to the first load; Refresh goes back to "now".
   const [focusId, setFocusId] = useState(() => params.get('focus'))
@@ -139,8 +114,7 @@ export default function Events() {
         <p className="px-4 py-10 text-center text-sm text-muted-foreground">No events match “{query.trim()}”.</p>
       ) : (
         <div className="min-h-0 flex-1">
-          <EventSwiper key={`${epoch}:${q}:${activeTab ? activeTab.id : ''}`} events={filtered} focusId={q ? null : focusId} onEventChanged={onEventChanged}
-            dateTabs={dateTabs} dateFilter={activeTab ? activeTab.id : null} onDateFilter={setDateFilter} filterOpen={filterOpen} setFilterOpen={setFilterOpen} />
+          <EventSwiper key={`${epoch}:${q}`} events={filtered} focusId={q ? null : focusId} onEventChanged={onEventChanged} />
         </div>
       )}
     </div>
