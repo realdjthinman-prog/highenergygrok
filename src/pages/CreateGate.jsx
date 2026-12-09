@@ -6,6 +6,7 @@ import { ROLE_LABEL, NOTE_MAX, gateView, normalizeIgHandle, validateRequest, rol
 import SignInPanel from '../components/SignInPanel'
 import CreateEvent from './CreateEvent'
 import { ZapIcon, CheckIcon } from '../components/Icons'
+import { blockedNotice, approvalNote } from '../lib/moderation'
 import ContentFlagSheet from '../components/ContentFlagSheet'
 import { PauseCircleIcon, RulesCheckbox } from '../components/FlagSheet'
 import { acceptRules, myStanding, isMissing } from '../lib/contentFlagsApi'
@@ -31,6 +32,9 @@ export default function CreateGate() {
   const loc = useLocation()
   if (!auth.ready) return <p className="mx-auto max-w-xl p-6 text-sm text-gray-400" role="status">Checking sign-in…</p>
   if (!auth.user) return <div className="mx-auto max-w-xl"><SignInPanel next={loc.pathname + loc.search} title="Sign in to post events" /></div>
+  // A restricted or banned account sees why instead of the post flow (the database refuses its writes too).
+  const blocked = blockedNotice(auth.account)
+  if (blocked && !auth.isAdmin) return <BlockedScreen notice={blocked} />
   if (!auth.accessReady) return <p className="mx-auto max-w-xl p-6 text-sm text-gray-400" role="status">Checking your access…</p>
   if (auth.accessError) return <GateError code={auth.accessError} onRetry={auth.refreshAccess} />
   // Before the roles migration is live my_access is missing (access null): keep the old rule, admins only.
@@ -45,8 +49,10 @@ function GateView({ view, auth, loc }) {
   if (standing?.suspended && !auth.isAdmin) return <SuspendedScreen />
   if (view === 'create') {
     const needRules = !!standing && !standing.rules_accepted_at && !auth.isAdmin
+    const note = approvalNote(auth.account, auth.isAdmin)   // abuse protection: a new account's first events wait for approval
     return (
       <>
+        {note && <p className="mx-auto mb-3 max-w-xl rounded-control bg-brand/10 p-3 text-sm text-brand" role="note" data-testid="approval-note">{note}</p>}
         <CreateEvent key={new URLSearchParams(loc.search).get('import') || 'upload'} />
         {needRules && <div className="fixed inset-0 z-40 bg-black/50" aria-hidden="true" />}
         <ContentFlagSheet sheet={needRules ? { kind: 'rules' } : null} onClose={() => nav('/')}
@@ -55,6 +61,15 @@ function GateView({ view, auth, loc }) {
     )
   }
   return <AccessScreen view={view} access={auth.access} refresh={auth.refreshAccess} />
+}
+
+function BlockedScreen({ notice }) {
+  return (
+    <div className="mx-auto max-w-md space-y-5" data-testid="gate-blocked">
+      <Hero title={notice.title}>{notice.body}</Hero>
+      <Link to="/" className="flex min-h-[48px] items-center justify-center rounded-control bg-brand font-bold text-brand-fg">Back to events</Link>
+    </div>
+  )
 }
 
 function SuspendedScreen() {

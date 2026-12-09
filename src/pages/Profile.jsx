@@ -11,6 +11,8 @@ import { useAuth } from '../lib/auth'
 import { userLabel } from '../lib/authCore'
 import BadgeRow from '../components/BadgeRow'
 import { listRoleRequests } from '../lib/rolesApi'
+import { adminModerationCounts } from '../lib/moderationApi'
+import { blockedNotice } from '../lib/moderation'
 import ConnectedAccounts from '../components/ConnectedAccounts'
 
 function Row({ children, ...p }) {
@@ -81,6 +83,9 @@ export default function Profile() {
   const auth = useAuth()
   const [note, setNote] = useState('')
   const pendingN = usePendingCount(auth.isAdmin)
+  const [modN, setModN] = useState(0)   // events waiting for approval (admins)
+  useEffect(() => { if (auth.isAdmin) adminModerationCounts().then(c => setModN(c?.pending_events || 0), () => {}) }, [auth.isAdmin])
+  const blocked = auth.isAdmin ? null : blockedNotice(auth.account)
   const latest = auth.access?.latest_request
   const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
 
@@ -103,6 +108,12 @@ export default function Profile() {
         </div>
         {auth.user && <BadgeRow roles={auth.roles} />}
       </section>
+      {blocked && (
+        <section className="card border border-amber-500/30 p-4 text-sm" role="status" data-testid="account-blocked">
+          <p className="font-medium text-amber-300">{blocked.title}</p>
+          <p className="mt-1 text-gray-300">{blocked.body}</p>
+        </section>
+      )}
       {auth.user ? (
         <div className="flex gap-2">
           <Link to="/me/events" className="flex flex-1 min-h-[48px] items-center justify-center rounded-control bg-brand font-bold text-brand-fg">My events</Link>
@@ -142,6 +153,14 @@ export default function Profile() {
         <Row data-testid="request-access-row">
           <p className="min-w-0 font-medium">Posting access</p>
           <Link to="/create" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{pendingReq ? 'Pending' : latest?.status === 'denied' ? 'Request again' : 'Request'}</Link>
+        </Row>
+        )}
+        {auth.isAdmin && (
+        <Row>
+          <p className="font-medium">Moderation</p>
+          <Link to="/admin/moderation" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-moderation-link">
+            Review{modN > 0 && <span className="min-w-[20px] rounded-full bg-primary px-1.5 text-center text-[11px] font-bold leading-5 text-primary-foreground" aria-label={`${modN} events waiting`}>{modN}</span>}
+          </Link>
         </Row>
         )}
         {auth.isAdmin && (

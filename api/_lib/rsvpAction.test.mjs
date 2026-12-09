@@ -62,6 +62,13 @@ for (const [code, status] of [['validation', 400], ['not_found', 404], ['conflic
   r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'A', email: 'a@b.co' } })
   assert.equal(r.statusCode, status, code); assert.deepEqual(r.json(), { error: code, message: `msg for ${code}` })
 }
+// abuse protection: a banned account is refused (403), an event waiting for approval looks like a missing one (404)
+w = world({ rsvp_reserve: () => Response.json({ message: 'This account has been banned from posting and reserving. If you think that is a mistake, contact an admin.', details: 'he_banned' }, { status: 403 }) })
+r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'A', email: 'a@b.co' } })
+assert.equal(r.statusCode, 403); assert.equal(r.json().error, 'banned'); assert.match(r.json().message, /banned/)
+w = world({ rsvp_reserve: () => Response.json({ message: 'This event is not open for reservations', details: 'event_not_public' }, { status: 400 }) })
+r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'A', email: 'a@b.co' } })
+assert.equal(r.statusCode, 404); assert.equal(r.json().error, 'not_found')
 w = world({ rsvp_reserve: () => Response.json({ message: 'relation "x" blew up with secret internals' }, { status: 500 }) })
 r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'A', email: 'a@b.co' } })
 assert.equal(r.statusCode, 502); assert.ok(!r.body.includes('secret internals'), 'database internals are not returned')

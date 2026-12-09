@@ -29,6 +29,9 @@ async function rpc(fetchImpl, key, fn, body, asUser = false) {
     // the SQL raises "<code>: message"
     const m = /^([a-z_]+):\s*(.*)$/s.exec(String(json?.message || ''))
     if (m && STATUS_FOR[m[1]]) throw new ApiError(STATUS_FOR[m[1]], m[1], m[2])
+    // abuse protection (20261222000000): a banned account, and an event that is still waiting for approval (looks like a missing one)
+    if (json?.details === 'he_banned') throw new ApiError(403, 'banned', String(json.message || 'This account can’t reserve.'))
+    if (json?.details === 'event_not_public') throw new ApiError(404, 'not_found', 'Event not found')
     throw new ApiError(502, 'db_error', `${fn} failed (${r.status})`)
   }
   return json

@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabase'
 import {
-  authRedirectUrl, friendlyAuthError,
+  authRedirectUrl, friendlyAuthError, captchaOptions,
   signInWithPassword as signInWithPasswordCall,
   signUpWithPassword as signUpWithPasswordCall,
   requestPasswordReset as requestPasswordResetCall,
   updatePassword as updatePasswordCall,
 } from './authCore'
 import { myAccess, FORCE_MOCK, mockState, MOCK_USER } from './rolesApi'
+import { myAccountStatus } from './moderationApi'
 
 const AuthContext = createContext(null)
 
@@ -55,6 +56,15 @@ export function AuthProvider({ children }) {
   }, [uid])
   useEffect(() => { setAccessReady(false); refreshAccess() }, [refreshAccess])
 
+  // my_account_status(): active / restricted / banned and whether new events still need approval. null before the migration is live
+  // (everyone counts as active, as before) and while signed out. A blocked account sees a message instead of the post flows.
+  const [account, setAccount] = useState(null)
+  const refreshAccount = useCallback(async () => {
+    if (!uid || mock) { setAccount(null); return null }
+    try { const a = await myAccountStatus(); setAccount(a); return a } catch { return null }
+  }, [uid, mock])
+  useEffect(() => { refreshAccount() }, [refreshAccount])
+
   const admin = mock ? mock === 'admin' : (isAdmin || access?.is_admin === true)
   const canCreate = access ? access.can_create === true : admin
 
@@ -69,21 +79,24 @@ export function AuthProvider({ children }) {
     canCreate,
     roles: access?.roles || [],
     refreshAccess,
+    account,
+    refreshAccount,
     accessToken: session?.access_token || null,
-    async signInWithPassword(email, password) {
-      await signInWithPasswordCall(supabase, email, password)
+    // captchaToken: the Turnstile token from the form (undefined when the site has no site key set)
+    async signInWithPassword(email, password, captchaToken) {
+      await signInWithPasswordCall(supabase, email, password, captchaToken)
     },
-    async signUp(email, password, next) {
-      return signUpWithPasswordCall(supabase, email, password, window.location.origin, next)
+    async signUp(email, password, next, captchaToken) {
+      return signUpWithPasswordCall(supabase, email, password, window.location.origin, next, captchaToken)
     },
-    async resetPassword(email) {
-      await requestPasswordResetCall(supabase, email, window.location.origin)
+    async resetPassword(email, captchaToken) {
+      await requestPasswordResetCall(supabase, email, window.location.origin, captchaToken)
     },
     async updatePassword(password) {
       await updatePasswordCall(supabase, password)
     },
-    async signInWithEmail(email, next) {
-      const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: authRedirectUrl(window.location.origin, next) } })
+    async signInWithEmail(email, next, captchaToken) {
+      const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: authRedirectUrl(window.location.origin, next), ...captchaOptions(captchaToken) } })
       if (error) throw new Error(friendlyAuthError(error))
     },
     async signInWithProvider(provider, next) {
@@ -91,7 +104,7 @@ export function AuthProvider({ children }) {
       if (error) throw new Error(friendlyAuthError(error))
     },
     async signOut() { await supabase.auth.signOut() },
-  }), [ready, session, user, admin, access, accessReady, accessError, canCreate, refreshAccess, mock])
+  }), [ready, session, user, admin, access, accessReady, accessError, canCreate, refreshAccess, account, refreshAccount, mock])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
