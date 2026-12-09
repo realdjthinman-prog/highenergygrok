@@ -4,7 +4,7 @@ import { webcrypto } from 'node:crypto'
 import {
   toCents, usd, tierDeal, validateDiscount, cartTotal, cartLine, fromPrice, parseTicketQr, seatUrl, windowAt, secondsLeft, base32,
   codeMessage, liveCode, b64ToBytes, initials, seatView, SEND_BLOCK_TEXT, scanView, SCAN_TABLE,
-  claimErrorView, sharePayload, guestView, guestChips, guestFilter, manualAdmit, manualSyncOutcome, manualIdempotencyKey, collectOutcome,
+  claimErrorView, sharePayload, guestView, guestChips, guestFilter, manualAdmit, manualSyncOutcome, manualIdempotencyKey, collectOutcome, payAtDoorQuote, seatPayAtDoor,
 } from './ticketEngine.js'
 import { cleanTiers, discountOf } from './tiers.js'
 
@@ -206,5 +206,25 @@ assert.deepEqual(collectOutcome({ code: 'already_paid', status: 409 }), { kind: 
 assert.deepEqual(collectOutcome({ code: 'network', status: 0 }), { kind: 'offline' })
 assert.deepEqual(collectOutcome({ code: 'not_payable', status: 409 }), { kind: 'error' })
 assert.deepEqual(collectOutcome({ code: 'forbidden', status: 403 }), { kind: 'error' })
+
+// --- reserve-only ("pay at the door"): JEANS & BLAZERS, one ADM $20 tier, card checkout off ---
+const jeansQuote = { sell_tickets: false, reserve_pay_later: true, rsvp_enabled: true, payments: true, tiers: [{ id: 't85eefc', name: 'ADM', price_cents: 2000, discount_cents: 0, due_cents: 2000 }] }
+assert.equal(payAtDoorQuote(jeansQuote), true)
+assert.equal(payAtDoorQuote({ ...jeansQuote, sell_tickets: true }), false)             // card checkout on: the usual Pay now + Reserve
+assert.equal(payAtDoorQuote({ ...jeansQuote, tiers: [{ ...jeansQuote.tiers[0], price_cents: 0, due_cents: 0 }] }), false)   // free tiers: nothing to pay
+assert.equal(payAtDoorQuote({ ...jeansQuote, sell_tickets: undefined }), false)        // unknown is never "door only"
+assert.equal(payAtDoorQuote(null), false)
+const jeansSeat = { status: 'reserved', price_cents: 2000, discount_cents: 0, due_cents: 2000, paid_cents: 0, owes_cents: 2000, actions: { pay: true, send: false, show_qr: true, cancel: true }, event: { id: 'c0d6', ends_at: '2099-01-01T00:00:00Z' } }
+assert.equal(seatPayAtDoor(jeansSeat), false)
+assert.equal(seatPayAtDoor({ ...jeansSeat, pay_at_door: true }), true)
+assert.equal(seatPayAtDoor({ ...jeansSeat, event: { ...jeansSeat.event, sell_tickets: false } }), true)
+const normal = seatView(jeansSeat)
+assert.equal(normal.canPay, true); assert.equal(normal.payAtDoor, false); assert.equal(normal.chip.text, 'Reserved · unpaid')
+const atDoor = seatView({ ...jeansSeat, pay_at_door: true })
+assert.equal(atDoor.canPay, false)                       // no Pay button, even though the server still says actions.pay
+assert.equal(atDoor.payAtDoor, true); assert.equal(atDoor.key, 'reserved'); assert.equal(atDoor.qr, 'live')
+assert.equal(atDoor.chip.text, 'Pay $20 at the door'); assert.equal(atDoor.note, ''); assert.equal(atDoor.sendBlock, 'unpaid')
+assert.equal(seatView({ ...jeansSeat, pay_at_door: true, status: 'pending' }).payAtDoor, false)   // a checkout already open is shown as before
+assert.equal(seatView({ ...jeansSeat, pay_at_door: true, status: 'paid', paid_cents: 2000, owes_cents: 0 }).payAtDoor, false)
 
 console.log('ticketEngine tests ok')

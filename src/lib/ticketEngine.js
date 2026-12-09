@@ -135,6 +135,17 @@ export function b64ToBytes(b64) {
 // ───────────── names (never a full name, email or phone) ─────────────
 export const initials = (display) => String(display || '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?'
 
+// Reserve-only ("pay at the door"): the event has card checkout OFF (sell_tickets false) but still takes reservations with a price.
+// From a quote: no Pay now, only Reserve. From a seat: the server's `pay_at_door` (or the event's sell_tickets === false), or the
+// quote-derived `pay_at_door` the app puts on a seat (see usePayAtDoor). Unknown means normal (Pay stays as before).
+export function payAtDoorQuote(q) {
+  return !!q && q.sell_tickets === false && (q.tiers || []).some(t => Number(t.due_cents) > 0)
+}
+export function seatPayAtDoor(seat) {
+  const s = seat || {}
+  return s.pay_at_door === true || s.event?.sell_tickets === false
+}
+
 // ───────────── a seat -> what its ticket shows (API_CONTRACT §2, §3.4; proposal §4.1) ─────────────
 // seat: a contract `Seat` (holder view; `list_state` from `mine`). now: ms. Returns
 //   { key, tone, qr: 'live'|'hidden'|'crossed'|'none', chip: { text, tone }|null, note, canSend, sendBlock, canPay, payCents, offCents,
@@ -143,6 +154,7 @@ export const initials = (display) => String(display || '').split(/\s+/).filter(B
 // Reserved seats show the LIVE QR (the guest can pay in person at the door) but can't be sent: "Pay first to send".
 export function seatView(seat, now = Date.now()) {
   const s = seat || {}
+  const door = seatPayAtDoor(s)
   const ev = s.event || {}
   const act = s.actions || {}
   const off = Number(s.discount_cents) || 0
@@ -155,7 +167,7 @@ export function seatView(seat, now = Date.now()) {
   const inside = entry.state === 'in'
   // Event postponed / cancelled: a strip INSIDE the ticket (tix-26) and a foot line. Postponed tickets stay valid for the new date.
   const strip = banner === 'postponed' ? { tone: 'amber', icon: 'calendar', text: 'Event postponed · new date soon' } : banner === 'cancelled' ? { tone: 'red', icon: 'calendar', text: 'Event cancelled' } : null
-  const base = { key: 'void', tone: 'grey', qr: 'none', chip: null, note: '', canSend: false, sendBlock: '', canPay: false, payCents: 0, offCents: off, canRevoke: false, inside, ended, banner, strip, foot: banner === 'postponed' ? 'Your ticket stays valid for the new date' : '' }
+  const base = { key: 'void', payAtDoor: false, tone: 'grey', qr: 'none', chip: null, note: '', canSend: false, sendBlock: '', canPay: false, payCents: 0, offCents: off, canRevoke: false, inside, ended, banner, strip, foot: banner === 'postponed' ? 'Your ticket stays valid for the new date' : '' }
   const paidChip = s.status === 'comp' ? { text: 'Comp', tone: 'gold' }
     : s.status === 'free' ? { text: 'Free', tone: 'green' }
     : { text: `Paid ${usd(s.paid_cents ?? s.due_cents)}`, tone: 'green' }
@@ -177,10 +189,12 @@ export function seatView(seat, now = Date.now()) {
   const qr = ended ? 'none' : showQr ? 'live' : 'none'
   if (s.status === 'reserved' || s.status === 'pending') {
     const pending = s.status === 'pending'
-    return { ...base, key: pending ? 'pending' : 'reserved', tone: pending ? 'amber' : 'gold', qr,
-      chip: pending ? { text: 'Confirming payment', tone: 'amber' } : { text: 'Reserved · unpaid', tone: 'gold' },
-      note: ended ? 'Event ended' : pending ? 'Confirming your payment' : 'Pay now or at the door',
-      canPay: !ended && (act.pay !== undefined ? !!act.pay : true) && owes > 0, payCents: owes, sendBlock: 'unpaid' }
+    // A reserve-only event (card checkout off): no Pay button, the chip says what to bring: "Pay $20 at the door"
+    const atDoor = door && !pending
+    return { ...base, key: pending ? 'pending' : 'reserved', tone: pending ? 'amber' : 'gold', qr, payAtDoor: atDoor,
+      chip: pending ? { text: 'Confirming payment', tone: 'amber' } : atDoor && owes > 0 ? { text: `Pay ${usd(owes)} at the door`, tone: 'gold' } : { text: 'Reserved · unpaid', tone: 'gold' },
+      note: ended ? 'Event ended' : pending ? 'Confirming your payment' : atDoor ? '' : 'Pay now or at the door',
+      canPay: !atDoor && !ended && (act.pay !== undefined ? !!act.pay : true) && owes > 0, payCents: owes, sendBlock: 'unpaid' }
   }
   if (!['paid', 'free', 'comp'].includes(s.status)) return base
   const received = tr.state === 'received' || Number(s.hops) >= 1

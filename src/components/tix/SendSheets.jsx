@@ -59,7 +59,7 @@ export function SendSheet({ seat, onClose, onSent, onShareFallback }) {
 }
 
 // "Pay first to send" (tix-08): an unpaid (reserved) seat can't be sent; paying unlocks Send. Or keep it and pay at the door.
-export function PayFirstSheet({ seat, onClose }) {
+export function PayFirstSheet({ seat, onClose, door = false }) {
   return (
     <FloatSheet label="Pay first to send" onClose={onClose} testid="pay-first-sheet">
       <div className="pb-1">
@@ -75,9 +75,11 @@ export function PayFirstSheet({ seat, onClose }) {
           </span>
           <span className="font-display text-[22px] font-bold text-brand">{usd(seat.owes_cents)}</span>
         </div>
-        <p className="my-3 flex items-start gap-3 text-[14px] text-white/65"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-brand"><ShareIcon width="16" height="16" /></span><span className="pt-1">Unpaid tickets can’t be sent. Paying unlocks Send.</span></p>
-        <PayButton seats={[seat]} cents={seat.owes_cents} />
-        <p className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-white/50"><ClockIcon width="13" height="13" />Or keep it and pay at the door</p>
+        <p className="my-3 flex items-start gap-3 text-[14px] text-white/65"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-brand"><ShareIcon width="16" height="16" /></span><span className="pt-1">{door ? 'Unpaid tickets can’t be sent. Pay at the door first.' : 'Unpaid tickets can’t be sent. Paying unlocks Send.'}</span></p>
+        {door
+          ? <p className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-brand/12 text-[16px] font-bold text-brand ring-1 ring-brand/40"><ClockIcon width="17" height="17" />{Number(seat.owes_cents) > 0 ? `Pay ${usd(seat.owes_cents)} at the door` : 'Pay at the door'}</p>
+          : <><PayButton seats={[seat]} cents={seat.owes_cents} />
+            <p className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-white/50"><ClockIcon width="13" height="13" />Or keep it and pay at the door</p></>}
       </div>
     </FloatSheet>
   )
