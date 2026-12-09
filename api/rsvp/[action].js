@@ -1,7 +1,8 @@
 // Free RSVP / reservations: one Vercel function for every /api/rsvp/* action (Hobby allows 12 functions in total, so the actions
 // share one file, like api/social/[action].js).
-//   POST /api/rsvp/reserve   signed in  { event_id, name, email, party_size? } -> { token, ticket_path, ... }. 401 "Sign in first" without a
-//                            valid Supabase Bearer token; the account id is stored on the reservation (one reservation per account per event).
+//   POST /api/rsvp/reserve   signed in  { event_id, name, email, party_size?, tier_id? } -> { token, ticket_path, tier_*, ... }. 401 "Sign in first"
+//                            without a valid Supabase Bearer token; the account id is stored on the reservation. An account may hold up to 10
+//                            reservations per event (5 new ones a minute at most); tier_id picks a ticket tier (the database keeps a snapshot).
 //   GET  /api/rsvp/mine      signed in  the caller's own reservations (for /tickets)
 //   GET  /api/rsvp/ticket?token=   public  the private ticket (name, party, event facts; never the email)
 //   GET  /api/rsvp/guests?event_id=   owner / admin  the guest list + totals
@@ -14,7 +15,8 @@ import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } fro
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[0-9a-f]{32}$/
-const STATUS_FOR = { unauthorized: 401, validation: 400, not_found: 404, conflict: 409, closed: 409, full: 409 }
+const STATUS_FOR = { unauthorized: 401, validation: 400, not_found: 404, conflict: 409, closed: 409, full: 409, rate_limited: 429 }
+const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code } }
 
@@ -76,9 +78,15 @@ const actions = {
     if (!UUID.test(String(b.event_id || ''))) throw new ApiError(400, 'validation', 'Unknown event')
     const party = b.party_size == null || b.party_size === '' ? 1 : Number(b.party_size)
     if (!Number.isInteger(party) || party < 1 || party > 10) throw new ApiError(400, 'validation', 'Party size is 1 to 10')
+    const tierId = b.tier_id == null || b.tier_id === '' ? '' : String(b.tier_id)
+    if (tierId && !TIER_ID.test(tierId)) throw new ApiError(400, 'validation', 'Pick a ticket')
     const svc = needSvc(ctx)
-    const out = await svc('rsvp_reserve', { p_event_id: b.event_id, p_name: text(b.name, 200), p_email: text(b.email, 300), p_party_size: party, p_user_id: user.id })
-    return { ok: true, token: out.token, name: out.name, party_size: out.party_size, event_id: out.event_id, ticket_path: `/ticket/${out.token}` }
+    // p_tier_id only when a tier was picked, so a reservation without a tier is the same 5-argument call as before
+    const out = await svc('rsvp_reserve', { p_event_id: b.event_id, p_name: text(b.name, 200), p_email: text(b.email, 300), p_party_size: party, p_user_id: user.id, ...(tierId ? { p_tier_id: tierId } : {}) })
+    return {
+      ok: true, token: out.token, name: out.name, party_size: out.party_size, event_id: out.event_id, ticket_path: `/ticket/${out.token}`,
+      tier_id: out.tier_id ?? null, tier_name: out.tier_name ?? null, tier_price: out.tier_price ?? null, tier_notes: out.tier_notes ?? null,
+    }
   },
 
   async mine(req, ctx) {

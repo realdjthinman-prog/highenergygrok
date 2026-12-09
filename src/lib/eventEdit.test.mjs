@@ -1,6 +1,6 @@
 // The edit form's model: pre-fill, validation, what is sent to edit_event, the analysed hints. Run: node src/lib/eventEdit.test.mjs
 import assert from 'node:assert/strict'
-import { fullFormFromEvent, validateEventForm, editRequest, hasChanges, analysedValues, applySaved, namesFromText, textFromNames, currentLineup, tiersOf } from './myEvents.js'
+import { fullFormFromEvent, validateEventForm, editRequest, hasChanges, analysedValues, applySaved, namesFromText, textFromNames, currentLineup, tiersOf, moveTier } from './myEvents.js'
 
 const ev = {
   id: 'e1', title: 'Night', event_date: '2026-12-12T00:00:00+00:00', start_time: '21:00:00', end_time: '02:00:00', event_tz: 'America/Detroit',
@@ -15,7 +15,7 @@ const ev = {
 const f = fullFormFromEvent(ev)
 assert.equal(f.title, 'Night'); assert.equal(f.event_date, '2026-12-12'); assert.equal(f.start_time, '21:00'); assert.equal(f.end_time, '02:00')
 assert.equal(f.entertainers, 'DJ One\nDJ Two'); assert.equal(f.promoters, 'Promo Co'); assert.equal(f.status, 'active')
-assert.deepEqual(f.tiers, [{ name: 'GA', price: 20, quantity: '' }, { name: '', price: 30, quantity: 50 }])
+assert.deepEqual(f.tiers, [{ name: 'GA', price: 20, notes: '', quantity: '' }, { name: '', price: 30, notes: '', quantity: 50 }])
 assert.equal(fullFormFromEvent({ ...ev, performers: '["A","B"]', organizers: undefined, promoter: 'X' }).entertainers, 'A\nB', 'JSON text column')
 assert.equal(fullFormFromEvent({ ...ev, performers: 'A, B; C' }).entertainers, 'A\nB\nC', 'plain text column')
 assert.equal(fullFormFromEvent({ ...ev, performers: 'Unnamed entertainer b84c7008' }).entertainers, '', 'migration placeholders are not names')
@@ -48,8 +48,28 @@ assert.equal(hasChanges(req), true)
 assert.deepEqual(editRequest(ev, { ...f, entertainers: 'X' }, { entertainers: ['X'], promoters: ['Promo Co'] }).lineup, null, 'compared with the lists read from event_people')
 
 // tiers
-req = editRequest(ev, { ...f, tiers: [{ name: 'GA', price: '25', quantity: '' }] })
-assert.deepEqual(req.patch.ticket_pricing_tiers, [{ name: 'GA', price: 25 }])
+let seq = 0
+const rnd = () => ['abc123', 'abc123', 'zz9'][seq++ % 3]
+req = editRequest(ev, { ...f, tiers: [{ name: 'GA', price: '25', quantity: '' }] }, {}, { rand: rnd })
+assert.deepEqual(req.patch.ticket_pricing_tiers, [{ id: 'tabc123', name: 'GA', price: 25 }], 'a changed list: each tier gets an id')
+// owner tiers: name, price, fine print; ids are kept; an untouched list (with ids, notes, currency) is not re-saved
+const owned = { ...ev, ticket_pricing_tiers: [{ id: 'tearly', name: 'Early', price: 10, currency: 'USD', notes: 'This ticket only valid before 11PM' }, { name: 'VIP', price: 30 }] }
+const of = fullFormFromEvent(owned)
+assert.deepEqual(of.tiers[0], { id: 'tearly', name: 'Early', price: 10, currency: 'USD', notes: 'This ticket only valid before 11PM', quantity: '' })
+assert.equal('ticket_pricing_tiers' in editRequest(owned, of).patch, false, 'untouched tiers are not re-saved')
+seq = 1
+req = editRequest(owned, { ...of, tiers: [of.tiers[1], { ...of.tiers[0], notes: '  Before 11PM ' }, { name: 'Door', price: '', notes: '', quantity: '', _new: true }] }, {}, { rand: rnd })
+assert.deepEqual(req.patch.ticket_pricing_tiers, [
+  { id: 'tabc123', name: 'VIP', price: 30 },
+  { id: 'tearly', name: 'Early', price: 10, currency: 'USD', notes: 'Before 11PM' },
+  { id: 'tzz9', name: 'Door', price: null },
+], 'reordered, fine print edited, a tier with no price stays without one')
+assert.equal(validateEventForm({ ...of, tiers: [{ name: '', price: '15', notes: '', _new: true }] }).tiers, 'Give each tier a name')
+assert.equal(validateEventForm({ ...of, tiers: [{ name: '', price: '', notes: 'Before 11', }] }).tiers, 'Give each tier a name')
+assert.deepEqual(validateEventForm({ ...of, tiers: [{ name: '', price: '15', notes: '' }] }), {}, 'a flyer tier with only a printed price stays valid')
+assert.match(validateEventForm({ ...of, tiers: [{ name: 'A', price: '', notes: 'x'.repeat(201) }] }).tiers, /Fine print/)
+assert.match(validateEventForm({ ...of, tiers: Array.from({ length: 21 }, (_, i) => ({ name: `T${i}`, price: '' })) }).tiers, /Up to 20/)
+assert.deepEqual(moveTier(['a', 'b', 'c'], 2, -1), ['a', 'c', 'b']); assert.deepEqual(moveTier(['a', 'b'], 0, -1), ['a', 'b'])
 req = editRequest(ev, { ...f, tiers: [{ name: '', price: '', quantity: '' }] })
 assert.deepEqual(req.patch.ticket_pricing_tiers, [], 'an empty row saves no tiers; none is invented')
 req = editRequest({ ...ev, ticket_pricing_tiers: null }, fullFormFromEvent({ ...ev, ticket_pricing_tiers: null })); assert.equal('ticket_pricing_tiers' in req.patch, false)

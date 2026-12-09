@@ -2,24 +2,37 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { accountPrefill, perkText, validateReserve, reserveErrorText, ticketPath } from '../lib/rsvp'
+import { accountPrefill, perkText, validateReserve, reserveErrorText, ticketPath, rsvpTiers, tierChip, initialTier, heldFor } from '../lib/rsvp'
+import { useMyTickets, myTicketsStore } from '../lib/myTicketsStore'
 import { reserve } from '../lib/rsvpApi'
 import { eventTitle } from '../lib/text'
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { useSheetPresence } from '../lib/sheetPresence'
-import { TicketIcon, UserIcon, CloseIcon, CheckIcon } from './Icons'
+import { TicketIcon, UserIcon, CloseIcon, CheckIcon, PlusIcon } from './Icons'
 import QrCode from './QrCode'
 
 const mine = (id) => `he-rsvp:${id}`
-const saved = (id) => { try { return localStorage.getItem(mine(id)) || '' } catch { return '' } }
+
+// "VIP · $25" (the price left out when there is none, or when the name already says it)
+export function TierLabel({ t, className = '' }) {
+  const { name, price } = tierChip(t)
+  return <span className={className}>{name}{name && price ? <span className="text-white/50"> · </span> : null}{price}</span>
+}
 
 // The compact reserve sheet, docked to the bottom in the gold-glass material of the badge sheet.
-//   form:         the perk (as typed), a guests stepper (− n +), the name prefilled from the account, ONE Confirm.
+//   form:         the perk (as typed), the ticket tiers when the event has any (name · price; the picked tier's fine print under them,
+//                 one tier is preselected), a guests stepper (− n +), the name prefilled from the account, ONE Confirm.
 //                 The email is the account's, so there is no email field (it only appears if the account has none).
-//   confirmation: QR, event name, date, perk, guest count. Same content as /ticket/:token.
+//                 Already holding tickets for this event: a ✓ n chip (to My Tickets); the form still adds another one.
+//   confirmation: QR, event name, date, tier, perk, guest count, fine print. Same content as /ticket/:token. + adds another ticket.
 export default function ReserveSheet({ ev, onClose, initialDone = null }) {
   useSheetPresence()   // body data-sheet-open / --sheet-top while this sheet is up (shared signal, src/lib/sheetPresence.js)
   const { user } = useAuth()
+  const tickets = useMyTickets(user?.id)
+  const held = heldFor(tickets.list, ev?.id)
+  const tiers = rsvpTiers(ev)
+  const [tierKey, setTierKey] = useState(() => initialTier(tiers))
+  const tier = tiers.find(t => t.key === tierKey) || null
   const prefill = accountPrefill(user)
   const [name, setName] = useState(prefill.name)
   const [email, setEmail] = useState(prefill.email)
@@ -29,7 +42,6 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
   const [error, setError] = useState('')
   const [done, setDone] = useState(initialDone)   // { token, name, party_size } after confirming
   const panelRef = useRef(null)
-  const had = saved(ev?.id)
 
   useEffect(() => { setName(n => n || prefill.name); setEmail(m => m || prefill.email) }, [prefill.name, prefill.email])
 
@@ -48,11 +60,19 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
     const problems = validateReserve(form)
     setErrors(problems)
     if (Object.keys(problems).length) return
+    if (tiers.length && !tier) { setError('Pick a ticket'); return }
     setBusy(true); setError('')
     try {
-      const out = await reserve({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '' })
+      const out = await reserve({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', ...(tier ? { tier_id: tier.key } : {}) })
       try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
-      setDone({ token: out.token, name: out.name || name.trim(), party_size: out.party_size || party })
+      // the ticket as the server stored it (the tier snapshot); an older server returns no tier fields, then show what was picked
+      const snap = out.tier_name != null || out.tier_id != null
+        ? { tier_id: out.tier_id, tier_name: out.tier_name, tier_price: out.tier_price, tier_notes: out.tier_notes }
+        : tier ? { tier_id: tier.key, tier_name: tier.name, tier_price: tier.price, tier_notes: tier.notes } : {}
+      const row = { token: out.token, name: out.name || name.trim(), party_size: out.party_size || party, ...snap, created_at: new Date().toISOString(), checked_in_at: null,
+        event: { id: ev.id, title: ev.title, event_date: ev.event_date, end_date: ev.end_date, start_time: ev.start_time, end_time: ev.end_time, venue: ev.venue, status: ev.status, rsvp_perk: ev.rsvp_perk } }
+      myTicketsStore.add(row)
+      setDone(row)
     } catch (err) {
       setError(reserveErrorText(err.code, err.message))
     } finally {
@@ -82,9 +102,15 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
             <h2 className="mt-4 font-display text-lg font-bold uppercase tracking-wide break-words text-white">{eventTitle(ev)}</h2>
             {when && <p className="mt-0.5 text-sm text-primary">{when}</p>}
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              {done.tier_name && <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-sm font-semibold text-white" data-testid="confirmed-tier"><TicketIcon width="16" height="16" /><TierLabel t={done} /></span>}
               {perk && <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-sm font-semibold text-primary" data-testid="confirmed-perk"><TicketIcon width="16" height="16" />{perk}</span>}
               <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm font-semibold text-white/90" data-testid="confirmed-guests" aria-label={done.party_size === 1 ? '1 guest' : `${done.party_size} guests`}><UserIcon width="16" height="16" />{done.party_size}</span>
             </div>
+            {done.tier_notes && <p className="mt-2 max-w-[18rem] text-xs leading-snug text-white/55" data-testid="confirmed-fineprint">{done.tier_notes}</p>}
+            <button type="button" onClick={() => { setDone(null); setError('') }} aria-label="Add another ticket" data-testid="reserve-another"
+              className="mt-4 inline-flex h-11 items-center gap-1.5 rounded-full border border-white/20 bg-white/5 px-4 text-white/90 active:scale-[0.97]">
+              <PlusIcon width="18" height="18" /><TicketIcon width="20" height="20" />
+            </button>
           </div>
         ) : (
           <form onSubmit={submit} noValidate data-testid="reserve-form" className="pb-1">
@@ -93,8 +119,34 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
                 <TicketIcon width="22" height="22" className="shrink-0" />{perk}
               </p>
             )}
-            {had && (
-              <p className="mt-3 text-center text-sm"><Link to={ticketPath(had)} className="inline-flex items-center gap-1.5 text-brand underline" data-testid="reserve-existing"><TicketIcon width="16" height="16" />Your ticket</Link></p>
+            {held > 0 && (
+              <p className="mt-3 text-center text-sm">
+                <Link to="/tickets" onClick={onClose} aria-label={held === 1 ? 'You hold 1 ticket. My Tickets' : `You hold ${held} tickets. My Tickets`} data-testid="reserve-existing"
+                  className="booked-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold"><CheckIcon width="15" height="15" /><TicketIcon width="16" height="16" />{held > 1 ? held : null}</Link>
+              </p>
+            )}
+            {tiers.length > 0 && (
+              <div className="mt-4">
+                <ul className="flex flex-col gap-2" role="radiogroup" aria-label="Ticket" data-testid="reserve-tiers">
+                  {tiers.map(t => {
+                    const on = t.key === tierKey
+                    const { name, price } = tierChip(t)
+                    return (
+                      <li key={t.key}>
+                        <button type="button" role="radio" aria-checked={on} onClick={() => { setTierKey(t.key); setError('') }} data-testid="reserve-tier"
+                          className={`flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border px-4 text-left transition-colors ${on ? 'border-primary bg-primary/15' : 'border-white/12 bg-white/5'}`}>
+                          <span className="min-w-0 break-words text-[15px] font-semibold text-white">{name || price}</span>
+                          <span className="flex shrink-0 items-center gap-2">
+                            {name && price && <span className="text-[15px] font-bold tabular-nums tracking-tight text-primary">{price}</span>}
+                            <span className={`flex h-5 w-5 items-center justify-center rounded-full border ${on ? 'border-primary bg-primary text-[#17120a]' : 'border-white/30'}`} aria-hidden="true">{on && <CheckIcon width="13" height="13" />}</span>
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+                {tier?.notes && <p className="mt-2 px-1 text-xs leading-snug text-white/55" data-testid="reserve-fineprint" aria-live="polite">{tier.notes}</p>}
+              </div>
             )}
             <div className="mt-5 flex items-center justify-center gap-6" role="group" aria-label="Guests">
               <button type="button" onClick={() => setParty(p => Math.max(1, p - 1))} disabled={party <= 1} className={step} aria-label="Fewer guests">−</button>
@@ -123,7 +175,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
               </label>
             )}
             {error && <p className="mt-3 text-center text-sm text-red-400" role="alert" data-testid="reserve-error">{error}</p>}
-            <button type="submit" disabled={busy} className="ticket-sheet-get !mt-4 !min-h-[3rem] disabled:opacity-60" data-testid="reserve-confirm">
+            <button type="submit" disabled={busy || (tiers.length > 0 && !tier)} className="ticket-sheet-get !mt-4 !min-h-[3rem] disabled:opacity-60" data-testid="reserve-confirm">
               {busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-[#17120a]/30 border-t-[#17120a]" aria-label="Confirming" /> : 'Confirm'}
             </button>
           </form>

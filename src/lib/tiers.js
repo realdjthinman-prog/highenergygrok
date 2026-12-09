@@ -14,6 +14,24 @@ export function priceOf(t) {
   return Number.isFinite(n) && n >= 0 ? n : null
 }
 
+// Owner-made tiers carry a short id (the reservation stores it); flyer-read tiers have none and are addressed by position (rsvp.js).
+export const TIER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+export const TIER_NOTES_MAX = 200   // the editor's "fine print" (saved as the tier's notes)
+export const TIER_MAX = 20          // edit_event keeps at most 20 tiers
+
+// Give every tier that has none an id, unique within the list. rand() -> a short random string (tests pass their own).
+export function withTierIds(tiers, rand = () => Math.random().toString(36).slice(2, 8)) {
+  const list = Array.isArray(tiers) ? tiers : []
+  const used = new Set(list.map(t => t?.id).filter(Boolean))
+  return list.map(t => {
+    if (t?.id) return t
+    let id = `t${rand()}`
+    for (let n = 2; used.has(id); n++) id = `t${rand()}${n}`
+    used.add(id)
+    return { id, ...t }
+  })
+}
+
 // The tiers to save / send: those with a printed label or a printed price, in printed order, with no invented fields.
 export function cleanTiers(tiers) {
   const out = []
@@ -23,10 +41,12 @@ export function cleanTiers(tiers) {
     const price = priceOf(t)
     if (!name && price === null) continue
     const q = Number(t.quantity)
+    const id = typeof t.id === 'string' && TIER_ID_RE.test(t.id.trim()) ? t.id.trim() : ''
     out.push({
+      ...(id ? { id } : {}),
       name, price,
       ...(t.currency ? { currency: t.currency } : {}),
-      ...(t.notes ? { notes: t.notes } : {}),
+      ...(typeof t.notes === 'string' && t.notes.trim() ? { notes: t.notes.trim() } : {}),
       ...(t.quantity !== null && t.quantity !== undefined && t.quantity !== '' && Number.isFinite(q) && q > 0 ? { quantity: q } : {}),
     })
   }

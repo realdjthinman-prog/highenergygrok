@@ -524,5 +524,37 @@
   .deal-shimmer::after { animation: none !important; opacity: 0 !important; }
 }
 
+/* Booked: the account holds a ticket for this event. Mint, not gold: a check in a filled circle with a soft glow that breathes
+   (a ring pulses out every 2.8s). Distinct from the gold deal shimmer / flip. Reduced motion: still, glow kept. */
+.fill-pill-booked {
+  border-color: rgb(110 231 183 / 0.55) !important;
+  background-color: rgb(16 185 129 / calc(0.18 + var(--f, 0) * 0.2)) !important;
+  color: rgb(209 250 229) !important;
+  box-shadow: 0 0 18px rgb(52 211 153 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.booked-check {
+  position: relative; display: inline-flex; height: 30px; width: 30px; align-items: center; justify-content: center;
+  border-radius: 9999px; background: rgb(52 211 153); color: #052e1f;
+}
+.anim-booked .booked-check::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 0 rgb(52 211 153 / 0.6);
+  animation: booked-pulse 2.8s ease-out infinite;
+}
+.anim-booked { animation: booked-glow 2.8s ease-in-out infinite; }
+@keyframes booked-pulse {
+  0%   { box-shadow: 0 0 0 0 rgb(52 211 153 / 0.55); }
+  55%  { box-shadow: 0 0 0 10px rgb(52 211 153 / 0); }
+  100% { box-shadow: 0 0 0 10px rgb(52 211 153 / 0); }
+}
+@keyframes booked-glow {
+  0%, 100% { box-shadow: 0 0 14px rgb(52 211 153 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.08); }
+  50%      { box-shadow: 0 0 24px rgb(52 211 153 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.08); }
+}
+/* "You hold n" chip on the reserve sheet and My Tickets: the same mint. */
+.booked-chip { background: rgb(16 185 129 / 0.18); color: rgb(167 243 208); box-shadow: inset 0 0 0 1px rgb(110 231 183 / 0.45); }
+@media (prefers-reduced-motion: reduce) {
+  .anim-booked, .anim-booked .booked-check::after { animation: none !important; }
+}
+
 /* Sign-in sheet: the sign-in panel sits inside the gold-glass bottom sheet without its own card frame. */
 .signin-sheet [data-testid="sign-in-panel"] { background: transparent; border: 0; box-shadow: none; padding: 0.25rem 0 0.5rem; }

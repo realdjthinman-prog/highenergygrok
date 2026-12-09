@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { getMine } from '../lib/rsvpApi'
+import { tierChip } from '../lib/rsvp'
+import { myTicketsStore } from '../lib/myTicketsStore'
+import { TicketIcon, UserIcon } from '../components/Icons'
 
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
@@ -10,7 +13,8 @@ import FlyerImage from '../components/FlyerImage'
 import { supabase } from '../lib/supabase'
 
 // /tickets (My Tickets): the signed-in account's reservations, each opening its private ticket page with the QR code.
-// The list comes from /api/rsvp/mine, which only returns reservations whose user_id is the caller.
+// The list comes from /api/rsvp/mine, which only returns reservations whose user_id is the caller. Several tickets for one event are
+// each their own row (own QR); the tier name and guest count tell them apart.
 export default function MyTickets() {
   const { ready, user } = useAuth()
   const [list, setList] = useState(null)
@@ -22,7 +26,7 @@ export default function MyTickets() {
     if (!user) return
     let live = true
     setList(null); setError('')
-    getMine().then(r => { if (live) setList(r.reservations || []) }, e => { if (live) { setList([]); setError(e.message || 'Could not load your tickets') } })
+    getMine().then(r => { if (live) { setList(r.reservations || []); myTicketsStore.attach(user.id) } }, e => { if (live) { setList([]); setError(e.message || 'Could not load your tickets') } })
     return () => { live = false }
   }, [user])
 
@@ -58,6 +62,10 @@ export default function MyTickets() {
               <span className="min-w-0 flex-1">
                 <span className="block font-display text-base font-bold uppercase tracking-wide break-words">{eventTitle(ev)}</span>
                 {when && <span className="mt-0.5 block text-sm text-primary">{when}</span>}
+                <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-white/75">
+                  {tierChip(t).name && <span className="inline-flex min-w-0 items-center gap-1" data-testid="my-ticket-tier"><TicketIcon width="14" height="14" className="shrink-0 text-white/50" /><span className="break-words">{tierChip(t).name}{tierChip(t).price ? ` · ${tierChip(t).price}` : ''}</span></span>}
+                  <span className="inline-flex items-center gap-1 tabular-nums" aria-label={Number(t.party_size) === 1 ? '1 guest' : `${t.party_size} guests`}><UserIcon width="14" height="14" className="text-white/50" />{t.party_size || 1}</span>
+                </span>
               </span>
               <span className="flex shrink-0 flex-col items-end gap-1">
                 {t.checked_in_at && <span className="rounded-full bg-primary/15 px-2 py-1 text-xs font-semibold text-primary">Checked in</span>}

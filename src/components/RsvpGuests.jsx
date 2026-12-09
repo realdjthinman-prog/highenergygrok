@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import RsvpScanner, { canScan } from './RsvpScanner'
 import { getGuests, checkIn } from '../lib/rsvpApi'
-import { filterGuests, tokenFromScan, perkText } from '../lib/rsvp'
+import { filterGuests, tokenFromScan, perkText, tierChip } from '../lib/rsvp'
 import { ScanIcon, UsersIcon, CheckIcon, CloseIcon, SearchIcon, ChevronRightIcon } from './Icons'
 
 const input = 'min-h-[44px] w-full rounded-control bg-raised px-3 text-base'
@@ -37,10 +37,10 @@ export default function RsvpGuests({ ev }) {
     try {
       const out = await checkIn(token, { undo, eventId: ev.id })
       apply(out)
-      const who = `${out.name} · ${out.party_size === 1 ? '1 guest' : `${out.party_size} guests`}`
-      if (out.status === 'already_checked_in') setResult({ tone: 'warn', text: `Already checked in: ${who}`, perk: perkText(out.rsvp_perk) })
+      const who = [out.name, tierChip(out).name, out.party_size === 1 ? '1 guest' : `${out.party_size} guests`].filter(Boolean).join(' · ')
+      if (out.status === 'already_checked_in') setResult({ tone: 'warn', text: `Already checked in: ${who}`, perk: perkText(out.rsvp_perk), notes: out.tier_notes || '' })
       else if (out.status === 'undone') setResult({ tone: 'warn', text: `Check-in undone: ${who}`, perk: '' })
-      else setResult({ tone: 'ok', text: `Checked in: ${who}`, perk: perkText(out.rsvp_perk) })
+      else setResult({ tone: 'ok', text: `Checked in: ${who}`, perk: perkText(out.rsvp_perk), notes: out.tier_notes || '' })
     } catch (e) {
       setResult({ tone: 'bad', text: e.status === 404 ? 'No reservation with that code' : e.message || 'Could not check in', perk: '' })
     }
@@ -67,6 +67,11 @@ export default function RsvpGuests({ ev }) {
           <span className="text-primary">{checked}</span><span className="text-white/40"> / </span>{total}
         </p>
         <div className="mx-auto mt-2 h-1 w-40 overflow-hidden rounded-full bg-white/10" aria-hidden="true"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${total ? Math.round((checked / total) * 100) : 0}%` }} /></div>
+        {Array.isArray(data.totals?.by_tier) && data.totals.by_tier.length > 0 && (
+          <p className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs tabular-nums text-white/60" data-testid="rsvp-by-tier">
+            {data.totals.by_tier.map(b => <span key={b.tier_name}>{b.tier_name} <span className="text-primary">{b.checked_in}</span>/{b.guests}</span>)}
+          </p>
+        )}
       </div>
 
       {scanning
@@ -89,6 +94,7 @@ export default function RsvpGuests({ ev }) {
         <p className={`rounded-control p-3 text-center text-sm font-medium ${tone[result.tone]}`} role="status" data-testid="rsvp-result">
           {result.text}
           {result.perk && <span className="mt-1 block text-xs font-semibold" data-testid="rsvp-result-perk">{result.perk}</span>}
+          {result.notes && <span className="mt-1 block text-xs opacity-70" data-testid="rsvp-result-fineprint">{result.notes}</span>}
         </p>
       )}
 
@@ -119,7 +125,7 @@ export default function RsvpGuests({ ev }) {
             <ul className="divide-y divide-white/10" data-testid="rsvp-list">
               {shown.map(g => (
                 <li key={g.token} className="flex items-center gap-3 py-2" data-testid="rsvp-guest">
-                  <p className="min-w-0 flex-1 truncate font-medium">{g.name}</p>
+                  <p className="min-w-0 flex-1 truncate font-medium">{g.name}{g.tier_name && <span className="ml-2 text-xs font-normal text-white/55" data-testid="rsvp-guest-tier">{g.tier_name}</span>}</p>
                   <span className="inline-flex shrink-0 items-center gap-1 text-sm tabular-nums text-white/60"><UsersIcon width="14" height="14" />{g.party_size}</span>
                   <button type="button" disabled={busy === g.token} onClick={() => run(g.token, !!g.checked_in_at)} aria-pressed={!!g.checked_in_at}
                     aria-label={g.checked_in_at ? `Undo check-in for ${g.name}` : `Check in ${g.name}`}

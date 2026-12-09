@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import DateRowsEditor from './DateRowsEditor'
+import { TicketIcon, PlusIcon } from './Icons'
+import { TIER_NOTES_MAX, TIER_MAX } from '../lib/tiers'
 import { buildLineupMap } from '../lib/lineup'
 import { calmTitle, eventTitle } from '../lib/text'
 import {
-  EDIT_FIELDS, STATUS_CHOICES, addDateRow, removeDateRow, reasonMissing, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
+  EDIT_FIELDS, STATUS_CHOICES, addDateRow, newTierRow, moveTier, removeDateRow, reasonMissing, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
   hasChanges, textFromNames, validateEventForm,
 } from '../lib/myEvents'
 
@@ -118,17 +120,30 @@ function Form({ ev, people, onSaved, onCancel }) {
         {listHint('promoters', analysed?.promoters)}
       </label>
       {field('ticket_url')}
-      <fieldset className="text-sm">
-        <legend className="text-gray-400">Ticket prices (only what the flyer prints)</legend>
+      <fieldset className="min-w-0 text-sm" data-testid="tier-editor">
+        <legend className="flex items-center gap-1.5 text-gray-400"><TicketIcon width="16" height="16" />Ticket tiers</legend>
         {form.tiers.map((t, i) => (
-          <div key={i} className="mt-1 flex gap-2" data-testid="tier-row">
-            <input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={e => setTier(i, 'name', e.target.value)} placeholder="Name" className="min-h-[44px] min-w-0 flex-1 rounded-control bg-raised px-3 text-base" />
-            <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price} onChange={e => setTier(i, 'price', e.target.value)} placeholder="Price" className="min-h-[44px] w-24 rounded-control bg-raised px-3 text-base" />
-            <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="touch rounded-control bg-raised px-3 text-red-300">✕</button>
+          <div key={t.id || `row${i}`} className="mt-2 rounded-control bg-raised/60 p-2 ring-1 ring-white/10" data-testid="tier-row">
+            <div className="flex gap-2">
+              <input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={e => setTier(i, 'name', e.target.value)} maxLength={200} placeholder="Name" className="min-h-[44px] min-w-0 flex-1 rounded-control bg-raised px-3 text-base" data-testid="tier-name" />
+              <span className="relative w-24 shrink-0">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true">$</span>
+                <input aria-label={`Tier ${i + 1} price`} type="number" inputMode="decimal" min="0" step="any" value={t.price ?? ''} onChange={e => setTier(i, 'price', e.target.value)} placeholder="—" className="min-h-[44px] w-full rounded-control bg-raised pl-6 pr-2 text-base" data-testid="tier-price" />
+              </span>
+            </div>
+            <div className="mt-2 flex items-center gap-1">
+              <input aria-label={`Tier ${i + 1} fine print`} value={t.notes || ''} onChange={e => setTier(i, 'notes', e.target.value)} maxLength={TIER_NOTES_MAX} placeholder="Fine print" className="min-h-[40px] min-w-0 flex-1 rounded-control bg-raised px-3 text-sm text-gray-300" data-testid="tier-notes" />
+              <button type="button" aria-label={`Move tier ${i + 1} up`} disabled={i === 0} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, -1) }))} className="touch rounded-control px-2 text-gray-300 disabled:opacity-25">↑</button>
+              <button type="button" aria-label={`Move tier ${i + 1} down`} disabled={i === form.tiers.length - 1} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, 1) }))} className="touch rounded-control px-2 text-gray-300 disabled:opacity-25">↓</button>
+              <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="touch rounded-control px-2 text-red-300">✕</button>
+            </div>
           </div>
         ))}
         {errors.tiers && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.tiers}</span>}
-        <button type="button" onClick={() => setForm(f => ({ ...f, tiers: [...f.tiers, { name: '', price: '', quantity: '' }] }))} className="mt-2 text-xs text-brand underline">Add a ticket price</button>
+        {form.tiers.length < TIER_MAX && (
+          <button type="button" onClick={() => setForm(f => ({ ...f, tiers: [...f.tiers, newTierRow()] }))} aria-label="Add a ticket tier" data-testid="tier-add"
+            className="mt-2 inline-flex min-h-[40px] items-center gap-1 rounded-full px-3 text-brand ring-1 ring-brand/40"><PlusIcon width="16" height="16" /><TicketIcon width="18" height="18" /></button>
+        )}
       </fieldset>
       <fieldset className="text-sm" data-testid="rsvp-fields">
         <legend className="text-gray-400">Free reservations (RSVP)</legend>
