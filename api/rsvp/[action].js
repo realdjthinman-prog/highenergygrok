@@ -208,7 +208,7 @@ const actions = {
     try {
       session = await stripe.checkout.sessions.create({
         mode: 'payment',
-        payment_method_types: ['card'],   // cards (and Apple / Google Pay) only: the result is known at once, no delayed methods
+        allowed_payment_method_types: ['card'],   // cards (and Apple / Google Pay) only: the result is known at once, no delayed methods. (Stripe removed payment_method_types for Checkout in 2026-09-30.endive)
         line_items: [{
           quantity: o.party_size,
           price_data: { currency: o.currency || 'usd', unit_amount: o.unit_amount,
