@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { getMine, ticketErrorText } from '../../lib/ticketApi'
+import { cancelSeats, getMine, ticketErrorText } from '../../lib/ticketApi'
+import FloatSheet from '../FloatSheet'
+import { showToast } from '../../lib/toast'
 import { seatView, usd } from '../../lib/ticketEngine'
 import { Chip, evWhen } from './TixUi'
 import { SendSheet, PayFirstSheet, PayButton } from './SendSheets'
 import FlyerImage from '../FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
-import { TicketIcon, QrIcon, ShareIcon, CheckIcon, HandIcon, ClockIcon, InfoIcon, ChevronRightIcon } from '../Icons'
+import { TicketIcon, QrIcon, ShareIcon, CheckIcon, HandIcon, ClockIcon, InfoIcon, ChevronRightIcon, CloseIcon } from '../Icons'
 
 // My Tickets on the ticket engine (tix-03): one row per SEAT (one person, one QR), grouped under its event. A paid seat has its share
 // button (send to a friend); a reserved one shows "Pay $15 · $5 off" and can't be sent until paid. Tap a seat -> /t/<view_id>.
@@ -56,19 +58,20 @@ export default function MySeats() {
               </span>
             </Link>
             <ul className="space-y-2">
-              {g.seats.map(s => <SeatRow key={s.seat_id} seat={s} onOpen={() => nav(s.view_path || `/t/${s.view_id}`)} onShare={onShare} />)}
+              {g.seats.map(s => <SeatRow key={s.seat_id} seat={s} onOpen={() => nav(s.view_path || `/t/${s.view_id}`)} onShare={onShare} onCancel={(seat) => setSheet({ kind: 'cancel', seat })} />)}
             </ul>
           </section>
         ))}
       </div>
       {anyReserved && <p className="mt-8 flex items-start gap-2.5 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/55 ring-1 ring-white/10"><InfoIcon width="16" height="16" className="mt-0.5 shrink-0 text-brand" />Reserved seats can be sent once they’re paid.</p>}
       {sheet?.kind === 'send' && <SendSheet seat={sheet.seat} onClose={() => setSheet(null)} onSent={() => load()} />}
+      {sheet?.kind === 'cancel' && <CancelSeatSheet seat={sheet.seat} onClose={() => setSheet(null)} onDone={() => { setSheet(null); load() }} />}
       {sheet?.kind === 'payfirst' && <PayFirstSheet seat={sheet.seat} onClose={() => setSheet(null)} />}
     </div>
   )
 }
 
-function SeatRow({ seat, onOpen, onShare }) {
+function SeatRow({ seat, onOpen, onShare, onCancel }) {
   const v = seatView(seat)
   const out = v.key === 'transferred_out'
   const reserved = v.key === 'reserved' || v.key === 'pending'
@@ -91,9 +94,38 @@ function SeatRow({ seat, onOpen, onShare }) {
       {v.canPay && (
         <div className="px-3 pb-3">
           <PayButton seats={[seat]} cents={v.payCents} label={`Pay ${usd(v.payCents)}${v.offCents ? ` · ${usd(v.offCents)} off` : ''}`} className="!h-12 !text-[16px]" />
-          <p className="mt-2 flex items-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Pay now or at the door</p>
+          <div className="mt-2 flex items-center justify-between text-[12px] text-white/45">
+            <p className="flex items-center gap-1.5"><ClockIcon width="13" height="13" />Pay now or at the door</p>
+            {seat.actions?.cancel && <button type="button" onClick={() => onCancel(seat)} className="flex h-8 items-center gap-1 rounded-full px-2 text-white/55" data-testid="seat-cancel"><CloseIcon width="14" height="14" />Cancel</button>}
+          </div>
         </div>
       )}
     </li>
+  )
+}
+
+// Cancel a reservation that wasn't paid (`cancel-seat`, §6.4a): the seat becomes void and the spot goes back on sale. Paid seats are
+// refunded by an admin instead, so the button only exists when the server says seat.actions.cancel.
+function CancelSeatSheet({ seat, onClose, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const go = async () => {
+    setBusy(true); setError('')
+    try { await cancelSeats([seat.seat_id]); showToast({ text: 'Reservation cancelled', ms: 2500 }); onDone() } catch (e) { setError(ticketErrorText(e)); setBusy(false) }
+  }
+  return (
+    <FloatSheet label="Cancel reservation" onClose={onClose} testid="cancel-seat-sheet">
+      {(close) => (
+        <div className="pb-1">
+          <p className="font-display text-[19px] font-semibold">Cancel ticket {seat.seat_label}?</p>
+          <p className="mt-1 text-[14px] text-white/60">Your spot goes back on sale. You can reserve again if there’s room.</p>
+          {error && <p className="mt-3 text-center text-sm text-red-300" role="alert">{error}</p>}
+          <div className="mt-4 flex gap-2.5">
+            <button type="button" onClick={close} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.08] text-[16px] font-semibold ring-1 ring-white/10">Keep it</button>
+            <button type="button" onClick={go} disabled={busy} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-red-500/15 text-[16px] font-bold text-red-200 ring-1 ring-red-400/50 disabled:opacity-60" data-testid="cancel-seat-confirm"><CloseIcon width="19" height="19" />{busy ? '…' : 'Cancel it'}</button>
+          </div>
+        </div>
+      )}
+    </FloatSheet>
   )
 }

@@ -60,6 +60,9 @@ export const getQuote = (eventId) => call('quote', { query: { event_id: eventId 
 export const book = ({ eventId, mode, items, name, email }) => call('book', { method: 'POST', body: { event_id: eventId, mode, items, name, email, idempotency_key: idem() } })
 export const paySeats = (seatIds) => call('pay', { method: 'POST', body: { seat_ids: seatIds, idempotency_key: idem() } })
 export const cancelHold = (body) => call('cancel', { method: 'POST', body })
+// Cancel unpaid seats (reserved / pending / free; §6.4a, v1.1): they become void and the spots go back on sale. Shown only when
+// seat.actions.cancel is set. Errors: 409 already_paid / not_cancelable / event_ended, 403, 404. A pay-link guest sends the access key.
+export const cancelSeats = (seatIds, { access = '' } = {}) => call('cancel-seat', { method: 'POST', body: { seat_ids: seatIds }, access })
 // ── holder views (§6.5-6.7) ──
 export const getMine = (when) => call('mine', { query: { when } })
 export const getView = (viewId, { sync = false, access = '' } = {}) => call('view', { query: { view_id: viewId, sync: sync ? 1 : '' }, access })
@@ -68,12 +71,17 @@ export const getCodeKeys = (seatIds, { access = '' } = {}) => call('code-key', {
 export const transferSeat = (seatId) => call('transfer', { method: 'POST', body: { seat_id: seatId } })
 export const revokeSeat = (seatId) => call('revoke', { method: 'POST', body: { seat_id: seatId } })
 export const claimPreview = (token) => call('claim', { query: { token }, auth: false })
-export const claimSeat = (token) => call('claim', { method: 'POST', body: { token, agreement_accepted: true } })
+// name (optional, v1.1): the new holder's name on the ticket ("Kim M."); without it the seat shows "Guest"
+export const claimSeat = (token, name) => call('claim', { method: 'POST', body: { token, agreement_accepted: true, ...(name ? { name } : {}) } })
 // ── door (§6.8-6.12, 6.16) ──
 export const scan = ({ qr, eventId, linkId }) => call('scan', { method: 'POST', body: { qr, ...(eventId ? { event_id: eventId } : { link_id: linkId }) } })
 export const admit = ({ scanId, seatId }) => call('admit', { method: 'POST', body: { scan_id: scanId, ...(seatId ? { seat_id: seatId } : {}), idempotency_key: idem() } })
 export const refuse = (scanId) => call('refuse', { method: 'POST', body: { scan_id: scanId } })
 export const collect = ({ seatId, scanId }) => call('collect', { method: 'POST', body: { seat_id: seatId, scan_id: scanId, idempotency_key: idem() } })
+// TODO(contract): the door's OFFLINE manual admit (tix-33: paid / free / comp from the cached guest list, synced when online) has no action
+// in API_CONTRACT v1.1. `manual-admit` is a PLACEHOLDER name; Code Guardian to confirm (or say to use admit with seat_id and no scan_id).
+// `at` is when the host tapped Admit on the phone (ms); the server should record that time, not the sync time.
+export const manualAdmit = ({ seatId, eventId, linkId, at }) => call('manual-admit', { method: 'POST', body: { seat_id: seatId, ...(eventId ? { event_id: eventId } : { link_id: linkId }), at, idempotency_key: `manual-${seatId}-${at}` } })
 export const undoEntry = (seatId) => call('undo', { method: 'POST', body: { seat_id: seatId } })
 export const getDoorGuests = ({ eventId, linkId, q }) => call('guests', { query: { event_id: eventId, link_id: linkId, q } })
 // ── admin (§6.18) ──
@@ -90,7 +98,7 @@ export const getLinkPayments = (linkId) => call('link-payments', { query: { link
 // Error -> the guest's words. The API's own message is plain text already; these cover the codes the screens branch on.
 const TEXT = {
   network: 'No connection. Try again.', engine_pending: 'Tickets are being upgraded. Try again soon.', unpaid: 'Pay first to send',
-  already_sent: 'Already sent once · can’t be sent again', already_entered: 'Used for entry · can’t be sent', event_ended: 'Event ended',
+  already_sent: 'Already sent once · can’t be sent again', already_paid: 'Already paid · ask the host for a refund', not_cancelable: 'This ticket can’t be cancelled', already_entered: 'Used for entry · can’t be sent', event_ended: 'Event ended',
   already_claimed: 'Already claimed', own_ticket: 'This is already your ticket', expired: 'This link expired', revoked: 'The sender took this ticket back',
   sold_out: 'Sold out', closed: 'This link is closed', over_limit: 'That’s more than the limit for one payer', over_cap: 'That’s over the $500 limit per payer',
   payments_off: 'Card payments aren’t on yet', reserve_off: 'Reserve isn’t on for this event', full: 'Not enough spots left', rate_limited: 'Too many tries. Wait a minute.',

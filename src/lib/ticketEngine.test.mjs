@@ -4,6 +4,7 @@ import { webcrypto } from 'node:crypto'
 import {
   toCents, usd, tierDeal, validateDiscount, cartTotal, cartLine, fromPrice, parseTicketQr, seatUrl, windowAt, secondsLeft, base32,
   codeMessage, liveCode, b64ToBytes, initials, seatView, SEND_BLOCK_TEXT, scanView, SCAN_TABLE,
+  claimErrorView, sharePayload, guestView, guestChips, guestFilter, manualAdmit,
 } from './ticketEngine.js'
 import { cleanTiers, discountOf } from './tiers.js'
 
@@ -110,4 +111,68 @@ assert.equal(scanView({ result: 'admit', deal: { kind: 'none' } }).deal, null)
 assert.deepEqual(scanView({ result: 'admit', actions: ['next', 'bogus'] }).actions, ['next'], 'unknown buttons dropped')
 for (const [k, [tone]] of Object.entries(SCAN_TABLE)) assert.ok(['green', 'amber', 'red', 'grey'].includes(tone), k)
 assert.equal(SCAN_TABLE.wrong_event[0], 'red'); assert.equal(SCAN_TABLE.code_reused[4].join(), 'admit,refuse')
+
+// --- batch 2: refunded / postponed strips, offline foot lines ---
+v = seatView(seat({ status: 'refunded', refunded_cents: 1500, refunded_at: '2026-12-10T15:00:00Z', event: { event_tz: 'America/Detroit' } }))
+assert.deepEqual([v.key, v.qr, v.strip.text, v.note], ['refunded', 'crossed', 'Refunded $15 · Dec 10 · void', 'This QR no longer admits'], 'tix-25')
+assert.equal(seatView(seat({ status: 'void' })).strip.text, 'Ticket cancelled · void')
+v = seatView(seat({ event: { status: 'postponed' } }))
+assert.deepEqual([v.qr, v.strip.text, v.strip.tone, v.foot, v.canSend], ['live', 'Event postponed · new date soon', 'amber', 'Your ticket stays valid for the new date', true], 'tix-26: still valid, still live')
+assert.equal(seatView(seat({ event: { status: 'cancelled' } })).strip.tone, 'red')
+assert.equal(seatView(seat()).strip, null)
+assert.equal(seatView(seat({ event: { ended: true } })).key, 'ended', 'tix-27')
+assert.equal(seatView(seat({ event: { ends_at: '2020-01-01T00:00:00Z' } })).key, 'ended', 'ends_at in the past (v1.1 EventRef.ends_at)')
+
+// --- the phone's share sheet gets a link-preview title (tix-20) ---
+assert.deepEqual(sharePayload({ share: { title: 'Your ticket · X', text: 't', url: 'https://h/claim/a' }, claim_url: 'https://h/claim/zzz' }, seat()), { title: 'Your ticket · X', text: 't', url: 'https://h/claim/a' }, 'the server’s share wins')
+assert.deepEqual(sharePayload({ claim_url: 'https://h/claim/a' }, seat({ seat_label: '1 of 2', tier: { name: 'GA' }, event: { title: 'Best of the Best 2026' } })), { title: 'Ticket for Best of the Best 2026', text: 'Ticket 1 of 2 · GA', url: 'https://h/claim/a' })
+
+// --- claim error states (tix-22, tix-23) ---
+const cp = { from_short: 'J. D.', event: { title: 'BEST OF THE BEST 2026', event_date: '2026-12-12', end_date: '2026-12-13', event_tz: 'America/Detroit' } }
+let c2 = claimErrorView('expired', cp)
+assert.deepEqual([c2.key, c2.tone, c2.title, c2.action.label], ['expired', 'amber', 'Link expired', 'Ask J. D. to send a new link'])
+assert.match(c2.action.text, /expired/)
+c2 = claimErrorView('claimed', { ...cp, claimed_at: '2026-12-10T20:20:00Z' })
+assert.deepEqual([c2.title, c2.sub, c2.action.id], ['Already claimed', 'Claimed Dec 10 · 3:20 PM', 'tickets'])
+assert.equal(claimErrorView('already_claimed', cp).sub, 'Someone already claimed this ticket', 'no date: no made-up one')
+c2 = claimErrorView('revoked', cp)
+assert.deepEqual([c2.tone, c2.title, c2.sub, c2.action.label], ['red', 'Link revoked', 'J. D. took this ticket back before it was claimed', 'Contact J. D.'])
+assert.deepEqual([claimErrorView('own_ticket', cp).title, claimErrorView('own_ticket', cp).sub], ['This is your own ticket', 'You sent this link · it can’t be claimed by you'])
+assert.deepEqual([claimErrorView('already_entered', cp).title, claimErrorView('already_entered', cp).action], ['Ticket already used', null])
+c2 = claimErrorView('expired', { ...cp, event: { ...cp.event, ended: true } })
+assert.deepEqual([c2.key, c2.title, c2.sub, c2.action.id], ['over', 'Event over', 'Best of the Best 2026 ended · Dec 13', 'events'], 'an expired link for an event that ended is "Event over"')
+assert.equal(claimErrorView('open', cp), null); assert.equal(claimErrorView('nonsense', cp), null)
+assert.equal(claimErrorView('not_found', {}).key, 'missing')
+
+// --- door guest list (tix-24) and offline manual admit (tix-33) ---
+const G = (o) => ({ seat_id: o.n, holder_short: o.n, tier_name: 'GA', status: 'paid', paid_cents: 1500, owes_cents: 0, entry: { state: 'never', entries: 0 }, ...o })
+const gs = [G({ n: 'Jordan D.', entry: { state: 'in', entries: 1, first_at: '2026-12-13T03:42:00Z' } }), G({ n: 'Kim M.' }), G({ n: 'Tre R.', tier_name: 'VIP', status: 'reserved', paid_cents: 0, owes_cents: 3500 }),
+  G({ n: 'Alexis L.', entry: { state: 'in', entries: 2, first_at: '2026-12-13T02:10:00Z' } }), G({ n: 'Dana P.', status: 'refunded' }), G({ n: 'Marcus B.', status: 'free', paid_cents: 0 }), G({ n: 'Cam K.', status: 'comp', paid_cents: 0 })]
+assert.deepEqual(guestView(gs[0]), { kind: 'inside', text: 'Inside since 10:42 PM', tone: 'green', inside: true, owes: false })
+assert.equal(guestView(gs[3]).text, 'Inside · entry #2')
+assert.deepEqual([guestView(gs[1]).text, guestView(gs[2]).text, guestView(gs[2]).tone], ['Paid $15', 'Owes $35', 'amber'])
+assert.deepEqual([guestView(gs[4]).text, guestView(gs[5]).text, guestView(gs[6]).text], ['Refunded', 'Free', 'Comp'])
+assert.deepEqual(guestChips(gs, null).map(c => `${c.label} · ${c.n}`), ['All · 7', 'Inside · 2', 'Owes · 1'], 'counts from the list')
+assert.deepEqual(guestChips(gs, { in: 42, paid: 118, reserved: 14 }).map(c => `${c.label} · ${c.n}`), ['All · 132', 'Inside · 42', 'Owes · 14'], 'tix-24: the server’s counts win')
+assert.deepEqual(guestFilter(gs, 'inside').map(g => g.holder_short), ['Jordan D.', 'Alexis L.'])
+assert.deepEqual(guestFilter(gs, 'owes').map(g => g.holder_short), ['Tre R.'])
+assert.deepEqual(guestFilter(gs, 'all', ' kim ').map(g => g.holder_short), ['Kim M.'])
+assert.deepEqual(guestFilter(gs, 'all', '', 'VIP').map(g => g.holder_short), ['Tre R.'])
+assert.deepEqual(gs.map(g => manualAdmit(g).ok), [true, true, false, true, false, true, true], 'manual admit: paid / free / comp only')
+assert.equal(manualAdmit(gs[2]).lock, 'Unpaid'); assert.equal(manualAdmit(gs[4]).lock, 'Refunded')
+
+// --- door results: stale code, wrong event, not found, offline, not staff (tix-30..33) ---
+s = scanView({ result: 'code_stale', holder_short: 'Jordan D.', seat: { seat_label: '2 of 4', tier: { name: 'GA' } } })
+assert.deepEqual([s.tone, s.title, s.chip.text, s.note.title, s.actions], ['amber', 'Old code', 'Stale code', 'Live code changes every 30 s', ['admit', 'refuse']], 'tix-30')
+s = scanView({ result: 'wrong_event', subtitle: 'Reggae Sunday Brunch · Sun Dec 13 · 2 PM' })
+assert.deepEqual([s.tone, s.title, s.other.title, s.other.when, s.actions], ['red', 'Ticket is for another event', 'Reggae Sunday Brunch', 'Sun Dec 13 · 2 PM', ['next']], 'tix-31')
+assert.equal(scanView({ result: 'wrong_event', subtitle: 'Brunch', event: { flyer_url: 'https://x/f.jpg' } }).other.flyer, 'https://x/f.jpg')
+s = scanView({ result: 'not_found' })
+assert.deepEqual([s.title, s.hint.title, s.icon], ['Not a High Energy ticket', 'Try the guest list', 'qr-x'], 'tix-32')
+s = scanView({ result: 'offline' })
+assert.deepEqual([s.tone, s.title, s.sub, s.guestList], ['grey', 'No connection', 'Scanner offline · use guest list', true], 'tix-33')
+s = scanView({ result: 'not_staff', title: 'You can’t scan for this event' })
+assert.deepEqual([s.tone, s.title, s.sub], ['red', 'Not staff', 'You can’t scan for this event'], 'v1.1: a 403 from scan reads "Not staff"')
+assert.equal(scanView({ result: 'admit' }).chip, null)
+
 console.log('ticketEngine tests ok')

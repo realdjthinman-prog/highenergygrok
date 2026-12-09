@@ -57,11 +57,27 @@ export function useLiveCode(seat, { access = '' } = {}) {
   return { state, code, left: secondsLeft(t), online: isOnline, clockOff }
 }
 
-export default function LiveQr({ seat, inside = false, access = '', size = 'h-[176px] w-[176px]' }) {
+export function useOnline() {
+  const [on, setOn] = useState(online())
+  useEffect(() => { const f = () => setOn(online()); window.addEventListener('online', f); window.addEventListener('offline', f); return () => { window.removeEventListener('online', f); window.removeEventListener('offline', f) } }, [])
+  return on
+}
+
+// onState(state): 'loading' | 'ready' | 'no_cache' | 'unavailable', so the ticket can word its foot line (tix-28 / tix-29).
+export default function LiveQr({ seat, inside = false, access = '', size = 'h-[204px] w-[204px]', onState }) {
   const { state, code, left, online: isOnline, clockOff } = useLiveCode(seat, { access })
+  useEffect(() => { onState?.(state) }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const ready = state === 'ready' && code
   const pct = inside ? 100 : (left / 30) * 100
+  if (!ready && !isOnline && state !== 'loading') {
+    return (
+      <div className="flex h-[196px] w-[196px] flex-col items-center justify-center rounded-[26px] border-2 border-dashed border-white/20 bg-white/[0.04]" data-testid="live-qr" data-state="no_cache">
+        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/10 text-white/60"><WifiOffIcon width="30" height="30" /></span>
+        <span className="mt-3 font-display text-[20px] font-semibold">No code saved</span><span className="text-[13px] text-white/55">Open once online first</span>
+      </div>
+    )
+  }
   return (
     <div className="flex flex-col items-center" data-testid="live-qr" data-state={state}>
       <div className="relative rounded-[26px] p-[5px]">
@@ -79,13 +95,12 @@ export default function LiveQr({ seat, inside = false, access = '', size = 'h-[1
               </div>}
         </div>
         {ready && (
-          <span className="absolute -bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1 rounded-full bg-[#1b1709] px-2.5 py-[3px] text-[13px] font-semibold tabular-nums text-brand ring-1 ring-brand/50" data-testid="qr-countdown">
-            <RefreshIcon width="13" height="13" />{inside ? 'live' : `${left}s`}
+          <span className="absolute -bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-[#1b1709] px-2.5 py-[3px] text-[13px] font-semibold tabular-nums text-brand ring-1 ring-brand/50" data-testid="qr-countdown">
+            {isOnline ? <RefreshIcon width="13" height="13" /> : <WifiOffIcon width="13" height="13" />}{!isOnline ? 'offline · live' : inside ? 'live' : `${left}s`}
           </span>
         )}
       </div>
-      {!isOnline && <p className="mt-5 inline-flex items-center gap-1.5 text-[12.5px] text-white/60" role="status"><WifiOffIcon width="14" height="14" />{ready ? 'Offline · code still valid' : 'Open once online first'}</p>}
-      {clockOff && <p className="mt-2 text-[12px] text-amber-300" role="status">Phone clock is off · reconnect to fix</p>}
+      {clockOff && <p className="mt-5 text-[12px] text-amber-300" role="status">Phone clock is off · reconnect to fix</p>}
     </div>
   )
 }

@@ -1,18 +1,22 @@
 // DEV / TEST ONLY: an in-memory ticket engine shaped exactly like docs/ticketing/API_CONTRACT.md (feat/ticketing-engine), so the screens
 // can be built and screenshot before the real engine is deployed. Loaded by ticketApi.js only on the dev server with ?tixStub=1.
 // All names and amounts are example data (the approved mockups' "Best of the Best" sample), never shown in production.
-// Handy dev switches (query string): tixScan=<result> picks what the next door scan returns; tixViewer=guest|holder|other_account.
+// Handy dev switches (query string): tixScan=<result> picks what the next door scan returns (admit, reentry, not_paid, code_stale, wrong_event,
+// not_found, not_staff, offline); tixViewer=guest|holder|other_account; tixClaim=open|claimed|revoked|expired|over|own_ticket|already_entered;
+// tixSeat=refunded|void|postponed|cancelled|ended changes how the example seats read; tixRefund=inperson makes `refund` answer not_stripe.
 const FLYER = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/legacy/objects/uploads/f97ed0f9-4e16-4251-b6fa-bef121770fa5.jpeg'
 const EV = {
   id: 'bff966c7-1ce9-45fc-ba5b-8e015f48eb87', title: 'BEST OF THE BEST 2026', event_date: '2026-12-12', end_date: null, start_time: '21:00', end_time: null,
-  event_tz: 'America/Detroit', venue: 'Club Caribbean', venue_address: '15331 Fenkell Ave', status: 'active', is_hidden: false, ended: false, flyer_url: FLYER,
+  event_tz: 'America/Detroit', venue: 'Club Caribbean', venue_address: '15331 Fenkell Ave', status: 'active', is_hidden: false, ended: false, flyer_url: FLYER, ends_at: '2026-12-13T09:00:00Z',
 }
 const TIERS = [
   { id: 'tga001', name: 'GA', notes: 'General', price_cents: 2000, discount_cents: 500, due_cents: 1500 },
   { id: 'tvip01', name: 'VIP', notes: 'Fast entry', price_cents: 4000, discount_cents: 0, due_cents: 4000 },
 ]
 const SECRET = 'q3Jx1mJbL9cE4yVdZ0aP7sT2uW5nK8hG6fR1oI3eQ0A'   // example 32-byte key, base64url
-const q = () => (typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams())
+// dev switches survive in-app navigation: the ones present when the page first loaded, overridden by the current URL
+const BOOT = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
+const q = () => { const m = new URLSearchParams(BOOT); if (typeof window !== 'undefined') new URLSearchParams(window.location.search).forEach((v, k) => m.set(k, v)); return m }
 const iso = (ms) => new Date(ms).toISOString()
 
 function seat(over) {
@@ -21,18 +25,31 @@ function seat(over) {
     status: 'paid', price_cents: 2000, discount_cents: 500, due_cents: 1500, paid_cents: 1500, owes_cents: 0, paid_via: 'stripe', paid_at: '2026-12-09T19:14:00Z',
     tier: { id: 'tga001', name: 'GA', notes: 'General' }, holder_short: 'Jordan D.',
     entry: { state: 'never', entries: 0, first_at: null, last_at: null }, transfer: { state: 'none', expires_at: null, counterpart_short: null }, hops: 0,
-    actions: { pay: false, send: true, revoke: false, show_qr: true }, view_path: '/t/7Fq2Lm9xKp0ZaBcDeFgHiJ', receipt_no: 'HE-7F3K2Q', event: EV, link: null,
+    actions: { pay: false, send: true, revoke: false, show_qr: true, cancel: false }, view_path: '/t/7Fq2Lm9xKp0ZaBcDeFgHiJ', receipt_no: 'HE-7F3K2Q', event: EV, link: null,
     list_state: 'held', ...over,
   }
   s.view_path = `/t/${s.view_id}`
   return s
 }
 
+// ?tixSeat=… : the same example seat in another state (refunded / void / postponed / cancelled / ended), for screenshots and tests
+function variant(s) {
+  const v = q().get('tixSeat')
+  if (!v || s.seat_id !== 'seat-1') return s
+  const ev = { ...s.event }
+  const out = { ...s, event: ev }
+  if (v === 'refunded') Object.assign(out, { status: 'refunded', refunded_cents: 1500, refunded_at: '2026-12-10T15:00:00Z', actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } })
+  else if (v === 'void') Object.assign(out, { status: 'void', actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } })
+  else if (v === 'postponed' || v === 'cancelled') ev.status = v
+  else if (v === 'ended') { ev.ended = true; ev.ends_at = '2026-12-10T09:00:00Z'; Object.assign(out, { entry: { state: 'in', entries: 1, first_at: '2026-12-13T03:42:00Z', last_at: '2026-12-13T03:42:00Z' }, actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } }) }
+  return out
+}
+
 export function createStub() {
   const seats = [
     seat({}),
     seat({ seat_id: 'seat-2', view_id: '8Gr3Mn0yLq1AbCdEfGhIjK', seat_no: 2, seat_label: '2 of 2', status: 'reserved', paid_cents: 0, owes_cents: 1500, paid_via: null, paid_at: null,
-      actions: { pay: true, send: false, revoke: false, show_qr: true }, receipt_no: 'HE-7F3K2R' }),
+      actions: { pay: true, send: false, revoke: false, show_qr: true, cancel: true }, receipt_no: 'HE-7F3K2R' }),
   ]
   const offers = {}
   const links = [
@@ -53,7 +70,10 @@ export function createStub() {
       not_paid: { tone: 'red', title: 'Not paid yet', subtitle: 'Reserved · pay on phone or in person', deal: { kind: 'reserved_owes', line: 'Owes $15', detail: '$5 off applied · GA $20', owes_cents: 1500 }, actions: ['collect', 'recheck'], seat: { ...base.seat, status: 'reserved' } },
       admit_collected: { tone: 'green', title: 'Checked in', subtitle: 'Collected in person', deal: { kind: 'collected', line: 'Collected $15 in person', detail: '$5 off applied', owes_cents: 0 }, actions: ['next', 'undo'] },
       reentry_admitted: { tone: 'green', title: 'Welcome back', subtitle: 'Re-entry #2', deal: { kind: 'paid', line: 'Paid $15', detail: '', owes_cents: 0 }, actions: ['next', 'undo'] },
-      wrong_event: { tone: 'red', title: 'Ticket is for another event', subtitle: 'SUNDAY FUNDAY · Sun Dec 13', deal: null, actions: ['next'] },
+      wrong_event: { tone: 'red', title: 'Ticket is for another event', subtitle: 'Reggae Sunday Brunch · Sun Dec 13 · 2 PM', deal: null, actions: ['next'], seat: null, holder_short: null, event: { flyer_url: FLYER } },
+      code_stale: { tone: 'amber', title: 'Old code', subtitle: 'Screenshot? Ask the guest to open the live ticket', deal: null, actions: ['admit', 'refuse'] },
+      not_found: { tone: 'red', title: 'Not a High Energy ticket', subtitle: '', deal: null, actions: ['next'], seat: null, holder_short: null },
+      not_staff: { tone: 'red', title: 'You can’t scan for this event', subtitle: '', deal: null, actions: ['next'], seat: null, holder_short: null },
     }
     return { ...base, ...(T[result] || { tone: '', title: '', subtitle: '', deal: null, actions: null }), ...extra }
   }
@@ -69,16 +89,16 @@ export function createStub() {
     },
     pay: ({ body }) => ({ ok: true, checkout_url: null, amount_cents: 1500, seats: (body.seat_ids || []).map(find).filter(Boolean) }),
     cancel: () => ({ ok: true }),
-    mine: () => ({ seats: seats.map(s => (offers[s.seat_id] ? { ...s, transfer: offers[s.seat_id], actions: { ...s.actions, send: false, revoke: true, show_qr: false } } : s)), orders: [{ order_id: 'order-1', kind: 'event', status: 'mixed', created_at: '2026-12-09T19:10:00Z', seat_ids: seats.map(s => s.seat_id) }] }),
+    mine: () => ({ seats: seats.map(variant).map(s => (offers[s.seat_id] ? { ...s, transfer: offers[s.seat_id], actions: { ...s.actions, send: false, revoke: true, show_qr: false } } : s)), orders: [{ order_id: 'order-1', kind: 'event', status: 'mixed', created_at: '2026-12-09T19:10:00Z', seat_ids: seats.map(s => s.seat_id) }] }),
     view: ({ query }) => {
       const s = find(query.view_id)
       if (!s) err(404, 'not_found', 'Ticket not found')
       const viewer = q().get('tixViewer') || 'holder'
       const cur = h.mine().seats.find(x => x.seat_id === s.seat_id)
-      const r = { view_id: s.view_id, receipt_no: s.receipt_no, kind: 'event', status: s.status, status_label: s.status.toUpperCase(), item_label: s.seat_label, tier_name: s.tier.name,
+      const r = { view_id: s.view_id, receipt_no: s.receipt_no, kind: 'event', status: cur.status, status_label: cur.status.toUpperCase(), item_label: s.seat_label, tier_name: s.tier.name,
         price_cents: s.price_cents, discount_cents: s.discount_cents, paid_cents: s.paid_cents, owes_cents: s.owes_cents, paid_at: s.paid_at, paid_via: s.paid_via,
-        card: s.paid_via === 'stripe' ? { brand: 'visa', last4: '4242' } : null, refunded_cents: 0, refunded_at: null, holder_short: s.holder_short, sold_by: 'High Energy', on_behalf_of: null,
-        entry: s.entry, event: EV, link: null, viewer }
+        card: s.paid_via === 'stripe' ? { brand: 'visa', last4: '4242' } : null, refunded_cents: cur.refunded_cents || 0, refunded_at: cur.refunded_at || null, holder_short: s.holder_short, sold_by: 'High Energy', on_behalf_of: null,
+        entry: cur.entry, event: cur.event, link: null, viewer }
       return viewer === 'holder' ? { ...r, seat: cur } : r
     },
     'code-key': () => ({ keys: seats.map(s => ({ seat_id: s.seat_id, view_id: s.view_id, qr_secret: SECRET, secret_version: 1 })), server_time_ms: Date.now() }),
@@ -93,16 +113,36 @@ export function createStub() {
     revoke: ({ body }) => { delete offers[body.seat_id]; return { ok: true, seat: find(body.seat_id) } },
     claim: ({ method }) => (method === 'POST'
       ? { ok: true, seat: seat({ seat_id: 'seat-9', view_id: '9Hs4No1zMr2BcDeFgHiJkL', holder_short: 'Kim M.', hops: 1, transfer: { state: 'received', expires_at: null, counterpart_short: 'J. D.' }, actions: { pay: false, send: false, revoke: false, show_qr: true } }), view_path: '/t/9Hs4No1zMr2BcDeFgHiJkL' }
-      : { state: q().get('tixClaim') || 'open', from_short: 'J. D.', seat_label: 'Ticket 1 of 2', tier: { id: 'tga001', name: 'GA' }, status: 'paid', hops_after: 1, expires_at: iso(Date.now() + 47 * 3600e3), event: EV }),
-    scan: () => { scanCount++; const pick = q().get('tixScan'); return scanResult(pick || ['admit', 'reentry', 'not_paid'][(scanCount - 1) % 3]) },
+      : { state: ({ over: 'expired' })[q().get('tixClaim')] || q().get('tixClaim') || 'open', claimed_at: '2026-12-10T20:20:00Z', from_short: 'J. D.', seat_label: 'Ticket 1 of 2', tier: { id: 'tga001', name: 'GA' }, status: 'paid', hops_after: 1, expires_at: iso(Date.now() + 47 * 3600e3), event: q().get('tixClaim') === 'over' ? { ...EV, ended: true, end_date: '2026-12-13' } : EV }),
+    scan: () => {
+      scanCount++
+      const pick = q().get('tixScan')
+      if (pick === 'offline') err(0, 'network', 'No connection')
+      if (pick === 'not_staff') { const e = new Error('forbidden'); e.code = 'forbidden'; e.status = 403; e.body = { error: 'forbidden', result: 'not_staff', scan: scanResult('not_staff') }; throw e }   // v1.1: 403 carries scan.result
+      return scanResult(pick || ['admit', 'reentry', 'not_paid'][(scanCount - 1) % 3])
+    },
+    'manual-admit': ({ body }) => ({ ok: true, seat_id: body.seat_id }),   // PLACEHOLDER action (offline manual admit), not in the contract
     admit: () => scanResult('reentry_admitted'),
     refuse: ({ body }) => ({ ok: true, scan_id: body.scan_id, result: 'refused' }),
     collect: () => scanResult('admit_collected'),
     undo: ({ body }) => ({ ok: true, seat_id: body.seat_id, entry: { state: 'never', entries: 0 } }),
-    guests: () => ({ event: EV, counts, by_tier: [{ tier_name: 'GA', seats: 90, paid: 70, reserved: 14, in: 30 }], guests: [
-      { seat_id: 'seat-1', view_id: seats[0].view_id, name: 'Jordan Doe', holder_short: 'Jordan D.', seat_label: '1 of 2', tier_name: 'GA', status: 'paid', paid_via: 'stripe', price_cents: 2000, discount_cents: 500, paid_cents: 1500, owes_cents: 0, entry: { state: 'in', entries: 2 } },
-      { seat_id: 'seat-2', view_id: seats[1].view_id, name: 'Jordan Doe', holder_short: 'Jordan D.', seat_label: '2 of 2', tier_name: 'GA', status: 'reserved', paid_via: null, price_cents: 2000, discount_cents: 500, paid_cents: 0, owes_cents: 1500, entry: { state: 'never', entries: 0 } },
-    ] }),
+    guests: ({ query }) => {
+      const mk = (n, seatId, name, tier, status, extra = {}) => ({ seat_id: seatId, view_id: `v${n}`, name, holder_short: name, seat_label: '1 of 1', tier_name: tier, status, paid_via: status === 'paid' ? 'stripe' : null,
+        price_cents: tier === 'VIP' ? 4000 : 2000, discount_cents: tier === 'VIP' ? 0 : 500, paid_cents: status === 'paid' ? (tier === 'VIP' ? 4000 : 1500) : 0, owes_cents: status === 'reserved' ? (tier === 'VIP' ? 3500 : 1500) : 0,
+        entry: { state: 'never', entries: 0 }, ...extra })
+      const all = [
+        mk(1, 'g1', 'Jordan D.', 'GA', 'paid', { entry: { state: 'in', entries: 1, first_at: '2026-12-13T03:42:00Z', last_at: '2026-12-13T03:42:00Z' } }),
+        mk(2, 'g2', 'Kim M.', 'GA', 'paid'),
+        mk(3, 'g3', 'Tre R.', 'VIP', 'reserved'),
+        mk(4, 'g4', 'Alexis L.', 'GA', 'paid', { entry: { state: 'in', entries: 2, first_at: '2026-12-13T02:10:00Z', last_at: '2026-12-13T04:05:00Z' } }),
+        mk(5, 'g5', 'Marcus B.', 'GA', 'free', { paid_cents: 0 }),
+        mk(6, 'g6', 'Dana P.', 'VIP', 'refunded'),
+      ]
+      const needle = String(query?.q || '').toLowerCase()
+      const guests = needle ? all.filter(g => g.holder_short.toLowerCase().includes(needle)) : all
+      const head = query?.link_id ? { link: links.find(x => x.id === query.link_id) || links[0] } : { event: EV }   // v1.1: a pay link answers `link`
+      return { ...head, counts: { in: 42, reentries: 3, paid: 118, reserved: 14 }, by_tier: [{ tier_name: 'GA', seats: 90, paid: 70, reserved: 14, in: 30 }, { tier_name: 'VIP', seats: 42, paid: 30, reserved: 6, in: 12 }], guests }
+    },
     link: ({ query }) => { const l = links.find(x => x.slug === query.slug); if (!l) err(404, 'not_found', 'Link not found'); return { link: l, payments: true, mode: 'test' } },
     'link-pay': ({ body }) => ({ ok: true, checkout_url: null, order_id: 'order-9', amount_cents: 5000 * (body.qty || 1) }),
     'link-create': ({ body }) => { const l = { id: `link-${links.length + 1}`, slug: body.slug || String(body.title || 'link').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), status: 'open', quantity_left: body.quantity_total, paid_count: 0, paid_cents: 0, ...body }; l.url = `https://highenergy.app/pay/${l.slug}`; links.unshift(l); return { ok: true, link: l } },
@@ -116,7 +156,13 @@ export function createStub() {
       { order_id: 'o4', payer_short: 'Alexis L.', qty: 1, amount_cents: 5000, status: 'refunded', paid_at: '2026-12-09T02:40:00Z', seat_ids: ['s4'], view_id: seats[0].view_id },
       { order_id: 'o5', payer_short: 'Marcus B.', qty: 2, amount_cents: 10000, status: 'paid', paid_at: '2026-12-08T23:15:00Z', seat_ids: ['s5'], view_id: seats[0].view_id },
     ] }),
-    refund: ({ body }) => ({ ok: true, refund_status: 'succeeded', seats: (body.seat_ids || []).map(find).filter(Boolean) }),
+    'cancel-seat': ({ body }) => {
+      const out = (body.seat_ids || []).map(find).filter(Boolean)
+      if (!out.length) err(404, 'not_found', 'Ticket not found')
+      for (const s of out) { if (s.status === 'paid') err(409, 'already_paid', 'Already paid. Ask the host for a refund'); s.status = 'void'; s.actions = { pay: false, send: false, revoke: false, show_qr: false, cancel: false } }
+      return { ok: true, seats: out }
+    },
+    refund: ({ body }) => (q().get('tixRefund') === 'inperson' ? err(409, 'not_stripe', 'Collected in person · refund at the venue') : { ok: true, refund_status: 'succeeded', seats: (body.seat_ids || []).map(find).filter(Boolean) }),
   }
   return {
     async handle(action, req) {
@@ -125,7 +171,7 @@ export function createStub() {
       if (!fn) err(404, 'engine_pending', 'unknown action')
       try { return structuredClone(fn({ query: {}, body: {}, ...req })) } catch (e) {
         const { TicketError } = await import('./ticketApi.js')
-        throw new TicketError(e.code || 'error', e.message, e.status || 500)
+        throw new TicketError(e.code || 'error', e.message, e.status ?? 500, e.body)
       }
     },
   }

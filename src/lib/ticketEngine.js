@@ -152,13 +152,21 @@ export function seatView(seat, now = Date.now()) {
   const tr = s.transfer || {}
   const entry = s.entry || {}
   const inside = entry.state === 'in'
-  const base = { key: 'void', tone: 'grey', qr: 'none', chip: null, note: '', canSend: false, sendBlock: '', canPay: false, payCents: 0, offCents: off, canRevoke: false, inside, ended, banner }
+  // Event postponed / cancelled: a strip INSIDE the ticket (tix-26) and a foot line. Postponed tickets stay valid for the new date.
+  const strip = banner === 'postponed' ? { tone: 'amber', icon: 'calendar', text: 'Event postponed · new date soon' } : banner === 'cancelled' ? { tone: 'red', icon: 'calendar', text: 'Event cancelled' } : null
+  const base = { key: 'void', tone: 'grey', qr: 'none', chip: null, note: '', canSend: false, sendBlock: '', canPay: false, payCents: 0, offCents: off, canRevoke: false, inside, ended, banner, strip, foot: banner === 'postponed' ? 'Your ticket stays valid for the new date' : '' }
   const paidChip = s.status === 'comp' ? { text: 'Comp', tone: 'gold' }
     : s.status === 'free' ? { text: 'Free', tone: 'green' }
     : { text: `Paid ${usd(s.paid_cents ?? s.due_cents)}`, tone: 'green' }
   if (s.list_state === 'sent_out' || tr.state === 'sent') return { ...base, key: 'transferred_out', chip: { text: `Sent to ${tr.counterpart_short || 'a friend'}`, tone: 'grey' } }
-  if (s.status === 'refunded') return { ...base, key: 'refunded', tone: 'red', qr: 'crossed', chip: { text: 'Refunded', tone: 'red' }, note: 'This ticket is void' }
-  if (s.status === 'void') return { ...base, key: 'void', tone: 'red', qr: 'crossed', chip: { text: 'Cancelled', tone: 'red' }, note: 'This ticket was cancelled' }
+  // tix-25: a red strip over the crossed-out QR ("Refunded $15 · Dec 10 · void") and the foot line "This QR no longer admits"
+  if (s.status === 'refunded') {
+    const cents = s.refunded_cents ?? s.paid_cents
+    const when = shortDay(s.refunded_at, ev.event_tz)
+    return { ...base, key: 'refunded', tone: 'red', qr: 'crossed', chip: { text: 'Refunded', tone: 'red' }, note: 'This QR no longer admits',
+      strip: { tone: 'red', icon: 'refund', text: [Number(cents) > 0 ? `Refunded ${usd(cents)}` : 'Refunded', when, 'void'].filter(Boolean).join(' · ') } }
+  }
+  if (s.status === 'void') return { ...base, key: 'void', tone: 'red', qr: 'crossed', chip: { text: 'Cancelled', tone: 'red' }, note: 'This QR no longer admits', strip: { tone: 'red', icon: 'ban', text: 'Ticket cancelled · void' } }
   if (s.status === 'expired') return { ...base, key: 'expired', chip: { text: 'Expired', tone: 'grey' }, note: 'Payment not finished' }
   if (tr.state === 'offered') {
     return { ...base, key: 'transfer_pending', tone: 'amber', qr: 'hidden', chip: { text: 'Sent · unclaimed', tone: 'amber' }, canRevoke: act.revoke !== false,
@@ -183,6 +191,12 @@ export function seatView(seat, now = Date.now()) {
     note: ended ? 'Event ended' : inside ? 'Inside' : received ? `From ${tr.counterpart_short || 'a friend'} · can’t be sent again` : '',
   }
 }
+// "Dec 10" in the event's zone ('' when there is no date)
+function shortDay(iso, tz = 'America/Detroit') {
+  const d = iso ? new Date(iso) : null
+  if (!d || Number.isNaN(+d)) return ''
+  try { return new Intl.DateTimeFormat('en-US', { timeZone: tz || 'America/Detroit', month: 'short', day: 'numeric' }).format(d) } catch { return '' }
+}
 function hoursLeft(iso, now) {
   const ms = Date.parse(iso) - now
   if (!Number.isFinite(ms) || ms <= 0) return '0 h'
@@ -203,7 +217,7 @@ export const SCAN_TABLE = {
   not_paid:          ['red',   'close',   'Not paid yet', 'Reserved · pay on phone or in person', ['collect', 'recheck']],
   payment_pending:   ['amber', 'refresh', 'Payment still processing', 'Re-check in a moment', ['recheck']],
   code_reused:       ['amber', 'refresh', 'Code just used', 'Ask the guest to refresh (30 s)', ['admit', 'refuse']],
-  code_stale:        ['amber', 'warn',    'Old code', 'Screenshot? Ask the guest to open the live ticket', ['admit', 'refuse']],
+  code_stale:        ['amber', 'image',   'Old code', 'Screenshot? Ask the guest to open the live ticket', ['admit', 'refuse']],
   static_link:       ['amber', 'warn',    'Static link, not a live code', 'Check ID', ['admit', 'refuse']],
   legacy_code:       ['amber', 'warn',    'Old-style ticket', 'Check name', ['admit', 'refuse']],
   legacy_multi:      ['amber', 'warn',    'Old-style ticket · several guests', 'Pick the guest', ['admit', 'refuse']],
@@ -211,14 +225,14 @@ export const SCAN_TABLE = {
   void:              ['red',   'close',   'Cancelled ticket', '', ['next']],
   expired:           ['red',   'close',   'Expired', 'Unfinished payment', ['next']],
   transfer_pending:  ['red',   'close',   'Being sent to someone', 'Not valid until claimed', ['next']],
-  wrong_event:       ['red',   'close',   'Ticket is for another event', '', ['next']],
+  wrong_event:       ['red',   'calendar-x', 'Ticket is for another event', '', ['next']],
   receipt_only:      ['amber', 'warn',    'Receipt, not an entry ticket', '', ['next']],
-  not_found:         ['red',   'close',   'Not a High Energy ticket', '', ['next']],
-  not_staff:         ['red',   'close',   'You can’t scan for this event', '', []],
+  not_found:         ['red',   'qr-x',    'Not a High Energy ticket', '', ['next']],
+  not_staff:         ['red',   'ban',     'Not staff', 'You can’t scan for this event', ['next']],
   rate_limited:      ['grey',  'clock',   'Too many scans', 'Slow down', []],
   refused:           ['grey',  'close',   'Refused', '', ['next']],
   undone:            ['grey',  'undo',    'Check-in undone', '', ['next']],
-  offline:           ['grey',  'wifi',    'No connection', 'Use the guest list', ['next']],
+  offline:           ['grey',  'wifi',    'No connection', 'Scanner offline · use guest list', ['next']],
   engine_pending:    ['grey',  'clock',   'New tickets aren’t live yet', 'Use the guest list', ['next']],
 }
 const TONES = new Set(['green', 'amber', 'red', 'grey'])
@@ -231,13 +245,138 @@ export function scanView(r) {
     result: res,
     tone: TONES.has(r?.tone) ? r.tone : tone,
     icon,
-    title: r?.title || title,
-    sub: r?.subtitle ?? sub,
+    // not_staff always reads "Not staff" (the server's own title is the explanation line)
+    title: res === 'not_staff' ? 'Not staff' : (r?.title || title),
+    sub: res === 'not_staff' ? (r?.subtitle || (r?.title && r.title !== 'Not staff' ? r.title : sub)) : (r?.subtitle ?? sub),
     deal,
     actions: Array.isArray(r?.actions) ? r.actions.filter(a => ['next', 'admit', 'refuse', 'collect', 'recheck', 'undo'].includes(a)) : actions,
     holder: r?.holder_short || '',
     seatLabel: r?.seat?.seat_label || '',
     tier: r?.seat?.tier?.name || '',
     legacySeats: Array.isArray(r?.legacy_seats) ? r.legacy_seats : null,
+    ...scanExtra(res, r),
   }
+}
+// The extra bits some results draw (tix-30..33): a chip next to the tier, an explainer box, the other event of a wrong_event, the offline list.
+//   code_stale  -> chip "Stale code" + the box "Live code changes every 30 s"
+//   wrong_event -> other: { title, when, flyer } (the contract puts "<title> · <date>" in subtitle; `event` is read if the server adds it)
+//   not_found   -> hint: the "Try the guest list" box
+//   offline     -> guestList: true (the cached guest list with manual Admit)
+function scanExtra(res, r) {
+  const out = { chip: null, note: null, other: null, hint: null, guestList: false }
+  if (res === 'code_stale') {
+    out.chip = { text: 'Stale code', icon: 'clock' }
+    out.note = { icon: 'refresh', title: 'Live code changes every 30 s', sub: 'A screenshot stops working after that' }
+  } else if (res === 'wrong_event') {
+    const ev = r?.event || r?.other_event || null
+    const sub = String(r?.subtitle || '')
+    const cut = sub.indexOf(' · ')
+    out.other = { title: ev?.title || (cut > 0 ? sub.slice(0, cut) : sub), when: ev?.when || (cut > 0 ? sub.slice(cut + 3) : ''), flyer: ev?.flyer_url || '' }
+  } else if (res === 'not_found') {
+    out.hint = { title: 'Try the guest list', sub: 'Search by name and check ID' }
+  } else if (res === 'offline') {
+    out.guestList = true
+  }
+  return out
+}
+
+// ───────────── the guest list at the door (API_CONTRACT §6.16; tix-24, tix-33) ─────────────
+// guest: { status, entry: { state, entries, first_at, last_at }, paid_cents, owes_cents, tier_name, ... } -> the row's chip.
+// kind: 'inside' | 'paid' | 'owes' | 'free' | 'comp' | 'refunded' | 'void' | 'pending' | 'expired'
+export function guestView(g, tz = 'America/Detroit') {
+  const e = g?.entry || {}
+  const inside = e.state === 'in'
+  const owes = g?.status === 'reserved' && Number(g?.owes_cents) > 0
+  const at = e.first_at || e.last_at
+  let kind = inside ? 'inside' : owes ? 'owes' : ['free', 'comp', 'refunded', 'void', 'pending', 'expired'].includes(g?.status) ? g.status : 'paid'
+  let text, tone
+  if (inside) { text = Number(e.entries) > 1 ? `Inside · entry #${e.entries}` : at ? `Inside since ${timeOnly(at, tz)}` : 'Inside'; tone = 'green' }
+  else if (owes) { text = `Owes ${usd(g.owes_cents)}`; tone = 'amber' }
+  else if (kind === 'free') { text = 'Free'; tone = 'green' }
+  else if (kind === 'comp') { text = 'Comp'; tone = 'gold' }
+  else if (kind === 'refunded') { text = 'Refunded'; tone = 'red' }
+  else if (kind === 'void') { text = 'Cancelled'; tone = 'red' }
+  else if (kind === 'pending') { text = 'Confirming payment'; tone = 'amber' }
+  else if (kind === 'expired') { text = 'Expired'; tone = 'grey' }
+  else { text = `Paid ${usd(g?.paid_cents)}`; tone = 'green' }
+  return { kind, text, tone, inside, owes }
+}
+function timeOnly(iso, tz) {
+  const d = new Date(iso)
+  if (Number.isNaN(+d)) return ''
+  try { return new Intl.DateTimeFormat('en-US', { timeZone: tz || 'America/Detroit', hour: 'numeric', minute: '2-digit' }).format(d) } catch { return '' }
+}
+// Chips All / Inside / Owes with their counts. The server's counts are for the whole event (the list can be a search result), so they win
+// when given: All = paid + reserved, Inside = in, Owes = reserved.
+export function guestChips(list, counts) {
+  const l = Array.isArray(list) ? list : []
+  const c = counts && typeof counts === 'object' ? counts : null
+  const inside = l.filter(g => g?.entry?.state === 'in').length
+  const owes = l.filter(g => guestView(g).owes).length
+  return [
+    { id: 'all', label: 'All', n: c && (c.paid != null || c.reserved != null) ? (Number(c.paid) || 0) + (Number(c.reserved) || 0) : l.length },
+    { id: 'inside', label: 'Inside', n: c && c.in != null ? Number(c.in) : inside },
+    { id: 'owes', label: 'Owes', n: c && c.reserved != null ? Number(c.reserved) : owes },
+  ]
+}
+export function guestFilter(list, chip = 'all', q = '', tier = '') {
+  const needle = String(q || '').trim().toLowerCase()
+  return (Array.isArray(list) ? list : []).filter(g => {
+    if (chip === 'inside' && g?.entry?.state !== 'in') return false
+    if (chip === 'owes' && !guestView(g).owes) return false
+    if (tier && g?.tier_name !== tier) return false
+    if (!needle) return true
+    return `${g?.holder_short || ''} ${g?.name || ''}`.toLowerCase().includes(needle)
+  })
+}
+// Offline manual admit: paid / free / comp only (tix-33). An unpaid, refunded, void, pending or expired seat is locked, with the reason.
+export function manualAdmit(g) {
+  if (['paid', 'free', 'comp'].includes(g?.status)) return { ok: true, lock: '' }
+  return { ok: false, lock: g?.status === 'reserved' ? 'Unpaid' : g?.status === 'refunded' ? 'Refunded' : g?.status === 'void' ? 'Cancelled' : g?.status === 'pending' ? 'Pending' : 'Not valid' }
+}
+
+// ───────────── the claim page's error states (tix-22, tix-23; API_CONTRACT §6.15) ─────────────
+// code: a `claim` GET `state` (claimed / revoked / expired) or a POST error code. p: the preview (from_short, event, claimed_at?). ->
+// { key, tone, icon, title, sub, action: { id, label, text? } } or null for an unknown code.
+//   expired + event over -> "Event over" (nothing to ask for); already_entered -> "Ticket already used".
+export function claimErrorView(code, p = {}) {
+  const from = p?.from_short || 'the sender'
+  const ev = p?.event || {}
+  const claimedAt = p?.claimed_at ? whenShort(p.claimed_at, ev.event_tz) : ''
+  const c = { claimed: 'already_claimed', used: 'already_entered', over: 'event_over' }[code] || code
+  if (c === 'expired' && ev.ended) return claimErrorView('event_over', p)
+  switch (c) {
+    case 'expired': return { key: 'expired', tone: 'amber', icon: 'clock', title: 'Link expired', sub: 'Claim links end after 48 h or when the event starts',
+      action: { id: 'ask', label: `Ask ${from} to send a new link`, text: `Hi! The ticket link for ${ev.title || 'the event'} expired. Can you send it again?` } }
+    case 'already_claimed': return { key: 'claimed', tone: 'grey', icon: 'check', title: 'Already claimed', sub: claimedAt ? `Claimed ${claimedAt}` : 'Someone already claimed this ticket', action: { id: 'tickets', label: 'Open My Tickets' } }
+    case 'revoked': return { key: 'revoked', tone: 'red', icon: 'undo', title: 'Link revoked', sub: `${from} took this ticket back before it was claimed`,
+      action: { id: 'ask', label: `Contact ${from}`, text: `Hi! The ticket link for ${ev.title || 'the event'} was revoked. Can you send it again?` } }
+    case 'own_ticket': return { key: 'own', tone: 'grey', icon: 'user', title: 'This is your own ticket', sub: 'You sent this link · it can’t be claimed by you', action: { id: 'tickets', label: 'Open My Tickets' } }
+    case 'already_entered': return { key: 'used', tone: 'red', icon: 'in', title: 'Ticket already used', sub: 'Checked in · can’t be sent after entry', action: null }
+    case 'event_over': return { key: 'over', tone: 'grey', icon: 'calendar-x', title: 'Event over', sub: `${ev.title ? `${titleCase(ev.title)} ended` : 'This event ended'}${ev.end_date || ev.event_date ? ` · ${monthDay(ev.end_date || ev.event_date)}` : ''}`, action: { id: 'events', label: 'See upcoming events' } }
+    case 'not_found': return { key: 'missing', tone: 'grey', icon: 'close', title: 'Link not found', sub: 'Check the link you were sent', action: null }
+    default: return null
+  }
+}
+const titleCase = (t) => String(t).toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/(.)\b(Of|The|And|A|At|In)\b/g, (m, p, w) => p + w.toLowerCase())
+function monthDay(ymd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ''))
+  if (!m) return ''
+  return `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(m[2]) - 1]} ${Number(m[3])}`
+}
+function whenShort(iso, tz = 'America/Detroit') {
+  const d = new Date(iso)
+  if (Number.isNaN(+d)) return ''
+  try { return new Intl.DateTimeFormat('en-US', { timeZone: tz || 'America/Detroit', month: 'short', day: 'numeric' }).format(d) + ' · ' + new Intl.DateTimeFormat('en-US', { timeZone: tz || 'America/Detroit', hour: 'numeric', minute: '2-digit' }).format(d) } catch { return '' }
+}
+
+// ───────────── what the phone's share sheet gets for a sent ticket (tix-20) ─────────────
+// The `transfer` answer carries `share { title, text, url }` (API_CONTRACT §6.13); it wins. Otherwise: "Ticket for <event>" as the link
+// preview title, "Ticket 1 of 2 · GA" as its line, and the claim link.
+export function sharePayload(out, seat) {
+  const url = out?.share?.url || out?.claim_url || ''
+  const ev = seat?.event?.title || seat?.link?.title || ''
+  const title = out?.share?.title || (ev ? `Ticket for ${ev}` : 'A ticket for you')
+  const text = out?.share?.text || ['Ticket ' + (seat?.seat_label || ''), seat?.tier?.name].filter(Boolean).join(' · ').trim()
+  return { title, text, url }
 }

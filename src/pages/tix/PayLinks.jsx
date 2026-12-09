@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
-import { closeLink, createLink, getLinkPayments, getMyLinks, ticketErrorText } from '../../lib/ticketApi'
+import { closeLink, createLink, getLinkPayments, getMyLinks, refundSeats, ticketErrorText } from '../../lib/ticketApi'
+import FloatSheet from '../../components/FloatSheet'
 import { usd, toCents, initials, payLinkUrl } from '../../lib/ticketEngine'
 import { shareLink } from '../../lib/share'
 import { copyText } from '../../lib/clipboard'
 import { showToast } from '../../lib/toast'
 import { Chip, GoldButton, RoundBtn, Stepper, Empty, whenPaid } from '../../components/tix/TixUi'
-import { BackIcon, PlusIcon, ShieldIcon, PencilIcon, NoteIcon, DollarIcon, TicketIcon, UsersIcon, CalendarIcon, ScanIcon, LinkIcon, InfoIcon, InfinityIcon, ShareIcon, ClipboardIcon, BanIcon, CardIcon, RefundIcon, ListIcon } from '../../components/Icons'
+import { ChevronRightIcon, BackIcon, PlusIcon, ShieldIcon, PencilIcon, NoteIcon, DollarIcon, TicketIcon, UsersIcon, CalendarIcon, ScanIcon, LinkIcon, InfoIcon, InfinityIcon, ShareIcon, ClipboardIcon, BanIcon, CardIcon, RefundIcon, ListIcon } from '../../components/Icons'
 
 // Pay links (invoices), ADMIN ONLY for now (user, 2026-12-09): /admin/pay-links (tix-17), /admin/pay-links/new (tix-16),
 // /admin/pay-links/<id> (tix-18). Non-admins get no entry point anywhere (the menu hides it) and this screen says so if typed in.
@@ -157,6 +158,7 @@ export function PayLinkDetail() {
   const nav = useNavigate()
   const [d, setD] = useState(null)
   const [error, setError] = useState('')
+  const [refunding, setRefunding] = useState(null)   // the payment being refunded (admin)
   useEffect(() => { if (!gate) getLinkPayments(id).then(setD, e => setError(ticketErrorText(e))) }, [gate === null, id]) // eslint-disable-line react-hooks/exhaustive-deps
   if (gate) return gate
   const l = d?.link
@@ -185,16 +187,59 @@ export function PayLinkDetail() {
       {d && <p className="mb-2 flex items-center gap-2 px-0.5 text-[11px] font-medium uppercase tracking-wide text-white/45"><ListIcon width="14" height="14" />Payments</p>}
       <ul className="divide-y divide-white/[0.07]">
         {(d?.payments || []).map(p => (
-          <li key={p.order_id} className={`flex items-center gap-3 py-2.5 ${p.status === 'refunded' ? 'opacity-55' : ''}`} data-testid="pay-link-payment">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-[13px] font-bold">{initials(p.payer_short)}</span>
-            <span className="min-w-0 flex-1"><span className="block font-semibold">{p.payer_short}</span><span className="block truncate text-[12px] text-white/45">{p.qty} × {usd(l?.price_cents)} · {whenPaid(p.paid_at).replace(/, \d{4}/, '').replace(/ [A-Z]{2,4}$/, '')}</span></span>
-            <span className="text-right"><span className={`block font-bold ${p.status === 'refunded' ? 'line-through' : ''}`}>{usd(p.amount_cents)}</span>
-              <Chip tone={p.status === 'paid' ? 'green' : p.status === 'confirming' ? 'amber' : 'grey'}>{p.status === 'paid' ? 'Paid' : p.status === 'confirming' ? 'Confirming' : 'Refunded'}</Chip></span>
+          <li key={p.order_id} className={p.status === 'refunded' ? 'opacity-55' : ''} data-testid="pay-link-payment" data-status={p.status}>
+            <button type="button" disabled={p.status !== 'paid'} onClick={() => setRefunding(p)} aria-label={p.status === 'paid' ? `Refund ${p.payer_short}` : undefined} className="flex w-full items-center gap-3 py-2.5 text-left disabled:cursor-default">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-[13px] font-bold">{initials(p.payer_short)}</span>
+              <span className="min-w-0 flex-1"><span className="block font-semibold">{p.payer_short}</span><span className="block truncate text-[12px] text-white/45">{p.qty} × {usd(l?.price_cents)} · {whenPaid(p.paid_at).replace(/, \d{4}/, '').replace(/ [A-Z]{2,4}$/, '')}</span></span>
+              <span className="text-right"><span className={`block font-bold ${p.status === 'refunded' ? 'line-through' : ''}`}>{usd(p.amount_cents)}</span>
+                <Chip tone={p.status === 'paid' ? 'green' : p.status === 'confirming' ? 'amber' : 'grey'}>{p.status === 'paid' ? 'Paid' : p.status === 'confirming' ? 'Confirming' : 'Refunded'}</Chip></span>
+              {p.status === 'paid' && <ChevronRightIcon width="16" height="16" className="shrink-0 text-white/30" />}
+            </button>
           </li>
         ))}
       </ul>
-      {/* TODO(tix-20+): tap a payment to refund (admin only, `refund` with seat_ids) once its sheet is drawn */}
-      {d && <p className="mt-6 flex items-center gap-2 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/50 ring-1 ring-white/10"><RefundIcon width="15" height="15" className="text-brand" />Refunds · admin only</p>}
+      {d && <p className="mt-6 flex items-center gap-2 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/50 ring-1 ring-white/10"><RefundIcon width="15" height="15" className="text-brand" />Tap a paid payment to refund it · admin only</p>}
+      {refunding && <RefundSheet payment={refunding} link={l} onClose={() => setRefunding(null)} onDone={(status) => { setD(x => ({ ...x, payments: x.payments.map(q => (q.order_id === refunding.order_id ? { ...q, status } : q)) })); setRefunding(null) }} />}
     </div>
+  )
+}
+
+// Refund one payment (admin only, `refund` with its seat_ids, §6.18): a full refund of every seat in the order. Card payments go back
+// through Stripe (it can take a few days to show); a payment collected in person can't be refunded here (409 not_stripe).
+function RefundSheet({ payment: p, link, onClose, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const go = async () => {
+    setBusy(true); setError('')
+    try {
+      const out = await refundSeats(p.seat_ids || [])
+      showToast({ text: out.refund_status === 'pending' ? 'Refund started · it can take a few days' : `Refunded ${usd(p.amount_cents)}`, ms: 3500 })
+      onDone('refunded')
+    } catch (e) { setError(e.code === 'not_stripe' ? 'Collected in person · refund at the venue' : e.code === 'not_paid' ? 'This payment isn’t paid' : ticketErrorText(e)); setBusy(false) }
+  }
+  return (
+    <FloatSheet label="Refund payment" onClose={onClose} testid="refund-sheet">
+      {(close) => (
+        <div className="pb-1">
+          <div className="mb-3 flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-red-500/15 text-red-300 ring-1 ring-red-400/40"><RefundIcon width="22" height="22" /></span>
+            <p className="font-display text-[19px] font-semibold">Refund {usd(p.amount_cents)}?</p>
+          </div>
+          <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] p-3 ring-1 ring-white/10">
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-[13px] font-bold">{initials(p.payer_short)}</span>
+            <span className="min-w-0"><span className="block font-semibold">{p.payer_short}</span><span className="block truncate text-[12px] text-white/50">{p.qty} × {usd(link?.price_cents)} · {link?.title}</span></span>
+          </div>
+          <ul className="my-3 space-y-2 text-[13.5px] text-white/65">
+            <li className="flex items-center gap-2.5"><CardIcon width="16" height="16" className="shrink-0 text-brand" />Goes back to their card through Stripe</li>
+            <li className="flex items-center gap-2.5"><BanIcon width="16" height="16" className="shrink-0 text-brand" />Their ticket stops working right away</li>
+          </ul>
+          {error && <p className="mb-2 text-center text-sm text-red-300" role="alert" data-testid="refund-error">{error}</p>}
+          <div className="flex gap-2.5">
+            <button type="button" onClick={close} className="flex h-14 flex-1 items-center justify-center rounded-2xl bg-white/[0.08] text-[16px] font-semibold ring-1 ring-white/10">Keep</button>
+            <button type="button" onClick={go} disabled={busy} className="flex h-14 flex-[1.4] items-center justify-center gap-2 rounded-2xl bg-red-500/20 text-[16px] font-bold text-red-100 ring-1 ring-red-400/60 disabled:opacity-60" data-testid="refund-confirm"><RefundIcon width="20" height="20" />{busy ? '…' : `Refund ${usd(p.amount_cents)}`}</button>
+          </div>
+        </div>
+      )}
+    </FloatSheet>
   )
 }

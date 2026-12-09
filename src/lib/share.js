@@ -1,6 +1,9 @@
 // Share a link: native share sheet where available, otherwise copy to the clipboard.
 // `copyText` (default: the url) is what the clipboard fallback copies.
 // Resolves to 'shared' | 'copied' | 'cancelled' | 'failed'.
+// Is the phone's own share sheet available for this link? (Web Share: iOS / Android; not most desktop browsers.)
+export const canNativeShare = (url) => typeof navigator !== 'undefined' && !!navigator.share && (!navigator.canShare || navigator.canShare({ url }))
+
 export async function shareLink({ title, text, url, copyText }) {
   if (navigator.share && (!navigator.canShare || navigator.canShare({ url }))) {
     try {

@@ -1,23 +1,27 @@
 import { useState } from 'react'
 import FloatSheet from '../FloatSheet'
 import { GoldButton, Chip } from './TixUi'
-import { ShareIcon, QrIcon, ClockIcon, LockIcon, UndoIcon, CardIcon } from '../Icons'
-import { usd } from '../../lib/ticketEngine'
-import { shareLink } from '../../lib/share'
+import { ShareIcon, QrIcon, ClockIcon, LockIcon, UndoIcon, CardIcon, ChatIcon, MailIcon, ClipboardIcon } from '../Icons'
+import { usd, sharePayload } from '../../lib/ticketEngine'
+import { shareLink, canNativeShare } from '../../lib/share'
+import { copyText } from '../../lib/clipboard'
+import FlyerImage from '../FlyerImage'
+import { flyerSrc } from '../../lib/flyer'
 import { transferSeat, paySeats, ticketErrorText } from '../../lib/ticketApi'
 import { showToast } from '../../lib/toast'
 
 // "Send 1 ticket to a friend" (tix-06): confirm, then the phone's own share sheet (navigator.share) with the /claim link; copy-link where
 // Web Share isn't available. Never a screenshot. The link works 48 h or until the event starts; one hop; revocable until claimed.
-export function SendSheet({ seat, onClose, onSent }) {
+export function SendSheet({ seat, onClose, onSent, onShareFallback }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const go = async (close) => {
     setBusy(true); setError('')
     try {
       const out = await transferSeat(seat.seat_id)
-      const how = await shareLink({ title: out.share?.title, text: out.share?.text, url: out.share?.url || out.claim_url })
-      if (how === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })
+      const p = sharePayload(out, seat)   // title "Ticket for …" is the link-preview title in the phone's share sheet
+      if (!canNativeShare(p.url) && onShareFallback) onShareFallback(p)   // no Web Share here: our own sheet (Messages / Mail / Copy link)
+      else if ((await shareLink(p)) === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })
       onSent?.(out.seat)
       close()
     } catch (e) { setError(ticketErrorText(e)) }
@@ -97,5 +101,35 @@ export function PayButton({ seats, cents, label, className = '' }) {
       <GoldButton icon={CardIcon} busy={busy} onClick={go} className={className} data-testid="pay-seat">{label || `Pay ${usd(cents)}`}</GoldButton>
       {error && <p className="mt-2 text-center text-sm text-red-300" role="alert">{error}</p>}
     </>
+  )
+}
+
+// Where the phone has no share sheet (desktop): the same link preview, then Messages / Mail / Copy link (tix-20). Never a screenshot.
+export function ShareFallbackSheet({ seat, payload, onClose }) {
+  const ev = seat.event || {}
+  const body = encodeURIComponent(`${payload.text ? `${payload.text}\n` : ''}${payload.url}`)
+  const copy = async () => { showToast({ text: (await copyText(payload.url)) ? 'Claim link copied' : 'Couldn’t copy the link', ms: 3000 }) }
+  const Opt = ({ icon: I, label, href, onClick, testid }) => {
+    const cls = 'flex w-[76px] flex-col items-center gap-1.5 text-[12.5px] text-white/70'
+    const dot = <span className="flex h-[60px] w-[60px] items-center justify-center rounded-2xl bg-white/[0.09] text-white"><I width="26" height="26" /></span>
+    return href ? <a href={href} className={cls} data-testid={testid}>{dot}{label}</a> : <button type="button" onClick={onClick} className={cls} data-testid={testid}>{dot}{label}</button>
+  }
+  return (
+    <FloatSheet label="Share ticket" onClose={onClose} testid="share-fallback">
+      {() => (
+        <div className="pb-1">
+          <div className="flex items-center gap-3 border-b border-white/10 pb-3">
+            <span className="block h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-zinc-800">{ev.flyer_url && <FlyerImage src={flyerSrc(ev.flyer_url, { w: 160 })} alt="" className="h-full w-full object-cover" />}</span>
+            <span className="min-w-0"><span className="block truncate font-display text-[17px] font-semibold" data-testid="share-title">{payload.title}</span>
+              <span className="block truncate text-[13px] text-white/50">{[payload.text, payload.url.replace(/^https?:\/\//, '')].filter(Boolean).join(' · ')}</span></span>
+          </div>
+          <div className="flex justify-around pt-4">
+            <Opt icon={ChatIcon} label="Messages" href={`sms:?&body=${body}`} testid="share-messages" />
+            <Opt icon={MailIcon} label="Mail" href={`mailto:?subject=${encodeURIComponent(payload.title)}&body=${body}`} testid="share-mail" />
+            <Opt icon={ClipboardIcon} label="Copy link" onClick={copy} testid="share-copy" />
+          </div>
+        </div>
+      )}
+    </FloatSheet>
   )
 }

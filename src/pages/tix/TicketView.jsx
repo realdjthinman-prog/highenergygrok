@@ -5,9 +5,9 @@ import { getView, cancelHold, ticketErrorText } from '../../lib/ticketApi'
 import { getKv, setKv, accessKeyName } from '../../lib/ticketKeys'
 import { usd, VIEW_ID_RE } from '../../lib/ticketEngine'
 import SeatTicket from '../../components/tix/SeatTicket'
-import { Chip, GoldButton, evWhen, whenPaid, Empty } from '../../components/tix/TixUi'
+import { Chip, GhostButton, GoldButton, evWhen, whenPaid, Empty } from '../../components/tix/TixUi'
 import FlyerImage from '../../components/FlyerImage'
-import { CheckIcon, KeyIcon, LockIcon, ZapIcon, CardIcon, RefundIcon, CloseIcon, ClockIcon } from '../../components/Icons'
+import { CheckIcon, KeyIcon, LockIcon, ZapIcon, CardIcon, RefundIcon, CloseIcon, ClockIcon, RefreshIcon } from '../../components/Icons'
 import { flyerSrc } from '../../lib/flyer'
 
 const POLL_MS = 2000, POLL_FOR_MS = 30000
@@ -67,7 +67,13 @@ export default function TicketView() {
       </section>
     )
   }
-  if (r.viewer === 'holder' && r.seat) return <SeatTicket seat={r.seat} access={access || ''} onBack={() => nav(user ? '/tickets' : '/')} />
+  // The seat the holder gets is the contract Seat; the receipt's own bits (card, refund, seller) ride along for the ticket's receipt rows.
+  // Opened straight from a link (first entry in this tab's history) it is the standalone /t page (tix-34); from inside the app, the ticket (tix-04).
+  const fromLink = loc.key === 'default'
+  if (r.viewer === 'holder' && r.seat) {
+    const seat = { ...r.seat, card: r.card, sold_by: r.sold_by, refunded_cents: r.refunded_cents, refunded_at: r.refunded_at, receipt_no: r.seat.receipt_no || r.receipt_no }
+    return <SeatTicket seat={seat} access={access || ''} standalone={fromLink} onBack={() => nav(user ? '/tickets' : '/')} />
+  }
   return <Receipt r={r} signedIn={!!user} next={loc.pathname} />
 }
 
@@ -79,19 +85,24 @@ const STATUS = {
 const BOX = { green: 'bg-emerald-500/10 text-emerald-300 ring-emerald-400/30', gold: 'bg-brand/10 text-brand ring-brand/30', amber: 'bg-amber-400/10 text-amber-300 ring-amber-400/30', red: 'bg-red-500/10 text-red-300 ring-red-400/30', grey: 'bg-white/5 text-white/60 ring-white/15' }
 
 // The public receipt (tix-15). No email, phone or user row: the holder's short name only. The live QR shows only to the holder.
+const money2 = (c) => `$${(Number(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 export function Receipt({ r, signedIn, next }) {
   const nav = useNavigate()
+  const { user, signOut } = useAuth()
+  // "signed in as Kim M.": the short name only, never the email
+  const nm = String(user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim().split(/\s+/).filter(Boolean)
+  const who = nm.length ? `${nm[0]}${nm[1] ? ` ${nm[1][0]}.` : ''}` : ''
+  const switchAccount = async () => { try { await signOut() } finally { nav(`/signin?next=${encodeURIComponent(next)}`) } }
   const ev = r.event || {}
   const st = STATUS[r.status] || STATUS.void
   const tz = ev.event_tz || 'America/Detroit'
   const rows = [
-    ['Price', usd(r.price_cents)],
-    Number(r.discount_cents) > 0 && ['Discount', `−${usd(r.discount_cents)}`],
-    Number(r.paid_cents) > 0 && ['Paid', usd(r.paid_cents), true],
+    !(Number(r.paid_cents) > 0) && ['Price', usd(r.price_cents)],
+    Number(r.paid_cents) > 0 && ['Paid', money2(r.paid_cents)],
+    Number(r.discount_cents) > 0 && ['Discount', `−${money2(r.discount_cents)}`],
     Number(r.owes_cents) > 0 && ['Owes', usd(r.owes_cents), true],
     Number(r.refunded_cents) > 0 && ['Refunded', `${usd(r.refunded_cents)}${r.refunded_at ? ` · ${whenPaid(r.refunded_at, tz)}` : ''}`],
     r.paid_at && ['When', whenPaid(r.paid_at, tz)],
-    r.card && ['Card', `${r.card.brand ? r.card.brand[0].toUpperCase() + r.card.brand.slice(1) : 'Card'} ·· ${r.card.last4}`],
     r.paid_via === 'in_person' && ['Paid', 'In person'],
     ['Receipt', r.receipt_no],
     ['Holder', r.holder_short],
@@ -117,13 +128,22 @@ export function Receipt({ r, signedIn, next }) {
         </div>
         {(ev.status === 'cancelled' || ev.status === 'postponed') && <p className="mt-2 text-center text-[13px] font-semibold text-red-300">This event has been {ev.status}</p>}
         {ev.ended && <p className="mt-2 text-center text-[13px] text-white/50">Event ended</p>}
-        <dl className="mt-3 divide-y divide-white/[0.06] text-[13.5px]">
+        <dl className="mt-3 divide-y divide-white/[0.06] text-[14.5px]">
           {rows.map(([k, val, bold]) => <div key={k + val} className="flex justify-between gap-3 py-2"><dt className="text-white/50">{k}</dt><dd className={`text-right ${bold ? 'font-bold' : ''}`}>{val}</dd></div>)}
         </dl>
         <p className="mt-1 text-[11px] text-white/35">Sold by {r.sold_by || 'High Energy'}{r.on_behalf_of ? ` on behalf of ${r.on_behalf_of}` : ''}</p>
       </div>
       {r.viewer === 'other_account'
-        ? <p className="mt-4 rounded-2xl bg-white/[0.04] p-3.5 text-center text-[13.5px] text-white/65 ring-1 ring-white/10" data-testid="receipt-other">This ticket belongs to {r.holder_short} · ask them to send it to you</p>
+        ? (
+          <>
+            <div className="mt-4 flex items-center gap-3.5 rounded-[20px] border border-brand/30 bg-white/[0.04] p-3.5" data-testid="receipt-other">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand ring-1 ring-brand/40"><LockIcon width="22" height="22" /></span>
+              <span className="min-w-0"><span className="block font-display text-[17px] font-semibold leading-tight">This ticket belongs to {r.holder_short}</span>
+                <span className="block text-[14px] leading-snug text-white/55">Ask them to send it to you{who ? ` · signed in as ${who}` : ''}</span></span>
+            </div>
+            <GhostButton icon={RefreshIcon} className="mt-10" onClick={switchAccount} data-testid="receipt-switch">Switch account</GhostButton>
+          </>
+        )
         : (
           <>
             <div className="mt-4 flex items-center gap-3 rounded-2xl bg-white/[0.04] p-3 ring-1 ring-white/10">

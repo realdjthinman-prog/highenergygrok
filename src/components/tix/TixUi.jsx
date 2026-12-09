@@ -89,8 +89,8 @@ export function Perforation() {
 // The flyer band at the top of a ticket card, with the title over it.
 export function FlyerBand({ ev, dim = false }) {
   return (
-    <div className={`relative h-[84px] overflow-hidden ${dim ? 'opacity-50' : ''}`}>
-      {ev?.flyer_url && <img src={flyerSrc(ev.flyer_url, { w: 480 })} alt="" className="absolute inset-0 h-full w-full object-cover object-[50%_20%]" />}
+    <div className={`relative h-[84px] overflow-hidden`}>
+      {ev?.flyer_url && <img src={flyerSrc(ev.flyer_url, { w: 480 })} alt="" className={`absolute inset-0 h-full w-full object-cover object-[50%_20%] ${dim ? 'opacity-80 grayscale' : ''}`} />}
       <div className="absolute inset-0" style={{ background: 'linear-gradient(180deg, rgb(0 0 0 / .1), rgb(0 0 0 / .78))' }} />
       <div className="absolute inset-x-3.5 bottom-2">
         <p className="truncate font-display text-[17px] font-semibold uppercase leading-tight tracking-wide">{ev?.title || ''}</p>

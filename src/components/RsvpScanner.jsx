@@ -61,7 +61,7 @@ export default function RsvpScanner({ onCode, onClose, bare = false, paused = fa
     return () => { stopped = true; cancelAnimationFrame(raf); clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()) }
   }, [onCode])
   if (bare) {
-    return error ? <p className="p-4 text-center text-sm text-red-300" role="alert">{error}</p>
+    return error ? <p className="absolute inset-x-3 bottom-3 text-center text-[11px] leading-snug text-white/40" role="alert">Camera off · use the code box</p>
       : <video ref={video} playsInline muted autoPlay className={`h-full w-full object-cover ${className}`} data-testid="rsvp-scanner" />
   }
   return (

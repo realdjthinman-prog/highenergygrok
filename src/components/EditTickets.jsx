@@ -75,7 +75,7 @@ function TierEditRow({ t, i, onSet, onRemove, error }) {
         </label>
         <button type="button" onClick={() => onRemove(i)} aria-label={`Remove ${t.name || 'tier'}`} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/45"><MinusIcon width="20" height="20" /></button>
       </div>
-      <div className="mt-2 flex items-center gap-1.5">
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         {showOff ? (
           <>
             <label className={`flex h-9 shrink-0 items-center gap-0.5 rounded-full bg-white/10 pl-2.5 pr-2.5 text-[14px] font-semibold ring-1 ${offErr ? 'ring-red-400/70' : 'ring-transparent'}`}>
@@ -84,7 +84,7 @@ function TierEditRow({ t, i, onSet, onRemove, error }) {
                 aria-label={`Discount for ${t.name || 'this tier'}, dollars off`} style={{ width: `${Math.max(1, String(t.discount ?? '').length) + 0.4}ch` }} className="min-w-[1.4ch] bg-transparent outline-none" data-testid="sell-tier-discount" />
               <span>off</span>
             </label>
-            {deal && deal.off > 0 && !offErr && <span className="min-w-0 truncate whitespace-nowrap text-[12.5px] text-white/50">→ <b className="text-white">{usd(deal.net)}</b> now or reserved</span>}
+            {deal && deal.off > 0 && !offErr && <span className="min-w-0 text-[12.5px] leading-tight text-white/50" title="The same price whether they pay now or reserve">→ <b className="text-white">{usd(deal.net)}</b> either way</span>}
             <button type="button" onClick={() => { onSet(i, 'discount', ''); setShowOff(false) }} aria-label="Remove discount" className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/40"><CloseIcon width="16" height="16" /></button>
           </>
         ) : (
