@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { startConnect } from '../lib/socialImportApi'
-import { importErrorCode, importErrorText, errorNext } from '../lib/socialImport'
+import { importErrorCode, importErrorText, terseErrorText, errorNext } from '../lib/socialImport'
 import { showToast } from '../lib/toast'
-import { InstagramIcon, FacebookIcon, ShareIcon } from './Icons'
+import { InstagramIcon, FacebookIcon, ShareIcon, CloseIcon } from './Icons'
 
 // The "who can connect" notice is shown BEFORE the button, on every screen that has one (Meta review + fewer dead ends).
 export function BusinessOnlyNotice({ compact = false }) {
@@ -43,9 +43,21 @@ export function ConnectButton({ label = 'Connect Facebook & Instagram', reconnec
 }
 
 /** A friendly, code-specific message with the one next step that fits. */
-export function ImportErrorNote({ code, onDismiss }) {
+// terse: one short line and an X (Profile screen); the default is the full friendly sentence.
+export function ImportErrorNote({ code, onDismiss, terse = false }) {
   if (!code) return null
   const next = errorNext(code)
+  if (terse) {
+    return (
+      <div className="flex items-center gap-2 rounded-control border border-red-400/30 bg-red-500/10 py-1.5 pl-3 pr-1 text-sm text-red-200" role="alert" data-testid="import-error" data-code={code}>
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" aria-hidden="true" />
+        <p className="min-w-0 flex-1">{terseErrorText(code)}</p>
+        {next === 'request' && <Link to="/create" className="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/40">Request</Link>}
+        {next === 'retry' && <ConnectButton reconnect label="Retry" className="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold text-primary ring-1 ring-primary/40" />}
+        {onDismiss && <button type="button" onClick={onDismiss} className="flex h-9 w-9 shrink-0 items-center justify-center text-white/50" aria-label="Dismiss"><CloseIcon width="16" height="16" /></button>}
+      </div>
+    )
+  }
   return (
     <div className="rounded-control border border-red-400/30 bg-red-500/10 p-3.5 text-sm" role="alert" data-testid="import-error" data-code={code}>
       <div className="flex items-start gap-3">

@@ -29,3 +29,8 @@ export const LayersIcon = (p) => (<svg {...base} {...p}><rect x="8" y="8" width=
 export const ChevronRightIcon = (p) => (<svg {...base} {...p}><path d="m9 6 6 6-6 6" /></svg>)
 // WhatsApp: speech bubble with a handset, same stroke style as the other icons (not the filled brand logo).
 export const WhatsAppIcon = (p) => (<svg {...base} {...p}><path d="M4.2 19.8 5.3 16A8 8 0 1 1 8 18.7l-3.8 1.1Z" /><path d="M9.2 8.3c.3-.2.6-.1.8.2l.7 1.3c.1.3.1.5-.1.7l-.5.5c.4 1 1.3 1.9 2.4 2.4l.5-.6c.2-.2.5-.3.7-.1l1.3.7c.3.2.4.5.2.8-.4.7-1.1 1-1.8.8-2.3-.6-4.2-2.5-4.9-4.8-.2-.7.1-1.5.7-1.9Z" /></svg>)
+export const MoreIcon = (p) => (<svg {...base} fill="currentColor" stroke="none" {...p}><circle cx="5.5" cy="12" r="1.9" /><circle cx="12" cy="12" r="1.9" /><circle cx="18.5" cy="12" r="1.9" /></svg>)
+export const ScanIcon = (p) => (<svg {...base} {...p}><path d="M4 8V6.5A2.5 2.5 0 0 1 6.5 4H8M16 4h1.5A2.5 2.5 0 0 1 20 6.5V8M20 16v1.5a2.5 2.5 0 0 1-2.5 2.5H16M8 20H6.5A2.5 2.5 0 0 1 4 17.5V16" /><rect x="8" y="8" width="3" height="3" rx=".6" /><rect x="13" y="8" width="3" height="3" rx=".6" /><rect x="8" y="13" width="3" height="3" rx=".6" /><path d="M13 13h3v3" /></svg>)
+export const UsersIcon = (p) => (<svg {...base} {...p}><circle cx="9" cy="8.5" r="3.4" /><path d="M2.8 19.5c.8-3.2 3.1-4.8 6.2-4.8s5.4 1.6 6.2 4.8" /><path d="M16 5.4a3.2 3.2 0 0 1 0 6.2M18.4 15.2c1.6.7 2.7 2.2 3.1 4.3" /></svg>)
+export const FilterIcon = (p) => (<svg {...base} {...p}><path d="M4 7h16M7 12h10M10 17h4" /></svg>)
+export const MenuIcon = (p) => (<svg {...base} {...p}><path d="M4 7h16M4 12h16M4 17h16" /></svg>)
