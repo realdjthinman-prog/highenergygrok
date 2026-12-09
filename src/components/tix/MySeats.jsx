@@ -6,6 +6,7 @@ import { showToast } from '../../lib/toast'
 import { seatView, usd } from '../../lib/ticketEngine'
 import { Chip, evWhen } from './TixUi'
 import { SendSheet, PayFirstSheet, PayButton } from './SendSheets'
+import { usePayAtDoor, withDoor } from '../../lib/usePayAtDoor'
 import FlyerImage from '../FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
 import { TicketIcon, QrIcon, ShareIcon, CheckIcon, HandIcon, ClockIcon, InfoIcon, ChevronRightIcon, CloseIcon } from '../Icons'
@@ -30,7 +31,7 @@ export default function MySeats() {
     return [...m.values()]
   }, [data])
   const anyReserved = (data?.seats || []).some(s => s.status === 'reserved')
-  const onShare = (s, v) => { if (v.canSend) setSheet({ kind: 'send', seat: s }); else if (v.sendBlock === 'unpaid') setSheet({ kind: 'payfirst', seat: s }) }
+  const onShare = (s, v) => { if (v.canSend) setSheet({ kind: 'send', seat: s }); else if (v.sendBlock === 'unpaid') setSheet({ kind: 'payfirst', seat: s, door: !!v.payAtDoor }) }
   return (
     <div className="mx-auto max-w-md pb-8" data-testid="my-seats">
       <div className="mb-4 flex items-center gap-3">
@@ -66,13 +67,13 @@ export default function MySeats() {
       {anyReserved && <p className="mt-8 flex items-start gap-2.5 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/55 ring-1 ring-white/10"><InfoIcon width="16" height="16" className="mt-0.5 shrink-0 text-brand" />Reserved seats can be sent once they’re paid.</p>}
       {sheet?.kind === 'send' && <SendSheet seat={sheet.seat} onClose={() => setSheet(null)} onSent={() => load()} />}
       {sheet?.kind === 'cancel' && <CancelSeatSheet seat={sheet.seat} onClose={() => setSheet(null)} onDone={() => { setSheet(null); load() }} />}
-      {sheet?.kind === 'payfirst' && <PayFirstSheet seat={sheet.seat} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'payfirst' && <PayFirstSheet seat={sheet.seat} door={sheet.door} onClose={() => setSheet(null)} />}
     </div>
   )
 }
 
 function SeatRow({ seat, onOpen, onShare, onCancel }) {
-  const v = seatView(seat)
+  const v = seatView(withDoor(seat, usePayAtDoor(seat)))
   const out = v.key === 'transferred_out'
   const reserved = v.key === 'reserved' || v.key === 'pending'
   const chipIcon = v.chip?.tone === 'green' ? CheckIcon : reserved ? HandIcon : v.key === 'transfer_pending' ? ShareIcon : undefined
@@ -91,6 +92,11 @@ function SeatRow({ seat, onOpen, onShare, onCancel }) {
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${v.canSend ? 'bg-brand/15 text-brand ring-1 ring-brand/35' : 'bg-white/[0.07] text-white/55'}`}><ShareIcon width="18" height="18" /></button>
           : !out && <ChevronRightIcon width="18" height="18" className="text-white/35" />}
       </div>
+      {v.payAtDoor && seat.actions?.cancel && (
+        <div className="flex justify-end px-3 pb-2 text-[12px]">
+          <button type="button" onClick={() => onCancel(seat)} className="flex h-8 items-center gap-1 rounded-full px-2 text-white/55" data-testid="seat-cancel"><CloseIcon width="14" height="14" />Cancel</button>
+        </div>
+      )}
       {v.canPay && (
         <div className="px-3 pb-3">
           <PayButton seats={[seat]} cents={v.payCents} label={`Pay ${usd(v.payCents)}${v.offCents ? ` · ${usd(v.offCents)} off` : ''}`} className="!h-12 !text-[16px]" />

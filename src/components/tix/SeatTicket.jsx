@@ -5,13 +5,14 @@ import QrCode from '../QrCode'
 import FlyerImage from '../FlyerImage'
 import { SendSheet, PayFirstSheet, PayButton, ShareFallbackSheet } from './SendSheets'
 import { ActionDot, Chip, FlyerBand, Perforation, RoundBtn, evWhen, timeIn, whenPaid } from './TixUi'
-import { BackIcon, CalendarPlusIcon, CalendarIcon, CalendarXIcon, ClapperboardIcon, ExternalIcon, ShareIcon, LinkIcon, HourglassIcon, UndoIcon, ClockIcon, QrIcon, ArrowInIcon, RefreshIcon, RefundIcon, CloseIcon, BanIcon, CheckIcon, WifiOffIcon, TicketIcon, ZapIcon, InfoIcon, LockIcon } from '../Icons'
+import { BackIcon, CalendarPlusIcon, CalendarIcon, CalendarXIcon, ClapperboardIcon, ExternalIcon, ShareIcon, LinkIcon, HourglassIcon, UndoIcon, ClockIcon, QrIcon, ArrowInIcon, RefreshIcon, RefundIcon, CloseIcon, BanIcon, CheckIcon, WifiOffIcon, TicketIcon, ZapIcon, InfoIcon, LockIcon, HandIcon } from '../Icons'
 import { flyerSrc } from '../../lib/flyer'
 import { seatView, usd, SEND_BLOCK_TEXT, sharePayload } from '../../lib/ticketEngine'
 import { revokeSeat, transferSeat, ticketErrorText } from '../../lib/ticketApi'
 import { shareLink, canNativeShare } from '../../lib/share'
 import { downloadIcs } from '../../lib/calendar'
 import { showToast } from '../../lib/toast'
+import { usePayAtDoor, withDoor } from '../../lib/usePayAtDoor'
 
 // The holder's live ticket (tix-04 paid, tix-05 checked in, tix-07 waiting for a claim, tix-08 reserved -> pay first to send, tix-25
 // refunded / void, tix-26 postponed, tix-27 ended, tix-28 / tix-29 offline, tix-34 the standalone /t page).
@@ -30,7 +31,8 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
   const [busy, setBusy] = useState(false)
   const [qrState, setQrState] = useState('loading')
   const online = useOnline()
-  const v = seatView(seat)
+  const door = usePayAtDoor(seat)
+  const v = seatView(withDoor(seat, door))
   const ev = seat.event || {}
   const tz = ev.event_tz
   const calEv = { id: ev.id, title: ev.title, event_date: ev.event_date, start_time: ev.start_time, end_time: ev.end_time, venue_name: ev.venue, address: ev.venue_address }
@@ -52,7 +54,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const sheets = (<>
     {sheet === 'send' && <SendSheet seat={seat} onClose={() => setSheet('')} onSent={(s) => s && setSeat(s)} onShareFallback={(p) => { setShareData(p); setSheet('share') }} />}
-    {sheet === 'payfirst' && <PayFirstSheet seat={seat} onClose={() => setSheet('')} />}
+    {sheet === 'payfirst' && <PayFirstSheet seat={seat} door={!!v.payAtDoor} onClose={() => setSheet('')} />}
     {sheet === 'share' && shareData && <ShareFallbackSheet seat={seat} payload={shareData} onClose={() => setSheet('')} />}
   </>)
 
@@ -175,6 +177,14 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
             <div className="flex gap-2.5">
               <button type="button" onClick={tryRevoke} disabled={busy} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-red-500/10 text-[16px] font-bold text-red-300 ring-1 ring-red-400/50" data-testid="revoke"><UndoIcon width="22" height="22" />Revoke</button>
               <button type="button" onClick={reshare} aria-label="Share the claim link again" className="flex h-14 w-[78px] items-center justify-center rounded-2xl bg-brand text-brand-fg"><ShareIcon width="24" height="24" /></button>
+            </div>
+          </div>
+        ) : v.payAtDoor ? (
+          <div className="space-y-2 px-4 pb-4 pt-3">
+            <div className="flex h-14 items-center justify-center gap-2.5 rounded-2xl bg-brand/12 text-[18px] font-bold text-brand ring-1 ring-brand/40" data-testid="pay-at-door"><HandIcon width="22" height="22" />{Number(v.payCents) > 0 ? `Pay ${usd(v.payCents)} at the door` : 'Pay at the door'}</div>
+            <div className="flex justify-center gap-5 pt-1">
+              <ActionDot icon={ShareIcon} label="Send" onClick={onSend} testid="send" />
+              <ActionDot icon={LinkIcon} label="Event" onClick={shareEvent} />
             </div>
           </div>
         ) : v.canPay ? (
