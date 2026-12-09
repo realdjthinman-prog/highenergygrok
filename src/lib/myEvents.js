@@ -4,6 +4,7 @@ import { parseNames } from './lineup.js'
 import { externalUrl } from './url.js'
 import { dateParts } from './eventTime.js'
 import { validateCapacity, validatePerk } from './rsvp.js'
+import { cleanTicketLinkCode, ticketLinkCodeProblem } from './ticketLinkCode.js'
 
 // Fields the owner can edit (event page and My events). Must stay a subset of he_editable_columns() (20261209000000_auth_ownership.sql;
 // end_date and event_dates are added by 20261216000000_multi_date_range.sql). The dates list (event_dates) is edited as rows, see below.
@@ -42,6 +43,7 @@ export function formFromEvent(ev) {
   f.rsvp_enabled = ev?.rsvp_enabled === true            // free reservations (20261220000000_rsvp.sql)
   f.rsvp_capacity = ev?.rsvp_capacity == null ? '' : String(ev.rsvp_capacity)
   f.rsvp_perk = ev?.rsvp_perk ?? ''
+  f.ticket_link_code = ev?.ticket_link_code ?? ''   // High Energy code for the outside ticket link (creator-entered)
   return f
 }
 
@@ -104,6 +106,8 @@ export function editPatch(ev, rawForm) {
     if (capAfter !== (ev?.rsvp_capacity ?? null)) patch.rsvp_capacity = capAfter
   }
   if ('rsvp_perk' in rawForm && norm(rawForm.rsvp_perk) !== norm(ev?.rsvp_perk)) patch.rsvp_perk = norm(rawForm.rsvp_perk)
+  // High Energy code: only sent when it changed (so databases without the column never see the key otherwise)
+  if ('ticket_link_code' in rawForm && cleanTicketLinkCode(rawForm.ticket_link_code) !== cleanTicketLinkCode(ev?.ticket_link_code)) patch.ticket_link_code = cleanTicketLinkCode(rawForm.ticket_link_code) || null
   if (isOff(form.status) && norm(form.status_reason) !== norm(ev?.status_reason)) patch.status_reason = norm(form.status_reason)
   if ('event_date' in patch || 'start_time' in patch || 'end_time' in patch) {
     const date = patch.event_date ?? dayOf(ev?.event_date)
@@ -209,6 +213,8 @@ export function validateEventForm(rawForm) {
   const perkProblem = validatePerk(form.rsvp_perk)
   if (perkProblem) e.rsvp_perk = perkProblem
   if (norm(form.ticket_url) && !externalUrl(form.ticket_url)) e.ticket_url = 'That does not look like a web address'
+  const codeProblem = 'ticket_link_code' in form ? ticketLinkCodeProblem(form.ticket_link_code) : ''
+  if (codeProblem) e.ticket_link_code = codeProblem
   const tierRows = Array.isArray(form.tiers) ? form.tiers : []
   if (tierRows.length > TIER_MAX) e.tiers = `Up to ${TIER_MAX} tiers`
   for (const t of e.tiers ? [] : tierRows) {

@@ -13,7 +13,7 @@ export const ROW_OF_FIELD = {
   event_date: 'when', end_date: 'when', start_time: 'when', end_time: 'when', dates: 'when',
   venue: 'venue', venue_address: 'venue', city: 'venue', state: 'venue',
   entertainers: 'lineup', promoters: 'promoter', promoter: 'promoter', matches: 'lineup',
-  tiers: 'tiers', ticket_url: 'link',
+  tiers: 'tiers', ticket_url: 'link', ticket_link_code: 'link',
   rsvp_enabled: 'rsvp', rsvp_capacity: 'rsvp', rsvp_perk: 'rsvp',
   description: 'description',
   age_restriction: 'details', dress_code: 'details', category: 'details',
