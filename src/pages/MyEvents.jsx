@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { ownerState } from '../lib/myEvents'
+import { eventApprovalBadge } from '../lib/moderation'
 import { visibilityBadges } from '../lib/adminEvents'
 import { applyPrimaryMedia } from '../lib/primaryMedia'
 import { formatDateRange } from '../lib/eventTime'
@@ -23,6 +24,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const state = ownerState(ev)
+  const approval = eventApprovalBadge(ev)   // pending / rejected: private until an admin approves it
   async function call(fn) {
     if (fn === 'remove_event' && !window.confirm(`Remove “${eventTitle(ev)}”? It leaves the feed; you can restore it here.`)) return
     setBusy(true); setError('')
@@ -38,8 +40,13 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{eventTitle(ev)}</p>
           <p className="truncate text-sm text-gray-400">{[formatDateRange(ev), ev.venue].filter(Boolean).join(' · ')}</p>
-          <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${BADGE[state]}`}>{BADGE_LABEL[state]}</span>
+          {state === 'live' && approval
+            ? <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${approval.tone}`} data-testid="approval-badge">{approval.label}</span>
+            : <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${BADGE[state]}`}>{BADGE_LABEL[state]}</span>}
           {admin && visibilityBadges(ev).map(b => <span key={b} className="ml-1 mt-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-xs text-gray-300">{b}</span>)}
+          {approval && state !== 'removed' && (
+            <p className="mt-1 text-xs text-gray-400">{ev.moderation_status === 'pending' ? 'Only you and the admins can see it until it’s approved.' : `Only you can see it.${ev.moderation_reason ? ` Reason: ${ev.moderation_reason}` : ''}`}</p>
+          )}
           {state !== 'live' && state !== 'removed' && ev.status_reason && <p className="mt-1 line-clamp-2 text-xs text-gray-400">{ev.status_reason}</p>}
         </div>
       </div>

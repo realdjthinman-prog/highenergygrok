@@ -6,6 +6,7 @@ import AppShell from './components/AppShell'
 import Events from './pages/Events'
 import CreateGate from './pages/CreateGate'
 import AdminAccess from './pages/AdminAccess'
+import AdminModeration from './pages/AdminModeration'
 import MyTickets from './pages/MyTickets'
 import Profile from './pages/Profile'
 import SignIn from './pages/SignIn'
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="/e/:id" element={<ShareRedirect />} />
         <Route path="/create" element={<CreateGate />} />
         <Route path="/admin/access" element={<RequireAuth title="Sign in" blurb=""><AdminAccess /></RequireAuth>} />
+        <Route path="/admin/moderation" element={<RequireAuth title="Sign in" blurb=""><AdminModeration /></RequireAuth>} />
         <Route path="/import" element={<RequireAuth title="Sign in to import your flyers" blurb="Connect your Instagram or Facebook and turn flyers into events."><ImportFlyers /></RequireAuth>} />
         <Route path="/signin" element={<SignIn />} />
         <Route path="/reset-password" element={<ResetPassword />} />

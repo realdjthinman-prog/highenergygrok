@@ -15,6 +15,7 @@ import { friendlyAuthError } from '../lib/authCore'
 import SubmitResult from '../components/SubmitResult'
 import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
+import { postedToast } from '../lib/moderation'
 import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
 import { cleanTiers, formatTier } from '../lib/tiers'
 import { draftItem, linkItemEvent, IMPORT_MOCK, importMockState } from '../lib/socialImportApi'
@@ -412,7 +413,7 @@ export default function CreateEvent() {
       if (!res.ok) {
         // role gate (analyse-flyer): 401 sign_in / 403 he_cannot_create / 503 gate_unavailable -> friendly copy
         let code = ''; try { code = JSON.parse(text)?.code || '' } catch { /* not JSON */ }
-        if (/^(sign_in|he_cannot_create|gate_unavailable)$/.test(code)) { if (code === 'he_cannot_create') auth.refreshAccess?.(); throw new Error(roleErrorText(code)) }
+        if (/^(sign_in|he_cannot_create|gate_unavailable)$/.test(code)) { if (code === 'he_cannot_create') { auth.refreshAccess?.(); auth.refreshAccount?.() } throw new Error(roleErrorText(code)) }   // a restricted / banned account lands here too (he_can_create is false for it); the refresh swaps this form for the account notice
         throw new Error(`Function returned ${res.status}: ${text}`)
       }
       const data = JSON.parse(text)
@@ -639,10 +640,23 @@ export default function CreateEvent() {
     } catch (err) {
       const gate = errorCode(err)
       if (gate === 'he_cannot_create') auth.refreshAccess?.()
-      setError(/^(he_cannot_create|gate_unavailable)$/.test(gate) ? roleErrorText(gate) : /sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
+      if (/^he_(restricted|banned|post_cap|pending_limit)$/.test(gate)) auth.refreshAccount?.()   // account status / limits changed: refresh what the app shows
+      setError(/^(he_cannot_create|gate_unavailable|he_restricted|he_banned|he_post_cap|he_pending_limit)$/.test(gate) ? roleErrorText(gate) : /sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
     } finally {
       setLoading(false)
     }
+  }
+
+  // true when the event just created is waiting for admin approval (and a toast says so)
+  async function noteApproval(res) {
+    if (IMPORT_MOCK || res?.action !== 'created' || !res.event_id) return false
+    try {
+      const { data } = await supabase.from('events').select('moderation_status').eq('id', res.event_id).maybeSingle()
+      if (data?.moderation_status !== 'pending') return false
+      showToast({ text: postedToast('pending'), ms: 9000 })
+      auth.refreshAccount?.()
+      return true
+    } catch { return false }
   }
 
   async function sendSubmit(choice) {
@@ -664,6 +678,8 @@ export default function CreateEvent() {
             .then(({ error: e }) => showToast({ text: e ? `Couldn’t undo: ${e.message}` : 'Removed that flyer and what it added.' })) } : {}),
         })
       }
+      // New accounts: the event is private until an admin approves it. Say so, instead of a card that never shows up in the feed.
+      const waiting = await noteApproval(res)
       // Series: an accepted suggestion is linked once the new event exists; "Not part of a series" is unlinked as belt and braces.
       if (res?.action === 'created' && res.event_id && cur.series) {
         if (cur.series.linkTo) await linkEventSeries(res.event_id, cur.series.linkTo).catch(() => {}) // the event is saved either way
@@ -680,7 +696,7 @@ export default function CreateEvent() {
         const link = !linked ? ' We couldn’t link the post, so it stays in Drafted.'
           : linked.source_link_set ? ` Your ${platform} post is linked to the event.` : ''
         const fp = cur.fpUnchecked ? ' We couldn’t check for duplicates.' : ''
-        showToast({ text: `${head}.${link}${fp}`, actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000 })
+        showToast({ text: `${head}.${link}${fp}${waiting ? ` ${postedToast('pending')}` : ''}`, actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000 })
         nav(IMPORT_MOCK ? '/import?tab=published' : `/?focus=${encodeURIComponent(res.event_id)}`)
         return
       }

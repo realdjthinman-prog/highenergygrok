@@ -43,15 +43,14 @@ export async function loadEvents({ focusId: askedId } = {}) {
   const focusId = askedId ? await resolveEventId(askedId, (fn, args) => supabase.rpc(fn, args)) : askedId
   const f = visibilityFilters()
   const orgs = peopleMap()
-  const { data, error } = await supabase
-    .from('events')
-    .select('*')
-    .or(f.hidden)
-    .or(f.discontinued)
-    .or(f.status)
-    .or(f.mainPage)
-    .order('event_date', { ascending: true })
-    .limit(FEED_LIMIT)
+  const feedQuery = (withModeration) => {
+    let q = supabase.from('events').select('*').or(f.hidden).or(f.discontinued).or(f.status).or(f.mainPage)
+    if (withModeration) q = q.or(f.moderation)
+    return q.order('event_date', { ascending: true }).limit(FEED_LIMIT)
+  }
+  let { data, error } = await feedQuery(true)
+  // Before the abuse-protection SQL is pasted the column doesn't exist (42703): the feed works as it always did.
+  if (error && (error.code === '42703' || /moderation_status/.test(error.message || ''))) ({ data, error } = await feedQuery(false))
   if (error) return { events: [], memorials: [], error: error.message || 'Could not load events' }
   // Memorial events (funeral program, nine night, repass ...) leave the feed: the main screen shows their group's banner instead.
   const { feed, memorial } = splitMemorial(data || [])
