@@ -227,12 +227,12 @@ assert.equal(atDoor.chip.text, 'Pay $20 at the door'); assert.equal(atDoor.note,
 assert.equal(seatView({ ...jeansSeat, pay_at_door: true, status: 'pending' }).payAtDoor, false)   // a checkout already open is shown as before
 assert.equal(seatView({ ...jeansSeat, pay_at_door: true, status: 'paid', paid_cents: 2000, owes_cents: 0 }).payAtDoor, false)
 
-// --- share icon rule (user 2026-12-09): unpaid online -> greyed/disabled; free or pay-at-the-door -> active, shares the event (reminder) ---
+// --- share icon rule (user 2026-12-09, 5:19 PM): unpaid (online or pay at the door) -> greyed/disabled; free and paid -> send the ticket ---
 assert.equal(seatView(jeansSeat).shareMode, 'off')                                   // reserved, owes online: greyed
-assert.equal(seatView({ ...jeansSeat, pay_at_door: true }).shareMode, 'event')       // pay at the door: active, event link
+assert.equal(seatView({ ...jeansSeat, pay_at_door: true }).shareMode, 'off')         // pay at the door, unpaid: greyed too
 assert.equal(seatView({ ...jeansSeat, status: 'pending' }).shareMode, 'off')
 const freeSeat = { ...jeansSeat, status: 'free', owes_cents: 0, price_cents: 0, due_cents: 0, kind: 'event', actions: { send: true } }
-assert.equal(seatView(freeSeat).shareMode, 'event')
+assert.equal(seatView(freeSeat).shareMode, 'send')                                  // free: sends the ticket
 const paidSeat = { ...jeansSeat, status: 'paid', owes_cents: 0, paid_cents: 2000, kind: 'event', actions: { send: true } }
 assert.equal(seatView(paidSeat).shareMode, 'send')                                   // paid keeps the ticket transfer
 assert.equal(seatView({ ...paidSeat, actions: { send: false } }).shareMode, 'off')

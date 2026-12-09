@@ -6,7 +6,6 @@ import { showToast } from '../../lib/toast'
 import { seatView, usd } from '../../lib/ticketEngine'
 import { Chip, evWhen } from './TixUi'
 import { SendSheet, PayButton } from './SendSheets'
-import { shareEventLink } from '../../lib/shareEvent'
 import { usePayAtDoor, withDoor } from '../../lib/usePayAtDoor'
 import FlyerImage from '../FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
@@ -31,7 +30,7 @@ export default function MySeats() {
     }
     return [...m.values()]
   }, [data])
-  const onShare = (s, v) => { if (v.shareMode === 'event') shareEventLink(s.event); else if (v.shareMode === 'send') setSheet({ kind: 'send', seat: s }) }
+  const onShare = (s, v) => { if (v.shareMode === 'send') setSheet({ kind: 'send', seat: s }) }
   return (
     <div className="mx-auto max-w-md pb-8" data-testid="my-seats">
       <div className="mb-4 flex items-center gap-3">
@@ -86,7 +85,7 @@ function SeatRow({ seat, onOpen, onShare, onCancel }) {
           </span>
         </button>
         {!out && (v.shareMode !== 'off' || reserved)
-          ? <button type="button" onClick={() => onShare(seat, v)} disabled={v.shareMode === 'off'} aria-label={v.shareMode === 'send' ? 'Send to a friend' : 'Share the event'} data-testid="seat-share" data-share={v.shareMode}
+          ? <button type="button" onClick={() => onShare(seat, v)} disabled={v.shareMode === 'off'} aria-label="Send to a friend" data-testid="seat-share" data-share={v.shareMode}
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full disabled:opacity-40 ${v.shareMode !== 'off' ? 'bg-brand/15 text-brand ring-1 ring-brand/35' : 'bg-white/[0.07] text-white/55'}`}><ShareIcon width="18" height="18" /></button>
           : !out && <ChevronRightIcon width="18" height="18" className="text-white/35" />}
       </div>

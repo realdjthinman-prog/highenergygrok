@@ -195,15 +195,16 @@ export function seatView(seat, now = Date.now()) {
       chip: pending ? { text: 'Confirming payment', tone: 'amber' } : atDoor && owes > 0 ? { text: `Pay ${usd(owes)} at the door`, tone: 'gold' } : { text: 'Reserved · unpaid', tone: 'gold' },
       note: ended ? 'Event ended' : pending ? 'Confirming your payment' : atDoor ? '' : 'Pay now or at the door',
       canPay: !atDoor && !ended && (act.pay !== undefined ? !!act.pay : true) && owes > 0, payCents: owes, sendBlock: 'unpaid',
-      // share icon: a pay-at-the-door reservation can be shared (as an event reminder: the event link); one that owes money online shows a greyed, disabled icon
-      shareMode: atDoor && !ended ? 'event' : 'off' }
+      // share icon (user 2026-12-09, 5:19 PM): an unpaid seat is not shared before it's paid, whether it owes online or at the door:
+      // greyed, disabled icon, no text, no sheet.
+      shareMode: 'off' }
   }
   if (!['paid', 'free', 'comp'].includes(s.status)) return base
   const received = tr.state === 'received' || Number(s.hops) >= 1
   const sendBlock = ended ? 'ended' : s.status === 'comp' ? 'comp' : inside ? 'used' : received ? 'received' : ''
   const canSend = act.send !== undefined ? !!act.send : !sendBlock
-  // free seats can be shared like an event reminder (the event link); paid seats keep the ticket transfer ("Send")
-  const shareMode = s.status === 'free' && !ended && !inside && s.kind !== 'link' ? 'event' : canSend ? 'send' : 'off'
+  // paid and free seats keep the ticket transfer ("Send")
+  const shareMode = canSend ? 'send' : 'off'
   return {
     ...base, shareMode, key: ended ? 'ended' : inside ? 'checked_in' : received ? 'received' : s.status,
     tone: 'green', qr, chip: paidChip, canSend, sendBlock: canSend ? '' : (sendBlock || 'used'),
