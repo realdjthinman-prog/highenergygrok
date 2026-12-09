@@ -5,7 +5,7 @@ export const ADMIN_FILTERS = [
   { value: 'all', label: 'All' },
   { value: 'live', label: 'Live' },
   { value: 'hidden', label: 'Hidden' },
-  { value: 'discontinued', label: 'Discontinued' },
+  { value: 'discontinued', label: 'Archived' },
   { value: 'cancelled', label: 'Cancelled / postponed' },
   { value: 'removed', label: 'Removed' },
   { value: 'no_owner', label: 'No owner' },
@@ -49,7 +49,7 @@ export function pageInfo(total, page, size = ADMIN_PAGE_SIZE) {
 export function visibilityBadges(ev) {
   const out = []
   if (ev?.is_hidden && !ev?.removed_at) out.push('Hidden')
-  if (ev?.is_discontinued) out.push('Discontinued')
+  if (ev?.is_discontinued) out.push('Archived')
   if (!ev?.owner_id) out.push('No owner')
   return out
 }

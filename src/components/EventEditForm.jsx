@@ -6,6 +6,8 @@ import { useAuth } from '../lib/auth'
 import { getPayConfig, setSellTickets } from '../lib/rsvpApi'
 import { TIER_NOTES_MAX, TIER_MAX } from '../lib/tiers'
 import FormSection from './FormSection'
+import AdminVisibility from './AdminVisibility'
+import { statusSummaryWithVisibility } from '../lib/eventVisibility'
 import { sectionStartsOpen, detailsSummary, lineupSummary, rsvpSummary, sectionsWithProblems, statusSummary, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
 import { buildLineupMap } from '../lib/lineup'
 import { calmTitle, eventTitle } from '../lib/text'
@@ -221,7 +223,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched }) {
         {field('category')}
         {field('description')}
       </>)}
-      {sec('status', 'Status', statusSummary(form), <>
+      {sec('status', 'Status', statusSummaryWithVisibility(statusSummary(form), ev), <>
         <fieldset className="text-sm">
           <legend className="sr-only">Status</legend>
           <div className="mt-1 flex gap-2">
@@ -237,6 +239,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched }) {
             <textarea value={form.status_reason || ''} onChange={e => { set('status_reason', e.target.value); setReasonErr(false) }} rows={2} className={area} />
           </label>
         )}
+        <AdminVisibility ev={ev} onChanged={(next) => onPatched?.(next)} />
       </>)}
       {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
       <div className="flex gap-2 pt-1">
