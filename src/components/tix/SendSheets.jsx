@@ -1,0 +1,101 @@
+import { useState } from 'react'
+import FloatSheet from '../FloatSheet'
+import { GoldButton, Chip } from './TixUi'
+import { ShareIcon, QrIcon, ClockIcon, LockIcon, UndoIcon, CardIcon } from '../Icons'
+import { usd } from '../../lib/ticketEngine'
+import { shareLink } from '../../lib/share'
+import { transferSeat, paySeats, ticketErrorText } from '../../lib/ticketApi'
+import { showToast } from '../../lib/toast'
+
+// "Send 1 ticket to a friend" (tix-06): confirm, then the phone's own share sheet (navigator.share) with the /claim link; copy-link where
+// Web Share isn't available. Never a screenshot. The link works 48 h or until the event starts; one hop; revocable until claimed.
+export function SendSheet({ seat, onClose, onSent }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const go = async (close) => {
+    setBusy(true); setError('')
+    try {
+      const out = await transferSeat(seat.seat_id)
+      const how = await shareLink({ title: out.share?.title, text: out.share?.text, url: out.share?.url || out.claim_url })
+      if (how === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })
+      onSent?.(out.seat)
+      close()
+    } catch (e) { setError(ticketErrorText(e)) }
+    setBusy(false)
+  }
+  const rows = [
+    [ClockIcon, <>Link works <b className="text-white">48 h</b>, or until the event starts</>],
+    [LockIcon, <>They own it · <b className="text-white">can’t be sent again</b></>],
+    [UndoIcon, <>Revoke any time before they claim</>],
+  ]
+  return (
+    <FloatSheet label="Send ticket to a friend" onClose={onClose} testid="send-sheet">
+      {(close) => (
+        <div className="pb-1">
+          <div className="mb-3 flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand text-brand-fg"><ShareIcon width="21" height="21" /></span>
+            <p className="font-display text-[19px] font-semibold">Send 1 ticket to a friend</p>
+          </div>
+          <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] p-3 ring-1 ring-white/10">
+            <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-black"><QrIcon width="22" height="22" /></span>
+            <span className="min-w-0">
+              <span className="flex items-center gap-1.5 font-semibold">Ticket {seat.seat_label}{seat.tier?.name && <Chip>{seat.tier.name}</Chip>}</span>
+              <span className="block truncate text-[12px] text-white/50">{seat.event?.title || seat.link?.title}</span>
+            </span>
+          </div>
+          <ul className="my-3 space-y-2.5 text-[14px] text-white/70">
+            {rows.map(([I, t], i) => <li key={i} className="flex items-start gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-brand"><I width="17" height="17" /></span><span className="pt-1">{t}</span></li>)}
+          </ul>
+          {error && <p className="mb-2 text-center text-sm text-red-300" role="alert">{error}</p>}
+          <GoldButton icon={ShareIcon} busy={busy} onClick={() => go(close)} data-testid="send-confirm">Send</GoldButton>
+        </div>
+      )}
+    </FloatSheet>
+  )
+}
+
+// "Pay first to send" (tix-08): an unpaid (reserved) seat can't be sent; paying unlocks Send. Or keep it and pay at the door.
+export function PayFirstSheet({ seat, onClose }) {
+  return (
+    <FloatSheet label="Pay first to send" onClose={onClose} testid="pay-first-sheet">
+      <div className="pb-1">
+        <div className="mb-3 flex items-center gap-3">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand/90 text-brand-fg"><LockIcon width="21" height="21" /></span>
+          <p className="font-display text-[19px] font-semibold">Pay first to send</p>
+        </div>
+        <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] p-3 ring-1 ring-white/10">
+          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 text-white/70"><QrIcon width="22" height="22" /></span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5 font-semibold">Ticket {seat.seat_label}{seat.tier?.name && <Chip>{seat.tier.name}</Chip>}</span>
+            {Number(seat.discount_cents) > 0 && <span className="block text-[12px] text-white/50"><s>{usd(seat.price_cents)}</s> · {usd(seat.discount_cents)} off</span>}
+          </span>
+          <span className="font-display text-[22px] font-bold text-brand">{usd(seat.owes_cents)}</span>
+        </div>
+        <p className="my-3 flex items-start gap-3 text-[14px] text-white/65"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-brand"><ShareIcon width="16" height="16" /></span><span className="pt-1">Unpaid tickets can’t be sent. Paying unlocks Send.</span></p>
+        <PayButton seats={[seat]} cents={seat.owes_cents} />
+        <p className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-white/50"><ClockIcon width="13" height="13" />Or keep it and pay at the door</p>
+      </div>
+    </FloatSheet>
+  )
+}
+
+// Pay reserved seats later (§6.4): Stripe Checkout, back to /t/<view_id>?paid=1.
+export function PayButton({ seats, cents, label, className = '' }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const go = async () => {
+    setBusy(true); setError('')
+    try {
+      const out = await paySeats(seats.map(s => s.seat_id))
+      if (out.checkout_url) { window.location.assign(out.checkout_url); return }
+      showToast({ text: 'Checkout opens here once card payments are live', ms: 3000 })
+    } catch (e) { setError(ticketErrorText(e)) }
+    setBusy(false)
+  }
+  return (
+    <>
+      <GoldButton icon={CardIcon} busy={busy} onClick={go} className={className} data-testid="pay-seat">{label || `Pay ${usd(cents)}`}</GoldButton>
+      {error && <p className="mt-2 text-center text-sm text-red-300" role="alert">{error}</p>}
+    </>
+  )
+}

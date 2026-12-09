@@ -1,0 +1,98 @@
+// The ONE module the ticket screens talk to: the browser side of the ticketing engine in api/rsvp/[action].js.
+// Contract: docs/ticketing/API_CONTRACT.md on feat/ticketing-engine (Code Guardian, v1 @ 34d7ed8). Every action name, body and response
+// shape below is taken from it; if the contract changes, change it HERE only.
+//
+// Modes:
+//   - live:  VITE_TICKET_ENGINE=1 at build time (set once Code Guardian's SQL 01-06 and the actions are deployed).
+//   - stub:  dev server only (`npm run dev`), opt in with ?tixStub=1 (kept for the tab in sessionStorage). Answers from an in-memory
+//            fixture (ticketStub.js) shaped exactly like the contract, for the screenshots and local work. Never in a production build.
+//   - off:   neither. The new screens stay out of the event card / My Tickets / menu, and the legacy RSVP flow (rsvpApi.js) runs as today.
+// Until the engine is deployed, a call to a new action answers 404 "unknown action"; that becomes TicketError('engine_pending').
+import { supabase } from './supabase'
+
+export class TicketError extends Error {
+  constructor(code, message, status, body) { super(message || code); this.code = code; this.status = status; this.body = body }
+}
+
+const DEV = !!import.meta.env?.DEV
+const search = typeof window !== 'undefined' ? window.location.search : ''
+function stubWanted() {
+  if (!DEV) return false
+  try {
+    if (/[?&]tixStub=1\b/.test(search)) { sessionStorage.setItem('he-tix-stub', '1'); return true }
+    if (/[?&]tixStub=0\b/.test(search)) { sessionStorage.removeItem('he-tix-stub'); return false }
+    return sessionStorage.getItem('he-tix-stub') === '1'
+  } catch { return false }
+}
+export const STUB = stubWanted()
+export const LIVE = import.meta.env?.VITE_TICKET_ENGINE === '1'
+// true when the new ticket screens should replace the legacy ones (event card picker, My Tickets, Pay links menu entry)
+export const engineOn = () => STUB || LIVE
+
+let stubMod = null
+const stub = async () => (stubMod ||= (await import('./ticketStub.js')).createStub())
+
+async function accessToken() {
+  try { const { data } = await supabase.auth.getSession(); return data?.session?.access_token || '' } catch { return '' }
+}
+
+// one call. auth: send the Bearer when signed in. access: the guest pay-link access key (X-Ticket-Access).
+async function call(action, { method = 'GET', query = {}, body, auth = true, access = '' } = {}) {
+  if (STUB) return (await stub()).handle(action, { method, query, body, access })
+  const headers = { 'content-type': 'application/json' }
+  if (auth) { const t = await accessToken(); if (t) headers.authorization = `Bearer ${t}` }
+  if (access) headers['x-ticket-access'] = access
+  const qs = Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')
+  let res
+  try {
+    res = await fetch(`/api/rsvp/${action}${qs ? `?${qs}` : ''}`, { method, headers, ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}) })
+  } catch { throw new TicketError('network', 'Could not reach the server. Check your connection and try again.', 0) }
+  const j = await res.json().catch(() => null)
+  if (res.status === 404 && j?.message === 'unknown action') throw new TicketError('engine_pending', 'Tickets are being upgraded. Try again soon.', 404, j)
+  if (!res.ok) throw new TicketError(j?.error || 'error', j?.message, res.status, j)
+  return j
+}
+const idem = () => (globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`)
+
+// ── guests: booking and paying (§6.2-6.4) ──
+export const getQuote = (eventId) => call('quote', { query: { event_id: eventId }, auth: true })
+// items: [{ tier_id, qty }]; mode 'pay' | 'reserve'. -> { order_id, seats, total_due_cents, checkout_url, ticket_path }
+export const book = ({ eventId, mode, items, name, email }) => call('book', { method: 'POST', body: { event_id: eventId, mode, items, name, email, idempotency_key: idem() } })
+export const paySeats = (seatIds) => call('pay', { method: 'POST', body: { seat_ids: seatIds, idempotency_key: idem() } })
+export const cancelHold = (body) => call('cancel', { method: 'POST', body })
+// ── holder views (§6.5-6.7) ──
+export const getMine = (when) => call('mine', { query: { when } })
+export const getView = (viewId, { sync = false, access = '' } = {}) => call('view', { query: { view_id: viewId, sync: sync ? 1 : '' }, access })
+export const getCodeKeys = (seatIds, { access = '' } = {}) => call('code-key', { method: 'POST', body: seatIds ? { seat_ids: seatIds } : {}, access, auth: !access })
+// ── transfer (§6.13-6.15) ──
+export const transferSeat = (seatId) => call('transfer', { method: 'POST', body: { seat_id: seatId } })
+export const revokeSeat = (seatId) => call('revoke', { method: 'POST', body: { seat_id: seatId } })
+export const claimPreview = (token) => call('claim', { query: { token }, auth: false })
+export const claimSeat = (token) => call('claim', { method: 'POST', body: { token, agreement_accepted: true } })
+// ── door (§6.8-6.12, 6.16) ──
+export const scan = ({ qr, eventId, linkId }) => call('scan', { method: 'POST', body: { qr, ...(eventId ? { event_id: eventId } : { link_id: linkId }) } })
+export const admit = ({ scanId, seatId }) => call('admit', { method: 'POST', body: { scan_id: scanId, ...(seatId ? { seat_id: seatId } : {}), idempotency_key: idem() } })
+export const refuse = (scanId) => call('refuse', { method: 'POST', body: { scan_id: scanId } })
+export const collect = ({ seatId, scanId }) => call('collect', { method: 'POST', body: { seat_id: seatId, scan_id: scanId, idempotency_key: idem() } })
+export const undoEntry = (seatId) => call('undo', { method: 'POST', body: { seat_id: seatId } })
+export const getDoorGuests = ({ eventId, linkId, q }) => call('guests', { query: { event_id: eventId, link_id: linkId, q } })
+// ── admin (§6.18) ──
+export const refundSeats = (seatIds, amountCents = null) => call('refund', { method: 'POST', body: { seat_ids: seatIds, amount_cents: amountCents, idempotency_key: idem() } })
+// ── pay links (§6.20) ──
+export const getLink = (slug) => call('link', { query: { slug }, auth: false })
+export const payLink = ({ slug, qty, email, name }) => call('link-pay', { method: 'POST', body: { slug, qty, email, name, idempotency_key: idem() }, auth: false })
+export const createLink = (b) => call('link-create', { method: 'POST', body: b })
+export const updateLink = (linkId, fields) => call('link-update', { method: 'POST', body: { link_id: linkId, ...fields } })
+export const closeLink = (linkId, reopen = false) => call('link-close', { method: 'POST', body: { link_id: linkId, reopen } })
+export const getMyLinks = () => call('link-mine')
+export const getLinkPayments = (linkId) => call('link-payments', { query: { link_id: linkId } })
+
+// Error -> the guest's words. The API's own message is plain text already; these cover the codes the screens branch on.
+const TEXT = {
+  network: 'No connection. Try again.', engine_pending: 'Tickets are being upgraded. Try again soon.', unpaid: 'Pay first to send',
+  already_sent: 'Already sent once · can’t be sent again', already_entered: 'Used for entry · can’t be sent', event_ended: 'Event ended',
+  already_claimed: 'Already claimed', own_ticket: 'This is already your ticket', expired: 'This link expired', revoked: 'The sender took this ticket back',
+  sold_out: 'Sold out', closed: 'This link is closed', over_limit: 'That’s more than the limit for one payer', over_cap: 'That’s over the $500 limit per payer',
+  payments_off: 'Card payments aren’t on yet', reserve_off: 'Reserve isn’t on for this event', full: 'Not enough spots left', rate_limited: 'Too many tries. Wait a minute.',
+}
+export const ticketErrorText = (e) => (e?.message && e.code !== 'network' && e.code !== 'error' ? e.message : TEXT[e?.code] || 'Something went wrong. Try again.')

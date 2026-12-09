@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventSearch'
-import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon } from './Icons'
+import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon } from './Icons'
+import { useAuth } from '../lib/auth'
+import { engineOn } from '../lib/ticketApi'
 import { useExit } from './FloatSheet'
 
 // Phones, main events screen: two small round glass buttons float over the flyer's top corners. Search (top-left) and Menu
@@ -17,10 +19,16 @@ export const MENU_ITEMS = [
   { to: '/profile', label: 'Profile', Icon: UserIcon, id: 'profile' },
   { to: '/create', label: 'Create', Icon: PlusIcon, id: 'create', accent: true },
 ]
+// Admins only (user, 2026-12-09): an Admin group with Pay links. Everyone else never sees it. Shown once the ticket engine is on.
+export const ADMIN_MENU_ITEMS = [
+  { to: '/admin/pay-links', label: 'Pay links', Icon: CoinIcon, id: 'pay-links' },
+]
 
 function MenuPanel({ onClosed, buttonRef }) {
   const [closing, close] = useExit(onClosed, 150)
   const panel = useRef(null)
+  const { isAdmin } = useAuth()
+  const admin = isAdmin && engineOn()
   useEffect(() => {
     const id = requestAnimationFrame(() => panel.current?.querySelector('a')?.focus({ preventScroll: true }))
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close() } }
@@ -39,6 +47,17 @@ function MenuPanel({ onClosed, buttonRef }) {
             <span className="text-[15px] font-semibold">{it.label}</span>
           </Link>
         ))}
+        {admin && (
+          <>
+            <div className="mx-3 mt-1.5 flex items-center gap-1.5 border-t border-white/10 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-wide text-white/40" data-testid="menu-admin"><ShieldIcon width="13" height="13" />Admin</div>
+            {ADMIN_MENU_ITEMS.map((it, i) => (
+              <Link key={it.id} to={it.to} onClick={close} data-testid={`menu-${it.id}`} style={{ '--i': MENU_ITEMS.length + i }} className="top-drop-row">
+                <span className="top-drop-ico"><it.Icon width="20" height="20" /></span>
+                <span className="text-[15px] font-semibold">{it.label}</span>
+              </Link>
+            ))}
+          </>
+        )}
       </nav>
     </>
   )

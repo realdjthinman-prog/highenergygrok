@@ -5,6 +5,7 @@ import { getTicket, syncTicket, cancelCheckout } from '../lib/rsvpApi'
 import { myTicketsStore } from '../lib/myTicketsStore'
 import { useAuth } from '../lib/auth'
 import { CardIcon } from '../components/Icons'
+import { engineOn } from '../lib/ticketApi'
 
 const POLL_MS = 2000, POLL_FOR_MS = 90000
 
@@ -45,6 +46,8 @@ export default function Ticket() {
     const load = (sync) => (sync ? syncTicket(token) : getTicket(token)).then(
       t => {
         if (!live) return
+        // ticket engine: an old /ticket/<token> link with exactly one seat opens that seat's /t page (API_CONTRACT §5)
+        if (engineOn() && Array.isArray(t.view_ids) && t.view_ids.length === 1 && t.pay_status !== 'pending') { nav(`/t/${t.view_ids[0]}`, { replace: true }); return }
         const waiting = t.pay_status === 'pending'
         setState({ status: 'ok', ticket: t, waiting, slow: waiting && Date.now() - started > 20000 })
         if (waiting && Date.now() - started < POLL_FOR_MS) timer = setTimeout(() => load(true), POLL_MS)

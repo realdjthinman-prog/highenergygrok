@@ -32,6 +32,14 @@ export function withTierIds(tiers, rand = () => Math.random().toString(36).slice
   })
 }
 
+// A tier's discount (dollars off, typed by the host) when it is valid: > 0 and not more than the price. Otherwise 0 (none).
+export function discountOf(t, price = priceOf(t)) {
+  const d = t?.discount
+  if (d === null || d === undefined || d === '' || typeof d === 'boolean' || price === null) return 0
+  const n = Number(d)
+  return Number.isFinite(n) && n > 0 && n <= price ? n : 0
+}
+
 // The tiers to save / send: those with a printed label or a printed price, in printed order, with no invented fields.
 export function cleanTiers(tiers) {
   const out = []
@@ -48,6 +56,8 @@ export function cleanTiers(tiers) {
       ...(t.currency ? { currency: t.currency } : {}),
       ...(typeof t.notes === 'string' && t.notes.trim() ? { notes: t.notes.trim() } : {}),
       ...(t.quantity !== null && t.quantity !== undefined && t.quantity !== '' && Number.isFinite(q) && q > 0 ? { quantity: q } : {}),
+      // the reserve / pay-now discount in dollars (API_CONTRACT §3.1): kept only when it is a real amount above 0 and within the price
+      ...(discountOf(t, price) ? { discount: discountOf(t, price) } : {}),
     })
   }
   return out
