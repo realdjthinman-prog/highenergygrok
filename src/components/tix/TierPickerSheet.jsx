@@ -4,7 +4,7 @@ import FloatSheet from '../FloatSheet'
 import { Stepper, GoldButton, GhostButton, evWhen } from './TixUi'
 import { TicketIcon, CardIcon, HandIcon, ClockIcon } from '../Icons'
 import { book, getQuote, ticketErrorText } from '../../lib/ticketApi'
-import { cartLine, cartTotal, usd } from '../../lib/ticketEngine'
+import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
 import { accountPrefill } from '../../lib/rsvp'
 import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
@@ -36,6 +36,7 @@ export default function TierPickerSheet({ ev, onClose }) {
   const allFree = tiers.length > 0 && cart.lines.every(l => l.net === 0)
   const canPay = !!q?.sell_tickets && !!q?.payments && cart.net > 0
   const canReserve = !!q && (plain || q.reserve_pay_later || allFree)
+  const door = payAtDoorQuote(q) && !canPay   // reserve-only: card checkout is off, guests pay at the door
   const max = Math.min(10, q?.spots_left ?? 10)
   const setOne = (k, n) => setQty(x => ({ ...x, [k]: n }))
   const go = async (mode) => {
@@ -45,7 +46,7 @@ export default function TierPickerSheet({ ev, onClose }) {
       const items = plain ? [{ tier_id: null, qty: qty.plain || 1 }] : cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
       const out = await book({ eventId: ev.id, mode, items, name: who.name || undefined, email: who.email || undefined })
       if (out.checkout_url) { window.location.assign(out.checkout_url); return }
-      showToast({ text: mode === 'reserve' ? 'Reserved · pay any time before or at the door' : 'You’re in', ms: 3500 })
+      showToast({ text: mode === 'reserve' ? (door ? `Reserved · pay ${usd(cart.net)} at the door` : 'Reserved · pay any time before or at the door') : 'You’re in', ms: 3500 })
       onClose()
       nav(out.ticket_path || '/tickets')
     } catch (e) { setError(ticketErrorText(e)) }
@@ -96,10 +97,13 @@ export default function TierPickerSheet({ ev, onClose }) {
         {q && (
           <div className="mt-3 flex gap-2.5">
             {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
-            {canReserve && <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>}
+            {canReserve && (door
+              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
+              : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
           </div>
         )}
-        {canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
+        {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />Pay at the door</p>}
+        {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
       </div>
     </FloatSheet>
   )
