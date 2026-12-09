@@ -76,15 +76,15 @@ export default function TierPickerSheet({ ev, onClose }) {
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><TicketIcon width="22" height="22" /></span>
           <span className="min-w-0"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
         </div>
-        {!q && !error && <div className="space-y-2" aria-busy="true"><div className="skeleton h-16" /><div className="skeleton h-16" /></div>}
-        {plain && (
+        {(!q || !started) && !error && <div className="space-y-2" aria-busy="true"><div className="skeleton h-16" /><div className="skeleton h-16" /></div>}
+        {started && plain && (
           <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
             <span className="flex flex-1 items-center gap-2 text-[17px] font-semibold">Guests<HeldBadge n={heldTotal} /></span>
             <Stepper value={qty.plain || 0} onChange={n => setOne('plain', n)} max={max} label="guests" />
           </div>
         )}
         <div className="space-y-2">
-          {tiers.map(t => {
+          {started && tiers.map(t => {
             const n = qty[t.key] || 0
             const has = t.price !== null && Number.isFinite(t.price)
             return (
