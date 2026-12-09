@@ -27,10 +27,16 @@
 // with SUPABASE_SERVICE_ROLE_KEY, a server-only env var (the one the other API routes already use). No email is sent.
 import Stripe from 'stripe'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
+import { makeTicketActions } from '../_lib/ticketActions.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[0-9a-f]{32}$/
-const STATUS_FOR = { unauthorized: 401, validation: 400, not_found: 404, conflict: 409, closed: 409, full: 409, rate_limited: 429, refunded: 409, unpaid: 409 }
+const STATUS_FOR = { unauthorized: 401, validation: 400, not_found: 404, conflict: 409, closed: 409, full: 409, rate_limited: 429, refunded: 409, unpaid: 409,
+  // the ticketing engine (docs/ticketing/API_CONTRACT.md §6)
+  forbidden: 403, hidden: 404, reserve_off: 409, already_paid: 409, not_payable: 409, not_admissible: 409, nothing_to_undo: 409,
+  already_sent: 409, already_entered: 409, event_ended: 409, not_transferable: 409, already_claimed: 409, own_ticket: 409, expired: 410, revoked: 410,
+  sold_out: 409, over_limit: 409, over_cap: 409, slug_taken: 409, has_payments: 409, not_paid: 409, not_stripe: 409, not_cancelable: 409,
+  void: 409, already_used: 409 }
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code } }
@@ -121,6 +127,16 @@ async function requireManager(req, ctx, eventId) {
   return user
 }
 
+// The caller when signed in, else null (public pages that show more to the holder).
+async function optionalUser(req, ctx) {
+  const token = bearer(req)
+  return token ? userFromToken(token, ctx.fetch) : null
+}
+async function isAdmin(req, ctx) {
+  const token = bearer(req)
+  return !!token && (await rpc(ctx.fetch, token, 'he_is_admin', {}, true).catch(() => false)) === true
+}
+
 // Any signed-in account (verified by Supabase with the caller's token). -> { id, token }
 async function requireSignedIn(req, ctx) {
   const token = bearer(req)
@@ -144,6 +160,10 @@ async function bookingBody(req) {
   return { b, party, tierId }
 }
 
+const tix = makeTicketActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson })
+const { maybe, isDbMissing, applyCompleted, seatIdsOf, piOf, access } = tix._internal
+const UUIDS = (v) => Array.isArray(v) && v.length >= 1 && v.length <= 10 && v.every((x) => UUID.test(String(x)))
+
 const actions = {
   async reserve(req, ctx) {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
@@ -152,17 +172,24 @@ const actions = {
     const svc = needSvc(ctx)
     // p_tier_id only when a tier was picked, so a reservation without a tier is the same 5-argument call as before
     const out = await svc('rsvp_reserve', { p_event_id: b.event_id, p_name: text(b.name, 200), p_email: text(b.email, 300), p_party_size: party, p_user_id: user.id, ...(tierId ? { p_tier_id: tierId } : {}) })
+    // the engine (supabase/deploy/ticketing-engine) gives the order one seat per guest; old clients ignore the extra field
+    const views = await maybe(svc('tkt_order_view_ids', { p_token: out.token }))
     return {
       ok: true, token: out.token, name: out.name, party_size: out.party_size, event_id: out.event_id, ticket_path: `/ticket/${out.token}`,
       tier_id: out.tier_id ?? null, tier_name: out.tier_name ?? null, tier_price: out.tier_price ?? null, tier_notes: out.tier_notes ?? null,
+      ...(Array.isArray(views) ? { seat_view_ids: views } : {}),
     }
   },
 
   async mine(req, ctx) {
     if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
     const user = await requireSignedIn(req, ctx)
-    const list = await needSvc(ctx)('rsvp_mine', { p_user_id: user.id })
-    return { reservations: Array.isArray(list) ? list : [] }
+    const svc = needSvc(ctx)
+    const when = new URL(req.url, 'http://local').searchParams.get('when')
+    const list = await svc('rsvp_mine', { p_user_id: user.id })
+    const old = { reservations: Array.isArray(list) ? list : [] }
+    const mine = await maybe(svc('tkt_mine', { p_user_id: user.id, p_when: when === 'past' || when === 'upcoming' ? when : null }))
+    return mine ? { ...mine, ...old } : old
   },
 
   async ticket(req, ctx) {
@@ -184,6 +211,8 @@ const actions = {
         } catch (e) { ctx.log({ action: 'ticket_sync', error: String(e?.message || e).slice(0, 200) }) }
       }
     }
+    const seats = await maybe(svc('tkt_order_seats', { p_token: token }))
+    if (Array.isArray(seats)) return { ...t, seats, view_ids: seats.map((x) => x.view_id) }
     return t
   },
 
@@ -228,13 +257,17 @@ const actions = {
       throw new ApiError(502, 'stripe_error', 'Could not open checkout. Try again.')
     }
     await svc('rsvp_checkout_attach', { p_reservation_id: o.reservation_id, p_session_id: session.id, p_expires_at: new Date(expiresAt * 1000).toISOString() })
-    return { ok: true, url: session.url, token: o.token, event_id: o.event_id }
+    const views = await maybe(svc('tkt_order_view_ids', { p_token: o.token }))
+    return { ok: true, url: session.url, token: o.token, event_id: o.event_id, ...(Array.isArray(views) ? { seat_view_ids: views } : {}) }
   },
 
   async cancel(req, ctx) {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const ak = access(req)
+    const b0 = await readJson(req)
+    if (b0 && UUIDS(b0.seat_ids)) return cancelSeats(req, ctx, b0, ak)
     const user = await requireSignedIn(req, ctx)
-    const b = await readJson(req)
+    const b = b0
     const token = String(b?.token || '').trim().toLowerCase()
     if (!TOKEN.test(token)) throw new ApiError(404, 'not_found', 'Ticket not found')
     const svc = needSvc(ctx)
@@ -250,7 +283,8 @@ const actions = {
       }
     }
     await svc('rsvp_checkout_release', { p_reservation_id: p.reservation_id, p_user_id: user.id })
-    return { pay_status: 'expired', event_id: p.event_id }
+    const seats = await maybe(svc('tkt_order_seats', { p_token: token }))
+    return { pay_status: 'expired', event_id: p.event_id, ...(Array.isArray(seats) ? { seats } : {}) }
   },
 
   async webhook(req, ctx) {
@@ -264,9 +298,20 @@ const actions = {
     const svc = needSvc(ctx)
     const o = event?.data?.object || {}
     let out = { status: 'ignored' }
-    if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.expired') out = await applySession(svc, o, event.type, event.id)
+    // engine sessions (book / pay / link-pay) carry metadata.seat_ids and are applied per seat; older sessions (the legacy checkout) go
+    // through rsvp_stripe_apply as before, and the seat-sync trigger copies the result onto their seats
+    if (event.type === 'checkout.session.completed' && seatIdsOf(o).length) {
+      out = await applyCompleted(ctx, svc, o, event.id)
+      if (out?.status === 'no_seats') out = await applySession(svc, o, event.type, event.id)
+    } else if (event.type === 'checkout.session.expired' && seatIdsOf(o).length) {
+      out = await svc('tkt_stripe_apply', { p_stripe_event: event.id, p_type: event.type, p_session_id: o.id || null })
+      if (out?.status === 'no_seats') out = await applySession(svc, o, event.type, event.id)
+    } else if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.expired') out = await applySession(svc, o, event.type, event.id)
     else if (event.type === 'charge.refunded') {
-      out = await svc('rsvp_stripe_apply', {
+      // a refund made here or in the Stripe dashboard: onto the seats paid by that payment (cumulative amount); not ours -> the old path
+      out = await svc('tkt_refund_apply', { p_stripe_event: event.id, p_refunds: null, p_payment_intent: piOf(o),
+        p_amount_refunded: Number.isInteger(o.amount_refunded) ? o.amount_refunded : null, p_fully: o.refunded === true }).catch((e) => { if (isDbMissing(e)) return { status: 'no_seats' }; throw e })
+      if (out?.status === 'no_seats') out = await svc('rsvp_stripe_apply', {
         p_stripe_event: event.id, p_type: 'charge.refunded', p_payment_intent: typeof o.payment_intent === 'string' ? o.payment_intent : (o.payment_intent?.id || null),
         p_amount_refunded: Number.isInteger(o.amount_refunded) ? o.amount_refunded : null, p_fully_refunded: o.refunded === true,
       })
@@ -290,15 +335,29 @@ const actions = {
     const eventId = new URL(req.url, 'http://local').searchParams.get('event_id') || ''
     if (!UUID.test(eventId)) throw new ApiError(400, 'validation', 'event_id required')
     await requireAdmin(req, ctx)
-    const o = await needSvc(ctx)('rsvp_orders', { p_event_id: eventId })
+    const svc = needSvc(ctx)
+    const o = await svc('tkt_orders', { p_event_id: eventId }).catch((e) => { if (isDbMissing(e)) return svc('rsvp_orders', { p_event_id: eventId }); throw e })
     if (!o) throw new ApiError(404, 'not_found', 'Event not found')
     return o
   },
 
   async refund(req, ctx) {
-    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
-    await requireAdmin(req, ctx)
-    const b = await readJson(req)
+    return tix.refund(req, ctx, legacyRefund)
+  },
+
+  async guests(req, ctx) {
+    try { return await tix['guests-v2'](req, ctx) } catch (e) {
+      if (!isDbMissing(e)) throw e
+      return legacyGuests(req, ctx)     // the engine SQL is not deployed yet
+    }
+  },
+
+  ...Object.fromEntries(Object.entries(tix).filter(([k]) => !['refund', 'guests-v2', '_internal'].includes(k))),
+}
+
+// The old whole-order refund by token (before the engine SQL is deployed).
+async function legacyRefund(req, ctx, b) {
+  {
     const token = String(b?.token || '').trim().toLowerCase()
     if (!TOKEN.test(token)) throw new ApiError(404, 'not_found', 'Ticket not found')
     const svc = needSvc(ctx)
@@ -317,18 +376,21 @@ const actions = {
       return { pay_status: a?.pay_status || 'refunded' }
     }
     return { pay_status: 'paid', refund_status: refund?.status || 'pending' }   // the webhook marks it once Stripe finishes
-  },
+  }
+}
 
-  async guests(req, ctx) {
-    if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
+async function legacyGuests(req, ctx) {
+  {
     const eventId = new URL(req.url, 'http://local').searchParams.get('event_id') || ''
     if (!UUID.test(eventId)) throw new ApiError(400, 'validation', 'event_id required')
     await requireManager(req, ctx, eventId)
     const g = await needSvc(ctx)('rsvp_guests', { p_event_id: eventId })
     if (!g) throw new ApiError(404, 'not_found', 'Event not found')
     return g
-  },
+  }
+}
 
+Object.assign(actions, {
   async checkin(req, ctx) {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
     const b = await readJson(req)
@@ -344,6 +406,30 @@ const actions = {
     const out = await svc('rsvp_checkin', { p_token: token, p_undo: b?.undo === true })
     return { ...out, event_title: t.event.title, event_id: t.event.id }
   },
+})
+
+// cancel by seats (book / pay / link-pay): expire the Stripe page, then the seats go back (reserved) or expire (Pay now)
+async function cancelSeats(req, ctx, b, ak) {
+  const user = ak && !req.headers?.authorization ? null : await requireSignedIn(req, ctx)
+  const svc = needSvc(ctx)
+  const ids = [...new Set(b.seat_ids.map((x) => String(x).toLowerCase()))]
+  const seats = await svc('tkt_seats_lookup', { p_seat_ids: ids })
+  if (!seats?.length || !seats.every((s) => (user && s.holder_id === user.id) || (!user && ak && s.access_key_hash === ak))) throw new ApiError(404, 'not_found', 'Ticket not found')
+  for (const sid of [...new Set(seats.filter((s) => s.raw_status === 'pending' && s.session_id).map((s) => s.session_id))]) {
+    if (!paymentsOn(ctx.env) || !ctx.stripe()) break
+    try { await ctx.stripe().checkout.sessions.expire(sid) } catch {
+      const s = await ctx.stripe().checkout.sessions.retrieve(sid).catch(() => null)
+      if (s?.status === 'complete' && s.payment_status === 'paid') {
+        await applyCompleted(ctx, svc, s, null)
+        const js = await svc('tkt_seats_json', { p_seat_ids: ids, p_viewer: user?.id || null, p_as_holder: !user })
+        return { pay_status: 'paid', event_id: seats[0].event_id, seats: js }
+      }
+      if (s?.status !== 'expired') throw new ApiError(502, 'stripe_error', 'Could not cancel. Try again.')
+    }
+  }
+  const r = await svc('tkt_release', { p_seat_ids: ids, p_user_id: user?.id || null, p_access_hash: user ? null : ak })
+  const st = r?.seats?.[0]?.status || 'expired'
+  return { pay_status: st, event_id: seats[0].event_id, seats: r?.seats || [] }
 }
 
 export default async function handler(req, res, deps = {}) {
@@ -355,7 +441,7 @@ export default async function handler(req, res, deps = {}) {
     const out = await fn(req, ctx)
     return sendJson(res, 200, out)
   } catch (e) {
-    if (e instanceof ApiError) return sendJson(res, e.status, { error: e.code, message: e.message })
+    if (e instanceof ApiError) return sendJson(res, e.status, { error: e.code, message: e.message, ...(e.extra || {}) })
     ctx.log({ action, error: String(e?.message || e).slice(0, 300) })
     return sendJson(res, 500, { error: 'server_error', message: 'Something went wrong' })
   }

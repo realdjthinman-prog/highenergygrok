@@ -1,0 +1,556 @@
+// The ticketing engine's actions (docs/ticketing/API_CONTRACT.md §6). They live in the one Vercel function api/rsvp/[action].js (Hobby
+// allows 12 functions; files under api/_lib are not functions): that file builds them with makeTicketActions(h) and merges them into its
+// `actions`. Every read and write goes through the tkt_* / link_* SQL functions with the service-role key; the browser never touches a
+// table. Guests of a pay link have no account: their browser keeps a random access key (sent as X-Ticket-Access), the database only
+// its sha256. No answer here carries an email, phone, user id or QR secret except: code-key (the holder's own secrets) and the
+// manager / admin lists (guests, link-payments), which show emails to the event's manager / an admin only.
+import { verifyCode, parseQr, newAccessKey, accessHash, VIEW_ID } from './ticketCode.js'
+import { presentScan, scanRefusal, day } from './ticketScan.js'
+import { splitRefund } from './ticketMath.js'
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
+const CLAIM = /^[0-9A-Za-z]{32}$/
+const SLUG = /^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/
+const IDEM = /^[\x21-\x7e]{8,64}$/
+
+export function makeTicketActions(h) {
+  const { ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson } = h
+  const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+  const q = (req) => new URL(req.url || '/', 'http://local').searchParams
+  const post = (req) => { if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only') }
+  const get = (req) => { if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only') }
+  const body = async (req) => { const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'Send JSON'); return b }
+  const idem = (b) => {
+    if (b.idempotency_key == null || b.idempotency_key === '') return null
+    if (!IDEM.test(String(b.idempotency_key))) throw new ApiError(400, 'validation', 'idempotency_key is 8-64 characters')
+    return String(b.idempotency_key)
+  }
+  const uuids = (v, max, what = 'tickets') => {
+    if (!Array.isArray(v) || v.length < 1 || v.length > max || !v.every((x) => UUID.test(String(x)))) throw new ApiError(400, 'validation', `Pick 1 to ${max} ${what}`)
+    return [...new Set(v.map((x) => String(x).toLowerCase()))]
+  }
+  const access = (req) => accessHash(String(req.headers?.['x-ticket-access'] || '').trim())
+  // best effort: an optional extra for an old answer (the engine SQL may not be deployed yet)
+  const maybe = async (p) => { try { return await p } catch { return undefined } }
+  const isDbMissing = (e) => e instanceof ApiError && e.code === 'db_error'
+
+  // Who may run the door / see a list for a context: an event's manager, a pay link's admin.
+  async function requireDoor(req, ctx, kind, id) {
+    try {
+      return kind === 'link' ? await requireAdmin(req, ctx) : await requireManager(req, ctx, id)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 403) { const x = new ApiError(403, 'forbidden', e.message); x.extra = { result: 'not_staff', scan: scanRefusal('not_staff') }; throw x }
+      throw e
+    }
+  }
+  async function doorFor(req, ctx, { scanId = null, seatId = null }) {
+    const c = await needSvc(ctx)('tkt_scan_ctx', { p_scan_id: scanId, p_seat_id: seatId })
+    if (!c) throw new ApiError(404, 'not_found', scanId ? 'Scan not found' : 'Ticket not found')
+    const user = await requireDoor(req, ctx, c.ctx_kind, c.ctx_id)
+    return { user, c }
+  }
+
+  // ── Stripe Checkout (hosted by Stripe; card data never reaches this site). All money to the platform account (no Connect). ──
+  async function openCheckout(req, ctx, { lines, title, email, meta, successPath, cancelPath, idemKey }) {
+    const stripe = needStripe(ctx)
+    const origin = siteOrigin(req, ctx.env)
+    const expiresAt = Math.floor(ctx.now() / 1000) + 31 * 60
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      allowed_payment_method_types: ['card'],
+      line_items: lines.filter((l) => l.qty > 0 && l.unit_cents > 0).map((l) => ({
+        quantity: l.qty,
+        price_data: { currency: 'usd', unit_amount: l.unit_cents,
+          product_data: { name: [title, l.name].filter(Boolean).join(' · ').slice(0, 250) || 'Ticket', ...(l.notes ? { description: String(l.notes).slice(0, 500) } : {}) } },
+      })),
+      customer_email: email || undefined,
+      client_reference_id: meta.order_id || undefined,
+      metadata: meta,
+      payment_intent_data: { metadata: meta },
+      expires_at: expiresAt,
+      success_url: `${origin}${successPath}`,
+      cancel_url: `${origin}${cancelPath}`,
+    }, idemKey ? { idempotencyKey: idemKey } : undefined)
+    return { session, expiresAt }
+  }
+  const seatMeta = (ids, extra = {}) => ({ seat_ids: ids.join(','), ...extra })
+
+  // Seats already on an open Stripe page (a retry / double tap): the same page. Paid meanwhile: recorded, and said so.
+  async function openSessionFor(ctx, svc, ids) {
+    const seats = await svc('tkt_seats_lookup', { p_seat_ids: ids })
+    const sids = [...new Set((seats || []).filter((s) => s.status === 'pending' && s.session_id).map((s) => s.session_id))]
+    if (sids.length !== 1 || (seats || []).some((s) => s.status !== 'pending') || !paymentsOn(ctx.env) || !ctx.stripe()) return null
+    const s = await maybe(ctx.stripe().checkout.sessions.retrieve(sids[0]))
+    if (s?.status === 'open' && s.url) return { url: s.url, amount: Number.isInteger(s.amount_total) ? s.amount_total : null }
+    if (s?.status === 'complete' && s.payment_status === 'paid') { await applyCompleted(ctx, svc, s, null); return { paid: true } }
+    return null
+  }
+  // Expire the open pages of these seats first, so no seat can be paid twice. -> true when one was paid after all.
+  async function closeOldSessions(ctx, svc, seats) {
+    let paid = false
+    for (const sid of [...new Set(seats.filter((s) => s.raw_status === 'pending' && s.session_id).map((s) => s.session_id))]) {
+      try { await ctx.stripe().checkout.sessions.expire(sid) } catch {
+        const s = await maybe(ctx.stripe().checkout.sessions.retrieve(sid))
+        if (s?.status === 'complete' && s.payment_status === 'paid') { await applyCompleted(ctx, svc, s, null); paid = true }
+        else if (s?.status !== 'expired') throw new ApiError(502, 'stripe_error', 'Could not reopen checkout. Try again.')
+      }
+    }
+    return paid
+  }
+  const piOf = (s) => (typeof s?.payment_intent === 'string' ? s.payment_intent : (s?.payment_intent?.id || null))
+  const seatIdsOf = (s) => String(s?.metadata?.seat_ids || '').split(',').map((x) => x.trim()).filter((x) => UUID.test(x))
+  // A paid session -> seats paid, then (best effort) the card brand / last 4 for the receipt.
+  async function applyCompleted(ctx, svc, s, eventId) {
+    const ids = seatIdsOf(s)
+    const out = await svc('tkt_stripe_apply', { p_stripe_event: eventId, p_type: 'checkout.session.completed', p_session_id: s.id || null,
+      p_payment_intent: piOf(s), p_seat_ids: ids.length ? ids : null, p_paid: s.payment_status === 'paid' })
+    const pi = piOf(s)
+    if (out?.status === 'applied' && pi && ctx.stripe()?.paymentIntents?.retrieve) {
+      const p = await maybe(ctx.stripe().paymentIntents.retrieve(pi, { expand: ['latest_charge'] }))
+      const card = p?.latest_charge?.payment_method_details?.card
+      if (card?.last4) await maybe(svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'card', p_session_id: s.id, p_card_brand: card.brand || null, p_card_last4: card.last4 }))
+    }
+    return out
+  }
+
+  // book / link-pay / pay: the seats are pending -> a Stripe page (or the one already open). Stripe failing releases them.
+  async function checkoutFor(req, ctx, svc, ans, { ids, meta, successPath, cancelPath, idemKey, releaseArgs }) {
+    const again = await maybe(openSessionFor(ctx, svc, ids))
+    if (again?.paid) return { paid: true, url: null }
+    if (again?.url) return { url: again.url }
+    let opened
+    try {
+      opened = await openCheckout(req, ctx, { lines: ans.line_items || [], title: ans.title, email: ans.email, meta, successPath, cancelPath, idemKey })
+    } catch (e) {
+      if (e instanceof ApiError) { await maybe(svc('tkt_release', { p_seat_ids: ids, ...releaseArgs })); throw e }
+      ctx.log({ action: 'checkout', error: String(e?.message || e).slice(0, 300) })
+      await maybe(svc('tkt_release', { p_seat_ids: ids, ...releaseArgs }))
+      throw new ApiError(502, 'stripe_error', 'Could not open checkout. Try again.')
+    }
+    await svc('tkt_attach_session', { p_seat_ids: ids, p_session_id: opened.session.id, p_expires_at: new Date(opened.expiresAt * 1000).toISOString() })
+    return { url: opened.session.url }
+  }
+
+  function shareFor(o, origin) {
+    const url = `${origin}/claim/${o.claim_token}`
+    const title = o.event_title || 'a High Energy event'
+    let when = day(o.event_date)
+    const t = /^(\d{1,2}):(\d{2})/.exec(String(o.start_time || ''))
+    if (t) { const hh = +t[1] % 12 || 12; when += `${when ? ' · ' : ''}${hh}${t[2] === '00' ? '' : ':' + t[2]}${+t[1] < 12 ? 'AM' : 'PM'}` }
+    const from = String(o.from_short || 'Someone').split(' ')[0]
+    return { claim_url: url, share: { title: `Your ticket · ${title}`, text: `${from} sent you a ticket: ${title}${when ? ', ' + when : ''}`, url } }
+  }
+
+  async function admitManual(req, ctx, b) {
+    if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'Bad seat_id')
+    const key = idem(b)
+    let at = null
+    // `at` (the UI's name, ms since epoch or ISO) is accepted as an alias of `admitted_at`
+    const raw = b.admitted_at != null && b.admitted_at !== '' ? b.admitted_at : b.at
+    if (raw != null && raw !== '') {
+      const d = typeof raw === 'number' || /^\d{10,16}$/.test(String(raw)) ? new Date(Number(raw) < 1e11 ? Number(raw) * 1000 : Number(raw)) : new Date(String(raw))
+      if (Number.isNaN(d.getTime())) throw new ApiError(400, 'validation', 'Bad admitted_at')
+      at = d.toISOString()
+    }
+    const { user, c } = await doorFor(req, ctx, { seatId: b.seat_id })
+    // the door the offline guest list was open on (optional): a seat of another event / link is refused
+    const ev = b.event_id == null ? null : String(b.event_id), ln = b.link_id == null ? null : String(b.link_id)
+    if ((ev && (c.ctx_kind !== 'event' || ev.toLowerCase() !== String(c.ctx_id).toLowerCase())) || (ln && (c.ctx_kind !== 'link' || ln.toLowerCase() !== String(c.ctx_id).toLowerCase()))) {
+      throw new ApiError(409, 'wrong_event', 'That ticket is for another event')
+    }
+    // no key: the door phone's own tap time identifies the queued item (a replay carries the same time)
+    const idemKey = key || (at ? `${user.id}:${String(b.seat_id).toLowerCase()}:${at}` : null)
+    const facts = await needSvc(ctx)('tkt_admit_manual', { p_scanner: user.id, p_seat_id: b.seat_id, p_admitted_at: at, p_idem: idemKey })
+    return presentScan(facts)
+  }
+
+  return {
+    async quote(req, ctx) {
+      get(req)
+      const id = q(req).get('event_id') || ''
+      if (!UUID.test(id)) throw new ApiError(400, 'validation', 'event_id required')
+      const out = await needSvc(ctx)('tkt_quote', { p_event_id: id })
+      return { ...out, payments: paymentsOn(ctx.env) }
+    },
+
+    async book(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      if (text(b.website, 200)) throw new ApiError(400, 'validation', 'Could not reserve')
+      if (!UUID.test(String(b.event_id || ''))) throw new ApiError(400, 'validation', 'Unknown event')
+      if (b.mode !== 'reserve' && b.mode !== 'pay') throw new ApiError(400, 'validation', 'Pick Pay now or Reserve')
+      if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > 20) throw new ApiError(400, 'validation', 'Pick a ticket')
+      let total = 0
+      const items = b.items.map((it) => {
+        const qty = Number(it?.qty)
+        const tid = it?.tier_id == null || it.tier_id === '' ? null : String(it.tier_id)
+        if (!Number.isInteger(qty) || qty < 0 || qty > 10) throw new ApiError(400, 'validation', '1 to 10 tickets')
+        if (tid && !TIER_ID.test(tid)) throw new ApiError(400, 'validation', 'Pick a ticket')
+        total += qty
+        return { tier_id: tid, qty }
+      })
+      if (total < 1 || total > 10) throw new ApiError(400, 'validation', '1 to 10 tickets')
+      const key = idem(b)
+      if (b.mode === 'pay') needStripe(ctx)   // 503 before anything is booked
+      const svc = needSvc(ctx)
+      const ans = await svc('tkt_book', { p_event_id: b.event_id, p_user_id: user.id, p_mode: b.mode, p_items: items,
+        p_name: text(b.name, 200), p_email: text(b.email, 300), p_idem: key, p_legacy: false })
+      const ids = ans.pending_seat_ids || []
+      let checkoutUrl = null
+      if (b.mode === 'pay' && ids.length) {
+        const first = ans.first_view_id
+        const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event' }),
+          successPath: `/t/${first}?paid=1`, cancelPath: `/t/${first}?checkout=cancel`, idemKey: `book-${ans.order_id}`, releaseArgs: { p_user_id: user.id } })
+        checkoutUrl = c.url
+      }
+      const seats = checkoutUrl ? ans.seats : ((await maybe(svc('tkt_book_answer', { p_order_id: ans.order_id, p_mode: b.mode })))?.seats || ans.seats)
+      return { ok: true, order_id: ans.order_id, mode: b.mode, seats, total_due_cents: ans.total_due_cents, checkout_url: checkoutUrl, ticket_path: `/t/${ans.first_view_id}` }
+    },
+
+    async pay(req, ctx) {
+      post(req)
+      const b = await body(req)
+      const ids = uuids(b.seat_ids, 10)
+      idem(b)
+      const ak = access(req)
+      const user = ak && !req.headers?.authorization ? null : await requireSignedIn(req, ctx)
+      needStripe(ctx)
+      const svc = needSvc(ctx)
+      const seats = await svc('tkt_seats_lookup', { p_seat_ids: ids })
+      if (!seats?.length) throw new ApiError(404, 'not_found', 'Ticket not found')
+      const mineAll = seats.every((s) => (user && s.holder_id === user.id) || (ak && s.kind === 'link' && s.access_key_hash === ak))
+      if (!mineAll) throw new ApiError(403, 'forbidden', 'Not your ticket')
+      const again = await maybe(openSessionFor(ctx, svc, ids))
+      if (again?.url) {   // the same Stripe page is still open (a double tap): send the buyer back to it
+        const js = await svc('tkt_seats_json', { p_seat_ids: ids, p_viewer: user?.id || null, p_as_holder: !user })
+        return { ok: true, checkout_url: again.url, amount_cents: again.amount ?? (js || []).reduce((a, x) => a + (x?.owes_cents || 0), 0), seats: js || [] }
+      }
+      if (again?.paid) throw new ApiError(409, 'already_paid', 'Already paid')
+      if (await closeOldSessions(ctx, svc, seats)) throw new ApiError(409, 'already_paid', 'Already paid')
+      const p = await svc('tkt_pay_start', { p_user_id: user?.id || null, p_seat_ids: ids, p_access_hash: user ? null : ak })
+      const payIds = p.seat_ids || []
+      const first = p.first_view_id
+      const c = await checkoutFor(req, ctx, svc, { line_items: p.line_items, title: p.title, email: p.email }, {
+        ids: payIds, meta: seatMeta(payIds, { kind: seats[0].kind }), successPath: `/t/${first}?paid=1`, cancelPath: `/t/${first}?checkout=cancel`,
+        idemKey: null, releaseArgs: user ? { p_user_id: user.id } : { p_access_hash: ak } })
+      return { ok: true, checkout_url: c.url, amount_cents: p.amount_cents, seats: p.seats || [] }
+    },
+
+    // The holder gives back unpaid seats (mockup tix-03 "Cancel"): reserved, a pending checkout or free. An open Stripe page is expired
+    // first; if it was paid meanwhile, that is recorded and the answer is 409 already_paid.
+    async 'cancel-seat'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      const ids = uuids(b.seat_ids, 10)
+      const ak = access(req)
+      const user = ak && !req.headers?.authorization ? null : await requireSignedIn(req, ctx)
+      const svc = needSvc(ctx)
+      const seats = await svc('tkt_seats_lookup', { p_seat_ids: ids })
+      if (!seats?.length) throw new ApiError(404, 'not_found', 'Ticket not found')
+      if (!seats.every((s) => (user && s.holder_id === user.id) || (!user && ak && !s.holder_id && s.access_key_hash === ak))) throw new ApiError(403, 'forbidden', 'Not your ticket')
+      if (seats.some((s) => s.raw_status === 'pending' && s.session_id) && paymentsOn(ctx.env) && ctx.stripe()) {
+        if (await closeOldSessions(ctx, svc, seats)) throw new ApiError(409, 'already_paid', 'Paid tickets are refunded by an admin')
+      }
+      return svc('tkt_cancel_seats', { p_seat_ids: ids, p_user_id: user?.id || null, p_access_hash: user ? null : ak })
+    },
+
+    async view(req, ctx) {
+      get(req)
+      const sp = q(req)
+      const viewId = sp.get('view_id') || ''
+      if (!VIEW_ID.test(viewId)) throw new ApiError(404, 'not_found', 'Ticket not found')
+      const svc = needSvc(ctx)
+      const user = await optionalUser(req, ctx)
+      const ak = access(req)
+      const read = async (admin) => svc('tkt_view', { p_view_id: viewId, p_viewer: user?.id || null, p_access_hash: ak, p_is_admin: admin })
+      let out
+      try { out = await read(false) } catch (e) {
+        if (e instanceof ApiError && e.code === 'hidden' && user && await isAdmin(req, ctx)) out = await read(true)
+        else throw e
+      }
+      // back from Stripe before the webhook: ask Stripe once per poll
+      if (sp.get('sync') === '1' && out?.session_id && out?.seat?.status === 'pending' && paymentsOn(ctx.env) && ctx.stripe()) {
+        try {
+          const s = await ctx.stripe().checkout.sessions.retrieve(out.session_id)
+          if (s?.status === 'complete' && s.payment_status === 'paid') { await applyCompleted(ctx, svc, s, null); out = await read(false) }
+          else if (s?.status === 'expired') { await svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'checkout.session.expired', p_session_id: s.id }); out = await read(false) }
+        } catch (e) { if (!(e instanceof ApiError)) ctx.log({ action: 'view_sync', error: String(e?.message || e).slice(0, 200) }); else throw e }
+      }
+      if (out) delete out.session_id
+      return out
+    },
+
+    async 'code-key'(req, ctx) {
+      post(req)
+      const b = (await readJson(req)) || {}
+      const ids = b.seat_ids == null ? null : uuids(b.seat_ids, 50)
+      const ak = access(req)
+      const user = req.headers?.authorization ? await requireSignedIn(req, ctx) : null
+      if (!user && !ak) throw new ApiError(401, 'unauthorized', 'Sign in first')
+      return needSvc(ctx)('tkt_code_key', { p_user_id: user?.id || null, p_access_hash: user ? null : ak, p_seat_ids: ids })
+    },
+
+    async scan(req, ctx) {
+      post(req)
+      const b = await body(req)
+      const qr = text(b.qr, 500)
+      const hasEvent = UUID.test(String(b.event_id || '')), hasLink = UUID.test(String(b.link_id || ''))
+      if (!qr || hasEvent === hasLink) throw new ApiError(400, 'validation', qr ? 'Open the door for one event or one pay link' : 'Nothing scanned')
+      const kind = hasEvent ? 'event' : 'link', id = hasEvent ? b.event_id : b.link_id
+      const user = await requireDoor(req, ctx, kind, id)
+      const svc = needSvc(ctx)
+      const p = parseQr(qr)
+      const base = { p_scanner: user.id, p_ctx_kind: kind, p_ctx_id: id }
+      let facts
+      if (p.kind === 'legacy') facts = await svc('tkt_scan_apply', { ...base, p_seat_id: null, p_mode: 'legacy', p_window: null, p_token: p.token })
+      else if (p.kind === 'live' || p.kind === 'static') {
+        const look = await svc('tkt_scan_lookup', { p_view_id: p.view_id, p_token: null })
+        if (!look?.seat_id) facts = await svc('tkt_scan_apply', { ...base, p_seat_id: null, p_mode: 'none', p_window: null, p_token: null })
+        else if (p.kind === 'static') facts = await svc('tkt_scan_apply', { ...base, p_seat_id: look.seat_id, p_mode: 'static', p_window: null, p_token: null })
+        else {
+          const v = verifyCode(look.qr_secret_hex, p.view_id, p.code, ctx.now())
+          // a code that never belonged to this seat (typed wrong, forged) is no ticket at all
+          facts = await svc('tkt_scan_apply', { ...base, p_seat_id: v.mode === 'none' ? null : look.seat_id, p_mode: v.mode, p_window: v.window ?? null, p_token: null })
+        }
+      } else facts = await svc('tkt_scan_apply', { ...base, p_seat_id: null, p_mode: 'none', p_window: null, p_token: null })
+      return presentScan(facts)
+    },
+
+    async admit(req, ctx) {
+      post(req)
+      const b = await body(req)
+      // v1.2: offline manual admit from the door's guest list: { seat_id, admitted_at?, offline: true }, no scan_id
+      if ((b.scan_id == null || b.scan_id === '') && b.seat_id != null) return admitManual(req, ctx, b)
+      if (!UUID.test(String(b.scan_id || ''))) throw new ApiError(400, 'validation', 'scan_id required (or seat_id for an offline manual admit)')
+      if (b.seat_id != null && !UUID.test(String(b.seat_id))) throw new ApiError(400, 'validation', 'Bad seat_id')
+      idem(b)
+      const { user } = await doorFor(req, ctx, { scanId: b.scan_id })
+      return presentScan(await needSvc(ctx)('tkt_admit', { p_scanner: user.id, p_scan_id: b.scan_id, p_seat_id: b.seat_id || null }))
+    },
+
+    async refuse(req, ctx) {
+      post(req)
+      const b = await body(req)
+      if (!UUID.test(String(b.scan_id || ''))) throw new ApiError(400, 'validation', 'scan_id required')
+      const { user } = await doorFor(req, ctx, { scanId: b.scan_id })
+      return needSvc(ctx)('tkt_refuse', { p_scanner: user.id, p_scan_id: b.scan_id })
+    },
+
+    async collect(req, ctx) {
+      post(req)
+      const b = await body(req)
+      if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'seat_id required')
+      if (b.scan_id != null && !UUID.test(String(b.scan_id))) throw new ApiError(400, 'validation', 'Bad scan_id')
+      idem(b)
+      const { user } = await doorFor(req, ctx, { seatId: b.seat_id })
+      return presentScan(await needSvc(ctx)('tkt_collect', { p_scanner: user.id, p_seat_id: b.seat_id, p_scan_id: b.scan_id || null }))
+    },
+
+    async undo(req, ctx) {
+      post(req)
+      const b = await body(req)
+      if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'seat_id required')
+      const { user } = await doorFor(req, ctx, { seatId: b.seat_id })
+      return needSvc(ctx)('tkt_undo', { p_scanner: user.id, p_seat_id: b.seat_id })
+    },
+
+    async transfer(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'seat_id required')
+      const o = await needSvc(ctx)('tkt_transfer_offer', { p_user_id: user.id, p_seat_id: b.seat_id, p_from_name: null })
+      const s = shareFor(o, siteOrigin(req, ctx.env))
+      return { ok: true, seat_id: o.seat_id, claim_url: s.claim_url, expires_at: o.expires_at, share: s.share, seat: o.seat }
+    },
+
+    async revoke(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'seat_id required')
+      return needSvc(ctx)('tkt_transfer_revoke', { p_user_id: user.id, p_seat_id: b.seat_id })
+    },
+
+    async claim(req, ctx) {
+      if (req.method === 'GET') {
+        const token = q(req).get('token') || ''
+        if (!CLAIM.test(token)) throw new ApiError(404, 'not_found', 'Claim link not found')
+        const p = await needSvc(ctx)('tkt_claim_preview', { p_token: token })
+        if (!p) throw new ApiError(404, 'not_found', 'Claim link not found')
+        return p
+      }
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      const token = String(b.token || '')
+      if (!CLAIM.test(token)) throw new ApiError(404, 'not_found', 'Claim link not found')
+      if (b.agreement_accepted !== true) throw new ApiError(400, 'validation', 'Agree to the ticket terms first')
+      return needSvc(ctx)('tkt_claim', { p_user_id: user.id, p_token: token, p_name: text(b.name, 120) || null, p_agreed: true })
+    },
+
+    async refund(req, ctx, legacy) {
+      post(req)
+      await requireAdmin(req, ctx)
+      const b = await body(req)
+      const token = String(b.token || '').trim().toLowerCase()
+      const hasIds = Array.isArray(b.seat_ids) && b.seat_ids.length > 0
+      if (!hasIds && !/^[0-9a-f]{32}$/.test(token)) throw new ApiError(hasIds || b.seat_ids ? 400 : 404, hasIds || b.seat_ids ? 'validation' : 'not_found', 'Ticket not found')
+      const ids = hasIds ? uuids(b.seat_ids, 50) : null
+      const amount = b.amount_cents == null ? null : Number(b.amount_cents)
+      if (amount != null && (!Number.isInteger(amount) || amount < 1)) throw new ApiError(400, 'validation', 'amount_cents is a positive number of cents')
+      const key = idem(b)
+      const svc = needSvc(ctx)
+      let seats
+      try { seats = await svc('tkt_seats_lookup', { p_token: ids ? null : token, p_seat_ids: ids }) } catch (e) {
+        if (!ids && isDbMissing(e)) return legacy(req, ctx, b)   // the engine SQL is not deployed yet: the old order refund
+        throw e
+      }
+      if (!seats?.length) throw new ApiError(404, 'not_found', 'Ticket not found')
+      const live = seats.filter((s) => s.status === 'paid' && s.paid_cents > s.refunded_cents)
+      if (!live.length) {
+        if (seats.every((s) => s.status === 'refunded')) return { ok: true, refund_status: 'succeeded', seats: [] }
+        throw new ApiError(409, 'not_paid', 'Only a paid ticket can be refunded')
+      }
+      if (live.some((s) => s.paid_via === 'in_person')) throw new ApiError(409, 'not_stripe', 'Collected in person · refund at the venue')
+      if (live.some((s) => !s.payment_intent)) throw new ApiError(409, 'not_paid', 'No card payment to refund')
+      const stripe = needStripe(ctx)
+      let left = amount
+      let status = 'succeeded'
+      const applied = []
+      for (const pi of [...new Set(live.map((s) => s.payment_intent))]) {
+        const part = splitRefund(live.filter((s) => s.payment_intent === pi), left)
+        const cents = part.reduce((a, x) => a + x.cents, 0)
+        if (cents <= 0) continue
+        if (left != null) left -= cents
+        let refund
+        try {
+          refund = await stripe.refunds.create({ payment_intent: pi, amount: cents, metadata: { seat_ids: part.map((x) => x.seat_id).join(',') } },
+            { idempotencyKey: `refund-${pi}-${key || part.map((x) => `${x.seat_id}:${x.cents}`).join(',')}`.slice(0, 255) })
+        } catch (e) {
+          ctx.log({ action: 'refund', error: String(e?.message || e).slice(0, 300) })
+          throw new ApiError(502, 'stripe_error', 'Stripe could not refund it. Try in the Stripe dashboard.')
+        }
+        if (refund?.status === 'succeeded') { const a = await svc('tkt_refund_apply', { p_stripe_event: null, p_refunds: part }); applied.push(...(a?.seats || [])) }
+        else status = 'pending'    // the charge.refunded webhook records it once Stripe finishes
+        if (left != null && left <= 0) break
+      }
+      return { ok: true, refund_status: status, seats: applied }
+    },
+
+    async 'guests-v2'(req, ctx) {
+      get(req)
+      const sp = q(req)
+      const ev = sp.get('event_id') || '', ln = sp.get('link_id') || ''
+      const kind = UUID.test(ev) ? 'event' : UUID.test(ln) ? 'link' : null
+      if (!kind) throw new ApiError(400, 'validation', 'event_id required')
+      const id = kind === 'event' ? ev : ln
+      await requireDoor(req, ctx, kind, id)
+      const svc = needSvc(ctx)
+      const g = await svc('tkt_guests', { p_ctx_kind: kind, p_ctx_id: id, p_q: text(sp.get('q') || '', 80) || null })
+      if (kind === 'event') {
+        if (!g?.event) throw new ApiError(404, 'not_found', 'Event not found')
+        const old = await maybe(svc('rsvp_guests', { p_event_id: id }))
+        if (old?.totals) g.totals = old.totals
+      } else if (!g?.link) throw new ApiError(404, 'not_found', 'Pay link not found')
+      return g
+    },
+
+    // ── pay links (admin-made invoice tickets; anyone pays with an email, no account, no reserve) ──
+    async link(req, ctx) {
+      get(req)
+      const slug = String(q(req).get('slug') || '').trim().toLowerCase()
+      if (!SLUG.test(slug)) throw new ApiError(404, 'not_found', 'Pay link not found')
+      const out = await needSvc(ctx)('link_public', { p_slug: slug })
+      return { link: out.link, payments: paymentsOn(ctx.env), mode: stripeMode(ctx.env) }
+    },
+
+    async 'link-pay'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      if (text(b.website, 200)) throw new ApiError(400, 'validation', 'Could not pay')
+      const slug = String(b.slug || '').trim().toLowerCase()
+      if (!SLUG.test(slug)) throw new ApiError(404, 'not_found', 'Pay link not found')
+      const qty = b.qty == null ? 1 : Number(b.qty)
+      if (!Number.isInteger(qty) || qty < 1 || qty > 10) throw new ApiError(400, 'validation', 'Pick how many')
+      const email = text(b.email, 300)
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(email)) throw new ApiError(400, 'validation', 'Enter a valid email')
+      const key = idem(b)
+      needStripe(ctx)
+      const user = await optionalUser(req, ctx)
+      const svc = needSvc(ctx)
+      const ak = newAccessKey()
+      let ans
+      try {
+        ans = await svc('link_book', { p_slug: slug, p_qty: qty, p_email: email, p_name: text(b.name, 120) || null, p_access_hash: accessHash(ak), p_user_id: user?.id || null, p_idem: key })
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'expired') throw new ApiError(409, 'expired', e.message)   // a pay link's expiry is 409 (a claim link's is 410)
+        throw e
+      }
+      const ids = ans.pending_seat_ids || []
+      if (!ids.length) throw new ApiError(409, 'already_paid', 'Already paid')
+      const first = ans.first_view_id
+      const frag = user ? '' : `#a=${ak}`
+      const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, pay_link_id: ans.pay_link_id, kind: 'link' }),
+        successPath: `/t/${first}?paid=1${frag}`, cancelPath: `/t/${first}?checkout=cancel${frag}`, idemKey: null, releaseArgs: {} })
+      if (c.paid) throw new ApiError(409, 'already_paid', 'Already paid')
+      return { ok: true, checkout_url: c.url, order_id: ans.order_id, amount_cents: ans.total_due_cents }
+    },
+
+    async 'link-create'(req, ctx) {
+      post(req)
+      const admin = await requireAdmin(req, ctx)
+      const b = await body(req)
+      const int = (v, what) => { if (v == null || v === '') return null; const n = Number(v); if (!Number.isInteger(n)) throw new ApiError(400, 'validation', `Bad ${what}`); return n }
+      const date = b.date == null || b.date === '' ? null : String(b.date)
+      if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new ApiError(400, 'validation', 'Bad date')
+      const exp = b.expires_at == null || b.expires_at === '' ? null : new Date(String(b.expires_at))
+      if (exp && Number.isNaN(exp.getTime())) throw new ApiError(400, 'validation', 'Bad expires_at')
+      const slug = b.slug == null || b.slug === '' ? null : String(b.slug).trim().toLowerCase()
+      if (slug && !SLUG.test(slug)) throw new ApiError(400, 'validation', 'The link name is 3-60 letters, numbers and dashes')
+      return needSvc(ctx)('link_create', { p_creator: admin.id, p_title: text(b.title, 200), p_description: text(b.description, 2000) || null,
+        p_price_cents: int(b.price_cents, 'price'), p_quantity_total: int(b.quantity_total, 'quantity'), p_max_per_payer: int(b.max_per_payer, 'max per payer') ?? 2,
+        p_date: date, p_expires_at: exp ? exp.toISOString() : null, p_admits_entry: b.admits_entry === true, p_slug: slug })
+    },
+
+    async 'link-update'(req, ctx) {
+      post(req)
+      await requireAdmin(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.link_id || ''))) throw new ApiError(400, 'validation', 'link_id required')
+      const fields = {}
+      for (const k of ['title', 'description', 'price_cents', 'quantity_total', 'max_per_payer', 'date', 'expires_at', 'admits_entry']) if (k in b) fields[k] = b[k]
+      if ('title' in fields && !text(fields.title, 200)) throw new ApiError(400, 'validation', 'Give it a title')
+      for (const k of ['price_cents', 'max_per_payer']) if (k in fields && !Number.isInteger(fields[k])) throw new ApiError(400, 'validation', `Bad ${k}`)
+      if ('quantity_total' in fields && fields.quantity_total !== null && !Number.isInteger(fields.quantity_total)) throw new ApiError(400, 'validation', 'Bad quantity')
+      return needSvc(ctx)('link_update', { p_link_id: b.link_id, p_fields: fields })
+    },
+
+    async 'link-close'(req, ctx) {
+      post(req)
+      await requireAdmin(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.link_id || ''))) throw new ApiError(400, 'validation', 'link_id required')
+      return needSvc(ctx)('link_close', { p_link_id: b.link_id, p_reopen: b.reopen === true })
+    },
+
+    async 'link-mine'(req, ctx) {
+      get(req)
+      await requireAdmin(req, ctx)
+      return needSvc(ctx)('link_mine', {})
+    },
+
+    async 'link-payments'(req, ctx) {
+      get(req)
+      const id = q(req).get('link_id') || ''
+      if (!UUID.test(id)) throw new ApiError(400, 'validation', 'link_id required')
+      await requireAdmin(req, ctx)
+      return needSvc(ctx)('link_payments', { p_link_id: id })
+    },
+
+    // used by the merged legacy actions in [action].js
+    _internal: { applyCompleted, seatIdsOf, piOf, maybe, isDbMissing, access },
+  }
+}
