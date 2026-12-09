@@ -1,5 +1,3 @@
-import { classifyTicketHref } from './ticketLink.js'
-
 // "High Energy code": an optional discount code the creator types in the Edit event screen, under the outside ticket link.
 // Creator-entered only, never read from the flyer.
 //   Eventbrite links (host eventbrite.*): the Tickets button opens the link with discount=CODE added.
