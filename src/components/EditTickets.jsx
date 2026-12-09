@@ -153,6 +153,11 @@ function SellBody({ form, set, errors, sell, readFromFlyer }) {
         <Row icon={CardIcon} label="Sell tickets" badge={test} value={sell.cfg?.payments ? (sell.on ? 'Card checkout on' : 'Off · reserve only') : 'Stripe keys not set'} muted={!sell.cfg?.payments || !sell.on}
           trailing={sell.busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-white" aria-label="Saving" /> : <Switch checked={sell.on} disabled={!sell.cfg?.payments && !sell.on} onChange={sell.flip} label="Sell tickets" testid="sell-tickets-toggle" />} />
       )}
+      {sell.isAdmin && (
+        <p className="px-4 pb-2.5 text-[12.5px] leading-snug text-white/45" data-testid="sell-booking-note">
+          Turning on Sell tickets also opens booking, and clears an outside ticket link when you save. Switching to Link or Prices turns booking and Sell tickets off.
+        </p>
+      )}
       <ReserveRow form={form} set={set} errors={errors} />
     </div>
   )

@@ -1,6 +1,6 @@
 # Ticketing engine: API contract (v1, fixed for the UI build)
 
-Status: **v1.3, built** on branch `feat/ticketing-engine` (cut from origin/main @ f915fd8). See the changelog at the end for what changed since v1.
+Status: **v1.4, built** on branch `feat/ticketing-engine` (cut from origin/main @ f915fd8). See the changelog at the end for what changed since v1.
 The UI branch codes against this file. If a shape has to change, this file changes first and High Energy UI is told.
 
 Sources:
@@ -760,6 +760,14 @@ These are saved through the existing `edit_event` by the event's owner (a creato
 
 How they become editable: `ticket_pricing_tiers` was already in `he_editable_columns()`, and `edit_event` stores the tiers array as sent, so a tier's `discount` key is saved with it (the UI must keep the key when it cleans tiers). `05_legacy_wrappers.sql` adds `reserve_pay_later` to `he_editable_columns()`. **`sell_tickets` stays admin-only** through `sell`. `rsvp_perk` stays stored; the server still accepts it from the old Edit event screen, and the new UI just doesn't offer it.
 
+**Sell tickets opens booking (v1.4, `09_sell_opens_booking.sql`).** A database trigger on `events` keeps two flags in step, whoever writes them (`sell`, `edit_event`):
+- Switching **Sell tickets on** (`sell_tickets` false → true, or an insert with it true) also sets `rsvp_enabled` = true, so `book` (which needs `rsvp_enabled`) can take Pay now.
+- Switching **booking off** (`rsvp_enabled` true → false) also sets `sell_tickets` = false.
+- One statement that switches Sell on and booking off: Sell on wins.
+- Unchanged: `reserve_pay_later`. Paid-only events stay possible: `reserve_pay_later` = false with `sell_tickets` = true means guests can only pay.
+- Unchanged: `ticket_url`. The trigger never clears an outside ticket link. Guests only get in-app booking when the event has no ticket link (`rsvpOffered`), so the editor clears the link in its form when Sell is turned on, and it is removed when the editor is saved.
+- `sell` still answers `{ "id", "sell_tickets" }`. Read `rsvp_enabled` from the event row if you need it.
+
 ---
 
 ## 9. SQL run order (posted in the repo when written; not in this docs-only commit)
@@ -772,8 +780,10 @@ Under `supabase/deploy/ticketing-engine/`:
 6. `06_pay_links.sql`
 7. `07_check_engine.sql`
 8. `08_pay_at_door.sql` (v1.3), then `08_check_pay_at_door.sql` (expects `ok`)
+9. `09_sell_opens_booking.sql` (v1.4), then `09_check_sell_opens_booking.sql` (expects `ok`; `inconsistent_events` should be 0)
 
 Each gets an undo file in `undo/`, run in reverse (08, 06, 05, 04, 03, 01; 02 is undone by 01's undo). `undo/08_pay_at_door_undo.sql` only puts three functions back as 04 had them and can be run alone.
+`undo/09_sell_opens_booking_undo.sql` drops the 09 trigger and its function, changes no rows, and can be run alone.
 The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_*.sql` and `20261229000008_ticketing_pay_at_door.sql`.
 
 ---
@@ -799,3 +809,7 @@ The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_
 - `pay` answers 409 `not_payable` "Pay at the door" for those seats (§6.4). `book` with `mode:"pay"` already answered 409 `closed` "Ticket sales are off for this event" for a priced tier.
 - Unchanged: `collect`, `scan`, `admit`, pay links (`link-pay`), `transfer` (a reserved seat still can't be sent until it is paid), Stripe webhooks, refunds.
 - SQL: `08_pay_at_door.sql` replaces `tkt_pay_start`, `tkt_seat_json` and `tkt_seats_lookup` (no new function, no table or grant change). Run order 01–08.
+
+**v1.4** (Sell tickets opens booking). No response shape changed.
+- Database rule: Sell tickets on → booking (`rsvp_enabled`) on; booking off → Sell tickets off (§8).
+- SQL: `09_sell_opens_booking.sql` adds one trigger function and one BEFORE INSERT OR UPDATE trigger on `public.events`. No table, backfill or engine-function change. Run order 01–09.

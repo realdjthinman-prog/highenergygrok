@@ -57,6 +57,21 @@ out=$(q -f ticketing_engine_test.sql 2>&1) || { echo "$out" | grep -E "ERROR|ass
 q -At -f $D/08_pay_at_door.sql >/dev/null
 r8=$(q -At -f $D/08_check_pay_at_door.sql); [ "$r8" = "ok|t|t|t|t" ] || { echo "FAIL: 08 re-applied after undo ($r8)"; exit 1; }
 echo "   08 undo (twice): the 3 functions are exactly as 04 made them, engine test passes without 08; 08 re-applied ($r8)"
+# 09 Sell tickets opens booking: check before, apply twice, check, test, undo twice (trigger gone), re-apply
+cmp -s $D/09_sell_opens_booking.sql $M/20261229000009_ticketing_sell_opens_booking.sql || { echo "FAIL: $M/20261229000009_ticketing_sell_opens_booking.sql differs from $D/09_sell_opens_booking.sql"; exit 1; }
+r9=$(q -At -f $D/09_check_sell_opens_booking.sql); [ "$r9" = "CHECK|f|f|f|0" ] || { echo "FAIL: 09 check before 09 should be CHECK|f|f|f|0 ($r9)"; exit 1; }
+for run in 1 2; do out=$(q -At -f $D/09_sell_opens_booking.sql 2>&1) || { echo "$out" | tail -5; echo "FAIL: 09 (run $run)"; exit 1; }; done
+r9=$(q -At -f $D/09_check_sell_opens_booking.sql); [ "$r9" = "ok|t|t|t|0" ] || { echo "FAIL: 09_check_sell_opens_booking ($r9)"; exit 1; }
+r8=$(q -At -f $D/08_check_pay_at_door.sql); [ "$r8" = "ok|t|t|t|t" ] || { echo "FAIL: 08 check after 09 ($r8)"; exit 1; }
+out=$(q -f ticketing_sell_opens_booking_test.sql 2>&1) || { echo "$out" | grep -E "ERROR|assert|CONTEXT|DETAIL" | head -8; echo "FAIL: ticketing_sell_opens_booking_test.sql"; exit 1; }
+echo "$out" | grep -q "SELL OPENS BOOKING PASSED" || { echo "$out" | tail -5; echo "FAIL: sell opens booking did not pass"; exit 1; }
+out=$(q -f ticketing_engine_test.sql 2>&1) || { echo "FAIL: ticketing_engine_test.sql after 09"; exit 1; }
+out=$(q -f ticketing_pay_at_door_test.sql 2>&1) || { echo "FAIL: ticketing_pay_at_door_test.sql after 09"; exit 1; }
+for run in 1 2; do out=$(q -At -f $D/undo/09_sell_opens_booking_undo.sql 2>&1) || { echo "$out" | tail -5; echo "FAIL: undo 09 (run $run)"; exit 1; }; done
+r9u=$(q -At -f $D/09_check_sell_opens_booking.sql); [ "$r9u" = "CHECK|f|f|f|0" ] || { echo "FAIL: 09 check after undo ($r9u)"; exit 1; }
+q -At -f $D/09_sell_opens_booking.sql >/dev/null
+r9=$(q -At -f $D/09_check_sell_opens_booking.sql); [ "$r9" = "ok|t|t|t|0" ] || { echo "FAIL: 09 re-applied after undo ($r9)"; exit 1; }
+echo "   09 sell opens booking: ok (twice), 09_check: $r9, test passed, 08 still ok; undo (twice) removes it; re-applied"
 # undo twice, newest first: the old site still works on its own, old tokens too, nothing of the engine is left
 for run in 1 2; do
   [ "$run" = 1 ] && q -At -f $D/undo/08_pay_at_door_undo.sql >/dev/null   # first: it needs the engine tables (the others remove them)
