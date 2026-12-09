@@ -1,6 +1,8 @@
 // Free RSVP / reservations: one Vercel function for every /api/rsvp/* action (Hobby allows 12 functions in total, so the actions
 // share one file, like api/social/[action].js).
-//   POST /api/rsvp/reserve   public  { event_id, name, email, party_size? } -> { token, ticket_path, ... }
+//   POST /api/rsvp/reserve   signed in  { event_id, name, email, party_size? } -> { token, ticket_path, ... }. 401 "Sign in first" without a
+//                            valid Supabase Bearer token; the account id is stored on the reservation (one reservation per account per event).
+//   GET  /api/rsvp/mine      signed in  the caller's own reservations (for /tickets)
 //   GET  /api/rsvp/ticket?token=   public  the private ticket (name, party, event facts; never the email)
 //   GET  /api/rsvp/guests?event_id=   owner / admin  the guest list + totals
 //   POST /api/rsvp/checkin   owner / admin  { token, undo?, event_id? } check a guest in (or undo it); event_id refuses a ticket for another event
@@ -12,7 +14,7 @@ import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } fro
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[0-9a-f]{32}$/
-const STATUS_FOR = { validation: 400, not_found: 404, conflict: 409, closed: 409, full: 409 }
+const STATUS_FOR = { unauthorized: 401, validation: 400, not_found: 404, conflict: 409, closed: 409, full: 409 }
 
 export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code } }
 
@@ -51,11 +53,20 @@ async function requireManager(req, ctx, eventId) {
   return user
 }
 
+// Any signed-in account (verified by Supabase with the caller's token). -> { id, token }
+async function requireSignedIn(req, ctx) {
+  const token = bearer(req)
+  const user = await userFromToken(token, ctx.fetch)
+  if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+  return user
+}
+
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
 const actions = {
   async reserve(req, ctx) {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const user = await requireSignedIn(req, ctx)
     const b = await readJson(req)
     if (!b) throw new ApiError(400, 'validation', 'Send JSON')
     if (text(b.website, 200)) throw new ApiError(400, 'validation', 'Could not reserve')   // honeypot: real guests never see this field
@@ -63,8 +74,15 @@ const actions = {
     const party = b.party_size == null || b.party_size === '' ? 1 : Number(b.party_size)
     if (!Number.isInteger(party) || party < 1 || party > 10) throw new ApiError(400, 'validation', 'Party size is 1 to 10')
     const svc = needSvc(ctx)
-    const out = await svc('rsvp_reserve', { p_event_id: b.event_id, p_name: text(b.name, 200), p_email: text(b.email, 300), p_party_size: party })
+    const out = await svc('rsvp_reserve', { p_event_id: b.event_id, p_name: text(b.name, 200), p_email: text(b.email, 300), p_party_size: party, p_user_id: user.id })
     return { ok: true, token: out.token, name: out.name, party_size: out.party_size, event_id: out.event_id, ticket_path: `/ticket/${out.token}` }
+  },
+
+  async mine(req, ctx) {
+    if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
+    const user = await requireSignedIn(req, ctx)
+    const list = await needSvc(ctx)('rsvp_mine', { p_user_id: user.id })
+    return { reservations: Array.isArray(list) ? list : [] }
   },
 
   async ticket(req, ctx) {

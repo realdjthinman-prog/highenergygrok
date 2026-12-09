@@ -1,58 +1,60 @@
 import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { Link } from 'react-router-dom'
+import { getMine } from '../lib/rsvpApi'
+import { ticketPath, perkText } from '../lib/rsvp'
+import { formatDateRange, formatTimeRange } from '../lib/eventTime'
+import { eventTitle } from '../lib/text'
+import { useAuth } from '../lib/auth'
+import SignInPanel from '../components/SignInPanel'
 
-const DEMO_USER = '00000000-0000-0000-0000-000000000001'
-
+// /tickets (My Tickets): the signed-in account's reservations, each opening its private ticket page with the QR code.
+// The list comes from /api/rsvp/mine, which only returns reservations whose user_id is the caller.
 export default function MyTickets() {
-  const [slots, setSlots] = useState([])
-  const [loading, setLoading] = useState(true)
+  const { ready, user } = useAuth()
+  const [list, setList] = useState(null)
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    supabase
-      .from('ticket_slots')
-      .select('*, events(title, venue, event_date)')
-      .eq('owner_id', DEMO_USER)
-      .order('created_at', { ascending: false })
-      .then(({ data }) => { setSlots(data || []); setLoading(false) })
-  }, [])
+    if (!user) return
+    let live = true
+    setList(null); setError('')
+    getMine().then(r => { if (live) setList(r.reservations || []) }, e => { if (live) { setList([]); setError(e.message || 'Could not load your tickets') } })
+    return () => { live = false }
+  }, [user])
 
-  async function checkIn(id) {
-    await supabase.from('ticket_slots').update({
-      status: 'checked_in',
-      checked_in_at: new Date().toISOString()
-    }).eq('id', id)
-    setSlots(slots.map(s => s.id === id ? { ...s, status: 'checked_in' } : s))
-  }
+  if (!ready) return <p className="p-6 text-sm text-gray-400" role="status">Checking sign-in…</p>
+  if (!user) return <div className="mx-auto max-w-xl"><SignInPanel next="/tickets" title="Sign in to see your tickets" blurb="Your reservations are saved to your account." /></div>
 
   return (
-    <div className="max-w-2xl mx-auto">
-      <h1 className="text-2xl sm:text-3xl font-bold text-brand mb-5">My Tickets</h1>
-      {loading && (
-        <div className="space-y-4" aria-busy="true" aria-label="Loading tickets">
-          {[0, 1].map(i => <div key={i} className="skeleton h-44" />)}
-        </div>
-      )}
-      {!loading && slots.length === 0 && <p className="text-gray-400">No tickets yet.</p>}
-      <div className="space-y-4">
-        {slots.map(slot => (
-          <div key={slot.id} className="card p-5">
-            <div className="flex justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="font-bold break-words">{slot.events?.title}</h2>
-                <p className="text-sm text-gray-400">{slot.events?.venue}</p>
+    <div className="mx-auto max-w-2xl" data-testid="my-tickets">
+      <h1 className="mb-5 text-2xl font-bold text-brand sm:text-3xl">My Tickets</h1>
+      {list === null && <div className="space-y-4" aria-busy="true" aria-label="Loading tickets">{[0, 1].map(i => <div key={i} className="skeleton h-28" />)}</div>}
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+      {list && !error && list.length === 0 && <p className="text-gray-400">No tickets yet. Open an event with RSVP and tap Reserve.</p>}
+      <div className="space-y-3">
+        {(list || []).map(t => {
+          const ev = t.event || {}
+          const when = [formatDateRange(ev), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' · ')
+          const off = ev.status === 'cancelled' || ev.status === 'postponed'
+          return (
+            <Link key={t.token} to={ticketPath(t.token)} className="card block p-4" data-testid="my-ticket">
+              <div className="flex justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="font-bold break-words">{eventTitle(ev)}</h2>
+                  {when && <p className="text-sm text-gray-400">{when}</p>}
+                  {ev.venue && <p className="text-sm text-gray-400">{ev.venue}</p>}
+                  <p className="mt-1 text-xs text-gray-400">{t.name} · {t.party_size === 1 ? '1 guest' : `${t.party_size} guests`}</p>
+                  {perkText(ev.rsvp_perk) && <p className="text-xs text-muted-foreground">Reservation perk: {perkText(ev.rsvp_perk)}</p>}
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  {t.checked_in_at && <span className="rounded-full bg-primary/15 px-2 py-1 text-xs font-semibold text-primary">Checked in</span>}
+                  {off && <span className="rounded-full bg-red-500/15 px-2 py-1 text-xs font-semibold text-red-300">{ev.status}</span>}
+                </div>
               </div>
-              <span className="h-fit shrink-0 text-xs px-2 py-1 rounded-full bg-brand/20 text-brand">{slot.status}</span>
-            </div>
-            <div className="mt-4 text-center font-mono text-2xl tracking-widest bg-raised py-3 rounded-control">
-              {slot.entry_code || '------'}
-            </div>
-            {slot.status !== 'checked_in' && (
-              <button onClick={() => checkIn(slot.id)} className="mt-3 w-full min-h-[44px] bg-brand text-brand-fg font-bold rounded-control text-sm">
-                Check In
-              </button>
-            )}
-          </div>
-        ))}
+              <p className="mt-2 text-xs text-brand">Open ticket with QR code ›</p>
+            </Link>
+          )
+        })}
       </div>
     </div>
   )

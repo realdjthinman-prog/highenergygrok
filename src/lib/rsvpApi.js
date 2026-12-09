@@ -22,7 +22,8 @@ async function call(action, { method = 'GET', query = '', body, auth = false } =
   return j
 }
 
-export const reserve = (b) => call('reserve', { method: 'POST', body: b })
+export const reserve = (b) => call('reserve', { method: 'POST', body: b, auth: true })   // needs a signed-in account
+export const getMine = () => call('mine', { auth: true })
 export const getTicket = (token) => call('ticket', { query: `?token=${encodeURIComponent(token)}` })
 export const getGuests = (eventId) => call('guests', { query: `?event_id=${encodeURIComponent(eventId)}`, auth: true })
 export const checkIn = (token, { undo = false, eventId } = {}) => call('checkin', { method: 'POST', body: { token, undo, ...(eventId ? { event_id: eventId } : {}) }, auth: true })

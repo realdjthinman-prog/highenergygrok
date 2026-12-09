@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { rsvpOffered, reservePath, ticketPath, ticketUrl, tokenFromScan, validateReserve, validateCapacity, filterGuests, totalsLine, capacityLine, reserveErrorText, perkText, validatePerk } from './rsvp.js'
+import { rsvpOffered, reservePath, ticketPath, ticketUrl, tokenFromScan, validateReserve, validateCapacity, filterGuests, totalsLine, capacityLine, reserveErrorText, perkText, validatePerk, accountPrefill } from './rsvp.js'
 import { ticketAction } from './ticketAction.js'
 import { qrPath } from './qr.js'
 import { formFromEvent, editPatch, validateEventForm } from './myEvents.js'
@@ -108,3 +108,10 @@ assert.ok(validateEventForm({ ...formFromEvent(ev), rsvp_perk: 'x'.repeat(121) }
 assert.deepEqual(validateEventForm({ ...formFromEvent(ev), rsvp_capacity: '40', rsvp_perk: '$5 off' }), {})
 
 console.log('rsvp tests passed')
+
+// --- prefill from the account ---
+assert.deepEqual(accountPrefill({ email: 'ada@example.com', user_metadata: { full_name: ' Ada L ' } }), { name: 'Ada L', email: 'ada@example.com' })
+assert.deepEqual(accountPrefill({ email: 'ada@example.com', user_metadata: { name: 'Ada' } }), { name: 'Ada', email: 'ada@example.com' })
+assert.deepEqual(accountPrefill({ email: 'ada@example.com' }), { name: '', email: 'ada@example.com' }, 'no name on the account: the name field stays empty, never the email')
+assert.deepEqual(accountPrefill(null), { name: '', email: '' })
+assert.equal(reserveErrorText('unauthorized', 'Sign in first'), 'Sign in first')
