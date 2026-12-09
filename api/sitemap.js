@@ -1,0 +1,49 @@
+// GET /sitemap.xml (rewritten here by vercel.json) -> the sitemap of public event pages, https://highenergy.app/e/<id>.
+//
+// Same set as the pages the middleware lets Google index (isIndexableEvent in src/lib/eventSeo.js): not removed, not hidden,
+// not discontinued, main page approved, moderation approved, not a memorial part. Past events are included.
+// Reads the public Supabase REST API with the public anon key (row-level security applies). Read-only.
+import { indexableEventsQuery, sitemapXml, SITE_ORIGIN } from '../src/lib/eventSeo.js'
+
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://amcigukirevotwxzjlxq.supabase.co'
+const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
+const PAGE = 1000
+
+export async function loadIndexableEvents(fetchImpl = fetch) {
+  const headers = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, Accept: 'application/json' }
+  for (const withModeration of [true, false]) {
+    const rows = []
+    let failed = false
+    for (let from = 0; from < 50000; from += PAGE) {
+      const res = await fetchImpl(`${SUPABASE_URL}/rest/v1/events?${indexableEventsQuery({ withModeration })}&order=event_date.asc`, {
+        headers: { ...headers, Range: `${from}-${from + PAGE - 1}`, 'Range-Unit': 'items' },
+      })
+      if (!res.ok) {
+        const text = await res.text().catch(() => '')
+        // Before the abuse-protection SQL is pasted, moderation_status doesn't exist (42703): retry without it.
+        if (withModeration && /moderation_status|42703/.test(text)) { failed = true; break }
+        throw new Error(`events ${res.status}`)
+      }
+      const page = await res.json()
+      rows.push(...(Array.isArray(page) ? page : []))
+      if (!Array.isArray(page) || page.length < PAGE) return rows
+    }
+    if (!failed) return rows
+  }
+  return []
+}
+
+export default async function handler(req, res, deps = {}) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; res.end('GET only'); return }
+  try {
+    const events = await loadIndexableEvents(deps.fetch || fetch)
+    res.statusCode = 200
+    res.setHeader('content-type', 'application/xml; charset=utf-8')
+    res.setHeader('cache-control', 'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400')
+    res.end(req.method === 'HEAD' ? '' : sitemapXml(events, SITE_ORIGIN))
+  } catch {
+    res.statusCode = 503
+    res.setHeader('cache-control', 'no-store')
+    res.end('Sitemap unavailable')
+  }
+}

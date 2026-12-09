@@ -8,12 +8,13 @@
 // Data comes from the public Supabase REST API with the same public anon key the frontend ships (row-level
 // security applies). No service key is used or needed.
 import { next } from '@vercel/functions'
-import { formatDay, formatTimeRange } from './src/lib/eventTime.js'
+import { formatDateRange, formatDay, formatTimeRange } from './src/lib/eventTime.js'
 import { eventTitle } from './src/lib/text.js'
 import { entertainersOf } from './src/lib/entertainers.js'
 import { flyerAbsolute, flyerOgImage, ogImageSize } from './src/lib/flyer.js'
 import { ogVideoUrl } from './src/lib/flyerMedia.js'
 import { withPrimaryMedia } from './src/lib/primaryMedia.js'
+import { absoluteHttps, eventJsonLd, isIndexableEvent, safeJsonLd } from './src/lib/eventSeo.js'
 
 // Path-only matcher (Vercel matchers don't take query conditions). Scoped to /e/* so normal page loads never
 // invoke it.
@@ -92,7 +93,11 @@ export function describeEvent(ev, now = new Date()) {
   return [when, where, who].filter(Boolean).join(' · ')
 }
 
-export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
+// Search-engine crawlers (not link-preview fetchers). Applebot is left out on purpose: iMessage previews use it.
+const SEARCH_ENGINE = /googlebot|google-inspectiontool|storebot-google|bingbot|bingpreview|duckduckbot|yandex|baiduspider|slurp/i
+export const isSearchEngine = (ua) => SEARCH_ENGINE.test(ua || '')
+
+export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect = true }) {
   const found = !!ev
   const title = found ? eventTitle(ev) || SITE : SITE
   const description = found ? describeEvent(ev, now) || TAGLINE : TAGLINE
@@ -102,7 +107,8 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
   // ~300 KB and many flyers are bigger. A flyer on another host keeps its own address (we can't proxy it).
   // For a video flyer flyer_url is its poster JPEG, so og:image is already the poster. og:video is added for MP4 only.
   const proxied = found ? flyerOgImage(ev.flyer_url, origin) : ''
-  const image = proxied || `${origin}/og-default.png`
+  // Every preview picture is an absolute https URL (a flyer stored as http:// is upgraded; anything unusable -> the branded card).
+  const image = absoluteHttps(proxied, origin) || `${origin}/og-default.png`
   const isOurs = !!proxied && proxied.startsWith(`${origin}/api/flyer`)
   const imgSize = isOurs ? ogImageSize(ev.flyer_width, ev.flyer_height) : (proxied ? null : { width: 1200, height: 630 })
   const imgType = isOurs ? 'image/jpeg' : (proxied ? '' : 'image/png')
@@ -111,6 +117,8 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
   const imageAlt = flyer ? `Flyer for ${title}` : SITE
   const open = found ? `/?focus=${encodeURIComponent(id)}&app=1` : '/?app=1'
   const t = esc(found ? `${title} · ${SITE}` : SITE)
+  // structured data only names a picture when the event has a flyer (never the branded fallback card)
+  const seo = { ...seoParts({ ev, title, origin, url, image: proxied ? image : '', now }), script: redirect ? `\n<script>location.replace(${JSON.stringify(open)})</script>` : '' }
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -140,15 +148,44 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date() }) {
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(image)}">
 <meta name="twitter:image:alt" content="${esc(imageAlt)}">
-</head>
+${seo.head}</head>
 <body style="background:${THEME};color:#fff;font-family:system-ui,sans-serif">
-<h1>${esc(title)}</h1>
-<p>${esc(description)}</p>
-<p><a href="${esc(open)}" style="color:#e6a817">Open in ${SITE}</a></p>
-<script>location.replace(${JSON.stringify(open)})</script>
+${seo.body}<p><a href="${esc(open)}" style="color:#e6a817">Open in ${SITE}</a></p>${seo.script}
 </body>
 </html>`
 }
+
+// Search engines (Googlebot, Bingbot) get this same page, so a public event carries schema.org Event JSON-LD and its
+// readable details (flyer, when, where, the description).
+//
+// The automatic script redirect to the app (location.replace('/?focus=<id>&app=1')) stays for link-preview fetchers, because
+// some people open shared links in an in-app browser whose user agent carries a bot token and land on this page. It is left
+// out for search engines: Google renders JavaScript and would follow the redirect to /?focus=<id>, away from /e/<id>.
+// Events that aren't public (hidden, discontinued, not approved, memorial parts) get no structured data.
+function seoParts({ ev, title, origin, url, image, now }) {
+  if (!ev) return { head: '', body: `<h1>${esc(title)}</h1>\n<p>${esc(TAGLINE)}</p>\n` }
+  const indexable = isIndexableEvent(ev)
+  const ld = indexable ? eventJsonLd(ev, { pageUrl: url, image, title }) : null
+  const head = ld ? `<script type="application/ld+json">${safeJsonLd(ld)}</script>\n` : ''
+  const status = ev.status === 'cancelled' ? 'Cancelled' : ev.status === 'postponed' ? 'Postponed' : ''
+  const when = [formatDateRange(ev, now), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' at ')
+  const where = [ev.venue, ev.venue_address].map(x => String(x || '').trim()).filter(Boolean).join(', ')
+  const names = entertainersOf(ev).map(e => e.name)
+  const desc = String(ev.description || '').replace(/\s+/g, ' ').trim()
+  const flyer = ev.flyer_url && flyerOgImage(ev.flyer_url, origin) ? image : ''
+  const body = [
+    `<h1>${esc(status ? `[${status.toUpperCase()}] ${title}` : title)}</h1>`,
+    flyer ? `<img src="${esc(flyer)}" alt="${esc(`Flyer for ${title}`)}" style="max-width:100%;height:auto">` : '',
+    when ? `<p>${esc(when)}</p>` : '',
+    where ? `<p>${esc(where)}</p>` : '',
+    names.length ? `<p>With ${esc(names.join(', '))}</p>` : '',
+    desc ? `<p>${esc(desc)}</p>` : '',
+  ].filter(Boolean).join('\n') + '\n'
+  return { head, body }
+}
+
+// Only a public, found event may be indexed. Missing events (the branded card) and non-public events keep noindex.
+export const robotsTag = (ev) => (isIndexableEvent(ev) ? '' : 'noindex')
 
 export default async function middleware(request) {
   const url = new URL(request.url)
@@ -165,14 +202,14 @@ export default async function middleware(request) {
     if (to !== id) return new Response(null, { status: 301, headers: { location: `${origin}/e/${encodeURIComponent(to)}`, 'cache-control': 'public, max-age=0, s-maxage=3600' } })
   }
   const ev = ID.test(id) ? await applyCover(await fetchEvent(id)) : null
-  const html = renderPreviewHtml({ ev, id, origin })
+  const html = renderPreviewHtml({ ev, id, origin, redirect: !isSearchEngine(request.headers.get('user-agent')) })
   return new Response(html, {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
       // Edge-cache briefly (events rarely change; a fix to the flyer shows up within minutes).
       'cache-control': ev ? 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' : 'public, max-age=0, s-maxage=60',
-      'x-robots-tag': 'noindex',
+      ...(robotsTag(ev) ? { 'x-robots-tag': robotsTag(ev) } : {}),
       vary: 'user-agent',
     },
   })

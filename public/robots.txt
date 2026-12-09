@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://highenergy.app/sitemap.xml
