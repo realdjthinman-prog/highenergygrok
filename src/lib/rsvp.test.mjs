@@ -35,19 +35,19 @@ assert.deepEqual([a.mode, a.rsvp, a.rsvpPath], ['sheet', true, '/reserve/e1'], '
 a = ticketAction({ ...base, ticket_price: 12, rsvp_enabled: false })
 assert.deepEqual([a.mode, a.label], ['noop', '$12'], 'events without RSVP behave exactly as before')
 
-// --- the words on the pill: RSVP / Tickets plus the perk or the printed price ---
+// --- the words on the pill: the deal or the printed price only (minimal; the ticket icon is added by the pill) ---
 const pt = (ev) => ticketAction(ev, '').pillText
-assert.equal(pt({ ...base, rsvp_enabled: true }), 'RSVP', 'no perk, no price')
-assert.equal(pt({ ...base, rsvp_enabled: true, rsvp_perk: '$5 off at the door' }), 'RSVP · $5 off at the door', 'perk as typed')
-assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 20 }), 'RSVP · $20', 'no perk, flyer printed a price')
-assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 20, rsvp_perk: '$5 off at the door' }), 'RSVP · $5 off at the door', 'the perk wins over the price')
-assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 0 }), 'RSVP', 'a bare 0 is not Free')
-assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 0, ticket_price_raw: 'FREE B4 11' }), 'RSVP · Free', 'the flyer says FREE')
-assert.equal(pt({ ...base, rsvp_enabled: true, ticket_pricing_tiers: [{ name: 'GA', price: 10 }, { name: 'VIP', price: 30 }] }), 'RSVP · $10', 'cheapest printed tier')
-assert.equal(pt({ ...base, ticket_url: 'https://posh.vip/x' }), 'Tickets', 'external link, no price')
-assert.equal(pt({ ...base, ticket_url: 'https://posh.vip/x', ticket_price: 20 }), 'Tickets · $20', 'external link with printed price')
-assert.equal(pt({ ...base, ticket_url: 'https://posh.vip/x', ticket_price: 20, rsvp_perk: '$5 off' }), 'Tickets · $20', 'an external link never shows the reservation perk')
-assert.equal(pt({ ...base, ticket_price: 12 }), 'Tickets · $12')
+assert.equal(pt({ ...base, rsvp_enabled: true }), '', 'no perk, no price: icon alone')
+assert.equal(pt({ ...base, rsvp_enabled: true, rsvp_perk: '$5 off at the door' }), '$5 off at the door', 'perk as typed')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 20 }), '$20', 'no perk, flyer printed a price')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 20, rsvp_perk: '$5 off at the door' }), '$5 off at the door', 'the perk wins over the price')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 0 }), '', 'a bare 0 is not Free')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 0, ticket_price_raw: 'FREE B4 11' }), 'Free', 'the flyer says FREE')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_pricing_tiers: [{ name: 'GA', price: 10 }, { name: 'VIP', price: 30 }] }), '$10', 'cheapest printed tier')
+assert.equal(pt({ ...base, ticket_url: 'https://posh.vip/x' }), '', 'external link, no price: icon alone')
+assert.equal(pt({ ...base, ticket_url: 'https://posh.vip/x', ticket_price: 20 }), '$20', 'external link with printed price')
+assert.equal(pt({ ...base, ticket_url: 'https://posh.vip/x', ticket_price: 20, rsvp_perk: '$5 off' }), '$20', 'an external link never shows the reservation perk')
+assert.equal(pt({ ...base, ticket_price: 12 }), '$12')
 
 // --- paths ---
 assert.equal(reservePath('a b'), '/reserve/a%20b')
