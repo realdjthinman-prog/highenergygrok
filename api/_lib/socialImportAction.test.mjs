@@ -304,6 +304,8 @@ function bizNet({ accounts = [], businesses = [], owned = {}, client = {}, pageT
     let m = /^(\d+)\/(owned_pages|client_pages)$/.exec(p)
     if (m) return J({ data: (m[2] === 'owned_pages' ? owned : client)[m[1]] || [] })
     m = /^(\d+)$/.exec(p)
+    // Real Graph: a Page node has no `tasks` field (only the me/accounts edge does)
+    if (m && /(^|,)tasks(,|$)/.test(u.searchParams.get('fields') || '')) return J({ error: { message: '(#100) Tried accessing nonexisting field (tasks)', code: 100 } }, 400)
     if (m && /access_token/.test(u.searchParams.get('fields') || '')) return pageTokens[m[1]] ? J(pageTokens[m[1]]) : J({ error: { message: 'no access', code: 100 } }, 400)
     if (p.endsWith('/subscribed_apps')) return J({ success: true })
     return J({ error: { message: `no route ${p}`, code: 100 } }, 400)
