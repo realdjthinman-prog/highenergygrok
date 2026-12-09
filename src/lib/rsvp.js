@@ -73,3 +73,12 @@ export function accountPrefill(user) {
   const name = String(meta.full_name || meta.name || '').trim()
   return { name: name.length <= 120 ? name : '', email: String(user?.email || '').trim() }
 }
+
+// "Pay Now" / "Pay Later": the guest's choice when reserving. A preference only: the site takes no payment and it never means paid.
+export const PAY_PREFS = [['now', 'Pay Now'], ['later', 'Pay Later']]
+export const payPrefLabel = (v) => (PAY_PREFS.find(([k]) => k === v) || [])[1] || ''
+// Owner / admin totals: "Pay Now 12 · Pay Later 30" (reservations per choice). '' when the database doesn't send them yet.
+export function payTotalsLine(t) {
+  if (!t || (t.pay_now == null && t.pay_later == null)) return ''
+  return `Pay Now ${Number(t.pay_now) || 0} · Pay Later ${Number(t.pay_later) || 0}`
+}

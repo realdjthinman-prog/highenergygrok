@@ -2,6 +2,8 @@
 // share one file, like api/social/[action].js).
 //   POST /api/rsvp/reserve   signed in  { event_id, name, email, party_size? } -> { token, ticket_path, ... }. 401 "Sign in first" without a
 //                            valid Supabase Bearer token; the account id is stored on the reservation (one reservation per account per event).
+//                            optional pay_pref 'now' | 'later' (Pay Now / Pay Later): a preference only, the site takes no payment.
+//   POST /api/rsvp/paypref   signed in  { token, pay_pref }  change your own choice
 //   GET  /api/rsvp/mine      signed in  the caller's own reservations (for /tickets)
 //   GET  /api/rsvp/ticket?token=   public  the private ticket (name, party, event facts; never the email)
 //   GET  /api/rsvp/guests?event_id=   owner / admin  the guest list + totals
@@ -64,6 +66,9 @@ async function requireSignedIn(req, ctx) {
   return user
 }
 
+// 'now' | 'later' (Pay Now / Pay Later), null when not sent, false when sent but not one of the two
+const payPref = (v) => { if (v == null || v === '') return null; const p = String(v).trim().toLowerCase(); return p === 'now' || p === 'later' ? p : false }
+
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
 const actions = {
@@ -76,9 +81,26 @@ const actions = {
     if (!UUID.test(String(b.event_id || ''))) throw new ApiError(400, 'validation', 'Unknown event')
     const party = b.party_size == null || b.party_size === '' ? 1 : Number(b.party_size)
     if (!Number.isInteger(party) || party < 1 || party > 10) throw new ApiError(400, 'validation', 'Party size is 1 to 10')
+    const pref = payPref(b.pay_pref)
+    if (pref === false) throw new ApiError(400, 'validation', 'Choose Pay Now or Pay Later')
     const svc = needSvc(ctx)
-    const out = await svc('rsvp_reserve', { p_event_id: b.event_id, p_name: text(b.name, 200), p_email: text(b.email, 300), p_party_size: party, p_user_id: user.id })
-    return { ok: true, token: out.token, name: out.name, party_size: out.party_size, event_id: out.event_id, ticket_path: `/ticket/${out.token}` }
+    const args = { p_event_id: b.event_id, p_name: text(b.name, 200), p_email: text(b.email, 300), p_party_size: party, p_user_id: user.id }
+    // the choice is only sent when there is one, so a reserve without a choice is the same 5-argument call as before
+    const out = await svc('rsvp_reserve', pref ? { ...args, p_pay_pref: pref } : args)
+    return { ok: true, token: out.token, name: out.name, party_size: out.party_size, event_id: out.event_id, ...((out.pay_pref ?? pref) ? { pay_pref: out.pay_pref ?? pref } : {}), ticket_path: `/ticket/${out.token}` }
+  },
+
+  // POST /api/rsvp/paypref  signed in  { token, pay_pref: 'now' | 'later' }  change your own choice (My Tickets)
+  async paypref(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const user = await requireSignedIn(req, ctx)
+    const b = await readJson(req)
+    const token = String(b?.token || '').trim().toLowerCase()
+    if (!TOKEN.test(token)) throw new ApiError(404, 'not_found', 'Reservation not found')
+    const pref = payPref(b?.pay_pref)
+    if (!pref) throw new ApiError(400, 'validation', 'Choose Pay Now or Pay Later')
+    const out = await needSvc(ctx)('rsvp_set_pay_pref', { p_token: token, p_user_id: user.id, p_pay_pref: pref })
+    return { ok: true, token: out.token, pay_pref: out.pay_pref }
   },
 
   async mine(req, ctx) {

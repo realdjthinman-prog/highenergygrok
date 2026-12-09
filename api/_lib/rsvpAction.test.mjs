@@ -150,3 +150,26 @@ r = await call(w, 'GET', 'constructor'); assert.equal(r.statusCode, 404)
 assert.ok(!JSON.stringify(logs).includes(SVC))
 
 console.log('rsvp api tests passed')
+
+// --- Pay Now / Pay Later ---
+w = world({ rsvp_reserve: (b) => ({ token: TOKEN, name: b.p_name, party_size: b.p_party_size, event_id: b.p_event_id, ...(b.p_pay_pref ? { pay_pref: b.p_pay_pref } : {}) }) })
+r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'Ada', email: 'ada@example.com', pay_pref: 'now' } })
+assert.equal(r.statusCode, 200); assert.equal(r.json().pay_pref, 'now'); assert.equal(w.calls.at(-1).body.p_pay_pref, 'now')
+r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'Ada', email: 'ada@example.com', pay_pref: 'Later' } })
+assert.equal(w.calls.at(-1).body.p_pay_pref, 'later', 'case-insensitive')
+r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'Ada', email: 'ada@example.com' } })
+assert.equal(r.statusCode, 200); assert.equal(r.json().pay_pref, undefined); assert.ok(!('p_pay_pref' in w.calls.at(-1).body), 'no choice: the old 5-argument call')
+{ const n = w.calls.length; r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'Ada', email: 'ada@example.com', pay_pref: 'card' } })
+  assert.equal(r.statusCode, 400); assert.equal(w.calls.length, n, 'bad choice never reaches the database') }
+
+w = world({ rsvp_set_pay_pref: (b) => ({ token: b.p_token, pay_pref: b.p_pay_pref }) })
+r = await call(w, 'POST', 'paypref', { body: { token: TOKEN, pay_pref: 'later' } }); assert.equal(r.statusCode, 401)
+r = await call(w, 'POST', 'paypref', { token: MEMBER, body: { token: TOKEN, pay_pref: 'later' } })
+assert.equal(r.statusCode, 200); assert.deepEqual(r.json(), { ok: true, token: TOKEN, pay_pref: 'later' })
+assert.deepEqual(w.calls.at(-1), { fn: 'rsvp_set_pay_pref', body: { p_token: TOKEN, p_user_id: ID[MEMBER], p_pay_pref: 'later' }, auth: SVC, apikey: SVC })
+r = await call(w, 'POST', 'paypref', { token: MEMBER, body: { token: TOKEN, pay_pref: '' } }); assert.equal(r.statusCode, 400)
+r = await call(w, 'POST', 'paypref', { token: MEMBER, body: { token: 'short', pay_pref: 'now' } }); assert.equal(r.statusCode, 404)
+r = await call(w, 'GET', 'paypref', { token: MEMBER }); assert.equal(r.statusCode, 405)
+w = world({ rsvp_set_pay_pref: () => sqlError('not_found', 'Reservation not found') })
+r = await call(w, 'POST', 'paypref', { token: MEMBER, body: { token: TOKEN, pay_pref: 'now' } }); assert.equal(r.statusCode, 404)
+console.log('rsvp pay pref api tests passed')

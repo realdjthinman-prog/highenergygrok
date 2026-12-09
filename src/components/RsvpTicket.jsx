@@ -1,11 +1,12 @@
 import QrCode from './QrCode'
-import { ticketUrl, perkText } from '../lib/rsvp'
+import { ticketUrl, perkText, payPrefLabel } from '../lib/rsvp'
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { TicketIcon, UserIcon, CheckIcon } from './Icons'
 
 // The private ticket, minimal: QR, event name, date, perk, guest count. Used by /ticket/:token. No price anywhere.
-export default function RsvpTicket({ ticket, fresh = false, compact = false }) {
+// showPayPref: the tiny 'Pay Now' / 'Pay Later' chip (a preference, never 'paid'). My Tickets turns it off because its chips show it.
+export default function RsvpTicket({ ticket, fresh = false, compact = false, showPayPref = true }) {
   const ev = ticket.event || {}
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const url = ticketUrl(origin, ticket.token)
@@ -24,6 +25,7 @@ export default function RsvpTicket({ ticket, fresh = false, compact = false }) {
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           {perk && <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-sm font-semibold text-primary" data-testid="rsvp-perk"><TicketIcon width="16" height="16" />{perk}</span>}
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm font-semibold text-white/90" data-testid="rsvp-guests" aria-label={n === 1 ? '1 guest' : `${n} guests`}><UserIcon width="16" height="16" />{n}</span>
+          {showPayPref && payPrefLabel(ticket.pay_pref) && <span className="inline-flex items-center rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm font-semibold text-white/90" data-testid="rsvp-pay-pref">{payPrefLabel(ticket.pay_pref)}</span>}
           {ticket.checked_in_at && <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-3 py-1 text-sm font-semibold text-primary" data-testid="rsvp-checked-in"><CheckIcon width="14" height="14" />Checked in</span>}
         </div>
       </div>

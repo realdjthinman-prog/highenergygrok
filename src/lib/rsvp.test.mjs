@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { rsvpOffered, reservePath, ticketPath, ticketUrl, tokenFromScan, validateReserve, validateCapacity, filterGuests, totalsLine, capacityLine, reserveErrorText, perkText, validatePerk, accountPrefill } from './rsvp.js'
+import { rsvpOffered, reservePath, ticketPath, ticketUrl, tokenFromScan, validateReserve, validateCapacity, filterGuests, totalsLine, capacityLine, reserveErrorText, perkText, validatePerk, accountPrefill, payPrefLabel, payTotalsLine } from './rsvp.js'
 import { ticketAction } from './ticketAction.js'
 import { qrPath } from './qr.js'
 import { formFromEvent, editPatch, validateEventForm } from './myEvents.js'
@@ -144,3 +144,12 @@ assert.equal(reserveErrorText('unauthorized', 'Sign in first'), 'Sign in first')
   }
   assert.equal(jsQR(px, side, side)?.data, link, 'jsQR decodes the ticket QR')
 }
+
+// Pay Now / Pay Later
+assert.equal(payPrefLabel('now'), 'Pay Now')
+assert.equal(payPrefLabel('later'), 'Pay Later')
+assert.equal(payPrefLabel(null), '')
+assert.equal(payTotalsLine({ pay_now: 12, pay_later: 30 }), 'Pay Now 12 · Pay Later 30')
+assert.equal(payTotalsLine({ pay_now: 0, pay_later: 0 }), 'Pay Now 0 · Pay Later 0')
+assert.equal(payTotalsLine({ guests: 3 }), '', 'older database without the totals: nothing shown')
+console.log('rsvp pay pref tests passed')

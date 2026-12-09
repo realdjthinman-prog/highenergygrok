@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { accountPrefill, perkText, validateReserve, reserveErrorText, ticketPath } from '../lib/rsvp'
+import { accountPrefill, perkText, validateReserve, reserveErrorText, ticketPath, payPrefLabel } from '../lib/rsvp'
+import PayPrefChoice from './PayPrefChoice'
 import { reserve } from '../lib/rsvpApi'
 import { eventTitle } from '../lib/text'
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
@@ -14,7 +15,7 @@ const mine = (id) => `he-rsvp:${id}`
 const saved = (id) => { try { return localStorage.getItem(mine(id)) || '' } catch { return '' } }
 
 // The compact reserve sheet, docked to the bottom in the gold-glass material of the badge sheet.
-//   form:         the perk (as typed), a guests stepper (− n +), the name prefilled from the account, ONE Confirm.
+//   form:         the perk (as typed), a guests stepper (− n +), the name prefilled from the account, then two chips "Pay Now" | "Pay Later": tapping one reserves (one tap) and records the choice.
 //                 The email is the account's, so there is no email field (it only appears if the account has none).
 //   confirmation: QR, event name, date, perk, guest count. Same content as /ticket/:token.
 export default function ReserveSheet({ ev, onClose, initialDone = null }) {
@@ -27,7 +28,8 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [done, setDone] = useState(initialDone)   // { token, name, party_size } after confirming
+  const [done, setDone] = useState(initialDone)   // { token, name, party_size, pay_pref } after confirming
+  const picked = useRef(null)   // which chip was tapped: 'now' | 'later'
   const panelRef = useRef(null)
   const had = saved(ev?.id)
 
@@ -49,10 +51,11 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
     setErrors(problems)
     if (Object.keys(problems).length) return
     setBusy(true); setError('')
+    const pref = picked.current
     try {
-      const out = await reserve({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '' })
+      const out = await reserve({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', ...(pref ? { pay_pref: pref } : {}) })
       try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
-      setDone({ token: out.token, name: out.name || name.trim(), party_size: out.party_size || party })
+      setDone({ token: out.token, name: out.name || name.trim(), party_size: out.party_size || party, pay_pref: out.pay_pref ?? pref })
     } catch (err) {
       setError(reserveErrorText(err.code, err.message))
     } finally {
@@ -84,6 +87,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               {perk && <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-sm font-semibold text-primary" data-testid="confirmed-perk"><TicketIcon width="16" height="16" />{perk}</span>}
               <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm font-semibold text-white/90" data-testid="confirmed-guests" aria-label={done.party_size === 1 ? '1 guest' : `${done.party_size} guests`}><UserIcon width="16" height="16" />{done.party_size}</span>
+              {payPrefLabel(done.pay_pref) && <span className="inline-flex items-center rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm font-semibold text-white/90" data-testid="confirmed-pay-pref">{payPrefLabel(done.pay_pref)}</span>}
             </div>
           </div>
         ) : (
@@ -123,9 +127,10 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
               </label>
             )}
             {error && <p className="mt-3 text-center text-sm text-red-400" role="alert" data-testid="reserve-error">{error}</p>}
-            <button type="submit" disabled={busy} className="ticket-sheet-get !mt-4 !min-h-[3rem] disabled:opacity-60" data-testid="reserve-confirm">
-              {busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-[#17120a]/30 border-t-[#17120a]" aria-label="Confirming" /> : 'Confirm'}
-            </button>
+            {/* One tap reserves: the tapped chip is the choice (Pay Now / Pay Later). Enter in a field submits with no choice. */}
+            {busy
+              ? <div className="mt-4 flex min-h-[3rem] items-center justify-center" role="status"><span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-primary/30 border-t-primary" aria-label="Confirming" /></div>
+              : <PayPrefChoice mode="submit" onPick={(k) => { picked.current = k }} className="mt-4" />}
           </form>
         )}
       </div>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import RsvpScanner, { canScan } from './RsvpScanner'
 import { getGuests, checkIn } from '../lib/rsvpApi'
-import { filterGuests, tokenFromScan, perkText } from '../lib/rsvp'
+import { filterGuests, tokenFromScan, perkText, payPrefLabel, payTotalsLine } from '../lib/rsvp'
 import { ScanIcon, UsersIcon, CheckIcon, CloseIcon, SearchIcon, ChevronRightIcon } from './Icons'
 
 const input = 'min-h-[44px] w-full rounded-control bg-raised px-3 text-base'
@@ -18,7 +18,7 @@ export default function RsvpGuests({ ev }) {
   const [scanning, setScanning] = useState(false)
   const [busy, setBusy] = useState('')
   const [listOpen, setListOpen] = useState(false)
-  const [result, setResult] = useState(null)   // { tone: 'ok'|'warn'|'bad', text, perk }
+  const [result, setResult] = useState(null)   // { tone: 'ok'|'warn'|'bad', text, perk, pay }
 
   const load = useCallback(async () => {
     try { setData(await getGuests(ev.id)); setError('') } catch (e) { setError(e.status === 403 ? 'Only the event’s owner or an admin can see the guest list.' : e.message || 'Could not load the guest list') }
@@ -38,9 +38,10 @@ export default function RsvpGuests({ ev }) {
       const out = await checkIn(token, { undo, eventId: ev.id })
       apply(out)
       const who = `${out.name} · ${out.party_size === 1 ? '1 guest' : `${out.party_size} guests`}`
-      if (out.status === 'already_checked_in') setResult({ tone: 'warn', text: `Already checked in: ${who}`, perk: perkText(out.rsvp_perk) })
+      const pay = payPrefLabel(out.pay_pref)
+      if (out.status === 'already_checked_in') setResult({ tone: 'warn', text: `Already checked in: ${who}`, perk: perkText(out.rsvp_perk), pay })
       else if (out.status === 'undone') setResult({ tone: 'warn', text: `Check-in undone: ${who}`, perk: '' })
-      else setResult({ tone: 'ok', text: `Checked in: ${who}`, perk: perkText(out.rsvp_perk) })
+      else setResult({ tone: 'ok', text: `Checked in: ${who}`, perk: perkText(out.rsvp_perk), pay })
     } catch (e) {
       setResult({ tone: 'bad', text: e.status === 404 ? 'No reservation with that code' : e.message || 'Could not check in', perk: '' })
     }
@@ -67,6 +68,7 @@ export default function RsvpGuests({ ev }) {
           <span className="text-primary">{checked}</span><span className="text-white/40"> / </span>{total}
         </p>
         <div className="mx-auto mt-2 h-1 w-40 overflow-hidden rounded-full bg-white/10" aria-hidden="true"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${total ? Math.round((checked / total) * 100) : 0}%` }} /></div>
+        {payTotalsLine(data?.totals) && <p className="mt-3 text-sm font-semibold tabular-nums text-white/80" data-testid="rsvp-pay-totals">{payTotalsLine(data.totals)}</p>}
       </div>
 
       {scanning
@@ -89,6 +91,7 @@ export default function RsvpGuests({ ev }) {
         <p className={`rounded-control p-3 text-center text-sm font-medium ${tone[result.tone]}`} role="status" data-testid="rsvp-result">
           {result.text}
           {result.perk && <span className="mt-1 block text-xs font-semibold" data-testid="rsvp-result-perk">{result.perk}</span>}
+          {result.pay && <span className="mt-1 block text-xs font-semibold" data-testid="rsvp-result-pay">{result.pay}</span>}
         </p>
       )}
 
@@ -120,6 +123,7 @@ export default function RsvpGuests({ ev }) {
               {shown.map(g => (
                 <li key={g.token} className="flex items-center gap-3 py-2" data-testid="rsvp-guest">
                   <p className="min-w-0 flex-1 truncate font-medium">{g.name}</p>
+                  {payPrefLabel(g.pay_pref) && <span className="shrink-0 rounded-full border border-white/15 px-2 py-0.5 text-xs font-semibold text-white/70" data-testid="rsvp-guest-pay-pref">{payPrefLabel(g.pay_pref)}</span>}
                   <span className="inline-flex shrink-0 items-center gap-1 text-sm tabular-nums text-white/60"><UsersIcon width="14" height="14" />{g.party_size}</span>
                   <button type="button" disabled={busy === g.token} onClick={() => run(g.token, !!g.checked_in_at)} aria-pressed={!!g.checked_in_at}
                     aria-label={g.checked_in_at ? `Undo check-in for ${g.name}` : `Check in ${g.name}`}

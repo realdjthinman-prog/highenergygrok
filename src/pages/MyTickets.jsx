@@ -67,7 +67,7 @@ export default function MyTickets() {
           )
         })}
       </div>
-      {open && <TicketQrSheet ticket={open} onClose={() => setOpen(null)} />}
+      {open && <TicketQrSheet ticket={open} onClose={() => setOpen(null)} onPayPref={(token, k) => setList(l => (l || []).map(t => (t.token === token ? { ...t, pay_pref: k } : t)))} />}
     </div>
   )
 }
