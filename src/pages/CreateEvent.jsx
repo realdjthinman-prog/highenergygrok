@@ -964,7 +964,7 @@ export default function CreateEvent() {
                 <button type="button" onClick={() => nav('/import')} className="px-6 py-3 bg-raised rounded-control">Back to import</button>
               </div>
             </>
-          ) : (
+          ) : flagSheet ? null : (
             <CreateStatusSheet
               testId="read-error"
               kind={readErr?.kind || 'failed'}
