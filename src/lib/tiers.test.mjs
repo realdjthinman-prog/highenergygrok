@@ -28,4 +28,10 @@ assert.equal(formatTier({ name: 'EARLY BIRD', price: 15 }), 'EARLY BIRD ($15)', 
 assert.equal(formatTier({ name: 'General Admission', price: 25 }), 'General Admission ($25)')
 assert.equal(formatTier({ name: '', price: 0 }), 'Free')
 assert.equal(formatTier({ name: '', price: null }), 'price not listed')
+// contract v1.1 §3.1: cleanTiers keeps the per-tier `discount` (dollars off) when it is real, and drops it when it isn't
+assert.deepEqual(cleanTiers([{ name: 'GA', price: 20, discount: 5 }]), [{ name: 'GA', price: 20, discount: 5 }], 'discount survives cleanTiers')
+assert.deepEqual(cleanTiers([{ name: 'GA', price: 20, discount: '5' }]), [{ name: 'GA', price: 20, discount: 5 }], 'typed text becomes a number')
+assert.equal(cleanTiers([{ name: 'GA', price: 20, discount: 0 }])[0].discount, undefined, '0 is no discount')
+assert.equal(cleanTiers([{ name: 'GA', price: 20, discount: 25 }])[0].discount, undefined, 'more than the price is dropped')
+assert.equal(cleanTiers([{ name: 'GA', price: null, discount: 5 }])[0].discount, undefined, 'no price, no discount')
 console.log('tiers tests passed')

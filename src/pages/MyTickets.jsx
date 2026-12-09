@@ -11,11 +11,20 @@ import SignInPanel from '../components/SignInPanel'
 import TicketQrSheet from '../components/TicketQrSheet'
 import FlyerImage from '../components/FlyerImage'
 import { supabase } from '../lib/supabase'
+import { engineOn } from '../lib/ticketApi'
+import MySeats from '../components/tix/MySeats'
 
 // /tickets (My Tickets): the signed-in account's reservations, each opening its private ticket page with the QR code.
 // The list comes from /api/rsvp/mine, which only returns reservations whose user_id is the caller. Several tickets for one event are
 // each their own row (own QR); the tier name and guest count tell them apart.
+// On the ticket engine (VITE_TICKET_ENGINE=1, or the dev stub) My Tickets lists seats (MySeats); otherwise the legacy reservation list.
 export default function MyTickets() {
+  const { ready, user } = useAuth()
+  if (engineOn() && ready && user) return <MySeats />
+  return <LegacyMyTickets />
+}
+
+function LegacyMyTickets() {
   const { ready, user } = useAuth()
   const [list, setList] = useState(null)
   const [error, setError] = useState('')

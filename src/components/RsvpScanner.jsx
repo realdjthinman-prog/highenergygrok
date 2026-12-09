@@ -9,13 +9,17 @@ export const canScan = () => typeof navigator !== 'undefined' && !!navigator.med
 const SCAN_EVERY_MS = 180
 const MAX_SIDE = 640   // downscale frames before decoding: faster, and plenty for a QR code
 
-export default function RsvpScanner({ onCode, onClose }) {
+// bare: just the camera (the door screen draws its own frame and has no Stop button); paused: keep the camera, report nothing.
+export default function RsvpScanner({ onCode, onClose, bare = false, paused = false, className = '' }) {
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
   const video = useRef(null)
   const [error, setError] = useState('')
   useEffect(() => {
     let stream, raf, timer, stopped = false, last = '', lastAt = 0
     const report = (v) => {
       const now = Date.now()
+      if (pausedRef.current) return
       if (v && (v !== last || now - lastAt > 4000)) { last = v; lastAt = now; onCode(v) }
     }
     async function start() {
@@ -56,6 +60,10 @@ export default function RsvpScanner({ onCode, onClose }) {
     start()
     return () => { stopped = true; cancelAnimationFrame(raf); clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()) }
   }, [onCode])
+  if (bare) {
+    return error ? <p className="absolute inset-x-3 bottom-3 text-center text-[11px] leading-snug text-white/40" role="alert">Camera off · use the code box</p>
+      : <video ref={video} playsInline muted autoPlay className={`h-full w-full object-cover ${className}`} data-testid="rsvp-scanner" />
+  }
   return (
     <div className="space-y-2" data-testid="rsvp-scanner">
       {error ? <p className="text-sm text-red-400" role="alert">{error}</p> : <video ref={video} playsInline muted autoPlay className="aspect-square w-full rounded-control bg-black object-cover" />}

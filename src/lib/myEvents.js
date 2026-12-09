@@ -44,6 +44,7 @@ export function formFromEvent(ev) {
   f.rsvp_capacity = ev?.rsvp_capacity == null ? '' : String(ev.rsvp_capacity)
   f.rsvp_perk = ev?.rsvp_perk ?? ''
   f.ticket_link_code = ev?.ticket_link_code ?? ''   // High Energy code for the outside ticket link (creator-entered)
+  f.reserve_pay_later = ev?.reserve_pay_later === true
   return f
 }
 
@@ -108,6 +109,9 @@ export function editPatch(ev, rawForm) {
   if ('rsvp_perk' in rawForm && norm(rawForm.rsvp_perk) !== norm(ev?.rsvp_perk)) patch.rsvp_perk = norm(rawForm.rsvp_perk)
   // High Energy code: only sent when it changed (so databases without the column never see the key otherwise)
   if ('ticket_link_code' in rawForm && cleanTicketLinkCode(rawForm.ticket_link_code) !== cleanTicketLinkCode(ev?.ticket_link_code)) patch.ticket_link_code = cleanTicketLinkCode(rawForm.ticket_link_code) || null
+  // "Reserve · pay on use" (events.reserve_pay_later, ticket engine 01_seats_schema): only sent once the column exists on the row, so
+  // saving never fails on a database without the engine SQL.
+  if ('reserve_pay_later' in rawForm && ev && 'reserve_pay_later' in ev && (rawForm.reserve_pay_later === true) !== (ev.reserve_pay_later === true)) patch.reserve_pay_later = rawForm.reserve_pay_later === true
   if (isOff(form.status) && norm(form.status_reason) !== norm(ev?.status_reason)) patch.status_reason = norm(form.status_reason)
   if ('event_date' in patch || 'start_time' in patch || 'end_time' in patch) {
     const date = patch.event_date ?? dayOf(ev?.event_date)
@@ -151,9 +155,9 @@ export function tiersOf(ev) {
   return cleanTiers(t)
 }
 // One editable tier row. id / currency ride along unchanged so an untouched list saves as it was; notes = the "fine print".
-const tierRow = (t) => ({ ...(t.id ? { id: t.id } : {}), name: t.name || '', price: t.price ?? '', ...(t.currency ? { currency: t.currency } : {}), notes: t.notes || '', quantity: t.quantity ?? '' })
+const tierRow = (t) => ({ ...(t.id ? { id: t.id } : {}), name: t.name || '', price: t.price ?? '', ...(t.currency ? { currency: t.currency } : {}), notes: t.notes || '', quantity: t.quantity ?? '', ...(t.discount != null && t.discount !== '' ? { discount: t.discount } : {}) })
 // A new row from "+ Tier" (the owner names it; a flyer-read tier may have only a price).
-export const newTierRow = () => ({ name: '', price: '', notes: '', quantity: '', _new: true })
+export const newTierRow = () => ({ name: '', price: '', notes: '', quantity: '', discount: '', _new: true })
 export function moveTier(tiers, i, by) {
   const list = [...(Array.isArray(tiers) ? tiers : [])]
   const j = i + by
@@ -226,6 +230,8 @@ export function validateEventForm(rawForm) {
     if (p !== '' && p !== null && p !== undefined && !(Number.isFinite(Number(p)) && Number(p) >= 0)) { e.tiers = 'A ticket price must be a number, 0 or more'; break }
     const q = t?.quantity
     if (q !== '' && q !== null && q !== undefined && !(Number.isFinite(Number(q)) && Number(q) > 0)) { e.tiers = 'A ticket quantity must be a number above 0'; break }
+    const d = t?.discount
+    if (d !== '' && d !== null && d !== undefined && !(Number.isFinite(Number(d)) && Number(d) >= 0 && (p === '' || p === null || p === undefined || Number(d) <= Number(p)))) { e.tiers = 'A discount must be 0 or more and not above the price'; break }
   }
   return e
 }

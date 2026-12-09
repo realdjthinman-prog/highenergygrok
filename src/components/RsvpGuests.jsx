@@ -4,6 +4,9 @@ import RsvpScanner, { canScan } from './RsvpScanner'
 import { getGuests, checkIn, getOrders, refundTicket } from '../lib/rsvpApi'
 import { filterGuests, tokenFromScan, perkText, tierChip, payState, money } from '../lib/rsvp'
 import { useAuth } from '../lib/auth'
+import { Link } from 'react-router-dom'
+import { engineOn } from '../lib/ticketApi'
+import { parseTicketQr } from '../lib/ticketEngine'
 import { ScanIcon, UsersIcon, CheckIcon, CloseIcon, SearchIcon, ChevronRightIcon, CardIcon, TicketIcon, RefundIcon } from './Icons'
 
 // 💳 paid by card / 🎟 free reservation, for the door (icons only; never the word "Free")
@@ -79,7 +82,10 @@ export default function RsvpGuests({ ev }) {
 
   const onScan = useCallback((text) => {
     const t = tokenFromScan(text)
-    if (t) run(t); else setResult({ tone: 'bad', text: 'That is not a ticket code', perk: '' })
+    if (t) run(t)
+    // a new live-code ticket (/t/<view_id>#c=...): the Door screen scans those (ticket engine)
+    else if (parseTicketQr(text)?.kind === 'seat') setResult({ tone: 'warn', text: engineOn() ? 'New ticket: scan it on the Door screen' : 'New-style ticket: not live yet', perk: '' })
+    else setResult({ tone: 'bad', text: 'That is not a ticket code', perk: '' })
   }, [run])
 
   const shown = useMemo(() => filterGuests(data?.guests, q), [data, q])
@@ -116,6 +122,11 @@ export default function RsvpGuests({ ev }) {
         )}
       </div>
 
+      {engineOn() && (
+        <Link to={`/door/${encodeURIComponent(ev.id)}`} data-testid="rsvp-door" className="flex min-h-[56px] w-full items-center justify-center gap-3 rounded-2xl bg-brand/15 font-display text-lg font-bold text-brand ring-1 ring-brand/40">
+          <ScanIcon width="26" height="26" /> Door
+        </Link>
+      )}
       {scanning
         ? <RsvpScanner onCode={onScan} onClose={() => setScanning(false)} />
         : canScan()

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { CardIcon, ClipboardIcon, CloseIcon, DollarIcon, HandIcon, LinkIcon, PencilIcon, PercentIcon, PlusIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
+import { CardIcon, ClipboardIcon, CloseIcon, HandIcon, LinkIcon, MinusIcon, PencilIcon, PercentIcon, PlusIcon, SparkleIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
 import { CheckMark, Chip, ErrorText, ModeTabs, Row, Stepper, Switch, bad, fieldCls } from './EditUi'
 import { Hint } from './EditSheets'
 import { useAuth } from '../lib/auth'
 import { getPayConfig, setSellTickets } from '../lib/rsvpApi'
-import { composePerk, parsePerk, tierLine } from '../lib/editRows'
+import { tierLine } from '../lib/editRows'
+import { newTierRow } from '../lib/myEvents'
+import { fromPrice, tierDeal, toCents, usd, validateDiscount } from '../lib/ticketEngine'
 import { cleanTiers, priceOf } from '../lib/tiers'
 import { TICKET_LINK_CODE_MAX } from '../lib/ticketLinkCode'
 
@@ -50,76 +52,127 @@ function TierCards({ tiers, onOpen }) {
   )
 }
 
-// Reservations: independent of how tickets are sold. Free, the guest reserves without paying. An optional discount (the perk, as chips
-// over the same free-text field) and the same limit stepper. Maps onto rsvp_enabled / rsvp_perk / rsvp_capacity: nothing new is stored.
-const LIMITS = ['25', '50', '100']
-function Reservations({ form, set, errors }) {
-  const [kind, setKind] = useState(() => parsePerk(form.rsvp_perk).kind)
-  const parsed = parsePerk(form.rsvp_perk)
-  const pick = (k) => { setKind(k); if (k === 'none') set('rsvp_perk', ''); else if (k !== 'custom') set('rsvp_perk', composePerk(k, k === parsed.kind ? parsed.amount : '')) }
-  const amountKind = kind === 'amount' || kind === 'percent'
-  const amount = amountKind ? (parsed.kind === kind ? parsed.amount : '') : ''
+// "Sell or Reserve" (tix-01): the tiers read off the flyer, editable in place (label, fine print, price), each with an OPTIONAL discount
+// that applies to Pay now and Reserve alike (user, 2026-12-09; saved as ticket_pricing_tiers[i].discount in dollars, API_CONTRACT §3.1/§8).
+// Rows can be added or removed. Never a made-up price: a tier with no price shows "—" and can't be bought until one is typed.
+function TierEditRow({ t, i, onSet, onRemove, error }) {
+  const [showOff, setShowOff] = useState(() => toCents(t.discount) > 0)
+  const deal = tierDeal(t)
+  const offErr = validateDiscount(t.price, t.discount)
   return (
-    <div data-testid="rsvp-fields">
-      <label className="flex min-h-[68px] items-center gap-3 px-3.5 py-2">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-brand"><HandIcon width="20" height="20" /></span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[11px] font-medium uppercase tracking-wide text-white/45">Reservations</span>
-          <span className={`block truncate text-[15px] ${form.rsvp_enabled ? 'text-white' : 'text-white/35'}`}>{form.rsvp_enabled ? (form.rsvp_capacity ? `limit ${form.rsvp_capacity}` : 'no limit') : 'Off'}{form.rsvp_enabled && form.rsvp_perk ? ` · ${form.rsvp_perk}` : ''}</span>
-        </span>
-        <Switch checked={!!form.rsvp_enabled} onChange={v => set('rsvp_enabled', v)} label="Free reservations" testid="rsvp-enabled" />
-      </label>
-      {form.rsvp_enabled && (
-        <div className="space-y-4 px-3.5 pb-4 pt-1">
-          <div>
-            <div className="mb-2 flex items-center gap-2 px-0.5 text-xs font-medium uppercase tracking-wide text-white/45"><UsersIcon width="16" height="16" className="text-brand" />Limit</div>
-            <Stepper value={form.rsvp_capacity} onChange={v => set('rsvp_capacity', v)} ariaLabel="Limit (optional, guests in all)" testid="rsvp-capacity" invalid={!!errors.rsvp_capacity} />
-            <div className="mt-2.5 flex flex-wrap justify-center gap-2">
-              {LIMITS.map(v => <Chip key={v} active={form.rsvp_capacity === v} onClick={() => set('rsvp_capacity', v)}>{v}</Chip>)}
-              <Chip active={form.rsvp_capacity === ''} onClick={() => set('rsvp_capacity', '')} label="No limit">∞</Chip>
-            </div>
-            <ErrorText>{errors.rsvp_capacity}</ErrorText>
-          </div>
-          <div>
-            <div className="mb-2 flex items-center gap-2 px-0.5 text-xs font-medium uppercase tracking-wide text-white/45"><TagIcon width="16" height="16" className="text-brand" />Discount<span className="normal-case tracking-normal text-white/30">optional</span></div>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Discount">
-              <Chip active={kind === 'none'} onClick={() => pick('none')} label="No discount"><CloseIcon width="16" height="16" /></Chip>
-              <Chip active={kind === 'amount'} onClick={() => pick('amount')} label="Dollars off"><DollarIcon width="16" height="16" />off</Chip>
-              <Chip active={kind === 'percent'} onClick={() => pick('percent')} label="Percent off"><PercentIcon width="16" height="16" />off</Chip>
-              <Chip active={kind === 'custom'} onClick={() => pick('custom')} label="Write your own"><PencilIcon width="15" height="15" /></Chip>
-            </div>
-            {amountKind && (
-              <div className="relative mt-2.5">
-                <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-bold text-brand" aria-hidden="true">{kind === 'percent' ? '%' : '$'}</span>
-                <input type="number" inputMode="decimal" min="0" step="any" value={amount} onChange={e => set('rsvp_perk', composePerk(kind, e.target.value))} placeholder="—" aria-label={kind === 'percent' ? 'Percent off' : 'Dollars off'} data-testid="rsvp-discount"
-                  className={`${fieldCls} pl-10 text-lg font-bold ${errors.rsvp_perk ? bad : ''}`} />
-              </div>
-            )}
-            {kind === 'custom' && (
-              <input value={form.rsvp_perk} onChange={e => set('rsvp_perk', e.target.value)} maxLength={120} placeholder="e.g. free entry before 10" aria-label="Perk for reservation holders (optional, paid at the door)" data-testid="rsvp-perk" aria-invalid={errors.rsvp_perk ? 'true' : undefined}
-                className={`${fieldCls} mt-2.5 ${errors.rsvp_perk ? bad : ''}`} />
-            )}
-            <ErrorText>{errors.rsvp_perk}</ErrorText>
-          </div>
+    <div className="rounded-2xl bg-white/[0.06] py-2.5 pl-4 pr-2 ring-1 ring-white/10" data-testid="sell-tier">
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <input value={t.name} onChange={e => onSet(i, 'name', e.target.value)} placeholder="Tier" aria-label="Tier name (as printed)" maxLength={200}
+            className="w-full bg-transparent text-[17px] font-semibold leading-tight text-white outline-none placeholder:text-white/30" />
+          <input value={t.notes || ''} onChange={e => onSet(i, 'notes', e.target.value)} placeholder="fine print" aria-label="Fine print" maxLength={200}
+            className="w-full truncate bg-transparent text-[12.5px] text-white/50 outline-none placeholder:text-white/25" />
         </div>
-      )}
+        <label className={`flex h-10 w-[78px] shrink-0 items-center rounded-full bg-brand/15 px-3 ring-1 ${error ? 'ring-red-400/80' : 'ring-brand/35'}`}>
+          <span className="text-[14px] font-bold text-brand/70" aria-hidden="true">$</span>
+          <input type="number" inputMode="decimal" min="0" step="any" value={t.price ?? ''} onChange={e => onSet(i, 'price', e.target.value)} placeholder="—" aria-label={`Price for ${t.name || 'this tier'}`}
+            className="w-full min-w-0 bg-transparent text-[17px] font-bold text-brand outline-none placeholder:text-brand/40" data-testid="sell-tier-price" />
+        </label>
+        <button type="button" onClick={() => onRemove(i)} aria-label={`Remove ${t.name || 'tier'}`} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/45"><MinusIcon width="20" height="20" /></button>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+        {showOff ? (
+          <>
+            <label className={`flex h-9 shrink-0 items-center gap-0.5 rounded-full bg-white/10 pl-2.5 pr-2.5 text-[14px] font-semibold ring-1 ${offErr ? 'ring-red-400/70' : 'ring-transparent'}`}>
+              <PercentIcon width="16" height="16" className="text-brand" /><span className="text-brand">$</span>
+              <input type="number" inputMode="decimal" min="0" step="any" value={t.discount ?? ''} onChange={e => onSet(i, 'discount', e.target.value)} placeholder="0" autoFocus={!t.discount}
+                aria-label={`Discount for ${t.name || 'this tier'}, dollars off`} style={{ width: `${Math.max(1, String(t.discount ?? '').length) + 0.4}ch` }} className="min-w-[1.4ch] bg-transparent outline-none" data-testid="sell-tier-discount" />
+              <span>off</span>
+            </label>
+            {deal && deal.off > 0 && !offErr && <span className="min-w-0 text-[12.5px] leading-tight text-white/50" title="The same price whether they pay now or reserve">→ <b className="text-white">{usd(deal.net)}</b> either way</span>}
+            <button type="button" onClick={() => { onSet(i, 'discount', ''); setShowOff(false) }} aria-label="Remove discount" className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/40"><CloseIcon width="16" height="16" /></button>
+          </>
+        ) : (
+          <button type="button" onClick={() => setShowOff(true)} disabled={toCents(t.price) === null || toCents(t.price) === 0} data-testid="sell-tier-add-discount"
+            className="flex h-9 items-center gap-1.5 rounded-full px-3 text-[13.5px] text-brand ring-1 ring-dashed ring-brand/45 disabled:opacity-35">
+            <PercentIcon width="16" height="16" /><span>Discount</span><span className="text-white/35">optional</span>
+          </button>
+        )}
+      </div>
+      {offErr && <p className="mt-1 text-xs text-red-400" role="alert">{offErr}</p>}
     </div>
   )
 }
 
+// RESERVE · PAY ON USE: guests may reserve now and pay later, any time before or at the door (events.reserve_pay_later, API_CONTRACT §8),
+// plus the existing limit (rsvp_capacity). The creator sets both; Sell tickets (card checkout) stays admin-only.
+const LIMITS = ['25', '50', '100']
+function ReserveRow({ form, set, errors }) {
+  const on = !!form.reserve_pay_later
+  const [limitOpen, setLimitOpen] = useState(!!errors.rsvp_capacity)
+  return (
+    <div className="border-t border-white/10" data-testid="reserve-row">
+      <div className="flex min-h-[68px] items-center gap-3 px-3.5 py-2">
+        <button type="button" onClick={() => setLimitOpen(o => !o)} aria-expanded={limitOpen} aria-label="Reserve, pay on use: set the limit" className="flex min-w-0 flex-1 items-center gap-3 text-left" data-testid="reserve-limit-open">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-brand"><HandIcon width="20" height="20" /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] font-medium uppercase tracking-wide text-white/45">Reserve · pay on use</span>
+            <span className={`block truncate text-[15px] ${on ? 'text-white' : 'text-white/35'}`}>{on ? 'pay later' : 'pay now only'} · {form.rsvp_capacity ? `limit ${form.rsvp_capacity}` : 'no limit'}</span>
+          </span>
+        </button>
+        <Switch checked={on} onChange={v => set('reserve_pay_later', v)} label="Reserve, pay on use" testid="reserve-pay-later" />
+      </div>
+      {limitOpen && <div className="px-3.5 pb-3.5">
+        <div className="mb-2 flex items-center gap-2 px-0.5 text-xs font-medium uppercase tracking-wide text-white/45"><UsersIcon width="16" height="16" className="text-brand" />Limit</div>
+        <Stepper value={form.rsvp_capacity} onChange={v => set('rsvp_capacity', v)} ariaLabel="Limit (optional, guests in all)" testid="rsvp-capacity" invalid={!!errors.rsvp_capacity} />
+        <div className="mt-2.5 flex flex-wrap justify-center gap-2">
+          {LIMITS.map(v => <Chip key={v} active={form.rsvp_capacity === v} onClick={() => set('rsvp_capacity', v)}>{v}</Chip>)}
+          <Chip active={form.rsvp_capacity === ''} onClick={() => set('rsvp_capacity', '')} label="No limit">∞</Chip>
+        </div>
+        <ErrorText>{errors.rsvp_capacity}</ErrorText>
+      </div>}
+    </div>
+  )
+}
+
+function SellBody({ form, set, errors, sell, readFromFlyer }) {
+  const tiers = Array.isArray(form.tiers) ? form.tiers : []
+  const onSet = (i, k, v) => set('tiers', tiers.map((t, j) => (j === i ? { ...t, [k]: v } : t)))
+  const onRemove = (i) => set('tiers', tiers.filter((_, j) => j !== i))
+  const test = sell.cfg?.mode === 'test' && <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200" data-testid="sell-test-mode">Test</span>
+  return (
+    <div data-testid="sell-body">
+      <div className="px-3.5 pb-3">
+        <div className="mb-2 flex items-center gap-2 px-0.5 text-[11px] font-medium uppercase tracking-wide text-white/45">
+          <TicketIcon width="15" height="15" className="text-brand" />Tiers
+          {readFromFlyer && <span className="ml-1 inline-flex items-center gap-1 normal-case tracking-normal text-brand/90"><SparkleIcon width="13" height="13" /><span className="text-[11px]">read from flyer</span></span>}
+        </div>
+        <div className="space-y-2">
+          {tiers.map((t, i) => <TierEditRow key={t.id || `n${i}`} t={t} i={i} onSet={onSet} onRemove={onRemove} error={!!errors.tiers} />)}
+          <button type="button" onClick={() => set('tiers', [...tiers, newTierRow()])} aria-label="Add a ticket tier" data-testid="tier-add"
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-brand ring-1 ring-dashed ring-brand/45"><PlusIcon width="20" height="20" /><TicketIcon width="21" height="21" /></button>
+        </div>
+        <ErrorText>{errors.tiers}</ErrorText>
+      </div>
+      {sell.isAdmin && (
+        <Row icon={CardIcon} label="Sell tickets" badge={test} value={sell.cfg?.payments ? (sell.on ? 'Card checkout on' : 'Off · reserve only') : 'Stripe keys not set'} muted={!sell.cfg?.payments || !sell.on}
+          trailing={sell.busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-white" aria-label="Saving" /> : <Switch checked={sell.on} disabled={!sell.cfg?.payments && !sell.on} onChange={sell.flip} label="Sell tickets" testid="sell-tickets-toggle" />} />
+      )}
+      <ReserveRow form={form} set={set} errors={errors} />
+    </div>
+  )
+}
+
+const SellReserveIcon = (p) => <span className="flex items-center gap-1" aria-hidden="true"><CardIcon {...p} width="21" height="21" /><HandIcon {...p} width="21" height="21" /></span>
+
 // The whole Tickets section body: how tickets are sold, what that mode needs, the printed prices, and (independently) reservations.
-export default function TicketsBody({ form, set, errors, mode, onMode, sell, marks, openTiers, readLink, analysed }) {
+export default function TicketsBody({ form, set, errors, mode, onMode, sell, marks, openTiers, readLink, analysed, readTiers = false }) {
   const pasteRef = useRef(null)
   const canPaste = typeof navigator !== 'undefined' && !!navigator.clipboard?.readText
   const paste = async () => { try { const x = await navigator.clipboard.readText(); if (x) set('ticket_url', x.trim()) } catch { /* no permission */ } }
   const noLinkRead = !readLink
   const options = [
     { id: 'link', icon: LinkIcon, label: 'Link' },
-    ...(sell.isAdmin ? [{ id: 'sell', icon: CardIcon, label: 'Sell here', suggested: noLinkRead, disabled: !!sell.cfg && !sell.cfg.payments && !sell.on, busy: sell.busy }] : []),
+    // Sell or Reserve: every owner (creators set tiers, discounts and pay-later); the card-checkout switch inside it is admin-only.
+    { id: 'sell', icon: SellReserveIcon, label: 'Sell or Reserve', suggested: noLinkRead, busy: sell.busy },
     { id: 'prices', icon: TagIcon, label: 'Prices', suggested: noLinkRead },
   ]
   const hasTiers = cleanTiers(form.tiers).length > 0
-  const test = sell.cfg?.mode === 'test' && <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200" data-testid="sell-test-mode">Test</span>
   return (
     <>
       <div className="px-3.5 pb-3 pt-3.5" data-testid="sell-tickets">
@@ -157,19 +210,18 @@ export default function TicketsBody({ form, set, errors, mode, onMode, sell, mar
           </div>
         </div>
       )}
-      {mode === 'sell' && (
+      {mode === 'sell' && <SellBody form={form} set={set} errors={errors} sell={sell} readFromFlyer={readTiers} />}
+      {mode === 'prices' && (
         <div>
-          <Row icon={CardIcon} label="Sell tickets" badge={test} value={sell.cfg?.payments ? 'Online checkout on' : 'Stripe keys not set'} muted={!sell.cfg?.payments}
-            trailing={sell.busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-white" aria-label="Saving" /> : <Switch checked={sell.on} disabled={!sell.cfg?.payments && !sell.on} onChange={sell.flip} label="Sell tickets" testid="sell-tickets-toggle" />} />
+          <TierCards tiers={form.tiers} onOpen={openTiers} />
+          {fromPrice(form.tiers) && <p className="px-4 pb-3 text-[13px] text-white/55" data-testid="prices-preview">Shows <b className="text-brand">{fromPrice(form.tiers)}</b> on the event</p>}
+          <ErrorText>{errors.tiers && <span className="px-3.5">{errors.tiers}</span>}</ErrorText>
         </div>
       )}
-      {(mode === 'prices' || mode === 'sell') ? (
-        <div><TierCards tiers={form.tiers} onOpen={openTiers} /><ErrorText>{errors.tiers && <span className="px-3.5">{errors.tiers}</span>}</ErrorText></div>
-      ) : (
+      {/* An event with an outside ticket link just sends people to that site: no reservations in Link mode (user, 2026-12-09). */}
+      {mode === 'link' && (
         <Row icon={TicketIcon} label="Prices" value={hasTiers ? cleanTiers(form.tiers).map(tierLine).join(' · ') : 'None listed'} muted={!hasTiers} check={!!marks.tiers} problem={!!errors.tiers} onClick={openTiers} testid="row-tiers" />
       )}
-      {/* An event with an outside ticket link just sends people to that site: no reservations block in Link mode (user, 2026-12-09). */}
-      {mode !== 'link' && <Reservations form={form} set={set} errors={errors} />}
     </>
   )
 }

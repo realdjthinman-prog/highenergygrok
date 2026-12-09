@@ -74,9 +74,12 @@ export function summaries(form) {
 // 'sell'   = Sell tickets is on (events.sell_tickets, admin only, saved at once)
 // 'link'   = an online ticket link (events.ticket_url)
 // 'prices' = just the printed prices / tiers (neither of the above)
-export function ticketMode({ sell = false, ticket_url = '', picked = null } = {}) {
+// reserve: booking is on here (rsvp_enabled), which is the "Sell or Reserve" mode even without card checkout.
+export function ticketMode({ sell = false, ticket_url = '', picked = null, reserve = false } = {}) {
   if (sell) return 'sell'
   if (t(ticket_url) || picked === 'link') return 'link'
+  if (picked === 'prices') return 'prices'
+  if (picked === 'sell' || reserve) return 'sell'
   return 'prices'
 }
 
@@ -103,7 +106,7 @@ export function detailsSectionSummary(form) {
 }
 export function ticketsSectionSummary(form, { mode, sell }) {
   const out = []
-  if (mode === 'sell') out.push('Sell here')
+  if (mode === 'sell') out.push(sell === false ? 'Reserve' : 'Sell or Reserve')
   else if (mode === 'link') out.push(linkSummary(form))
   const tiers = cleanTiers(form?.tiers)
   if (tiers.length) out.push(`${tiers.length} tier${tiers.length === 1 ? '' : 's'}`)

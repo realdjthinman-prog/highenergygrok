@@ -22,6 +22,11 @@ import MyCalendar from './pages/MyCalendar'
 import ImportFlyers from './pages/ImportFlyers'
 import Reserve from './pages/Reserve'
 import Ticket from './pages/Ticket'
+import TicketView from './pages/tix/TicketView'
+import Claim from './pages/tix/Claim'
+import PayPage from './pages/tix/PayPage'
+import Door from './pages/tix/Door'
+import { PayLinkList, PayLinkNew, PayLinkDetail } from './pages/tix/PayLinks'
 
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
@@ -52,6 +57,15 @@ export default function App() {
         <Route path="/me/calendar" element={<MyCalendar />} />
         <Route path="/reserve/:id" element={<RequireAuth title="Sign in to reserve" blurb="Reservations are tied to your account, so you can find your ticket again under My Tickets."><Reserve /></RequireAuth>} />
         <Route path="/ticket/:token" element={<Ticket />} />
+        {/* ticket engine (API_CONTRACT §5): the standalone seat page, the claim link, the payer's pay-link page, the door, admin pay links */}
+        <Route path="/t/:id" element={<TicketView />} />
+        <Route path="/claim/:token" element={<Claim />} />
+        <Route path="/pay/:slug" element={<PayPage />} />
+        <Route path="/door/:id" element={<RequireAuth title="Sign in" blurb=""><Door /></RequireAuth>} />
+        <Route path="/door/link/:linkId" element={<RequireAuth title="Sign in" blurb=""><Door /></RequireAuth>} />
+        <Route path="/admin/pay-links" element={<RequireAuth title="Sign in" blurb=""><PayLinkList /></RequireAuth>} />
+        <Route path="/admin/pay-links/new" element={<RequireAuth title="Sign in" blurb=""><PayLinkNew /></RequireAuth>} />
+        <Route path="/admin/pay-links/:id" element={<RequireAuth title="Sign in" blurb=""><PayLinkDetail /></RequireAuth>} />
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />

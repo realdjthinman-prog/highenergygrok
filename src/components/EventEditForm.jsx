@@ -74,18 +74,21 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   const dirty = useMemo(() => { if (JSON.stringify(form) !== first.current) return true; try { return hasChanges(editRequest(ev, form, people)) } catch { return true } }, [ev, form, people])
   const bad = useMemo(() => rowsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {}), [errors, reasonErr])
   const marks = useMemo(() => Object.fromEntries(Object.entries(accuracy.marks).filter(([r]) => !reviewed.has(r))), [accuracy, reviewed])
-  const mode = ticketMode({ sell: sell.on, ticket_url: form.ticket_url, picked })
-  // Link and Sell here never coexist: choosing Sell here clears the outside ticket link (saved with the check), choosing Link turns Sell tickets off.
-  // Turning Sell tickets on also ticks Reservations (rsvp_enabled), because checkout needs it. Sell tickets itself is saved at once, by the admin-only call.
+  const mode = ticketMode({ sell: sell.on, ticket_url: form.ticket_url, picked, reserve: form.rsvp_enabled === true })
+  // Three ways (tix-01): Link (outside site, no reservations) / Sell or Reserve (booking here: rsvp_enabled on, tiers + per-tier discount,
+  // "Reserve · pay on use"; admins also get the card-checkout switch) / Prices (display only, "from $XX"). Link and Sell or Reserve never
+  // coexist: Sell or Reserve clears the outside link (saved with the check); Link or Prices turn booking off. Sell tickets itself is saved
+  // at once by the admin-only call; an admin picking Sell or Reserve on a Stripe-ready site switches it on, as before.
   const pickMode = (m) => {
     if (m === 'sell') {
-      if (!sell.on) sell.flip(true)
+      if (sell.isAdmin && sell.cfg?.payments && !sell.on) sell.flip(true)
       if (form.ticket_url) set('ticket_url', '')
       if (!form.rsvp_enabled) set('rsvp_enabled', true)
-      setPicked(null)
+      setPicked('sell')
       return
     }
     if (sell.on) sell.flip(false)
+    if (form.rsvp_enabled) set('rsvp_enabled', false)
     setPicked(m)
     if (m === 'prices' && form.ticket_url) set('ticket_url', '')
   }
@@ -164,7 +167,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
         </Section>
 
         <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets')}>
-          <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setOpenRow('tiers')} readLink={!!ev.ticket_url} analysed={analysed} />
+          <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setOpenRow('tiers')} readLink={!!ev.ticket_url} analysed={analysed} readTiers={Array.isArray(ev.primary_extracted?.ai?.ticket_pricing_tiers) && ev.primary_extracted.ai.ticket_pricing_tiers.length > 0} />
         </Section>
 
         <Section id="entertainment" icon={MusicIcon} title="Entertainment" summary={entertainmentSummary(form)} open={!!open.entertainment} onToggle={() => toggle('entertainment')} marked={sectionMarked(marks, 'entertainment')} problem={secBad('entertainment')}>

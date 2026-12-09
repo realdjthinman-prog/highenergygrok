@@ -22,6 +22,8 @@ import ShareSheet from './ShareSheet'
 import TicketSheet from './TicketSheet'
 import TicketCodeChip from './TicketCodeChip'
 import ReserveSheet from './ReserveSheet'
+import TierPickerSheet from './tix/TierPickerSheet'
+import { engineOn } from '../lib/ticketApi'
 import { useMyTickets } from '../lib/myTicketsStore'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
@@ -502,7 +504,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
               return (
                 <div className="relative flex min-w-0 flex-1" data-ticket-wrap="">
                   {/* High Energy code for a non-Eventbrite outside link: a small copyable chip floating just above the Tickets pill. */}
-                  {actTicket.codeChip && !ticketOpen && <TicketCodeChip code={actTicket.codeChip} className="absolute bottom-[calc(100%+6px)] right-0 z-10" />}
+                  {actTicket.codeChip && !ticketOpen && !reserveOpen && <TicketCodeChip code={actTicket.codeChip} className="absolute bottom-[calc(100%+6px)] right-0 z-10" />}
                   {isRsvp ? (
                     <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</button>
                   ) : isInternal ? (
@@ -545,7 +547,8 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
           returnFocusRef={shareBtnRef}
         />
       )}
-      {reserveOpen && actEv && user && <ReserveSheet ev={actEv} onClose={closeReserve} />}
+      {/* the ticket engine's picker (Pay now / Reserve) once it is live; the legacy reserve sheet until then */}
+      {reserveOpen && actEv && user && (engineOn() ? <TierPickerSheet ev={actEv} onClose={closeReserve} /> : <ReserveSheet ev={actEv} onClose={closeReserve} />)}
       {signInOpen && !user && <SignInSheet onClose={closeSignIn} />}
     </section>
   )

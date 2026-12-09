@@ -1,5 +1,6 @@
 import { NavLink, Link, useLocation } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
+import { clearTicketKeys } from '../lib/ticketKeys'
 import { EventsIcon, PlusIcon, TicketIcon, UserIcon, CalendarIcon, CalendarCheckIcon } from './Icons'
 import { supabase } from '../lib/supabase'
 import { savedStore } from '../lib/savedStore'
@@ -135,8 +136,23 @@ function SavedSync() {
   return null
 }
 
+// Standalone ticket pages (shared links and the door) have their own header, like the mockups: no top bar or tab bar.
+export const BARE = /^\/(t|claim|pay|door)\//
+// Sign-out clears every cached live-QR secret on this device (API_CONTRACT §4.3).
+function TicketKeysSync() {
+  const { ready, user } = useAuth()
+  const was = useRef(null)
+  useEffect(() => {
+    if (!ready) return
+    if (was.current && !user) clearTicketKeys()
+    was.current = user?.id || null
+  }, [ready, user])
+  return null
+}
+
 export default function AppShell({ children }) {
   const { pathname } = useLocation()
+  const bare = BARE.test(pathname)
   useEffect(() => {
     const root = document.documentElement
     if (pathname === '/') root.setAttribute('data-no-tabbar', '')
@@ -147,16 +163,17 @@ export default function AppShell({ children }) {
     <div className={pathname === '/' ? '' : 'min-h-[100dvh]'}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>
       <SavedSync />
-      <TopBar />
+      <TicketKeysSync />
+      {!bare && <TopBar />}
       {/* key restarts the fade/slide-in on every route change; reduced-motion users get none (see index.css). */}
-      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : 'animate-page-in max-w-5xl px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6'}`}>
+      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : bare ? 'animate-page-in max-w-5xl px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)]' : 'animate-page-in max-w-5xl px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6'}`}>
         {children}
       </main>
       <InstallPrompt />
       <UpdateToast />
       <Toaster />
       <RolesMockBar />
-      <TabBar />
+      {!bare && <TabBar />}
     </div>
   )
 }
