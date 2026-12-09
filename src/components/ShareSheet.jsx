@@ -1,0 +1,35 @@
+import FloatSheet from './FloatSheet'
+import { WhatsAppIcon } from './Icons'
+
+const svg = (d) => (p) => (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" width="26" height="26" aria-hidden="true" {...p}>{d}</svg>)
+const SendIcon = svg(<><path d="M21 3 10.5 13.5" /><path d="M21 3l-6.5 18-4-7.5L3 9.5 21 3Z" /></>)
+const DownloadIcon = svg(<><path d="M12 4v11M8 11l4 4 4-4" /><path d="M5 19h14" /></>)
+const LinkIcon = svg(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1" /></>)
+
+// The ways to send an event out, in a sheet that floats over the screen: Send (native share), Save to Photos (when there is
+// a flyer), Copy link, WhatsApp (name, date, venue and link; the picture card comes from /e/<id>). Icons with one short word.
+// Replaces the arc of bubbles that grew out of the Share pill. Each target runs, then the sheet floats away.
+export default function ShareSheet({ hasFlyer, onFriend, onSave, onCopy, onWhatsApp, onClose, returnFocusRef }) {
+  const items = [
+    { key: 'friend', label: 'Send', aria: 'Send to a friend', Icon: SendIcon, run: onFriend },
+    hasFlyer && { key: 'save', label: 'Save', aria: 'Save to Photos', Icon: DownloadIcon, run: onSave },
+    { key: 'copy', label: 'Copy', aria: 'Copy link', Icon: LinkIcon, run: onCopy },
+    onWhatsApp && { key: 'whatsapp', label: 'WhatsApp', aria: 'Share on WhatsApp', Icon: (p) => <WhatsAppIcon width="26" height="26" {...p} />, run: onWhatsApp },
+  ].filter(Boolean)
+  return (
+    <FloatSheet label="Share" onClose={onClose} testid="share-sheet" dimTestid="share-dim" returnFocusRef={returnFocusRef} scroll={false}>
+      {(close) => (
+        <div id="share-float" role="group" aria-label="Share options" data-testid="share-float" className="flex items-start justify-around gap-1 pb-1 pt-1.5">
+          {items.map((it, i) => (
+            <button key={it.key} type="button" aria-label={it.aria} title={it.aria} data-testid={`float-${it.key}`} style={{ '--i': i }}
+              onClick={() => { it.run(); close() }}
+              className="share-item no-press flex w-[72px] flex-col items-center gap-1.5 text-[11px] font-semibold tracking-wide text-white/80">
+              <span className="share-arc-btn flex items-center justify-center rounded-full text-primary"><it.Icon /></span>
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </FloatSheet>
+  )
+}

@@ -9,7 +9,6 @@ import { eventStatus, formatDateRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { useAuth } from '../lib/auth'
 import { userLabel } from '../lib/authCore'
-import MediaMovePanel from '../components/MediaMovePanel'
 import BadgeRow from '../components/BadgeRow'
 import { listRoleRequests } from '../lib/rolesApi'
 import { adminModerationCounts } from '../lib/moderationApi'
@@ -127,8 +126,6 @@ export default function Profile() {
       <Entertainers />
 
       <ConnectedAccounts />
-
-      {auth.isAdmin && <MediaMovePanel />}
 
       <section className="card overflow-hidden" aria-label="App">
         <Row>
