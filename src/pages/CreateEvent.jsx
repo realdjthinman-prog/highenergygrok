@@ -22,6 +22,9 @@ import { importErrorCode, importErrorText, sourceLabel, platformShort } from '..
 import { useImportStatus, useConnections } from '../lib/useSocialImport'
 import ImportSourcePanel, { ImportSourceBanner, ImportEntry } from '../components/ImportSource'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
+import ContentFlagSheet from '../components/ContentFlagSheet'
+import { flagErrorKind, moderationOf, withModeration } from '../lib/contentFlags'
+import { acceptRules } from '../lib/contentFlagsApi'
 
 // Public anon key (same one as src/lib/supabase.js); not a secret.
 const LINK_IMPORT_ACTIONS = new Set(['created', 'replaced', 'replaced_flyer', 'added_promo'])
@@ -218,6 +221,9 @@ export default function CreateEvent() {
   const [dupHits, setDupHits] = useState([])
   const [result, setResult] = useState(null) // submit_flyer answer that needs the user (duplicate / ask / pending)
   const submitRef = useRef(null) // { args, media } of the last upload, reused for the follow-up choice (no re-upload)
+  // Content flags: the flyer read's moderation (read_id goes back to submit_flyer) and the sheet to show (blocked / review / ...)
+  const modRef = useRef(null)
+  const [flagSheet, setFlagSheet] = useState(null)
   const shaRef = useRef(null) // { file, sha } browser SHA-256 of the picked file (warning only)
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
@@ -322,6 +328,8 @@ export default function CreateEvent() {
   // The analyse-flyer answer -> the form, tiers, people, date notes, matches and the review step. Used by a flyer you pick
   // and by an imported post (/draft returns the same JSON).
   async function applyAnalysis(data) {
+    modRef.current = moderationOf(data)
+    if (modRef.current.level === 'high') { setFlagSheet({ kind: 'blocked', strikes: modRef.current.strikes }); return }
     const nextForm = {
       title: data.title || '',
       event_date: data.event_date || '',
@@ -625,6 +633,7 @@ export default function CreateEvent() {
       // Imported post: track our stored copy on the event through p_event.storage_paths, even when p_fp is null (the
       // submit_flyer wrapper merges it into p_fp.storage_paths). Landing in p_extracted too is harmless.
       if (importCtx?.flyer?.key) args.p_event = { ...args.p_event, storage_paths: [importCtx.flyer.key] }
+      args.p_event = withModeration(args.p_event, modRef.current) // content flags: the server checks this read
       // submit_flyer (signed-in only) decides: new event, already posted, promo flyer for an existing event, or a
       // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
       submitRef.current = {
@@ -638,6 +647,8 @@ export default function CreateEvent() {
       await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {
       const gate = errorCode(err)
+      const flagKind = flagErrorKind(err)
+      if (flagKind) { setFlagSheet({ kind: flagKind }); return }
       if (gate === 'he_cannot_create') auth.refreshAccess?.()
       setError(/^(he_cannot_create|gate_unavailable)$/.test(gate) ? roleErrorText(gate) : /sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
     } finally {
@@ -657,6 +668,12 @@ export default function CreateEvent() {
     if (d.navigate) {
       submitRef.current = null
       setResult(null)
+      // content flags: published hidden for review -> the sheet, then My events (it isn't in the feed yet)
+      if (res?.review) {
+        if (LINK_IMPORT_ACTIONS.has(res.action) && res.event_id && cur.importItemId) await linkItemEvent(cur.importItemId, res.event_id).catch(() => null)
+        setFlagSheet({ kind: 'review', next: '/me/events' })
+        return
+      }
       if (d.toast && !(cur.importItemId && LINK_IMPORT_ACTIONS.has(res?.action))) { // the import branch below shows its own toast
         showToast({
           text: d.title + (d.body ? `. ${d.body}` : ''),
@@ -688,6 +705,19 @@ export default function CreateEvent() {
       return
     }
     setResult(res)
+  }
+
+  // content flags sheet closed: review -> My events; paused -> home; blocked -> pick another flyer (or back to /import)
+  function closeFlagSheet() {
+    const sh = flagSheet
+    setFlagSheet(null)
+    if (sh?.kind === 'review') return nav(sh.next || '/me/events')
+    if (sh?.kind === 'suspended') return nav('/')
+    if (sh?.kind === 'blocked') {
+      modRef.current = null
+      if (importId) return nav('/import')
+      setFile(null); setStep(1)
+    }
   }
 
   async function chooseResult(choice) {
@@ -1046,6 +1076,7 @@ export default function CreateEvent() {
           </div>
         </div>
       )}
+      <ContentFlagSheet sheet={flagSheet} onClose={closeFlagSheet} onAccept={async () => { await acceptRules(); setFlagSheet(null) }} />
     </div>
   )
 }
