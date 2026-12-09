@@ -5,7 +5,8 @@
 --   pay_columns  reservations.pay_status / hold_until / stripe_session_id / stripe_payment_intent / amount_total / amount_refunded /
 --                currency / paid_at / refunded_at exist, with the status check and the one-session-per-reservation index
 --   webhook_log  stripe_events exists, RLS on, no policy, anon and signed-in users have no access
---   free_path    still exactly one rsvp_reserve (uuid, text, text, integer, uuid, text), and it goes through rsvp_book (no free bypass of a paid tier)
+--   free_path    still exactly one rsvp_reserve (uuid, text, text, integer, uuid, text), and it goes through rsvp_book, which keeps the sign-in,
+--                10-per-event, rate-limit and tier rules and adds "no free booking of a priced tier"
 --   checkout     rsvp_checkout_start / _attach / _release, rsvp_pay_lookup, rsvp_stripe_apply, rsvp_set_sell, rsvp_orders exist, service_role only
 --   outputs      rsvp_mine / rsvp_ticket / rsvp_guests / rsvp_checkin return pay_status, check-in refuses refunded tickets; service_role only
 --   locked       RLS on reservations, no policy, anon and signed-in users have no direct access
@@ -31,6 +32,7 @@ select 'ok' as status,
   (select count(*) = 1 from fns where proname = 'rsvp_reserve')
     and exists (select 1 from fns where oid = to_regprocedure('public.rsvp_reserve(uuid,text,text,integer,uuid,text)') and private and def like '%rsvp_book%')
     and exists (select 1 from pg_proc where oid = to_regprocedure('public.rsvp_book(uuid,text,text,integer,uuid,text,boolean)') and prosrc like '%Pay for this ticket%'
+                  and prosrc like '%unauthorized: Sign in first%' and prosrc like '%Up to 10 tickets per event%' and prosrc like '%rate_limited:%' and prosrc like '%rsvp_tier_pick%'
                   and not has_function_privilege('anon', oid, 'execute') and not has_function_privilege('authenticated', oid, 'execute')) as free_path,
   (select count(*) = 7 from fns where proname in ('rsvp_checkout_start', 'rsvp_checkout_attach', 'rsvp_checkout_release', 'rsvp_pay_lookup', 'rsvp_stripe_apply', 'rsvp_set_sell', 'rsvp_orders') and private)
     and exists (select 1 from fns where proname = 'rsvp_stripe_apply' and def like '%stripe_events%' and def like '%charge.refunded%') as checkout,

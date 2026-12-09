@@ -30,7 +30,8 @@ Guests pay by card on **Stripe's own hosted Checkout page**. Card details never 
    ok     | t           | t           | t           | t         | t        | t       | t
    ```
 
-   `check_ticket_tiers.sql` still shows all `t`.
+   The older `check_ticket_tiers.sql` now shows `f` under `one_reserve` and `caps`. That's expected: those rules moved from
+   `rsvp_reserve` into `rsvp_book`, and `free_path` above checks them there.
 3. **Merge** `feat/stripe-checkout`. With no Stripe keys yet, nothing changes for anyone: Sell tickets stays disabled and free RSVP works.
 4. **Stripe + Vercel** (below), then **Redeploy** on Vercel so the function sees the keys.
 
