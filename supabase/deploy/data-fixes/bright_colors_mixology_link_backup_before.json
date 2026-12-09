@@ -1,0 +1,19 @@
+{
+ "note": "Exact event_people row removed by bright_colors_mixology_link_remove.sql (2026-12-09). Mixology Sound is not billed on this flyer; the link came from a removed duplicate event (legacy event 46a70137) during the Dec 4 migration.",
+ "event": { "id": "8707d393-3e6c-48ec-94a4-67aeb721d9d7", "title": "Bright Colors Day Rave After Hours Bashment", "event_date": "2024-09-07" },
+ "event_people": [
+  {
+   "id": "fbf0c79e-e3fa-4c4a-940a-e71d002a93da",
+   "role": "entertainer",
+   "status": "confirmed",
+   "event_id": "8707d393-3e6c-48ec-94a4-67aeb721d9d7",
+   "raw_name": null,
+   "person_id": "9f63f22e-23c8-577c-ad43-d29e46470c54",
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "billing_order": null,
+   "legacy_event_id": "46a70137-11b4-4777-882b-333f8b02a3fb",
+   "source_media_id": null,
+   "legacy_participant_id": "430cf45e-f05d-42bb-9583-5e8acb057466"
+  }
+ ]
+}
