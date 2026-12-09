@@ -20,6 +20,7 @@ import { showToast } from '../lib/toast'
 import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
 import ShareSheet from './ShareSheet'
 import TicketSheet from './TicketSheet'
+import TicketCodeChip from './TicketCodeChip'
 import ReserveSheet from './ReserveSheet'
 import { useMyTickets } from '../lib/myTicketsStore'
 import { heldFor, paidFor } from '../lib/rsvp'
@@ -500,6 +501,8 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
               const isExternal = actTicket.mode === 'link' && actTicket.link.kind === 'external'
               return (
                 <div className="relative flex min-w-0 flex-1" data-ticket-wrap="">
+                  {/* High Energy code for a non-Eventbrite outside link: a small copyable chip floating just above the Tickets pill. */}
+                  {actTicket.codeChip && !ticketOpen && <TicketCodeChip code={actTicket.codeChip} className="absolute bottom-[calc(100%+6px)] right-0 z-10" />}
                   {isRsvp ? (
                     <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</button>
                   ) : isInternal ? (
@@ -510,7 +513,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                     <button type="button" ref={ticketBtnRef} onClick={onTickets} aria-expanded={actTicket.mode === 'sheet' ? ticketOpen : undefined} aria-controls={ticketOpen ? 'ticket-sheet' : undefined} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</button>
                   )}
                   {ticketOpen && actTicket.mode === 'sheet' && (
-                    <TicketSheet tiers={actTicket.tiers} link={actTicket.link} rsvpPath={actTicket.rsvpPath} onReserve={actTicket.rsvp ? openReserve : null} onClose={closeTickets} returnFocusRef={ticketBtnRef} />
+                    <TicketSheet tiers={actTicket.tiers} link={actTicket.link} rsvpPath={actTicket.rsvpPath} onReserve={actTicket.rsvp ? openReserve : null} onClose={closeTickets} returnFocusRef={ticketBtnRef} codeChip={actTicket.codeChip} />
                   )}
                 </div>
               )

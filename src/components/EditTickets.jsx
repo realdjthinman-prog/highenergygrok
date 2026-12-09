@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth'
 import { getPayConfig, setSellTickets } from '../lib/rsvpApi'
 import { composePerk, parsePerk, tierLine } from '../lib/editRows'
 import { cleanTiers, priceOf } from '../lib/tiers'
+import { TICKET_LINK_CODE_MAX } from '../lib/ticketLinkCode'
 
 // Sell tickets (paid checkout by card, Stripe): ADMINS ONLY, saved at once on its own (not part of edit_event, which owners use).
 // Hidden for everyone else; disabled when the Stripe keys are not set on the server. Same rules as before, now chosen as a "Sell here" mode.
@@ -139,6 +140,21 @@ export default function TicketsBody({ form, set, errors, mode, onMode, sell, mar
           </div>
           <ErrorText>{errors.ticket_url}</ErrorText>
           {analysed?.fields.ticket_url != null && <Hint analysed={analysed.fields.ticket_url} current={form.ticket_url} onUse={() => set('ticket_url', analysed.fields.ticket_url)} />}
+          {/* High Energy code (optional, creator-entered): Eventbrite links open with discount=CODE; other outside links show it as a
+              copyable chip next to Tickets. */}
+          <div className="mt-3">
+            <div className="mb-2 flex items-center gap-2 px-0.5 text-xs font-medium uppercase tracking-wide text-white/45"><PercentIcon width="16" height="16" className="text-brand" />High Energy code<span className="normal-case tracking-normal text-white/30">optional</span></div>
+            <div className="relative">
+              <PercentIcon width="19" height="19" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-brand" />
+              <input type="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false} maxLength={TICKET_LINK_CODE_MAX + 1} aria-label="High Energy code (optional)" value={form.ticket_link_code ?? ''}
+                onChange={e => set('ticket_link_code', e.target.value)} placeholder="e.g. HIGHENERGY" aria-invalid={errors.ticket_link_code ? 'true' : undefined}
+                className={`${fieldCls} pl-11 pr-14 ${errors.ticket_link_code ? bad : ''}`} data-testid="ticket-link-code" />
+              {form.ticket_link_code
+                ? <button type="button" onClick={() => set('ticket_link_code', '')} aria-label="Clear High Energy code" className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-white/60"><CloseIcon width="16" height="16" /></button>
+                : null}
+            </div>
+            <ErrorText>{errors.ticket_link_code}</ErrorText>
+          </div>
         </div>
       )}
       {mode === 'sell' && (

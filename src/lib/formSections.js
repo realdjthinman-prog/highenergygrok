@@ -31,7 +31,7 @@ export const FIELD_SECTION = {
   event_date: 'when', end_date: 'when', start_time: 'when', end_time: 'when', dates: 'when',
   venue: 'venue', venue_address: 'venue', city: 'venue', state: 'venue',
   entertainers: 'lineup', promoters: 'lineup', promoter: 'lineup', matches: 'lineup',
-  ticket_url: 'tickets', tiers: 'tickets',
+  ticket_url: 'tickets', tiers: 'tickets', ticket_link_code: 'tickets',
   rsvp_enabled: 'rsvp', rsvp_capacity: 'rsvp', rsvp_perk: 'rsvp',
   age_restriction: 'details', dress_code: 'details', category: 'details', description: 'details',
   status: 'status', status_reason: 'status',

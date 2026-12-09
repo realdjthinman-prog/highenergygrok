@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useSheetPresence } from '../lib/sheetPresence'
 import { tierPriceText } from '../lib/tiers'
 import { CloseIcon, CheckIcon } from './Icons'
+import TicketCodeChip from './TicketCodeChip'
 
 // Printed tier, as printed: the label (name / label) and the price. When the label already carries the price
 // ("FREE BEFORE 10PM", "$10 AFTER") the price is not repeated beside it.
@@ -17,7 +18,7 @@ export function tierRowParts(t) {
 
 // The tiers sheet: a gold-glass bottom sheet (same as the reserve sheet). Each printed tier (2+) is a tap-to-pick row;
 // one action under them: "Get tickets" (link) or the RSVP sheet.
-export default function TicketSheet({ tiers, link, rsvpPath = '', onReserve = null, onClose, returnFocusRef }) {
+export default function TicketSheet({ tiers, link, rsvpPath = '', onReserve = null, onClose, returnFocusRef, codeChip = '' }) {
   useSheetPresence()   // body data-sheet-open / --sheet-top while this sheet is up (shared signal, src/lib/sheetPresence.js)
   const panelRef = useRef(null)
   const [picked, setPicked] = useState(null)
@@ -81,6 +82,7 @@ export default function TicketSheet({ tiers, link, rsvpPath = '', onReserve = nu
             <a href={link.href} target="_blank" rel="noopener noreferrer" onClick={onClose} className="ticket-sheet-get !mt-4" data-testid="ticket-get">Get tickets</a>
           )
         )}
+        {codeChip && hasLink && link.kind !== 'internal' && <div className="mt-2 flex justify-center"><TicketCodeChip code={codeChip} /></div>}
         {rsvpPath && !hasLink && (
           onReserve
             ? <button type="button" onClick={() => { onClose(); onReserve() }} className="ticket-sheet-get !mt-4" data-testid="ticket-reserve">Reserve</button>
