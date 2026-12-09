@@ -71,12 +71,13 @@ export async function signInWithPassword(client, email, password) {
   if (error) throw new Error(friendlyAuthError(error))
 }
 
-export async function signUpWithPassword(client, email, password, origin) {
+export async function signUpWithPassword(client, email, password, origin, next) {
   if (!isEmail(email)) throw new Error('Enter your email address.')
   if (String(password || '').length < MIN_PASSWORD_LENGTH) throw new Error(`Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`)
   const { data, error } = await client.auth.signUp({
     email: trimEmail(email), password,
-    options: { emailRedirectTo: `${originOf(origin)}/signin` },
+    // `next`: where to land after confirming the email (e.g. back on the reserve page). /signin reads it and goes on.
+    options: { emailRedirectTo: next ? authRedirectUrl(origin, next) : `${originOf(origin)}/signin` },
   })
   if (error) throw new Error(friendlyAuthError(error))
   // Supabase may return a user with no identities when the email is already registered.

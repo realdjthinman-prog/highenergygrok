@@ -29,11 +29,25 @@ assert.deepEqual([a.mode, a.rsvp, a.rsvpPath], ['link', false, ''], 'a ticket li
 a = ticketAction({ ...base, rsvp_enabled: true, ticket_price: 0 })
 assert.equal(a.label, '', 'a bare 0 is not Free')
 a = ticketAction({ ...base, rsvp_enabled: true, ticket_price: 10 })
-assert.deepEqual([a.mode, a.label], ['rsvp', ''], 'no price on the RSVP pill')
+assert.deepEqual([a.mode, a.label], ['rsvp', '$10'])
 a = ticketAction({ ...base, rsvp_enabled: true, ticket_pricing_tiers: [{ name: 'GA', price: 10 }, { name: 'VIP', price: 30 }] })
 assert.deepEqual([a.mode, a.rsvp, a.rsvpPath], ['sheet', true, '/reserve/e1'], 'two printed tiers: the sheet, with Reserve inside it')
 a = ticketAction({ ...base, ticket_price: 12, rsvp_enabled: false })
 assert.deepEqual([a.mode, a.label], ['noop', '$12'], 'events without RSVP behave exactly as before')
+
+// --- the words on the pill: RSVP / Tickets plus the perk or the printed price ---
+const pt = (ev) => ticketAction(ev, '').pillText
+assert.equal(pt({ ...base, rsvp_enabled: true }), 'RSVP', 'no perk, no price')
+assert.equal(pt({ ...base, rsvp_enabled: true, rsvp_perk: '$5 off at the door' }), 'RSVP · $5 off at the door', 'perk as typed')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 20 }), 'RSVP · $20', 'no perk, flyer printed a price')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 20, rsvp_perk: '$5 off at the door' }), 'RSVP · $5 off at the door', 'the perk wins over the price')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 0 }), 'RSVP', 'a bare 0 is not Free')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_price: 0, ticket_price_raw: 'FREE B4 11' }), 'RSVP · Free', 'the flyer says FREE')
+assert.equal(pt({ ...base, rsvp_enabled: true, ticket_pricing_tiers: [{ name: 'GA', price: 10 }, { name: 'VIP', price: 30 }] }), 'RSVP · $10', 'cheapest printed tier')
+assert.equal(pt({ ...base, ticket_url: 'https://posh.vip/x' }), 'Tickets', 'external link, no price')
+assert.equal(pt({ ...base, ticket_url: 'https://posh.vip/x', ticket_price: 20 }), 'Tickets · $20', 'external link with printed price')
+assert.equal(pt({ ...base, ticket_url: 'https://posh.vip/x', ticket_price: 20, rsvp_perk: '$5 off' }), 'Tickets · $20', 'an external link never shows the reservation perk')
+assert.equal(pt({ ...base, ticket_price: 12 }), 'Tickets · $12')
 
 // --- paths ---
 assert.equal(reservePath('a b'), '/reserve/a%20b')
@@ -115,3 +129,18 @@ assert.deepEqual(accountPrefill({ email: 'ada@example.com', user_metadata: { nam
 assert.deepEqual(accountPrefill({ email: 'ada@example.com' }), { name: '', email: 'ada@example.com' }, 'no name on the account: the name field stays empty, never the email')
 assert.deepEqual(accountPrefill(null), { name: '', email: '' })
 assert.equal(reserveErrorText('unauthorized', 'Sign in first'), 'Sign in first')
+
+// --- jsQR reads the QR that the ticket page draws (the fallback scanner on iPhone) ---
+{
+  const jsQR = (await import('jsqr')).default
+  const { qrPath } = await import('./qr.js')
+  const link = `https://highenergygrok.vercel.app/ticket/${TOKEN}`
+  const q = qrPath(link)
+  const scale = 6, side = q.size * scale
+  const px = new Uint8ClampedArray(side * side * 4).fill(255)
+  for (const m of q.d.matchAll(/M(\d+) (\d+)h(\d+)v1h-\d+z/g)) {
+    const x0 = +m[1], y0 = +m[2], w = +m[3]
+    for (let y = y0 * scale; y < (y0 + 1) * scale; y++) for (let x = x0 * scale; x < (x0 + w) * scale; x++) { const i = (y * side + x) * 4; px[i] = px[i + 1] = px[i + 2] = 0 }
+  }
+  assert.equal(jsQR(px, side, side)?.data, link, 'jsQR decodes the ticket QR')
+}
