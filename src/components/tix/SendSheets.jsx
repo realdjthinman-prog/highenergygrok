@@ -58,34 +58,6 @@ export function SendSheet({ seat, onClose, onSent, onShareFallback }) {
   )
 }
 
-// "Pay first to send" (tix-08): an unpaid (reserved) seat can't be sent; paying unlocks Send. Or keep it and pay at the door.
-export function PayFirstSheet({ seat, onClose, door = false }) {
-  return (
-    <FloatSheet label="Pay first to send" onClose={onClose} testid="pay-first-sheet">
-      <div className="pb-1">
-        <div className="mb-3 flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand/90 text-brand-fg"><LockIcon width="21" height="21" /></span>
-          <p className="font-display text-[19px] font-semibold">Pay first to send</p>
-        </div>
-        <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] p-3 ring-1 ring-white/10">
-          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 text-white/70"><QrIcon width="22" height="22" /></span>
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5 font-semibold">Ticket {seat.seat_label}{seat.tier?.name && <Chip>{seat.tier.name}</Chip>}</span>
-            {Number(seat.discount_cents) > 0 && <span className="block text-[12px] text-white/50"><s>{usd(seat.price_cents)}</s> · {usd(seat.discount_cents)} off</span>}
-          </span>
-          <span className="font-display text-[22px] font-bold text-brand">{usd(seat.owes_cents)}</span>
-        </div>
-        <p className="my-3 flex items-start gap-3 text-[14px] text-white/65"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-brand"><ShareIcon width="16" height="16" /></span><span className="pt-1">{door ? 'Unpaid tickets can’t be sent. Pay at the door first.' : 'Unpaid tickets can’t be sent. Paying unlocks Send.'}</span></p>
-        {door
-          ? <p className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-brand/12 text-[16px] font-bold text-brand ring-1 ring-brand/40"><ClockIcon width="17" height="17" />{Number(seat.owes_cents) > 0 ? `Pay ${usd(seat.owes_cents)} at the door` : 'Pay at the door'}</p>
-          : <><PayButton seats={[seat]} cents={seat.owes_cents} />
-            <p className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-white/50"><ClockIcon width="13" height="13" />Or keep it and pay at the door</p></>}
-      </div>
-    </FloatSheet>
-  )
-}
-
-// Pay reserved seats later (§6.4): Stripe Checkout, back to /t/<view_id>?paid=1.
 export function PayButton({ seats, cents, label, className = '' }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

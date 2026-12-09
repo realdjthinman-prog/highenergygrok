@@ -5,11 +5,11 @@ import FloatSheet from '../FloatSheet'
 import { showToast } from '../../lib/toast'
 import { seatView, usd } from '../../lib/ticketEngine'
 import { Chip, evWhen } from './TixUi'
-import { SendSheet, PayFirstSheet, PayButton } from './SendSheets'
+import { SendSheet, PayButton } from './SendSheets'
 import { usePayAtDoor, withDoor } from '../../lib/usePayAtDoor'
 import FlyerImage from '../FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
-import { TicketIcon, QrIcon, ShareIcon, CheckIcon, HandIcon, ClockIcon, InfoIcon, ChevronRightIcon, CloseIcon } from '../Icons'
+import { TicketIcon, QrIcon, ShareIcon, CheckIcon, HandIcon, ClockIcon, ChevronRightIcon, CloseIcon } from '../Icons'
 
 // My Tickets on the ticket engine (tix-03): one row per SEAT (one person, one QR), grouped under its event. A paid seat has its share
 // button (send to a friend); a reserved one shows "Pay $15 · $5 off" and can't be sent until paid. Tap a seat -> /t/<view_id>.
@@ -18,7 +18,7 @@ export default function MySeats() {
   const [when, setWhen] = useState('upcoming')
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
-  const [sheet, setSheet] = useState(null)   // { kind: 'send'|'payfirst', seat }
+  const [sheet, setSheet] = useState(null)   // { kind: 'send', seat }
   const load = () => { setData(null); setError(''); getMine(when).then(setData, e => { setData({ seats: [] }); setError(ticketErrorText(e)) }) }
   useEffect(load, [when]) // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => {
@@ -30,8 +30,7 @@ export default function MySeats() {
     }
     return [...m.values()]
   }, [data])
-  const anyReserved = (data?.seats || []).some(s => s.status === 'reserved')
-  const onShare = (s, v) => { if (v.canSend) setSheet({ kind: 'send', seat: s }); else if (v.sendBlock === 'unpaid') setSheet({ kind: 'payfirst', seat: s, door: !!v.payAtDoor }) }
+  const onShare = (s, v) => { if (v.shareMode === 'send') setSheet({ kind: 'send', seat: s }) }
   return (
     <div className="mx-auto max-w-md pb-8" data-testid="my-seats">
       <div className="mb-4 flex items-center gap-3">
@@ -64,10 +63,8 @@ export default function MySeats() {
           </section>
         ))}
       </div>
-      {anyReserved && <p className="mt-8 flex items-start gap-2.5 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/55 ring-1 ring-white/10"><InfoIcon width="16" height="16" className="mt-0.5 shrink-0 text-brand" />Reserved seats can be sent once they’re paid.</p>}
       {sheet?.kind === 'send' && <SendSheet seat={sheet.seat} onClose={() => setSheet(null)} onSent={() => load()} />}
       {sheet?.kind === 'cancel' && <CancelSeatSheet seat={sheet.seat} onClose={() => setSheet(null)} onDone={() => { setSheet(null); load() }} />}
-      {sheet?.kind === 'payfirst' && <PayFirstSheet seat={sheet.seat} door={sheet.door} onClose={() => setSheet(null)} />}
     </div>
   )
 }
@@ -87,9 +84,9 @@ function SeatRow({ seat, onOpen, onShare, onCancel }) {
             {v.chip && <span className="mt-1 block"><Chip tone={v.chip.tone} icon={chipIcon}>{v.chip.text}</Chip></span>}
           </span>
         </button>
-        {!out && (v.canSend || v.sendBlock === 'unpaid')
-          ? <button type="button" onClick={() => onShare(seat, v)} aria-label={v.canSend ? 'Send to a friend' : 'Pay first to send'} data-testid="seat-share"
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${v.canSend ? 'bg-brand/15 text-brand ring-1 ring-brand/35' : 'bg-white/[0.07] text-white/55'}`}><ShareIcon width="18" height="18" /></button>
+        {!out && (v.shareMode !== 'off' || reserved)
+          ? <button type="button" onClick={() => onShare(seat, v)} disabled={v.shareMode === 'off'} aria-label="Send to a friend" data-testid="seat-share" data-share={v.shareMode}
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full disabled:opacity-40 ${v.shareMode !== 'off' ? 'bg-brand/15 text-brand ring-1 ring-brand/35' : 'bg-white/[0.07] text-white/55'}`}><ShareIcon width="18" height="18" /></button>
           : !out && <ChevronRightIcon width="18" height="18" className="text-white/35" />}
       </div>
       {v.payAtDoor && seat.actions?.cancel && (

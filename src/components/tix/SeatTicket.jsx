@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import LiveQr, { useOnline } from './LiveQr'
 import QrCode from '../QrCode'
 import FlyerImage from '../FlyerImage'
-import { SendSheet, PayFirstSheet, PayButton, ShareFallbackSheet } from './SendSheets'
+import { SendSheet, PayButton, ShareFallbackSheet } from './SendSheets'
 import { ActionDot, Chip, FlyerBand, Perforation, RoundBtn, evWhen, timeIn, whenPaid } from './TixUi'
 import { BackIcon, CalendarPlusIcon, CalendarIcon, CalendarXIcon, ClapperboardIcon, ExternalIcon, ShareIcon, LinkIcon, HourglassIcon, UndoIcon, ClockIcon, QrIcon, ArrowInIcon, RefreshIcon, RefundIcon, CloseIcon, BanIcon, CheckIcon, WifiOffIcon, TicketIcon, ZapIcon, InfoIcon, LockIcon, HandIcon } from '../Icons'
 import { flyerSrc } from '../../lib/flyer'
@@ -26,7 +26,7 @@ const STRIP_ICON = { refund: RefundIcon, ban: BanIcon, calendar: CalendarXIcon }
 export default function SeatTicket({ seat: initial, access = '', onBack, standalone = false }) {
   const nav = useNavigate()
   const [seat, setSeat] = useState(initial)
-  const [sheet, setSheet] = useState('')   // '' | 'send' | 'payfirst' | 'share'
+  const [sheet, setSheet] = useState('')   // '' | 'send' | 'share'
   const [shareData, setShareData] = useState(null)
   const [busy, setBusy] = useState(false)
   const [qrState, setQrState] = useState('loading')
@@ -49,12 +49,11 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
       const how = await shareLink(p); if (how === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })
     } catch (e) { showToast({ text: ticketErrorText(e) }) }
   }
-  const onSend = () => { if (!online) showToast({ text: 'Sending needs a connection', ms: 2500 }); else if (v.canSend) setSheet('send'); else if (v.sendBlock === 'unpaid') setSheet('payfirst'); else showToast({ text: SEND_BLOCK_TEXT[v.sendBlock] || 'Can’t be sent', ms: 2500 }) }
+  const onSend = () => { if (!online) showToast({ text: 'Sending needs a connection', ms: 2500 }); else if (v.shareMode === 'send') setSheet('send'); else if (v.sendBlock === 'unpaid') return; else showToast({ text: SEND_BLOCK_TEXT[v.sendBlock] || 'Can’t be sent', ms: 2500 }) }
   const shareEvent = () => shareLink({ title: ev.title, url: `${window.location.origin}/e/${ev.id}` })
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const sheets = (<>
     {sheet === 'send' && <SendSheet seat={seat} onClose={() => setSheet('')} onSent={(s) => s && setSeat(s)} onShareFallback={(p) => { setShareData(p); setSheet('share') }} />}
-    {sheet === 'payfirst' && <PayFirstSheet seat={seat} door={!!v.payAtDoor} onClose={() => setSheet('')} />}
     {sheet === 'share' && shareData && <ShareFallbackSheet seat={seat} payload={shareData} onClose={() => setSheet('')} />}
   </>)
 
@@ -183,7 +182,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
           <div className="space-y-2 px-4 pb-4 pt-3">
             <div className="flex h-14 items-center justify-center gap-2.5 rounded-2xl bg-brand/12 text-[18px] font-bold text-brand ring-1 ring-brand/40" data-testid="pay-at-door"><HandIcon width="22" height="22" />{Number(v.payCents) > 0 ? `Pay ${usd(v.payCents)} at the door` : 'Pay at the door'}</div>
             <div className="flex justify-center gap-5 pt-1">
-              <ActionDot icon={ShareIcon} label="Send" onClick={onSend} testid="send" />
+              <ActionDot icon={ShareIcon} label="Send" disabled={v.shareMode === 'off'} onClick={onSend} testid="send" />
               <ActionDot icon={LinkIcon} label="Event" onClick={shareEvent} />
             </div>
           </div>
@@ -191,13 +190,13 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
           <div className="space-y-2 px-4 pb-4 pt-3">
             <PayButton seats={[seat]} cents={v.payCents} label={`Pay ${usd(v.payCents)}${v.offCents ? ` · ${usd(v.offCents)} off` : ''}`} />
             <div className="flex justify-center gap-5 pt-1">
-              <ActionDot icon={ShareIcon} label="Send" onClick={onSend} testid="send" />
+              <ActionDot icon={ShareIcon} label="Send" disabled={v.shareMode === 'off'} onClick={onSend} testid="send" />
               <ActionDot icon={LinkIcon} label="Event" onClick={shareEvent} />
             </div>
           </div>
         ) : (
           <div className="flex justify-center gap-4 px-4 pb-4 pt-3">
-            <ActionDot icon={ShareIcon} label="Send" active={v.canSend && !sendOff} disabled={sendOff || (!v.canSend && v.sendBlock !== 'unpaid')} onClick={onSend} testid="send" />
+            <ActionDot icon={ShareIcon} label="Send" active={v.canSend && !sendOff} disabled={sendOff || v.shareMode === 'off'} onClick={onSend} testid="send" />
             <ActionDot icon={LinkIcon} label="Event" onClick={shareEvent} />
             {cal}
             {standalone && <ActionDot icon={TicketIcon} label="My Tickets" onClick={() => nav('/tickets')} />}
