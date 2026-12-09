@@ -44,7 +44,7 @@ import { FEED_SNAP_DURATION as SNAP_DURATION, FEED_RELEASE_DURATION as RELEASE_D
 
 const NO_VERIFIED = { people: new Set() }
 
-export default function EventSwiper({ events, focusId, onEventChanged, onCurrentEvent }) {
+export default function EventSwiper({ events, focusId, onEventChanged }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
     const f = focusId ? events.findIndex(e => e.id === focusId) : -1
@@ -207,8 +207,6 @@ export default function EventSwiper({ events, focusId, onEventChanged, onCurrent
   }, [prev, next, flyer, editing])
 
   const cur = events[selected]
-  // Tell the page which event is on screen (pull-to-refresh reopens on it). Only when the selection changes.
-  useEffect(() => { if (cur?.id) onCurrentEvent?.(cur.id) }, [cur?.id, onCurrentEvent]) // eslint-disable-line react-hooks/exhaustive-deps
   const curStatus = cur ? eventStatus(cur, now) : 'upcoming'
   const tabs = useMemo(() => buildTabs(events, now), [events, now])
 

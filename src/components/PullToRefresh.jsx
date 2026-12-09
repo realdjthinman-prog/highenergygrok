@@ -14,7 +14,7 @@ const overlayOpen = () => !!document.body.dataset.sheetOpen
 // The indicator is a small glass circle (same material as the floating search / menu buttons) with a refresh arrow, no text.
 // It follows the finger with resistance, is "armed" past THRESHOLD, spins while loading and floats back up when done.
 // All movement is written straight to the element's style (no React state), so a pull never re-renders the carousel.
-const PullToRefresh = forwardRef(function PullToRefresh({ onRefresh, currentIdRef }, ref) {
+const PullToRefresh = forwardRef(function PullToRefresh({ onRefresh }, ref) {
   const indRef = useRef(null)
   const iconRef = useRef(null)
   const busy = useRef(false)
@@ -81,7 +81,7 @@ const PullToRefresh = forwardRef(function PullToRefresh({ onRefresh, currentIdRe
       ind.classList.remove('is-armed')
       paint(SETTLE_Y - 44, { animate: true })
       const started = Date.now()
-      try { await onRefresh(currentIdRef?.current ?? null) } catch { /* the list keeps what it had */ }
+      try { await onRefresh() } catch { /* the list keeps what it had */ }
       const wait = Math.max(0, MIN_SPIN_MS - (Date.now() - started))
       setTimeout(() => {
         phase = 'done'
@@ -105,7 +105,7 @@ const PullToRefresh = forwardRef(function PullToRefresh({ onRefresh, currentIdRe
       root.removeEventListener('touchend', onEnd)
       root.removeEventListener('touchcancel', onCancel)
     }
-  }, [onRefresh, currentIdRef])
+  }, [onRefresh])
 
   return (
     <>
