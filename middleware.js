@@ -62,7 +62,8 @@ export async function fetchEvent(id, fetchImpl = fetch) {
     if (!res.ok) return null
     const rows = await res.json()
     const ev = Array.isArray(rows) && rows[0] ? rows[0] : null
-    return ev && (ev.status === 'removed' || ev.removed_at) ? null : ev // a removed event shares like a missing one
+    // a removed or admin-hidden event shares like a missing one (generic card + noindex). An archived one still previews: its link works.
+    return ev && (ev.status === 'removed' || ev.removed_at || ev.is_hidden === true) ? null : ev
   } catch { return null } finally { clearTimeout(timer) }
 }
 

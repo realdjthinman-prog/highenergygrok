@@ -10,7 +10,7 @@ assert.deepEqual(adminSearchArgs(''), { p_query: null, p_day: null, p_filter: 'a
 let pi = pageInfo(60, 1); assert.equal(pi.label, '26–50 of 60'); assert.ok(pi.hasPrev && pi.hasNext)
 pi = pageInfo(60, 9); assert.equal(pi.page, 2); assert.equal(pi.label, '51–60 of 60'); assert.ok(!pi.hasNext)
 assert.equal(pageInfo(0, 0).label, 'No events'); assert.equal(pageInfo(0, 0).pages, 1)
-assert.deepEqual(visibilityBadges({ is_hidden: true, is_discontinued: true, owner_id: 'u' }), ['Hidden', 'Discontinued'])
+assert.deepEqual(visibilityBadges({ is_hidden: true, is_discontinued: true, owner_id: 'u' }), ['Hidden', 'Archived'])
 assert.deepEqual(visibilityBadges({ is_hidden: true, removed_at: 'x', owner_id: 'u' }), [], 'removed rows show Removed only')
 assert.deepEqual(visibilityBadges({}), ['No owner'])
 assert.deepEqual(moveItem(['a', 'b', 'c'], 2, 0), ['c', 'a', 'b']); assert.deepEqual(moveItem(['a', 'b'], 0, 5), ['a', 'b'])

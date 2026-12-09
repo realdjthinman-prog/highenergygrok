@@ -421,6 +421,7 @@
   backdrop-filter: blur(14px) saturate(1.4);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
 }
+.ptr-ind.glass-round { background: rgb(14 11 6 / 0.78); border-color: rgb(255 255 255 / 0.28); }
 .glass-round-gold {
   background: hsl(var(--brand) / 0.88);
   border-color: rgb(255 255 255 / 0.28);
@@ -560,3 +561,29 @@
 
 /* Sign-in sheet: the sign-in panel sits inside the gold-glass bottom sheet without its own card frame. */
 .signin-sheet [data-testid="sign-in-panel"] { background: transparent; border: 0; box-shadow: none; padding: 0.25rem 0 0.5rem; }
+
+/* ---- Pull down to refresh (phone events screen) --------------------------------------------------------------------
+   A small glass circle with a refresh arrow that drops down from the top with the finger, spins while loading and floats
+   back up. Only transform + opacity change. */
+.ptr-ind {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: 50%;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  color: #fff;
+  pointer-events: none;
+  will-change: transform;
+}
+.ptr-ind.is-armed { border-color: hsl(var(--brand) / 0.75); color: hsl(var(--brand)); }
+.ptr-ico { display: flex; }
+.ptr-ind.is-refreshing .ptr-ico { animation: ptr-spin 800ms linear infinite; }
+@keyframes ptr-spin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) {
+  .ptr-ind.is-refreshing .ptr-ico { animation: none; opacity: 0.6; }
+}

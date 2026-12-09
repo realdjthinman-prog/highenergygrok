@@ -24,6 +24,7 @@ import ImportSourcePanel, { ImportSourceBanner, ImportEntry } from '../component
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 import { friendlyCreateError, missingRequired, missingSummary } from '../lib/createErrors'
 import { callAnalyseFlyer } from '../lib/analyseFlyerApi'
+import { aiMetaFromAnalysis, withAiMeta } from '../lib/aiMeta'
 import { CloseIcon, RefreshIcon, PencilIcon } from '../components/Icons'
 import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
 import FormSection from '../components/FormSection'
@@ -251,6 +252,8 @@ export default function CreateEvent() {
   const shaRef = useRef(null) // { file, sha } browser SHA-256 of the picked file (warning only)
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
+  // flyer analysis metadata (per-field confidence, year_inferred, needs_review, warnings) -> p_extracted.ai_meta on post
+  const aiMetaRef = useRef(null)
   const [seriesMatch, setSeriesMatch] = useState(null)
   const [seriesChoice, setSeriesChoice] = useState('auto') // 'auto' = follow the matcher, 'none' = not a series, 'link' = accepted suggestion
   const seriesKeyRef = useRef(null)
@@ -336,7 +339,7 @@ export default function CreateEvent() {
   // published as flyer_url with no re-upload) and the source post. The caption is context only: never merged into fields.
   async function loadImport(refresh = false) {
     const run = ++readRunRef.current
-    setAnalyzing(true); setError(''); setReadErr(null); setImportErr(''); setPartial(false); setNoEventInfo(false); setDateMeta(null)
+    setAnalyzing(true); setError(''); setReadErr(null); setImportErr(''); setPartial(false); setNoEventInfo(false); setDateMeta(null); aiMetaRef.current = null
     setSelections({ venue: null, people: [] }); setMatchStatus('idle'); setOriginal(null); setStep(2)
     try {
       const r = await draftItem(importId, Number.isInteger(importSlide) ? importSlide : undefined, { refresh })
@@ -389,6 +392,7 @@ export default function CreateEvent() {
       end_date: data.end_date || '',
       dates: datesFromEvent({ event_dates: data.event_dates }).length >= 2 ? datesFromEvent({ event_dates: data.event_dates }) : []
     }
+    aiMetaRef.current = aiMetaFromAnalysis(data) // only what the analysis returned; null when it gave none
     setForm(nextForm)
     setOriginal(nextForm)
 
@@ -436,6 +440,7 @@ export default function CreateEvent() {
     setPartial(false)
     setNoEventInfo(false)
     setDateMeta(null)
+    aiMetaRef.current = null
     setSelections({ venue: null, people: [] })
     setMatchStatus('idle')
     setOriginal(null)
@@ -705,7 +710,7 @@ export default function CreateEvent() {
         fpUnchecked: !!importCtx && !serverFp,
         series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
         args: { ...args, p_fp: importCtx && !serverFp ? null : fpForSubmit(media, serverFp, browserSha),
-                p_extracted: { event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null } },
+                p_extracted: withAiMeta({ event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null }, aiMetaRef.current) },
       }
       await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {

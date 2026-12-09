@@ -91,6 +91,9 @@ const fakeRows = (row) => async () => ({ ok: true, json: async () => [row] })
 assert.equal(await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Gone', status: 'removed' })), null)
 assert.equal(await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Gone', removed_at: '2026-12-01T00:00:00Z' })), null)
 assert.equal((await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Here', status: 'active' }))).title, 'Here')
+// an event an admin hid previews like a missing one; an archived one still previews (its link works, it is only noindex)
+assert.equal(await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Hidden', is_hidden: true })), null)
+assert.equal((await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Archived', is_discontinued: true }))).title, 'Archived')
 // merged duplicates: the old link 301s to the kept event for crawlers; everything else keeps working
 {
   const OLD = '11111111-1111-4111-8111-111111111111', KEEP = '22222222-2222-4222-8222-222222222222', FREE = '33333333-3333-4333-8333-333333333333'

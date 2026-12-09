@@ -33,7 +33,7 @@ import EventEditSheet from './EventEditSheet'
 import StickyHeadingBar from './StickyHeadingBar'
 import EventsTopControls from './EventsTopControls'
 import { buildTabs } from '../lib/timelineTabs'
-import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
+import { FEED_SNAP_DURATION as SNAP_DURATION, FEED_RELEASE_DURATION as RELEASE_DURATION } from '../lib/swipeFeel'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, one full-width
@@ -147,20 +147,32 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   useEffect(() => {
     if (!embla) return
     const engine = embla.internalEngine()
-    // Do not update React mid-drag (heading, video, height). Wait until the finger is up / the spring has settled.
-    const applySelect = () => startTransition(() => setSelected(embla.selectedScrollSnap()))
-    const onSelect = () => { movingRef.current = true; applyHeight(); if (!engine.dragHandler.pointerDown()) applySelect() }
+    // Do not update React mid-drag or mid-spring (heading, video, pills, accent sampling, the next flyers' images). The
+    // re-render is a long task: committed while the flyer was still gliding it froze rAF for ~40ms+ on a phone, Embla then ran
+    // its fixed 60Hz steps back to back (catch-up) and the flyer jolted and crept back ~1px: the "shimmy". So the new
+    // selection is committed only once the flyer has all but landed (< 3px left, or settle), when nothing visible is moving.
+    const applySelect = () => { pending = false; startTransition(() => setSelected(embla.selectedScrollSnap())) }
+    let pending = false
+    let dir = 0 // which way the spring is travelling to the snap, to catch an overshoot
+    const toTop = () => { if (scrollRef.current) scrollRef.current.scrollTop = 0 } // the new card starts at its top, now, not at the end
+    const onSelect = () => { dir = 0; movingRef.current = true; applyHeight(); if (!engine.dragHandler.pointerDown()) { pending = true; toTop() } }
     let tail = 0
-    const onDown = () => { clearTimeout(tail); fromRef.current = embla.selectedScrollSnap(); movingRef.current = true; applyHeight() }
-    const onSettle = () => { clearTimeout(tail); movingRef.current = false; fromRef.current = embla.selectedScrollSnap(); applySelect(); applyHeight() }
-    // Finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets).
+    const onDown = () => { clearTimeout(tail); dir = 0; fromRef.current = embla.selectedScrollSnap(); movingRef.current = true; applyHeight() }
+    const onSettle = () => { clearTimeout(tail); dir = 0; movingRef.current = false; fromRef.current = embla.selectedScrollSnap(); applySelect(); applyHeight() }
+    // Land exactly: finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets), and
+    // if the spring ever crosses the snap (release speed, or a frame-drop catch-up) put it on the snap instead of bouncing back.
     const onScroll = () => {
       if (engine.dragHandler.pointerDown()) return
       const gap = engine.target.get() - engine.location.get()
-      if (gap !== 0 && Math.abs(gap) < 0.5) embla.scrollTo(embla.selectedScrollSnap(), true)
+      if (gap === 0) return
+      const g = Math.abs(gap)
+      if (!dir && g > 1) dir = Math.sign(gap)
+      if (pending && g < 3) applySelect()
+      if (g < 0.5 || g < Math.abs(engine.scrollBody.velocity()) || (dir && Math.sign(gap) !== dir)) { dir = 0; embla.scrollTo(embla.selectedScrollSnap(), true) }
     }
     const onRelease = () => {
       engine.scrollBody.useDuration(reduced ? 4 : RELEASE_DURATION).useBaseFriction()
+      dir = 0; pending = true
       clearTimeout(tail); tail = setTimeout(onSettle, 1400) // a tap with no drag may never emit 'settle'
     }
     embla.on('pointerDown', onDown)

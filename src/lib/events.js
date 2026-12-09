@@ -62,13 +62,27 @@ export async function loadEvents({ focusId: askedId } = {}) {
   const { upcoming, past } = collapseSeries(withPeople(covered, await orgs), todayKey('America/Detroit'))
   let rows = [...past, ...upcoming]
   if (inMemorial) return { events: sortChronological(rows, new Date()), memorials, error: '', redirect: memorialPath(inMemorial.memorial_group_id) }
-  // A shared link always lands on its event, even if that row was collapsed away or hidden.
+  // A shared link always lands on its event, even if that row was collapsed away or archived. An admin-hidden event is the exception:
+  // it stays hidden for the public (the database does not return it to them); its owner and the admins still get it.
   if (focusId && !rows.some(e => e.id === focusId)) {
     const { data: one } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
     if (one?.memorial_group_id) return { events: sortChronological(rows, new Date()), memorials, error: '', redirect: memorialPath(one.memorial_group_id) }
-    if (one && one.status !== 'removed' && !one.removed_at) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
+    if (one && one.status !== 'removed' && !one.removed_at && (one.is_hidden !== true || await canSeeHidden(supabase, one))) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
   }
   return { events: sortChronological(rows, new Date()), memorials, error: '', focusId }
+}
+
+// Belt and braces for admin-hidden events, in case the database read policy is older: the owner and admins may see one, nobody else.
+// Fails closed (any error = not shown). Only asked when a focused event is actually hidden.
+async function canSeeHidden(supabase, ev) {
+  try {
+    const { data: { session } } = await supabase.auth.getSession()
+    const uid = session?.user?.id
+    if (!uid) return false
+    if (ev.owner_id && ev.owner_id === uid) return true
+    const { data, error } = await supabase.rpc('he_is_admin')
+    return !error && data === true
+  } catch { return false }
 }
 
 // Groups with a part still ahead or under way (the banner). Missing table (migration not run yet) = no banner.
