@@ -41,7 +41,7 @@ const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 // code, and the description LAST. The actions (Share, Calendar or Recap, Tickets) are not in the card: they float above
 // the tab bar for the card on screen (EventSwiper), and the page scrolls until the description clears them.
 function EventSlide({
-  ev: baseEv, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, onEdit,
+  ev: baseEv, matchNote = null, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, onEdit,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -196,6 +196,7 @@ function EventSlide({
             ))}
           </p>
         )}
+        {matchNote && <p className="mt-0.5 truncate px-2 text-[11px] text-brand/80" data-testid="slide-match-note">{matchNote}</p>}
         {onEdit && canManageEvent(ev, { userId, isAdmin }) && (
           <div className="mt-1 px-2">
             <button type="button" onClick={() => onEdit(ev)} data-testid="edit-event"
