@@ -2,6 +2,7 @@ import { ticketPillLabel } from './eventTime.js'
 import { cleanTiers } from './tiers.js'
 import { classifyTicketHref } from './ticketLink.js'
 import { rsvpOffered, reservePath, perkText } from './rsvp.js'
+import { pillFaces } from './dealPill.js'
 
 // What the Tickets pill should do for an event (the caller still hides it on past events).
 // Tiers are only what the flyer printed (cleanTiers). A sheet is only for 2+ printed tiers;
@@ -18,10 +19,13 @@ export function ticketAction(ev, siteOrigin = '') {
   if (tiers.length >= 2) mode = 'sheet'
   else if (hasLink) mode = 'link'
   else if (rsvp) mode = 'rsvp'
-  // The words on the pill. The in-app RSVP pill: "RSVP · <perk>" with the admin's perk as typed (e.g. "$5 off at the door"), else
-  // "RSVP · <printed price>" when the flyer printed one, else "RSVP". Any other Tickets pill: "Tickets · <printed price>" when the flyer
-  // printed one, else "Tickets". The price is only what the flyer printed (ticketPillLabel: never "Free" for a missing price).
+  // The words on the pill (minimal: the deal / printed price only, text alone, no "RSVP ·" / "Tickets ·" prefix, no icon).
+  // The in-app RSVP pill: the admin's perk as typed (e.g. "$5 Off"), else the printed flyer price, else '' (ticket icon alone).
+  // Any other Tickets pill: the printed flyer price, else '' (a ticket link with no printed price: ticket icon alone). The price is only what the flyer printed
+  // (ticketPillLabel: never "Free" for a missing price).
   const perk = perkText(ev?.rsvp_perk)
-  const pillText = rsvp ? ['RSVP', perk || label].filter(Boolean).join(' · ') : ['Tickets', label].filter(Boolean).join(' · ')
-  return { show, label, mode, tiers, link, rsvp, rsvpPath: rsvp ? reservePath(ev.id) : '', pillText }
+  const pillText = rsvp ? (perk || label) : label
+  // Faces for the attention animation: the flip needs both a printed price and a perk (pillFaces).
+  const faces = pillFaces({ rsvp, perk, label })
+  return { show, label, mode, tiers, link, rsvp, rsvpPath: rsvp ? reservePath(ev.id) : '', pillText, priceFace: faces.price, dealFace: faces.deal, canFlip: faces.canFlip }
 }

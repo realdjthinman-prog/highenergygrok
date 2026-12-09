@@ -14,6 +14,7 @@ import VerifiedMark from './VerifiedMark'
 import { MapPinIcon, CalendarIcon, PencilIcon, MoreIcon } from './Icons'
 import EventMoreSheet from './EventMoreSheet'
 import { canManageEvent } from '../lib/eventPerms'
+import ReportButton from './ReportButton'
 
 // getProximityColor from the original (event-card.tsx 501-514): only the date line is coloured.
 const TONE = {
@@ -88,7 +89,9 @@ function EventSlide({
   // A drag that starts on the flyer is a scroll, not a tap: don't open full screen.
   const flyerPress = useRef(null)
 
-  const hasMore = entertainers.length > 0 || !!(ev.description || ev.special_details)
+  // Report (content flags) lives in the more sheet: signed-in users, not on their own events.
+  const canReport = !!(userId && ev.id && ev.owner_id !== userId)
+  const hasMore = entertainers.length > 0 || !!(ev.description || ev.special_details) || canReport
   const allFollowed = entertainers.length > 0 && followedN === entertainers.length
   const followLabel = allFollowed
     ? `Following ${entertainers.length === 1 ? entertainers[0].name : `${entertainers.length} entertainers`}. Tap to unfollow`
@@ -237,7 +240,8 @@ function EventSlide({
       {moreOpen && (
         <EventMoreSheet title={title} entertainers={entertainers} follows={follows} verified={verified} onToggleFollow={onToggleFollow}
           onToggleAll={() => onToggleAll(ev, entertainers)} allFollowed={allFollowed} followedN={followedN} followLabel={followLabel}
-          description={ev.description} details={ev.special_details} onClose={() => setMoreOpen(false)} />
+          description={ev.description} details={ev.special_details} onClose={() => setMoreOpen(false)}
+          footer={canReport ? <ReportButton ev={ev} userId={userId} /> : null} />
       )}
       <p className="sr-only">Event {index + 1} of {total}</p>
     </article>

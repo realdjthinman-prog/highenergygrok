@@ -7,7 +7,7 @@ import { StarIcon, StarOutlineIcon, CloseIcon } from './Icons'
 // "More" for one event: the full lineup (tap a name to follow, the star follows them all), then the description exactly as the
 // flyer / organizer wrote it. Docked to the bottom in the gold-glass material of the badge sheet. The card itself keeps only
 // title, venue, date and the action buttons, so nothing floats over this text any more.
-export default function EventMoreSheet({ title, entertainers, follows, verified, onToggleFollow, onToggleAll, allFollowed, followedN, followLabel, description, details, onClose }) {
+export default function EventMoreSheet({ title, entertainers, follows, verified, onToggleFollow, onToggleAll, allFollowed, followedN, followLabel, description, details, footer = null, onClose }) {
   const panelRef = useRef(null)
   useSheetPresence()
   useEffect(() => {
@@ -49,6 +49,7 @@ export default function EventMoreSheet({ title, entertainers, follows, verified,
             {details && <p className="whitespace-pre-line">{details}</p>}
           </div>
         )}
+        {footer && <div className="mt-3 flex justify-end">{footer}</div>}
       </div>
     </>,
     document.body,

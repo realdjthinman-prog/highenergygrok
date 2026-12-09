@@ -14,8 +14,8 @@ function measure() {
 }
 
 function sync() {
-  if (open > 0) document.body.dataset.sheetOpen = String(open)
-  else { delete document.body.dataset.sheetOpen; document.body.style.removeProperty('--sheet-top') }
+  if (open > 0) { document.body.dataset.sheetOpen = String(open); document.body.classList.add('sheet-open') }
+  else { delete document.body.dataset.sheetOpen; document.body.style.removeProperty('--sheet-top'); document.body.classList.remove('sheet-open') }
 }
 
 export function useSheetPresence(active = true) {
