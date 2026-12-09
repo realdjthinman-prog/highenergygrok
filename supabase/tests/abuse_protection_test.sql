@@ -8,11 +8,14 @@ insert into auth.users (id, email) values
   ('00000000-0000-4000-c000-000000000004', 'restricted@example.test'),
   ('00000000-0000-4000-c000-000000000005', 'banned@example.test'),
   ('00000000-0000-4000-c000-000000000006', 'viewer@example.test'),
-  ('00000000-0000-4000-c000-000000000007', 'second-admin@example.test');
+  ('00000000-0000-4000-c000-000000000007', 'second-admin@example.test'),
+  ('00000000-0000-4000-c000-000000000008', 'new-promoter-role@example.test'),
+  ('00000000-0000-4000-c000-000000000009', 'new-venue-role@example.test');
 insert into public.app_admins (user_id) values ('00000000-0000-4000-c000-000000000001'), ('00000000-0000-4000-c000-000000000007');
 insert into public.user_roles (user_id, role) values
   ('00000000-0000-4000-c000-000000000002', 'promoter'), ('00000000-0000-4000-c000-000000000003', 'promoter'),
-  ('00000000-0000-4000-c000-000000000004', 'promoter'), ('00000000-0000-4000-c000-000000000005', 'promoter');
+  ('00000000-0000-4000-c000-000000000004', 'promoter'), ('00000000-0000-4000-c000-000000000005', 'promoter'),
+  ('00000000-0000-4000-c000-000000000008', 'promoter'), ('00000000-0000-4000-c000-000000000009', 'venue');
 
 create or replace function pg_temp.as_user(r text, sub text default null) returns void language plpgsql as $f$
 begin perform set_config('request.jwt.claims', case when r is null then '' else json_build_object('role', r, 'sub', sub)::text end, true); end $f$;
@@ -45,6 +48,7 @@ insert into public.event_media (id, event_id, media_type, url, category, status,
 do $$ begin
   assert (select count(*) from public.events where moderation_status <> 'approved') = 0, 'every existing event stays approved';
   assert public.he_new_account_pending_limit() = 3 and public.he_daily_event_cap() = 10, 'constants';
+  assert public.he_trust_role_holders(), 'promoter / venue role holders skip approval (user decision)';
 end $$;
 
 -- ── A. admins: always approved, no cap ──
@@ -84,6 +88,35 @@ do $$ begin
   assert pg_temp.err($q$select public.submit_flyer(pg_temp.ev('Trusted Night 13', '2027-02-13'))$q$) = 'P0001:he_post_cap', 'full again';
 end $$;
 reset role;
+
+-- ── B2. promoter / venue role holders with no events yet are trusted: their first events go live at once ──
+select pg_temp.as_user('authenticated', '00000000-0000-4000-c000-000000000008'); set local role authenticated;
+do $$
+declare r jsonb; i int;
+begin
+  assert (public.my_account_status())->>'trusted' = 'true', 'new promoter role holder is trusted';
+  for i in 1..4 loop
+    r := public.submit_flyer(pg_temp.ev('Role Promoter Night ' || i, '2027-05-0' || i));
+    assert (select moderation_status from public.events where id = (r->>'event_id')::uuid) = 'approved', 'promoter role holder: event ' || i || ' is live';
+  end loop;
+end $$;
+reset role;
+select pg_temp.as_user('authenticated', '00000000-0000-4000-c000-000000000009'); set local role authenticated;
+do $$
+declare r jsonb;
+begin
+  assert (public.my_account_status())->>'trusted' = 'true', 'new venue role holder is trusted';
+  r := public.submit_flyer(pg_temp.ev('Role Venue Night 1', '2027-05-11'));
+  assert (select moderation_status from public.events where id = (r->>'event_id')::uuid) = 'approved', 'venue role holder: live at once';
+end $$;
+reset role;
+do $$ begin
+  assert not exists (select 1 from public.notifications where kind = 'event_pending' and title like 'Event waiting%' and event_id in (select id from public.events where title like 'Role %')), 'no approval notification for role holders';
+end $$;
+
+-- The pending-approval path only applies to posters WITHOUT a promoter / venue role, and role-gated create refuses those.
+-- Switch it off for the rest of this test (rolled back at the end) to keep testing that machinery.
+create or replace function public.he_trust_role_holders() returns boolean language sql immutable as $$ select false $$;
 
 -- ── C. a new account: pending, hidden from the public, limited to 3, trusted after one approval ──
 select pg_temp.as_user('authenticated', '00000000-0000-4000-c000-000000000002'); set local role authenticated;

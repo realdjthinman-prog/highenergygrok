@@ -62,6 +62,7 @@ Supabase dashboard → Authentication → Attack Protection → turn CAPTCHA **o
 - **A new account's first events** (the first 3): after "Post", the event is saved but shows "Waiting for approval" to the poster in My events and on the event, with the line "Only you and the admins can see this event". It is not in the public feed, on event pages, in share previews, and RSVP is closed to others. Admins get a notification.
 - **Once an admin approves one event**, that account is trusted and everything it posts afterwards goes live immediately.
 - **Admins and existing users** who already have events are trusted from day one.
+- **Promoters and venue accounts** are trusted too, even before their first event (they were vetted when an admin gave them the role). Since only admins and promoter / venue role holders can post at all, the approval queue will normally stay empty. It would only fill if posting were ever opened to users without a role. To make new posters wait for approval again, set `he_trust_role_holders()` to false and paste the file again.
 - **Cap**: more than 10 new events in 24 hours is refused with "You've reached the limit of 10 new events in 24 hours…". Admins are exempt.
 - **Restricted** (soft): can browse, save, follow and RSVP, cannot post, edit, upload or use the flyer reader. They see "Your account is restricted" with what they can still do.
 - **Banned**: no posting and no RSVP. They see "This account has been banned…".
@@ -75,7 +76,7 @@ Profile → **Moderation** (shows a count of events waiting). https://highenergy
 
 ## Changing the numbers
 
-The limits are three one-line functions near the top of `abuse_protection.sql`: `he_new_account_pending_limit()` (3), `he_daily_event_cap()` (10) and `he_trust_role_holders()` (false; set true to let promoter / venue role holders skip approval). Edit the number, paste the file again. The wording in the app says 3 and 10, so if you change them also change `NEW_ACCOUNT_PENDING_LIMIT` / `DAILY_EVENT_CAP` in `src/lib/moderation.js` and the two messages in `src/lib/errorCodes.js`.
+The limits are three one-line functions near the top of `abuse_protection.sql`: `he_new_account_pending_limit()` (3), `he_daily_event_cap()` (10) and `he_trust_role_holders()` (**true**: promoter / venue role holders skip approval, as you decided). Edit the number, paste the file again. The wording in the app says 3 and 10, so if you change them also change `NEW_ACCOUNT_PENDING_LIMIT` / `DAILY_EVENT_CAP` in `src/lib/moderation.js` and the two messages in `src/lib/errorCodes.js`.
 
 ## What is protected (enforced in the database)
 
@@ -99,3 +100,29 @@ Paste `supabase/deploy/abuse-protection/abuse_protection_undo.sql`. It restores 
 - Turnstile and the approval queue stop casual spam, not a determined person with many real email addresses. Next step if needed: rate limits per IP at the edge, email-domain checks, and a report button.
 - The Supabase free tier's built-in SMTP is rate limited; captcha reduces the abuse of sign-up emails but does not change that limit.
 - Banning in the app does not sign the person out; their session simply can't do anything that writes.
+
+## What must be in the database before this SQL
+
+`abuse_protection.sql` checks its needs first and stops with a clear message ("run … first") if something is missing, so it can't half-apply. It needs these earlier migrations, in this order (all are in `main`):
+
+1. `release-2026-12-05` (`supabase/deploy/release-2026-12-05/paste1_database_update.sql` …): `list_event_media`, `event_series_occurrences`
+2. `20261209000000_auth_ownership.sql`: `app_admins`, `he_session_is_admin`
+3. `supabase/deploy/event-edit/event_edit.sql` (= `20261212000000_event_edit.sql`): `event_primary_media` and the `events.primary_media_id` column
+4. `20261213000000_admin_event_tools.sql`: `he_require_admin`, `he_audit`, `admin_find_users`
+5. `20261215000000_admin_social_posting.sql`: `he_social_match`
+6. `20261217000000_role_gated_create.sql` (roles-badges): `he_can_create`, `he_may_analyse`, `user_roles`
+
+The RSVP SQL (`rsvp.sql`, then `rsvp_login.sql`) is not required: if there is no `reservations` table the RSVP guard is skipped. But if `rsvp.sql` is applied and `rsvp_login.sql` is not, `reservations.user_id` is missing and reservations would fail, so apply `rsvp_login.sql` first in that case.
+
+To see what is already there, run this read-only query in the SQL editor. Every column should be `t`:
+
+```sql
+select to_regprocedure('public.list_event_media(uuid)') is not null            as release_1205,
+       to_regprocedure('public.he_session_is_admin()') is not null             as auth_ownership,
+       to_regprocedure('public.event_primary_media(uuid[])') is not null       as event_edit,
+       to_regprocedure('public.he_audit(text,uuid,jsonb,jsonb,text,text)') is not null as admin_event_tools,
+       to_regprocedure('public.he_social_match(jsonb,text)') is not null       as admin_social_posting,
+       to_regclass('public.user_roles') is not null                            as role_gated_create,
+       (to_regclass('public.reservations') is null
+        or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'reservations' and column_name = 'user_id')) as rsvp_login_ok;
+```

@@ -83,8 +83,10 @@ comment on column public.events.moderation_status is 'approved (live) | pending 
 -- ───────────── 2. limits (edit the number and re-run to change them) ─────────────
 create or replace function public.he_new_account_pending_limit() returns integer language sql immutable as $$ select 3 $$;
 create or replace function public.he_daily_event_cap() returns integer language sql immutable as $$ select 10 $$;
--- true = promoter / venue role holders skip approval too (they were already vetted when the role was granted). Default: they do not.
-create or replace function public.he_trust_role_holders() returns boolean language sql immutable as $$ select false $$;
+-- true = promoter / venue role holders skip approval too (they were already vetted when the role was granted). Set to true (user decision, 2026-12-09).
+-- Only admins and promoter / venue role holders can post at all (role-gated create), so with true the approval queue only fills if posting is ever
+-- opened to users without a role. Set to false to make every new poster wait for approval.
+create or replace function public.he_trust_role_holders() returns boolean language sql immutable as $$ select true $$;
 
 -- ───────────── 3. helpers ─────────────
 -- 'active' | 'restricted' | 'banned'. Admins and signed-out sessions are always active.
