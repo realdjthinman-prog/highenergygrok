@@ -30,3 +30,9 @@ assert.equal(openSections({ marks: {}, problems: new Set(['rsvp']) }).tickets, t
 assert.equal(openSections({ marks: {}, problems: new Set(['tiers']) }).tickets, true)
 for (const [r, s] of Object.entries(SECTION_OF_ROW)) assert.ok(['details', 'tickets', 'entertainment'].includes(s), r)
 console.log('editAccuracy ok')
+// ai_meta absent or malformed: no crash, nothing marked (unless events.needs_review), so every section starts collapsed
+for (const e of [{}, { primary_extracted: null }, { primary_extracted: {} }, { primary_extracted: { ai: { title: 'x' } } }, { primary_extracted: { ai_meta: null } }, { primary_extracted: { ai_meta: { confidence: 'bad' } } }, { primary_extracted: { ai_meta: { confidence: { title: 'x', venue: null } } } }]) {
+  const r = accuracyOf(e)
+  assert.deepEqual(r.marks, {}, JSON.stringify(e))
+}
+assert.deepEqual(accuracyOf({ needs_review: true, primary_extracted: { ai_meta: { confidence: null } } }).marks, { when: 'review' }, 'the stored date flag still marks the date')

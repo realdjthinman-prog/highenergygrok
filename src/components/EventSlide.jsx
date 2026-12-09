@@ -16,6 +16,7 @@ import EventMoreSheet from './EventMoreSheet'
 import { canManageEvent } from '../lib/eventPerms'
 import { eventApprovalBadge } from '../lib/moderation'
 import ReportButton from './ReportButton'
+import { visibilityBadgesFor } from '../lib/eventVisibility'
 
 // getProximityColor from the original (event-card.tsx 501-514): only the date line is coloured.
 const TONE = {
@@ -63,6 +64,7 @@ function EventSlide({
   const mapHref = directionsUrl(ev)
 
   const cancelled = ev.status === 'cancelled' || ev.status === 'postponed'
+  const visBadges = visibilityBadgesFor(ev, { userId, isAdmin }) // Hidden (owner/admin only) and Archived (anyone with the link)
   const approval = eventApprovalBadge(ev)   // pending / rejected events are only ever served to their owner and the admins
   const src = flyerSrc(ev.flyer_url, { w: 960 })
   const srcSet = flyerSrcSet(ev.flyer_url)
@@ -175,6 +177,12 @@ function EventSlide({
         {cancelled && (
           <span className={`absolute left-2 right-2 top-2 rounded-md px-3 py-2 text-center text-sm font-bold uppercase tracking-wide ${ev.status === 'cancelled' ? 'bg-red-600 text-white' : 'bg-amber-500 text-black'}`}>{ev.status}{ev.status_reason && <span className="mt-0.5 block text-xs font-normal normal-case tracking-normal">{ev.status_reason}</span>}</span>
         )}
+        {visBadges.map((b, i) => (
+          <span key={b.key} style={{ top: `${0.5 + (cancelled || approval ? 3.5 : 0) + i * 3.25}rem` }}
+            className={`absolute left-2 right-2 rounded-md px-3 py-2 text-center text-xs font-bold uppercase tracking-wide ${b.key === 'hidden' ? 'bg-zinc-900/90 text-zinc-100 ring-1 ring-white/30' : 'bg-slate-700/90 text-slate-100'}`} data-testid={`visibility-${b.key}`}>
+            {b.label}<span className="mt-0.5 block text-[11px] font-normal normal-case tracking-normal text-gray-300">{b.note}</span>
+          </span>
+        ))}
       </button>
 
       {/* Key info sits directly under the flyer, in priority order: title, venue name, address (tap = directions), date and
