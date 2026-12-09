@@ -500,6 +500,7 @@ Marks the seat paid in person, with `paid_via = "in_person"`, `paid_cents = due_
 ```json
 { "seat_id": "uuid", "scan_id": "uuid", "idempotency_key": "…" }
 ```
+`scan_id` is optional. An offline-refused seat has no scan, so send `{seat_id}` alone. Without a `scan_id`, a repeat after success answers 409 `already_paid`, which the UI treats as done.
 Success `200`: a `ScanResult` with `result: "admit_collected"`, and a deal line like "Collected $15 in person · $5 off applied".
 Errors:
 - 401, 403.
