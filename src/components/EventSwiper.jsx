@@ -504,7 +504,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
               return (
                 <div className="relative flex min-w-0 flex-1" data-ticket-wrap="">
                   {/* High Energy code for a non-Eventbrite outside link: a small copyable chip floating just above the Tickets pill. */}
-                  {actTicket.codeChip && !ticketOpen && <TicketCodeChip code={actTicket.codeChip} className="absolute bottom-[calc(100%+6px)] right-0 z-10" />}
+                  {actTicket.codeChip && !ticketOpen && !reserveOpen && <TicketCodeChip code={actTicket.codeChip} className="absolute bottom-[calc(100%+6px)] right-0 z-10" />}
                   {isRsvp ? (
                     <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</button>
                   ) : isInternal ? (
