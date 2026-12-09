@@ -36,7 +36,8 @@ export default function AdminAccess() {
     <div className="mx-auto max-w-xl space-y-4" data-testid="admin-access">
       <div>
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">Access requests</h1>
+        <div className="mt-1 flex items-center justify-between gap-3"><h1 className="text-2xl font-semibold tracking-tight">Access requests</h1>
+          <Link to="/admin/flags" className="touch rounded-control bg-raised px-3 text-sm" data-testid="flags-link">Flags</Link></div>
         <p className="text-sm text-gray-400">Promoters and venues asking to post events.</p>
       </div>
       <div className="flex gap-1 rounded-full bg-raised p-1" role="tablist">

@@ -1,11 +1,27 @@
-import { useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { requestRole, cancelRoleRequest, isMockMode } from '../lib/rolesApi'
 import { ROLE_LABEL, NOTE_MAX, gateView, normalizeIgHandle, validateRequest, roleErrorText, igUrl, when } from '../lib/roles'
 import SignInPanel from '../components/SignInPanel'
 import CreateEvent from './CreateEvent'
 import { ZapIcon, CheckIcon } from '../components/Icons'
+import ContentFlagSheet from '../components/ContentFlagSheet'
+import { PauseCircleIcon, RulesCheckbox } from '../components/FlagSheet'
+import { acceptRules, myStanding, isMissing } from '../lib/contentFlagsApi'
+import { sheetCopy } from '../lib/contentFlags'
+
+// my_content_standing (content flags): null until loaded, or when the SQL is not live yet (then nothing changes here).
+function useStanding(userId) {
+  const [st, setSt] = useState(null)
+  useEffect(() => {
+    if (!userId) return undefined
+    let live = true
+    myStanding().then(r => { if (live) setSt(r || null) }, () => { if (live) setSt(null) }) // not live yet / offline: no gate
+    return () => { live = false }
+  }, [userId])
+  return [st, setSt]
+}
 
 // /create: signed out -> sign in; admins and approved promoters / venues -> the create flow; everyone else -> request
 // access (request_role), then a pending state (cancel_role_request); a denied latest request gets a gentle note and the
@@ -19,8 +35,38 @@ export default function CreateGate() {
   if (auth.accessError) return <GateError code={auth.accessError} onRetry={auth.refreshAccess} />
   // Before the roles migration is live my_access is missing (access null): keep the old rule, admins only.
   const view = auth.access ? gateView({ user: auth.user, access: auth.access }) : (auth.isAdmin ? 'create' : 'request')
-  if (view === 'create') return <CreateEvent key={new URLSearchParams(loc.search).get('import') || 'upload'} />
+  return <GateView view={view} auth={auth} loc={loc} />
+}
+
+// Content flags: a paused account sees why (not the request form); the first upload asks for the content rules once.
+function GateView({ view, auth, loc }) {
+  const [standing, setStanding] = useStanding(auth.user?.id)
+  const nav = useNavigate()
+  if (standing?.suspended && !auth.isAdmin) return <SuspendedScreen />
+  if (view === 'create') {
+    const needRules = !!standing && !standing.rules_accepted_at && !auth.isAdmin
+    return (
+      <>
+        <CreateEvent key={new URLSearchParams(loc.search).get('import') || 'upload'} />
+        {needRules && <div className="fixed inset-0 z-40 bg-black/50" aria-hidden="true" />}
+        <ContentFlagSheet sheet={needRules ? { kind: 'rules' } : null} onClose={() => nav('/')}
+          onAccept={async () => { const r = await acceptRules(); setStanding(r || { ...standing, rules_accepted_at: new Date().toISOString() }) }} />
+      </>
+    )
+  }
   return <AccessScreen view={view} access={auth.access} refresh={auth.refreshAccess} />
+}
+
+function SuspendedScreen() {
+  const c = sheetCopy('suspended')
+  return (
+    <div className="mx-auto max-w-md space-y-5 pt-4 text-center" data-testid="gate-suspended">
+      <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-primary/40 bg-primary/10 text-primary"><PauseCircleIcon width="28" height="28" /></span>
+      <h1 className="font-display text-2xl font-bold tracking-tight">{c.text}</h1>
+      <p className="text-sm text-gray-400">{c.note}</p>
+      <Link to="/" className="mx-auto flex min-h-[48px] max-w-xs items-center justify-center rounded-control bg-brand font-bold text-brand-fg">Back to events</Link>
+    </div>
+  )
 }
 
 function GateError({ code, onRetry }) {
@@ -78,6 +124,7 @@ function RequestForm({ initialRole, initialIg, again, refresh }) {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [agree, setAgree] = useState(false)
   const igOk = !!normalizeIgHandle(ig)
   const showIgHint = touched && ig.trim() && !igOk
 
@@ -86,8 +133,10 @@ function RequestForm({ initialRole, initialIg, again, refresh }) {
     setTouched(true)
     const bad = validateRequest({ role, ig, note })
     if (bad) return setError(roleErrorText(bad))
+    if (!agree) return setError('Agree to the content rules first.')
     setBusy(true); setError('')
-    try { await requestRole(role, ig.trim(), note.trim()); await refresh() }
+    // the agreement is stored on the account (accept_content_rules); before that SQL is live, the request still goes through
+    try { await acceptRules().catch(e => { if (!isMissing(e)) throw e }); await requestRole(role, ig.trim(), note.trim()); await refresh() }
     catch (err) { setError(roleErrorText(err)); if (/request_pending|already_has_role/.test(err?.code || '')) refresh() }
     finally { setBusy(false) }
   }
@@ -130,7 +179,9 @@ function RequestForm({ initialRole, initialIg, again, refresh }) {
 
       {error && <p className="rounded-control bg-red-500/10 px-3.5 py-2.5 text-sm text-red-300" role="alert">{error}</p>}
 
-      <button type="submit" disabled={busy || !role || !ig.trim()} className="ticket-sheet-get !mt-1 !min-h-[52px] !text-base disabled:opacity-40">
+      <RulesCheckbox checked={agree} onChange={(v) => { setAgree(v); setError('') }} tone="plain" />
+
+      <button type="submit" disabled={busy || !role || !ig.trim() || !agree} className="ticket-sheet-get !mt-1 !min-h-[52px] !text-base disabled:opacity-40">
         {busy ? 'Sending…' : again ? 'Request again' : 'Request access'}
       </button>
       <p className="px-2 text-center text-[11px] leading-relaxed text-gray-500">Only admins see your request. Once approved, your role shows as a verified mark.</p>

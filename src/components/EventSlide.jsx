@@ -14,6 +14,7 @@ import { normalizeName } from '../lib/entertainers'
 import VerifiedMark from './VerifiedMark'
 import { MapPinIcon, CalendarIcon, StarIcon, StarOutlineIcon, PencilIcon } from './Icons'
 import { canManageEvent } from '../lib/eventPerms'
+import ReportButton from './ReportButton'
 
 // getProximityColor from the original (event-card.tsx 501-514): only the date line is coloured.
 const TONE = {
@@ -249,6 +250,8 @@ function EventSlide({
             {expanded && ev.description && ev.special_details && <span className="mt-1.5 block whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{ev.special_details}</span>}
           </button>
         )}
+        {/* Report (content flags): signed-in users, not the owner; a small flag at the very end of the card. */}
+        {userId && <div className="flex justify-end"><ReportButton ev={ev} userId={userId} /></div>}
       </div>
       <p className="sr-only">Event {index + 1} of {total}</p>
     </article>
