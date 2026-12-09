@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { parseStyle, inWindow, isDescribable, pickDiverse, styleSql, mapLimit, buildStyleRequest, STYLE_JSON_SCHEMA } from './flyerStyle.mjs'
+import { isMemorial, parseStyle, inWindow, isDescribable, pickDiverse, styleSql, mapLimit, buildStyleRequest, STYLE_JSON_SCHEMA } from './flyerStyle.mjs'
 
 const wrap = (o) => ({ choices: [{ message: { content: JSON.stringify(o) } }] })
 const good = { palette: ['#FFF', '#12AB34', 'nope', '#fff'], layout: 'centered_portrait', layout_notes: 'x', typography: 'bold', background: 'photo', imagery: 'djs', dj_photos: true, text_density: 'low', themes: ['White Party', 'white party', 'day party'], mood: 'luxe', designer: 'None', summary: 'ok' }
@@ -41,3 +41,13 @@ let inflight = 0, peak = 0
 const r = await mapLimit([1, 2, 3, 4, 5, 6], 2, async (n) => { inflight++; peak = Math.max(peak, inflight); await new Promise(r => setTimeout(r, 5)); inflight--; if (n === 3) throw new Error('x'); return n })
 assert.equal(peak, 2, 'concurrency cap'); assert.equal(r[2].ok, false); assert.equal(r[5].value, 6)
 console.log('flyerStyle tests ok')
+
+// memorial filter
+assert.equal(isMemorial({ memorial_group_id: 'g', title: 'Services' }), 'memorial_group_id')
+assert.equal(isMemorial({ title: 'CELEBRATING A LIFE OF LEGACY' }), 'title')
+assert.equal(isMemorial({ title: 'Celebrating the life of Monica' }), 'title')
+assert.equal(isMemorial({ title: 'In Loving Memory of John' }), 'title')
+assert.equal(isMemorial({ title: 'HOMEGOING SERVICE' }), 'title')
+assert.ok(!isMemorial({ title: 'LIFE OF A CAPRICORN BIRTHDAY CELEBRATION', category: 'nightlife' }))
+assert.ok(!isMemorial({ title: 'Riptide Party' }))
+assert.ok(!isMemorial({ title: 'RIPPIN FRIDAY' }))

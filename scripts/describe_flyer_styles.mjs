@@ -4,7 +4,7 @@
 //
 //   XAI_API_KEY=... node scripts/describe_flyer_styles.mjs [--limit 20] [--diverse] [--years 2] [--concurrency 3]
 //        [--model grok-4.3] [--out docs/event-generation/flyer-styles.ndjson] [--sql supabase/deploy/event-generation/flyer_styles_data.sql]
-//        [--write-db] [--redo] [--include-hidden] [--dry-run]
+//        [--write-db] [--redo] [--include-hidden] [--include-memorial] [--dry-run]
 //
 // Reads events (anon key by default, or SUPABASE_SERVICE_ROLE_KEY when set), keeps those whose coalesce(starts_at, event_date)
 // is within the last --years (default 2) or upcoming, with an image flyer that is not hidden / removed.
@@ -14,11 +14,11 @@
 // The keys are only read from the environment and only ever sent as Authorization headers.
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { buildStyleRequest, parseStyle, inWindow, isDescribable, pickDiverse, styleSql, mapLimit, DEFAULT_MODEL, DEFAULT_YEARS, STYLE_SCHEMA_VERSION } from './flyerStyle.mjs'
+import { buildStyleRequest, parseStyle, inWindow, isDescribable, isMemorial, pickDiverse, styleSql, mapLimit, DEFAULT_MODEL, DEFAULT_YEARS, STYLE_SCHEMA_VERSION } from './flyerStyle.mjs'
 
 const SUPABASE_URL = 'https://amcigukirevotwxzjlxq.supabase.co'
 const ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
-const COLS = 'id,title,venue,category,event_date,starts_at,flyer_url,flyer_media_type,recurring_group_id,is_hidden,removed_at,flyer_designer'
+const COLS = 'id,title,venue,category,event_date,starts_at,flyer_url,flyer_media_type,recurring_group_id,is_hidden,removed_at,flyer_designer,memorial_group_id'
 
 const argv = process.argv.slice(2)
 const has = (n) => argv.includes('--' + n)
@@ -76,7 +76,11 @@ async function main() {
 
   const events = await fetchEvents({ key: serviceKey || ANON })
   const now = new Date()
-  const eligible = events.filter(e => inWindow(e, { years, now }) && isDescribable(e, { includeHidden: has('include-hidden') }))
+  const base = events.filter(e => inWindow(e, { years, now }) && isDescribable(e, { includeHidden: has('include-hidden') }))
+  const memorial = base.filter(e => isMemorial(e))
+  const eligible = has('include-memorial') ? base : base.filter(e => !isMemorial(e))
+  console.log(`memorial flyers ${has('include-memorial') ? 'INCLUDED (--include-memorial)' : 'excluded'}: ${memorial.length}`)
+  for (const e of memorial) console.log(`  memorial: ${String(e.starts_at || e.event_date).slice(0, 10)}  ${e.title}  [${isMemorial(e)}]${e.category ? ' category=' + e.category : ''}`)
   const done = new Set()
   if (!redo) {
     if (existsSync(out)) for (const l of readFileSync(out, 'utf8').split('\n')) { try { done.add(JSON.parse(l).event_id) } catch {} }

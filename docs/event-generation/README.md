@@ -10,7 +10,7 @@ Later stages (concept events, flyer generation) read this table. Nothing here is
 - `docs/event-generation/flyer-style-schema.md`
 
 ## Which flyers
-Event date `coalesce(starts_at, event_date)` within the last `--years` (default 2) or in the future, an `http(s)` image flyer (not video), not hidden, not removed (`--include-hidden` to include those).
+Event date `coalesce(starts_at, event_date)` within the last `--years` (default 2) or in the future, an `http(s)` image flyer (not video), not hidden, not removed (`--include-hidden` to include those). Memorial / celebration-of-life flyers are excluded by default (`--include-memorial` overrides). A flyer counts as memorial if it has a `memorial_group_id`, a memorial-like category, or a title phrase such as "celebrating the life", "celebrating a life", "celebration of life", "in loving memory", "homegoing", "memorial", "funeral", "rip". "Life of" alone is not a match ("LIFE OF A CAPRICORN BIRTHDAY" is a party).
 
 ## Run
 ```
@@ -24,3 +24,6 @@ Idempotent: events already in the `--out` ndjson (and, with `SUPABASE_SERVICE_RO
 Output: one ndjson line per flyer (`docs/event-generation/flyer-styles.ndjson`) and an upsert SQL file (`supabase/deploy/event-generation/flyer_styles_data.sql`) for the SQL editor.
 `--write-db` upserts straight into the table and needs `SUPABASE_SERVICE_ROLE_KEY` in the environment.
 Cost / time: one Grok call per flyer, about 10-15 s each; ~165 flyers at concurrency 4 is roughly 10 minutes.
+
+## Note for stage 2 (event suggestions)
+Flyer **styles** stay limited to the rolling 2-year window (the user: older flyers are not used for the look). Stage 2 (suggesting concept events from patterns: DJs who share lineups, venues that host which nights, series due another date) **may** also use the lineup, venue and date data of events older than 2 years, because those details do not affect the look. Going forward, new events add to the pool on their own.

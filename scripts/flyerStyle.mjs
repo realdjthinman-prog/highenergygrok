@@ -114,6 +114,17 @@ export function inWindow(e, { years = DEFAULT_YEARS, now = new Date() } = {}) {
   return t >= from.getTime()
 }
 
+// Memorial / celebration-of-life flyers: memorial_group_id, a memorial-like category, or a title phrase.
+// "life of" alone is deliberately NOT matched ("LIFE OF A CAPRICORN BIRTHDAY CELEBRATION" is a party).
+export const MEMORIAL_TITLE = /\b(celebrat\w*\s+((a|the)\s+)?life|celebration\s+of\s+life|in\s+loving\s+memory|in\s+memory\s+of|home\s?going|memorial|funeral|repast|sunset\s+service)\b|\b(r\.?i\.?p)\b|\brest\s+in\s+peace\b/i
+export const MEMORIAL_CATEGORY = /memor|funeral|obituar/i
+export function isMemorial(e) {
+  if (e?.memorial_group_id) return 'memorial_group_id'
+  if (e?.category && MEMORIAL_CATEGORY.test(e.category)) return 'category'
+  if (e?.title && MEMORIAL_TITLE.test(e.title)) return 'title'
+  return null
+}
+
 export const isDescribable = (e, { includeHidden = false } = {}) =>
   !!(e?.flyer_url && /^https?:\/\//i.test(e.flyer_url)) && e.flyer_media_type !== 'video' && !!e.id &&
   (includeHidden || (!e.is_hidden && !e.removed_at))
