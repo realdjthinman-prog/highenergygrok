@@ -1,6 +1,6 @@
 # Ticketing engine: API contract (v1, fixed for the UI build)
 
-Status: **v1.2, built** on branch `feat/ticketing-engine` (cut from origin/main @ f915fd8). See the changelog at the end for what changed since v1.
+Status: **v1.3, built** on branch `feat/ticketing-engine` (cut from origin/main @ f915fd8). See the changelog at the end for what changed since v1.
 The UI branch codes against this file. If a shape has to change, this file changes first and High Energy UI is told.
 
 Sources:
@@ -163,6 +163,7 @@ The API returns computed `TierQuote` for guests:
   "entry": { "state": "never", "entries": 0, "first_at": null, "last_at": null },
   "transfer": { "state": "none", "expires_at": null, "counterpart_short": null },
   "hops": 0,
+  "pay_at_door": false,
   "actions": { "pay": false, "send": true, "revoke": false, "show_qr": true, "cancel": false },
   "view_path": "/t/7Fq2Lm9xKp0ZaBcDeFgHiJ",
   "receipt_no": "HE-7F3K2Q",
@@ -172,7 +173,8 @@ The API returns computed `TierQuote` for guests:
 - `paid_via` is `stripe`, `in_person` or `null`.
 - `owes_cents` is `due_cents − paid_cents`, and 0 once paid.
 - `actions.send` is true only when the status is `paid` or `free`, `hops = 0`, the entry state is `never`, no offer is open, and the event hasn't ended.
-- `actions.pay` is true when the status is `reserved` or `pending`.
+- `actions.pay` is true when the status is `reserved` or `pending`, **and the seat's event sells tickets online** (`events.sell_tickets` is true) or the seat is a pay-link seat. It is false for every seat of an event whose `sell_tickets` is not true (v1.3, pay at the door).
+- `pay_at_door` (v1.3) is `true` when the seat is an event seat of an event that is not selling online (`sell_tickets` not true) **and** it still owes money (status `reserved` or `pending`, `owes_cents > 0`). It is `false` for paid, free, comp, refunded, void and expired seats, for pay-link seats, and for events that sell online. The UI shows "Pay at the door" instead of the Pay button when it is true. The QR, `send` rules and `cancel` are unchanged.
 - `actions.cancel` (v1.1) is true when the viewer holds the seat, the status is `reserved`, `pending` or `free`, nothing was paid, it hasn't been used for entry, and the event hasn't ended (see `cancel-seat`, §6.4a).
 
 ### 3.5 `Receipt` (public view, `/t/<view_id>`)
@@ -382,6 +384,7 @@ Errors:
 - 404 `not_found`.
 - 409 `already_paid`: every seat is already paid. The UI re-reads the seat.
 - 409 `not_payable`: a seat is refunded, void, expired, or its event has ended.
+- 409 `not_payable` with the message **"Pay at the door"** (v1.3): a seat's event is reserve-only, paid at the door (`sell_tickets` not true). Nothing is held and no Stripe page is touched. Pay-link seats are never refused. A card payment that was already open when sales were switched off is still recorded when Stripe confirms it.
 - 502 `stripe_error`, 503 `payments_off`.
 
 ### 6.4a `cancel-seat`: POST, holder (v1.1)
@@ -507,6 +510,7 @@ Errors:
 - 404 `not_found`.
 - 409 `already_paid`: the seat was paid meanwhile. The UI re-scans.
 - 409 `not_payable`: refunded, void, or a free seat.
+- `collect` does not depend on `sell_tickets`: a reserved seat of a pay-at-door event is collected as usual (v1.3).
 
 ### 6.12 `undo`: POST, manager
 ```json
@@ -767,9 +771,10 @@ Under `supabase/deploy/ticketing-engine/`:
 5. `05_legacy_wrappers.sql`
 6. `06_pay_links.sql`
 7. `07_check_engine.sql`
+8. `08_pay_at_door.sql` (v1.3), then `08_check_pay_at_door.sql` (expects `ok`)
 
-Each gets an undo file in `undo/`, run in reverse (06, 05, 04, 03, 01; 02 is undone by 01's undo).
-The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_*.sql`.
+Each gets an undo file in `undo/`, run in reverse (08, 06, 05, 04, 03, 01; 02 is undone by 01's undo). `undo/08_pay_at_door_undo.sql` only puts three functions back as 04 had them and can be run alone.
+The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_*.sql` and `20261229000008_ticketing_pay_at_door.sql`.
 
 ---
 
@@ -788,3 +793,9 @@ The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_
 - Claim preview gains `claimed_at`, `used_at` and the state `already_used`. Claim POST returns 409 `already_used` (§6.15). *Changed case:* a seat admitted while its link was out used to make POST answer 410 `revoked`; it now answers 409 `already_used`.
 - No contact channel for "Ask J. D."; the holder's contact details are never exposed (§6.15).
 - SQL: `04_engine_rpcs.sql` changed (four `ticket_scans` columns, `tkt_admit_manual`, `tkt_other_ctx`, the claim functions). Same run order 01–07.
+
+**v1.3** (reserve-only, paid at the door). All additive; the only behaviour change is on events with `sell_tickets` not true.
+- `Seat.pay_at_door` (§3.4). `Seat.actions.pay` is false for seats of an event that is not selling online.
+- `pay` answers 409 `not_payable` "Pay at the door" for those seats (§6.4). `book` with `mode:"pay"` already answered 409 `closed` "Ticket sales are off for this event" for a priced tier.
+- Unchanged: `collect`, `scan`, `admit`, pay links (`link-pay`), `transfer` (a reserved seat still can't be sent until it is paid), Stripe webhooks, refunds.
+- SQL: `08_pay_at_door.sql` replaces `tkt_pay_start`, `tkt_seat_json` and `tkt_seats_lookup` (no new function, no table or grant change). Run order 01–08.
