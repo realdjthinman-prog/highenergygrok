@@ -64,7 +64,18 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   // Tickets starts open when the event has no outside ticket link (so the way tickets are sold is easy to find), or when a field in it is marked.
   const [open, setOpen] = useState(() => { const o = openSections({ marks: accuracy.marks }); return String(ev.ticket_url ?? '').trim() ? o : { ...o, tickets: true } })
   const [picked, setPicked] = useState(null)
-  const sell = useSellTickets(ev, (v) => onPatched?.({ ...ev, sell_tickets: v }))
+  const sell = useSellTickets(ev, (v) => {
+    // Sell tickets on opens booking (database trigger 09_sell_opens_booking does the same on save): show it in the form now, so the
+    // check button saves nothing stale. Sell off leaves booking as it is.
+    // An outside ticket link hides in-app booking for guests (rsvpOffered), so it is cleared in the form, as picking "Sell or Reserve" does;
+    // it is saved with the check button.
+    if (v) setForm(f => {
+      const clearLink = String(f.ticket_url ?? '').trim() !== ''
+      if (f.rsvp_enabled === true && !clearLink) return f
+      return { ...f, rsvp_enabled: true, ...(clearLink ? { ticket_url: '' } : {}) }
+    })
+    onPatched?.({ ...ev, sell_tickets: v, ...(v ? { rsvp_enabled: true } : {}) })
+  })
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const setDate = (i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))
   const setTier = (i, k, v) => setForm(f => ({ ...f, tiers: f.tiers.map((t, j) => (j === i ? { ...t, [k]: v } : t)) }))
@@ -113,7 +124,9 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
     const { data, error: err } = await supabase.rpc('edit_event', { p_event_id: ev.id, p_patch: req.patch, p_lineup: req.lineup })
     setBusy(false)
     if (err) return setError(/42501|only the event|sign in/i.test(`${err.code} ${err.message}`) ? 'Only the event’s owner or an admin can edit this.' : err.message || 'Could not save')
-    onSaved({ ...applySaved(ev, data, req.patch, req.lineup), sell_tickets: sell.on })
+    // Booking switched off turns Sell tickets off (trigger 09): the saved row is the truth, not the switch as it was when the editor opened.
+    const savedSell = data && typeof data === 'object' && 'sell_tickets' in data ? data.sell_tickets === true : sell.on
+    onSaved({ ...applySaved(ev, data, req.patch, req.lineup), sell_tickets: savedSell })
   }
   const requestClose = useCallback(() => { if (dirty && !busy) setConfirmClose(true); else onCancel() }, [dirty, busy, onCancel])
   useEffect(() => {
