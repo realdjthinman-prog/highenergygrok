@@ -1,0 +1,235 @@
+{
+ "ideas": [
+  {
+   "id": "89758e57-5892-4f3c-a020-b60ff7295390",
+   "lineup": [
+    "5dad8e06-800f-55e6-baa9-e0f65b90d298",
+    "e03d6131-fa01-5930-b123-ba453d912cd3",
+    "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d"
+   ],
+   "status": "new"
+  },
+  {
+   "id": "5c75d80e-22bc-4e71-ae2e-95cc4db78fe0",
+   "lineup": [
+    "5ba50998-fb14-5269-b08f-3b7bbc49b93f",
+    "670eaa26-44b8-5a45-996b-977cf5fcf0ff",
+    "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d"
+   ],
+   "status": "new"
+  }
+ ],
+ "people": [
+  {
+   "id": "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d",
+   "bio": null,
+   "city": null,
+   "name": "DJ Mixology",
+   "roles": [
+    "entertainer"
+   ],
+   "state": null,
+   "source": null,
+   "aliases": [],
+   "socials": {},
+   "hometown": null,
+   "verified": true,
+   "ig_handle": null,
+   "image_url": null,
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "created_by": null,
+   "updated_at": "2026-12-04T15:14:59.49426+00:00",
+   "name_source": "role_signal",
+   "type_source": "role_signal",
+   "alias_search": null,
+   "auth_user_id": null,
+   "needs_review": false,
+   "primary_type": "dj",
+   "legacy_user_id": "6685a6fc-0484-47a6-9654-f3c2ecdc12bf",
+   "legacy_user_ids": [
+    "6685a6fc-0484-47a6-9654-f3c2ecdc12bf"
+   ],
+   "normalized_name": "mixology",
+   "legacy_created_at": "2026-02-19T16:14:55.995+00:00",
+   "normalized_aliases": []
+  },
+  {
+   "id": "9f63f22e-23c8-577c-ad43-d29e46470c54",
+   "bio": null,
+   "city": null,
+   "name": "Mixology Sound",
+   "roles": [
+    "entertainer"
+   ],
+   "state": null,
+   "source": null,
+   "aliases": [
+    "MixologySound"
+   ],
+   "socials": {},
+   "hometown": null,
+   "verified": true,
+   "ig_handle": null,
+   "image_url": null,
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "created_by": null,
+   "updated_at": "2026-12-04T15:14:59.49426+00:00",
+   "name_source": "name_parts",
+   "type_source": "role_signal",
+   "alias_search": "mixologysound",
+   "auth_user_id": null,
+   "needs_review": false,
+   "primary_type": "sound_system",
+   "legacy_user_id": "75b610b1-2771-4771-aa52-69b3345882af",
+   "legacy_user_ids": [
+    "4a01f0c6-8ee8-4145-8832-f3ae570e6360",
+    "75b610b1-2771-4771-aa52-69b3345882af",
+    "da7380a2-4d1e-4f8d-a1c9-2cf147d59c86"
+   ],
+   "normalized_name": "mixology sound",
+   "legacy_created_at": "2026-02-19T16:14:55.908+00:00",
+   "normalized_aliases": [
+    "mixologysound"
+   ]
+  },
+  {
+   "id": "f56ae45a-3bfd-554c-9d47-98a44f56e7da",
+   "bio": null,
+   "city": null,
+   "name": "MIXOLOGY SOUNDS",
+   "roles": [
+    "entertainer"
+   ],
+   "state": null,
+   "source": null,
+   "aliases": [],
+   "socials": {},
+   "hometown": null,
+   "verified": true,
+   "ig_handle": null,
+   "image_url": null,
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "created_by": null,
+   "updated_at": "2026-12-04T15:14:59.49426+00:00",
+   "name_source": "role_signal",
+   "type_source": "role_signal",
+   "alias_search": null,
+   "auth_user_id": null,
+   "needs_review": false,
+   "primary_type": "sound_system",
+   "legacy_user_id": "23c7e0e1-8cfb-4334-8792-09a3d81f4c25",
+   "legacy_user_ids": [
+    "23c7e0e1-8cfb-4334-8792-09a3d81f4c25"
+   ],
+   "normalized_name": "mixology sounds",
+   "legacy_created_at": "2026-02-19T16:15:39.208+00:00",
+   "normalized_aliases": []
+  }
+ ],
+ "event_people": [
+  {
+   "id": "d0ca96a0-f9fb-4d7f-8a8b-6ae640f6c826",
+   "role": "entertainer",
+   "status": "confirmed",
+   "event_id": "16176de1-2532-44ae-9ff8-787628809365",
+   "raw_name": null,
+   "person_id": "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d",
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "billing_order": null,
+   "legacy_event_id": "7af72236-584e-4e49-8699-cd22c9ec0403",
+   "source_media_id": null,
+   "legacy_participant_id": "27c53722-b3e3-45e4-9193-e025d7eb48d6"
+  },
+  {
+   "id": "ceafc2dd-e81a-4921-8e80-60dbc365dfb4",
+   "role": "entertainer",
+   "status": "confirmed",
+   "event_id": "5586f619-54ce-4d08-907c-0c95ef49f3c8",
+   "raw_name": null,
+   "person_id": "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d",
+   "created_at": "2026-12-04T01:15:10.771829+00:00",
+   "billing_order": null,
+   "legacy_event_id": "17dbc25e-6894-4b2c-b7b2-3d436d92a1a6",
+   "source_media_id": null,
+   "legacy_participant_id": "c3c5ca1f-147e-4a3e-ad22-7a55515675e9"
+  },
+  {
+   "id": "79870553-a5e9-4bf7-a6b5-5ef6f34fb194",
+   "role": "entertainer",
+   "status": "confirmed",
+   "event_id": "bff966c7-1ce9-45fc-ba5b-8e015f48eb87",
+   "raw_name": "Mixology",
+   "person_id": "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d",
+   "created_at": "2026-12-06T00:57:46.397008+00:00",
+   "billing_order": 4,
+   "legacy_event_id": null,
+   "source_media_id": null,
+   "legacy_participant_id": null
+  },
+  {
+   "id": "a0e2b985-6cba-4392-96c6-ceb8004849c2",
+   "role": "entertainer",
+   "status": "confirmed",
+   "event_id": "c448c96d-549d-4d97-88fc-c54d60e98ed5",
+   "raw_name": null,
+   "person_id": "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d",
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "billing_order": null,
+   "legacy_event_id": "32804ea4-a318-4cae-9c35-96117574401f",
+   "source_media_id": null,
+   "legacy_participant_id": "58dfba68-3802-4350-865d-f67ecbb77b02"
+  },
+  {
+   "id": "4b317ca1-742f-4ae4-8156-6dcad2e804be",
+   "role": "entertainer",
+   "status": "confirmed",
+   "event_id": "c823e27a-2a50-407c-9c2f-fd9f099d6c1e",
+   "raw_name": null,
+   "person_id": "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d",
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "billing_order": null,
+   "legacy_event_id": "1c85d3fd-a04d-492d-87e6-55843bd4b90d",
+   "source_media_id": null,
+   "legacy_participant_id": "b0a1ff96-0e05-4e70-826f-cac4a8d7e63e"
+  },
+  {
+   "id": "b238f050-3752-4a82-8c8d-910c044ec822",
+   "role": "entertainer",
+   "status": "confirmed",
+   "event_id": "e8fce115-8b13-4b3f-bdf7-4a0adfc55540",
+   "raw_name": null,
+   "person_id": "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d",
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "billing_order": null,
+   "legacy_event_id": "46f31dd2-9712-45a7-80f5-efe5585c1272",
+   "source_media_id": null,
+   "legacy_participant_id": "ae69d39d-3125-48ff-a5e7-7b8bc766b78b"
+  },
+  {
+   "id": "b1bccdbe-300b-4d6b-a8c6-3d47de977337",
+   "role": "entertainer",
+   "status": "confirmed",
+   "event_id": "f5b6ac72-d076-4bb9-a6ab-31674d2b2868",
+   "raw_name": null,
+   "person_id": "866271a5-4d5d-5ab3-9d8c-1cc0e4ba4a7d",
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "billing_order": null,
+   "legacy_event_id": "be126cd5-7a36-47b5-93c8-8346f3e2afde",
+   "source_media_id": null,
+   "legacy_participant_id": "a22aaa1d-b362-414d-b8ba-fc065ef0d439"
+  },
+  {
+   "id": "907a513c-9d0f-4d66-b2cb-284f6c58baa2",
+   "role": "entertainer",
+   "status": "confirmed",
+   "event_id": "3747a379-a443-4a3f-87ec-b8aa9fd77d84",
+   "raw_name": null,
+   "person_id": "f56ae45a-3bfd-554c-9d47-98a44f56e7da",
+   "created_at": "2026-12-04T01:14:46.408147+00:00",
+   "billing_order": null,
+   "legacy_event_id": "7a1cdc91-56ed-49d3-8ae2-a9600051a931",
+   "source_media_id": null,
+   "legacy_participant_id": "c6a31cab-e431-42d9-a9b9-d677ab484756"
+  }
+ ]
+}
