@@ -26,13 +26,20 @@
  *
  * After the AI call the venue and people are matched against the database (match_entities RPC). The response keeps
  * every existing field and adds `matches` ({venue, people[]}, each with decision / candidates / reason) and `match_error`.
+ *
+ * Content check (_shared/moderation.ts, migration 20261222000000_content_flags.sql): the same Grok call returns `moderation`.
+ * The read is recorded for the caller (he_record_flyer_read, service role; skipped when ANALYSE_GATE=off) and the response adds
+ *   moderation: {level: none|low|high, flagged: [{category, severity, reason}], read_id, strikes, suspended}
+ * The app sends read_id back to submit_flyer, which refuses high and publishes low hidden for review.
+ * A high read answers {blocked: true, moderation} only: no event details, no geocoding or matching.
  */
 import { buildGrokRequestBody } from "../_shared/analyse-flyer-prompt.ts";
 import { type Geocoder, googleGeocoder, nominatimGeocoder, processDateInfo, type TzCache } from "../_shared/dateTz.ts";
 import { buildAnalyseResponse } from "../_shared/flyerResponse.ts";
 import { matchEntities } from "../_shared/matchEntities.ts";
 import { parseAnalyseRequest } from "../_shared/analyseRequest.ts";
-import { checkCreator } from "../_shared/creatorGate.ts";
+import { bearerToken, checkCreator } from "../_shared/creatorGate.ts";
+import { jwtSub, normalizeModeration, recordFlyerRead } from "../_shared/moderation.ts";
 import { autofillMin, loadRoster, peopleFromFlyer, type Roster } from "../_shared/organizerMarks.ts";
 
 export const CORS_HEADERS = {
@@ -117,6 +124,16 @@ export function createHandler(deps: Deps) {
       return json({ error: `Flyer analysis failed: ${(e as Error).message}` }, 502);
     }
 
+    // ---- content check (same call): record it for the caller, so submit_flyer can enforce it ----
+    const mod = normalizeModeration(flyer?.moderation);
+    const gateOff = (deps.env("ANALYSE_GATE") ?? "").toLowerCase() === "off";
+    const eventId = typeof body?.event_id === "string" && /^[0-9a-f-]{36}$/i.test(body.event_id) ? body.event_id : null;
+    const rec = gateOff
+      ? { read_id: null, strikes: null, suspended: false, record_error: "gate_off" }
+      : await recordFlyerRead(deps, { userId: jwtSub(bearerToken(req)), moderation: mod, frames: imageUrls.length, mediaKind, eventId });
+    const moderation = { ...mod, read_id: rec.read_id, strikes: rec.strikes, suspended: rec.suspended, ...(rec.record_error ? { record_error: rec.record_error } : {}) };
+    if (mod.level === "high") return json({ blocked: true, moderation, frames_analysed: imageUrls.length, media_kind: mediaKind });
+
     // ---- organizers / entertainers from text AND logos: confidence gate + roster canonicalization ----
     const people = peopleFromFlyer(flyer, roster, autofillMin(deps.env));
     const flyerForMatch = { ...flyer, promoters: people.promoters, entertainers: people.entertainers, hosts: people.hosts, sponsors: people.sponsors };
@@ -132,6 +149,6 @@ export function createHandler(deps: Deps) {
       matchEntities(flyerForMatch, deps),
     ]);
 
-    return json({ ...buildAnalyseResponse(flyer, dates, people, { frames: imageUrls.length, mediaKind }), matches: match.matches, match_error: match.match_error });
+    return json({ ...buildAnalyseResponse(flyer, dates, people, { frames: imageUrls.length, mediaKind }), matches: match.matches, match_error: match.match_error, moderation });
   };
 }

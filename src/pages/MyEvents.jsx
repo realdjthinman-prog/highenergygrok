@@ -12,6 +12,33 @@ import { PendingQueue, PromoFlyersEditor, RereadPanel, useNotifications } from '
 import EventEditForm from '../components/EventEditForm'
 import LineupEditor, { ListedOn } from '../components/LineupEditor'
 import AdminEventsPanel, { OwnerPicker, VisibilityControls } from '../components/AdminEvents'
+import FlagSheet, { HourglassIcon, ShieldAlertIcon, PauseCircleIcon } from '../components/FlagSheet'
+import { reviewState, sheetCopy, standingBadge, STRIKE_LIMIT } from '../lib/contentFlags'
+import { myStanding } from '../lib/contentFlagsApi'
+
+// Content flags: strikes / paused posting, as one small badge next to the title (tap = what it means).
+function StandingBadge() {
+  const [st, setSt] = useState(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => { let live = true; myStanding().then(r => { if (live) setSt(r) }, () => {}); return () => { live = false } }, [])
+  const b = standingBadge(st)
+  if (!b) return null
+  const paused = b.kind === 'suspended'
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} data-testid="standing-badge" aria-label={paused ? 'Posting paused' : `${st.strikes} of ${STRIKE_LIMIT} content strikes`}
+        className={`inline-flex min-h-[32px] items-center gap-1 rounded-full px-2.5 text-xs font-semibold ring-1 ${paused ? 'bg-red-500/15 text-red-300 ring-red-400/40' : 'bg-amber-500/15 text-amber-300 ring-amber-400/40'}`}>
+        {paused ? <PauseCircleIcon width="14" height="14" /> : <ShieldAlertIcon width="14" height="14" />}{b.label}
+      </button>
+      {open && (
+        <FlagSheet testId="standing-sheet" icon={paused ? <PauseCircleIcon width="28" height="28" /> : <ShieldAlertIcon width="28" height="28" />}
+          text={paused ? sheetCopy('suspended').text : `${st.strikes} of ${STRIKE_LIMIT} content strikes`}
+          note={paused ? sheetCopy('suspended').note : `Uploads broke the content rules. At ${STRIKE_LIMIT}, posting pauses.`}
+          onClose={() => setOpen(false)} backdrop primary={{ label: 'OK', onClick: () => setOpen(false) }} />
+      )}
+    </>
+  )
+}
 
 const BADGE = { removed: 'bg-red-500/15 text-red-300', cancelled: 'bg-amber-500/15 text-amber-300', postponed: 'bg-amber-500/15 text-amber-300', live: 'bg-brand/15 text-brand' }
 const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Postponed', live: 'Live' }
@@ -23,6 +50,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const state = ownerState(ev)
+  const review = reviewState(ev) // content flags: hidden for review / removed for the content rules
   async function call(fn) {
     if (fn === 'remove_event' && !window.confirm(`Remove “${eventTitle(ev)}”? It leaves the feed; you can restore it here.`)) return
     setBusy(true); setError('')
@@ -38,7 +66,10 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{eventTitle(ev)}</p>
           <p className="truncate text-sm text-gray-400">{[formatDateRange(ev), ev.venue].filter(Boolean).join(' · ')}</p>
-          <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${BADGE[state]}`}>{BADGE_LABEL[state]}</span>
+          {review === 'review'
+            ? <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300" data-testid="under-review"><HourglassIcon width="12" height="12" />Under review</span>
+            : <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${BADGE[state]}`}>{BADGE_LABEL[state]}</span>}
+          {review === 'removed' && <span className="ml-1 mt-1 inline-block rounded-full bg-red-500/15 px-2 py-0.5 text-xs text-red-300">Content rules</span>}
           {admin && visibilityBadges(ev).map(b => <span key={b} className="ml-1 mt-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-xs text-gray-300">{b}</span>)}
           {state !== 'live' && state !== 'removed' && ev.status_reason && <p className="mt-1 line-clamp-2 text-xs text-gray-400">{ev.status_reason}</p>}
         </div>
@@ -53,7 +84,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
         {admin && <VisibilityControls ev={ev} onChange={onChange} />}
         {admin && <button type="button" onClick={() => toggle('owner')} aria-expanded={panel === 'owner'} className="touch rounded-control bg-raised px-3 text-sm">Owner</button>}
         {state === 'removed'
-          ? <button type="button" disabled={busy} onClick={() => call('restore_event')} className="touch rounded-control bg-brand px-3 text-sm font-semibold text-brand-fg">Restore</button>
+          ? (review === 'removed' && !admin) ? null : <button type="button" disabled={busy} onClick={() => call('restore_event')} className="touch rounded-control bg-brand px-3 text-sm font-semibold text-brand-fg">Restore</button>
           : <button type="button" disabled={busy} onClick={() => call('remove_event')} className="touch rounded-control bg-raised px-3 text-sm text-red-300">Remove</button>}
       </div>
       {error && <p className="px-3 pb-3 text-sm text-red-400" role="alert">{error}</p>}
@@ -88,7 +119,7 @@ export default function MyEvents() {
   return (
     <div className="mx-auto max-w-xl space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">My events</h1>
+        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">My events <StandingBadge /></h1>
         <Link to="/create" className="touch rounded-control bg-brand px-4 text-sm font-bold text-brand-fg">Post an event</Link>
       </div>
       <div className="flex flex-wrap gap-2 text-sm" role="tablist" aria-label="Which events">

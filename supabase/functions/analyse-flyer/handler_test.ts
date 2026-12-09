@@ -369,3 +369,67 @@ Deno.test("analyse-flyer gate: expired JWT -> 401; check failing or not configur
   res = await createHandler(g.d)(authed({ imageBase64: "AAAA" }));
   assertEquals(res.status, 200);
 });
+
+// ---- content check (moderation) ----
+const SUB = "aaaaaaaa-0000-4000-8000-0000000000a1";
+const userJwt = `h.${btoa(JSON.stringify({ sub: SUB, role: "authenticated" })).replace(/=+$/, "")}.s`;
+function moderated(level: "none" | "low" | "high", extraEnv: Record<string, string> = {}) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const mod = { nudity_sexual: { severity: level, reason: level === "none" ? "" : "explicit" } };
+  const env = { XAI_API_KEY: "k", SUPABASE_URL: "https://p.supabase.co", SUPABASE_ANON_KEY: "anon-key", SUPABASE_SERVICE_ROLE_KEY: "svc", ...extraEnv } as Record<string, string>;
+  const d = deps({
+    env: (n) => env[n],
+    fetch: ((url: string, init: RequestInit) => {
+      calls.push({ url: String(url), init });
+      if (String(url).includes("/rpc/he_may_analyse")) return Promise.resolve(new Response("true"));
+      if (String(url).includes("/rpc/he_record_flyer_read")) {
+        return Promise.resolve(new Response(JSON.stringify({ read_id: "11111111-0000-4000-8000-000000000001", level, strikes: level === "high" ? 1 : 0, suspended: false })));
+      }
+      if (String(url).includes("api.x.ai")) return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ ...flyer, moderation: mod }) } }] })));
+      return Promise.resolve(new Response("[]"));
+    }) as unknown as typeof fetch,
+  });
+  return { d, calls };
+}
+
+Deno.test("moderation: clean read is recorded for the caller and returned with its read_id", async () => {
+  const { d, calls } = moderated("none");
+  const res = await createHandler(d)(authed({ imageBase64: "AAAA" }, userJwt));
+  assertEquals(res.status, 200);
+  const out = await res.json();
+  assertEquals(out.moderation.level, "none");
+  assertEquals(out.moderation.read_id, "11111111-0000-4000-8000-000000000001");
+  assertEquals(out.title, "Neon Nights");
+  const rec = calls.find((c) => c.url.includes("he_record_flyer_read"))!;
+  assertEquals((rec.init!.headers as Record<string, string>).Authorization, "Bearer svc", "service role");
+  assertEquals(JSON.parse(String(rec.init!.body)).p_user, SUB, "the caller's own id (from the token PostgREST accepted)");
+  assertEquals(calls.filter((c) => c.url.includes("api.x.ai")).length, 1, "one Grok call");
+});
+
+Deno.test("moderation: low -> full analysis + moderation.level low", async () => {
+  const { d } = moderated("low");
+  const out = await (await createHandler(d)(authed({ imageBase64: "AAAA" }, userJwt))).json();
+  assertEquals(out.moderation.level, "low");
+  assertEquals(out.moderation.flagged[0].category, "nudity_sexual");
+  assertEquals(out.event_date, "2026-12-11");
+});
+
+Deno.test("moderation: high -> {blocked, moderation} only; no event details, no geocoding / matching", async () => {
+  const { d, calls } = moderated("high");
+  const res = await createHandler(d)(authed({ imageBase64: "AAAA" }, userJwt));
+  assertEquals(res.status, 200);
+  const out = await res.json();
+  assertEquals(out.blocked, true);
+  assertEquals(out.moderation.level, "high");
+  assertEquals(out.moderation.strikes, 1);
+  assertEquals(out.title, undefined);
+  assert(!calls.some((c) => c.url.includes("nominatim") || c.url.includes("match_entities")));
+});
+
+Deno.test("moderation: ANALYSE_GATE=off never records (no verified user)", async () => {
+  const { d, calls } = moderated("low", { ANALYSE_GATE: "off" });
+  const out = await (await createHandler(d)(authed({ imageBase64: "AAAA" }, userJwt))).json();
+  assertEquals(out.moderation.level, "low");
+  assertEquals(out.moderation.read_id, null);
+  assert(!calls.some((c) => c.url.includes("he_record_flyer_read")));
+});
