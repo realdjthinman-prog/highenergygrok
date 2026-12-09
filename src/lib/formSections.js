@@ -18,6 +18,11 @@ export const SECTIONS = [
   { id: 'details', label: 'Details' },
   { id: 'status', label: 'Status' },
 ]
+// Which sections start OPEN (the user's choice, 2026-12-09): Lineup and Tickets, where a flyer reading most often needs a look.
+// Every other section starts closed and shows its one-line summary. A problem still opens any section by itself.
+export const DEFAULT_OPEN_SECTIONS = new Set(['lineup', 'tickets'])
+export const sectionStartsOpen = (id) => DEFAULT_OPEN_SECTIONS.has(id)
+
 export const SECTION_LABEL = Object.fromEntries(SECTIONS.map(s => [s.id, s.label]))
 
 // which section holds which field (error keys of validateEventForm / missingRequired included)

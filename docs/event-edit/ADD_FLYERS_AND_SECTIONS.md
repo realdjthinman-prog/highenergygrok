@@ -26,6 +26,6 @@ entertainer / host, or another start / end time = "another flyer for this event"
 
 ## Collapsible sections
 `src/components/FormSection.jsx` + `src/lib/formSections.js`. Create (step 3) and Edit use the same sections: Title, Date & time, Venue, Lineup
-(Create: "Lineup & matches"), Tickets, Free reservations (Edit), Details, Status (Edit). All start closed with a one-line summary of what is in the form.
+(Create: "Lineup & matches"), Tickets, Free reservations (Edit), Details, Status (Edit). Lineup and Tickets start OPEN (the user's choice); all the others start closed and show a one-line summary of what is in the form. Which ones start open is `DEFAULT_OPEN_SECTIONS` in `src/lib/formSections.js`.
 A section opens by itself for a missing title / date / venue, a validation error (`validateEventForm`), a missing cancel/postpone reason, or a venue / person
 that still needs a match. An unsure flyer reading (year inferred, no time zone, low confidence) only adds a small "Check" tag to the closed section.

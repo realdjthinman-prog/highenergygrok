@@ -27,7 +27,7 @@ import { callAnalyseFlyer } from '../lib/analyseFlyerApi'
 import { CloseIcon, RefreshIcon, PencilIcon } from '../components/Icons'
 import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
 import FormSection from '../components/FormSection'
-import { checkTags, detailsSummary, lineupSummary, sectionsWithProblems, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
+import { sectionStartsOpen, checkTags, detailsSummary, lineupSummary, sectionsWithProblems, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
 
 const GOLD_GLASS_INLINE = { ...GOLD_GLASS, boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 0.14)' }
 import ContentFlagSheet from '../components/ContentFlagSheet'
@@ -1062,13 +1062,13 @@ export default function CreateEvent() {
               </Field>
             </div>
           </FormSection>
-          <FormSection id="lineup" title="Lineup & matches" summary={lineupSummary({ entertainers, promoters: promoters.length ? promoters : [form.promoter] })} problem={bad.has('lineup')}>
+          <FormSection id="lineup" defaultOpen={sectionStartsOpen('lineup')} title="Lineup & matches" summary={lineupSummary({ entertainers, promoters: promoters.length ? promoters : [form.promoter] })} problem={bad.has('lineup')}>
             <Field id="promoter" label="Main promoter">
               <input id="promoter" value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className={inputClass} />
             </Field>
             {peopleLines}
           </FormSection>
-          <FormSection id="tickets" title="Tickets" summary={ticketsSummary({ ticket_url: form.ticket_url, tiers })} problem={bad.has('tickets')} check={checks.has('tickets')}>
+          <FormSection id="tickets" defaultOpen={sectionStartsOpen('tickets')} title="Tickets" summary={ticketsSummary({ ticket_url: form.ticket_url, tiers })} problem={bad.has('tickets')} check={checks.has('tickets')}>
             <Field id="ticket_url" label="Ticket URL">
               <input id="ticket_url" value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="https://" className={`${inputClass} ${hl(lowConf('ticket_url'))}`} />
             </Field>

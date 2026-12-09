@@ -47,3 +47,11 @@ const tags = checkTags({ dateMeta: { year_inferred: true, tz: 'America/Detroit' 
 assert.ok(tags.has('when') && tags.has('venue') && !tags.has('title'))
 assert.equal(checkTags({ dateMeta: { tz: 'America/Detroit' } }).size, 0); assert.equal(checkTags({}).size, 0)
 console.log('formSections tests passed')
+
+// defaults: Lineup and Tickets start open; everything else starts closed (the user's choice)
+{
+  const { sectionStartsOpen } = await import('./formSections.js')
+  assert.deepEqual(SECTIONS.filter(s => sectionStartsOpen(s.id)).map(s => s.id), ['lineup', 'tickets'])
+  for (const id of ['title', 'when', 'venue', 'rsvp', 'details', 'status']) assert.equal(sectionStartsOpen(id), false, id)
+  console.log('default open sections tests passed')
+}

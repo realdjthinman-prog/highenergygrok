@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import DateRowsEditor from './DateRowsEditor'
 import FormSection from './FormSection'
-import { detailsSummary, lineupSummary, rsvpSummary, sectionsWithProblems, statusSummary, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
+import { sectionStartsOpen, detailsSummary, lineupSummary, rsvpSummary, sectionsWithProblems, statusSummary, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
 import { buildLineupMap } from '../lib/lineup'
 import { calmTitle, eventTitle } from '../lib/text'
 import {
@@ -92,7 +92,7 @@ export function Form({ ev, people, onSaved, onCancel }) {
 
   // Sections open by themselves when something in them is invalid (after a failed save) or a cancelled / postponed event has no reason.
   const bad = sectionsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {})
-  const sec = (id, title, summary, children) => <FormSection id={id} title={title} summary={summary} problem={bad.has(id)}>{children}</FormSection>
+  const sec = (id, title, summary, children) => <FormSection id={id} title={title} summary={summary} problem={bad.has(id)} defaultOpen={sectionStartsOpen(id)}>{children}</FormSection>
 
   return (
     <form onSubmit={save} className="space-y-2 p-4" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-form" noValidate>
