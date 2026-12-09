@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { errorCode, roleErrorText } from '../lib/roles'
+import { errorCode } from '../lib/roles'
 import { supabase } from '../lib/supabase'
 import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
@@ -11,7 +11,6 @@ import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, s
 import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MAX_SECONDS, buildAnalyseRequest, formatBytes, formatDuration, validateFlyerFile } from '../lib/flyerMedia'
 import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
 import { useAuth } from '../lib/auth'
-import { friendlyAuthError } from '../lib/authCore'
 import SubmitResult from '../components/SubmitResult'
 import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
@@ -22,6 +21,11 @@ import { importErrorCode, importErrorText, sourceLabel, platformShort } from '..
 import { useImportStatus, useConnections } from '../lib/useSocialImport'
 import ImportSourcePanel, { ImportSourceBanner, ImportEntry } from '../components/ImportSource'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
+import { friendlyCreateError, missingRequired, missingSummary } from '../lib/createErrors'
+import { CloseIcon, RefreshIcon, PencilIcon } from '../components/Icons'
+import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
+
+const GOLD_GLASS_INLINE = { ...GOLD_GLASS, boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 0.14)' }
 
 // Public anon key (same one as src/lib/supabase.js); not a secret.
 const LINK_IMPORT_ACTIONS = new Set(['created', 'replaced', 'replaced_flyer', 'added_promo'])
@@ -139,6 +143,24 @@ function FlyerPreview({ src, isVideo, className }) {
 }
 
 // Problems with the file itself (type, size, length) send the user back to the picker instead of the retry screen.
+// Small warning glyph for the create-flow error sheet (local so the sheet stays easy to restyle).
+// Upload glyph: an arrow going UP out of a tray (the old "another flyer" icon pointed down and read as a download).
+function UploadGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 15V4" /><path d="m7.5 8.5 4.5-4.5 4.5 4.5" /><path d="M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15" />
+    </svg>
+  )
+}
+
+function WarnIcon() {
+  return (
+    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="rgb(232 186 48)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3.5 2.8 19.5h18.4L12 3.5Z" /><path d="M12 9.5v4.5" /><path d="M12 17h.01" strokeWidth="2.4" />
+    </svg>
+  )
+}
+
 const FILE_PROBLEMS = new Set(['type', 'size', 'duration', 'empty', 'none'])
 
 const inputClass = 'w-full bg-raised rounded-control px-4 py-3 text-white placeholder:text-gray-500 [color-scheme:dark]'
@@ -234,6 +256,14 @@ export default function CreateEvent() {
   const preparedRef = useRef(null) // { file, prepared } from prepareFlyerMedia (poster + frames), reused by Try again and publish
   const libraryRef = useRef(null)
   const cameraRef = useRef(null)
+  // Reading the flyer (step 2) can be cancelled: the request is aborted where fetch allows it, and the run number makes a
+  // late answer (or a late failure) from a cancelled read be ignored, so the page never jumps on to review by itself.
+  const readRunRef = useRef(0)
+  const readAbortRef = useRef(null)
+  const [readErr, setReadErr] = useState(null) // { kind, text } from lib/createErrors, shown on step 2
+  const [checkedRequired, setCheckedRequired] = useState(false) // set when publishing found an empty title / date / venue
+  // Empty required fields (title, date, venue), only once publishing has been tried: each one is highlighted in the form.
+  const missing = checkedRequired ? missingRequired(eff) : {}
 
   useEffect(() => {
     previewRef.current = preview
@@ -253,6 +283,7 @@ export default function CreateEvent() {
       return
     }
     setError('')
+    setReadErr(null)
     preparedRef.current = null
     if (previewRef.current) URL.revokeObjectURL(previewRef.current)
     const url = URL.createObjectURL(f)
@@ -296,10 +327,12 @@ export default function CreateEvent() {
   // /draft (cached after the first call): the analysis, our copy of the flyer (already in the user's own folder, so it is
   // published as flyer_url with no re-upload) and the source post. The caption is context only: never merged into fields.
   async function loadImport(refresh = false) {
-    setAnalyzing(true); setError(''); setImportErr(''); setPartial(false); setNoEventInfo(false); setDateMeta(null)
+    const run = ++readRunRef.current
+    setAnalyzing(true); setError(''); setReadErr(null); setImportErr(''); setPartial(false); setNoEventInfo(false); setDateMeta(null)
     setSelections({ venue: null, people: [] }); setMatchStatus('idle'); setOriginal(null); setStep(2)
     try {
       const r = await draftItem(importId, Number.isInteger(importSlide) ? importSlide : undefined, { refresh })
+      if (run !== readRunRef.current) return // cancelled
       setImportCtx({ itemId: r.item_id || importId, flyer: r.flyer, source: r.source })
       setPreview(r.flyer?.url || null); setPreviewIsVideo(false)
       // Duplicate check: ask the signed /api/fingerprint for our stored copy (never the draft's unsigned flyer.sha256).
@@ -311,17 +344,23 @@ export default function CreateEvent() {
         }, () => setFpState('unchecked'))
       } else setFpState(IMPORT_MOCK && importMockState() === 'fp-unchecked' ? 'unchecked' : 'ok')
       if (r.analysis?.error) throw Object.assign(new Error(r.analysis.error), { code: 'analysis_failed' })
-      await applyAnalysis(r.analysis || {})
+      await applyAnalysis(r.analysis || {}, run)
     } catch (err) {
+      if (run !== readRunRef.current) return // cancelled
       const c = importErrorCode(err) || 'error'
-      setImportErr(c); setError(importErrorText(c, err?.message || 'Couldn’t open that post'))
-    } finally { setAnalyzing(false) }
+      setImportErr(c)
+      // Known import codes already have plain copy; anything else gets the friendly create-flow copy, never raw server text.
+      setError(importErrorText(c, friendlyCreateError(err, 'read').text))
+      if (c === 'error' || c === 'network') setReadErr(friendlyCreateError(err, 'read'))
+    } finally { if (run === readRunRef.current) setAnalyzing(false) }
   }
   useEffect(() => { if (importId && auth.user) loadImport() }, [importId, auth.user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The analyse-flyer answer -> the form, tiers, people, date notes, matches and the review step. Used by a flyer you pick
   // and by an imported post (/draft returns the same JSON).
-  async function applyAnalysis(data) {
+  async function applyAnalysis(data, run) {
+    const stale = () => run != null && run !== readRunRef.current
+    if (stale()) return
     const nextForm = {
       title: data.title || '',
       event_date: data.event_date || '',
@@ -369,6 +408,7 @@ export default function CreateEvent() {
     })
     setPartial(!!data._partial)
     await applyMatches(data, nextForm)
+    if (stale()) return // cancelled while matching: stay where the user is
     // A promo clip with no readable event details: low confidence, so the user fills the form in by hand.
     setNoEventInfo(!!data.no_event_info && (data.frames_analysed || 1) > 1)
     // Review-first: skip the long form so the user can confirm and publish immediately
@@ -376,8 +416,13 @@ export default function CreateEvent() {
   }
 
   async function analyzeFlyer(imageFile) {
+    const run = ++readRunRef.current
+    readAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    readAbortRef.current = ctrl
     setAnalyzing(true)
     setError('')
+    setReadErr(null)
     setPartial(false)
     setNoEventInfo(false)
     setDateMeta(null)
@@ -394,6 +439,7 @@ export default function CreateEvent() {
         })
         preparedRef.current = { file: imageFile, prepared }
       }
+      if (run !== readRunRef.current) return // cancelled while preparing
       setAnalyzeNote('')
       const requestBody = buildAnalyseRequest(prepared.frames, { kind: prepared.analyseKind, durationSeconds: prepared.duration })
 
@@ -405,27 +451,49 @@ export default function CreateEvent() {
           'Authorization': `Bearer ${auth.accessToken || ANON_KEY}`, // the user's JWT (analyse-flyer can require it)
           'apikey': ANON_KEY
         },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
+        signal: ctrl.signal
       })
 
       const text = await res.text()
+      if (run !== readRunRef.current) return // cancelled while the flyer was being read
       if (!res.ok) {
-        // role gate (analyse-flyer): 401 sign_in / 403 he_cannot_create / 503 gate_unavailable -> friendly copy
+        // role gate (analyse-flyer): 401 sign_in / 403 he_cannot_create / 503 gate_unavailable
         let code = ''; try { code = JSON.parse(text)?.code || '' } catch { /* not JSON */ }
-        if (/^(sign_in|he_cannot_create|gate_unavailable)$/.test(code)) { if (code === 'he_cannot_create') auth.refreshAccess?.(); throw new Error(roleErrorText(code)) }
-        throw new Error(`Function returned ${res.status}: ${text}`)
+        if (code === 'he_cannot_create') auth.refreshAccess?.()
+        throw Object.assign(new Error(`Function returned ${res.status}: ${text}`), { status: res.status, code: /^(sign_in|he_cannot_create|gate_unavailable)$/.test(code) ? code : undefined })
       }
-      const data = JSON.parse(text)
+      let data
+      try { data = JSON.parse(text) } catch { throw new Error(`Unreadable answer from analyse-flyer: ${text.slice(0, 300)}`) }
       if (data.error) throw new Error(data.error)
 
-      await applyAnalysis(data)
+      await applyAnalysis(data, run)
     } catch (err) {
-      setError(err.message || 'Analysis failed')
+      if (run !== readRunRef.current) return // cancelled: ignore the late failure
+      const friendly = friendlyCreateError(err, 'read')
+      if (friendly.kind === 'cancelled') return
+      setReadErr(friendly)
+      setError(friendly.text)
       if (FILE_PROBLEMS.has(err?.code)) setStep(1) // too big / too long / unsupported: pick another file
       // Stay on the analyze step with retry — do not dump an empty form
     } finally {
-      setAnalyzing(false)
+      if (run === readRunRef.current) setAnalyzing(false)
     }
+  }
+
+  // ✕ Cancel while the flyer is being read: back to the upload step with the chosen flyer still selected (Read again / pick
+  // another). An imported post goes back to the import list. The request is aborted client-side; if the server still
+  // finishes, its answer is ignored (run number).
+  function cancelReading() {
+    readRunRef.current += 1
+    readAbortRef.current?.abort()
+    readAbortRef.current = null
+    setAnalyzing(false)
+    setAnalyzeNote('')
+    setError('')
+    setReadErr(null)
+    if (importId) nav('/import')
+    else setStep(1)
   }
 
   const venueKey = (f) => [f.venue, f.venue_address, f.city, f.state].map(x => String(x || '').trim().toLowerCase()).join('|')
@@ -539,7 +607,11 @@ export default function CreateEvent() {
   }
 
   async function publish() {
-    if (!file && !importCtx) return setError('Flyer is required')
+    if (!file && !importCtx) return setError('Add a flyer first.')
+    // Client-side check: title, date and venue must be filled. Opens the form with the empty ones highlighted.
+    const miss = missingRequired(eff)
+    setCheckedRequired(true)
+    if (Object.keys(miss).length) { setError(''); setStep(3); return }
     if (matchStatus === 'loading') return setError('Still checking saved venues and people. Try again in a moment.')
     const pending = unresolved(selections)
     if (pending.length) return setError(`Pick a match (or "New") for: ${pending.join(', ')}`)
@@ -637,9 +709,8 @@ export default function CreateEvent() {
       }
       await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {
-      const gate = errorCode(err)
-      if (gate === 'he_cannot_create') auth.refreshAccess?.()
-      setError(/^(he_cannot_create|gate_unavailable)$/.test(gate) ? roleErrorText(gate) : /sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
+      if (errorCode(err) === 'he_cannot_create') auth.refreshAccess?.()
+      setError(friendlyCreateError(err, 'publish').text)
     } finally {
       setLoading(false)
     }
@@ -693,7 +764,7 @@ export default function CreateEvent() {
   async function chooseResult(choice) {
     setLoading(true); setError('')
     try { await sendSubmit({ action: choice, event_id: result?.event_id, media_id: result?.flyer?.media_id || null }) }
-    catch (err) { setError(err.message || 'Could not save') }
+    catch (err) { setError(friendlyCreateError(err, 'publish').text) }
     finally { setLoading(false) }
   }
 
@@ -790,6 +861,15 @@ export default function CreateEvent() {
 
       {step === 1 && (
         <div className="space-y-4">
+          {file && preview && !importId && (
+            <div className="card flex items-center gap-3 p-3" data-testid="selected-flyer">
+              <FlyerPreview src={preview} isVideo={previewIsVideo} className="h-24 w-20 shrink-0 rounded-md object-cover bg-surface" />
+              <p className="min-w-0 flex-1 truncate text-sm text-gray-300">{file.name}</p>
+              <button type="button" onClick={() => { setStep(2); analyzeFlyer(file) }} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control bg-brand px-4 text-sm font-bold text-brand-fg" data-testid="read-again">
+                <RefreshIcon width="16" height="16" /> Read again
+              </button>
+            </div>
+          )}
           <div
             role="button"
             tabIndex={0}
@@ -828,49 +908,50 @@ export default function CreateEvent() {
       )}
 
       {step === 2 && (
-        <div className="text-center py-12">
-          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-64 object-contain rounded-control bg-surface mb-6" />}
+        <div className="text-center py-4 pb-56">
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-[max(9rem,calc(100dvh_-_var(--tabbar)_-_27rem))] object-contain rounded-control bg-surface" />}
           {analyzing ? (
+            <CreateStatusSheet
+              testId="reading-sheet"
+              icon={<span className="block h-9 w-9 rounded-full border-2 border-brand border-t-transparent animate-spin" aria-hidden="true" />}
+              text={analyzeNote || (previewIsVideo ? 'Reading your video…' : 'Reading your flyer…')}
+              onClose={cancelReading}
+              closeLabel="Cancel reading"
+            />
+          ) : importId ? (
             <>
-              <div className="mx-auto mb-4 w-10 h-10 rounded-full border-2 border-brand border-t-transparent animate-spin" aria-hidden="true" />
-              <p className="text-xl">{previewIsVideo ? 'Reading your video…' : 'Reading your flyer…'}</p>
-              <p className="text-gray-400 mt-2 text-sm">{analyzeNote || (previewIsVideo ? 'Grabbing frames and reading the text on them' : 'Extracting title, tiers, people, venue and details')}</p>
-              <p className="mt-4 text-brand animate-pulse">Analyzing with Grok…</p>
-            </>
-          ) : (
-            importId ? (
-              <>
-                <p className="text-xl text-red-300" data-testid="import-draft-error">{importErr === 'analysis_failed' ? 'Couldn\u2019t read that flyer' : importErr === 'he_cannot_create' ? 'Posting access is needed' : 'Couldn\u2019t open that post'}</p>
-                {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{importErr === 'analysis_failed' ? 'Reading it didn\u2019t work this time. Try again, or upload the flyer instead.' : error}</p>}
-                <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-                  {importErr === 'he_cannot_create' ? (
-                    <Link to="/create" className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Request access</Link>
-                  ) : (
-                    <>
-                      {importErr !== 'no_media' && importErr !== 'already_published' && <button type="button" onClick={() => loadImport(true)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Try again</button>}
-                      <button type="button" onClick={() => nav('/create', { replace: true })} className="px-6 py-3 bg-raised rounded-control">Upload the flyer instead</button>
-                    </>
-                  )}
-                  <button type="button" onClick={() => nav('/import')} className="px-6 py-3 bg-raised rounded-control">Back to import</button>
-                </div>
-              </>
-            ) : (
-            <>
-              <p className="text-xl text-red-300">Couldn&apos;t read that flyer</p>
-              {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{error}</p>}
+              <p className="mt-6 text-xl text-red-300" data-testid="import-draft-error">{importErr === 'analysis_failed' ? 'Couldn\u2019t read that flyer' : importErr === 'he_cannot_create' ? 'Posting access is needed' : 'Couldn\u2019t open that post'}</p>
+              {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{importErr === 'analysis_failed' ? 'Reading it didn\u2019t work this time. Try again, or upload the flyer instead.' : error}</p>}
               <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-                <button type="button" onClick={() => file && analyzeFlyer(file)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">
-                  Try again
-                </button>
-                <button type="button" onClick={() => { setError(''); setStep(3) }} className="px-6 py-3 bg-raised rounded-control">
-                  Enter details manually
-                </button>
-                <button type="button" onClick={() => { setError(''); setStep(1) }} className="px-6 py-3 bg-raised rounded-control">
-                  Choose another flyer
-                </button>
+                {importErr === 'he_cannot_create' ? (
+                  <Link to="/create" className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Request access</Link>
+                ) : (
+                  <>
+                    {importErr !== 'no_media' && importErr !== 'already_published' && <button type="button" onClick={() => loadImport(true)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Try again</button>}
+                    <button type="button" onClick={() => nav('/create', { replace: true })} className="px-6 py-3 bg-raised rounded-control">Upload the flyer instead</button>
+                  </>
+                )}
+                <button type="button" onClick={() => nav('/import')} className="px-6 py-3 bg-raised rounded-control">Back to import</button>
               </div>
             </>
-            )
+          ) : (
+            <CreateStatusSheet
+              testId="read-error"
+              kind={readErr?.kind || 'failed'}
+              icon={<WarnIcon />}
+              text={readErr?.text || 'Unable to gather event details.'}
+              onClose={() => { setError(''); setReadErr(null); setStep(1) }}
+              closeLabel="Close"
+              primary={readErr?.kind === 'he_cannot_create'
+                ? { node: <Link to="/create" onClick={() => auth.refreshAccess?.()} className="mt-4 flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-[rgb(232_186_48/0.92)] text-[15px] font-semibold text-[#17120a]">Request access</Link> }
+                : readErr?.kind === 'sign_in'
+                  ? { node: <Link to="/signin?next=%2Fcreate" className="mt-4 flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-[rgb(232_186_48/0.92)] text-[15px] font-semibold text-[#17120a]">Sign in</Link> }
+                  : null}
+              choices={readErr?.kind === 'he_cannot_create' || readErr?.kind === 'sign_in' ? [] : [
+                { label: 'Upload', icon: <UploadGlyph />, onClick: () => { setError(''); setReadErr(null); setStep(1) } },
+                { label: 'Enter details', icon: <PencilIcon width="18" height="18" />, onClick: () => { setError(''); setReadErr(null); setStep(3) } },
+              ]}
+            />
           )}
         </div>
       )}
@@ -881,18 +962,21 @@ export default function CreateEvent() {
           {partial && !noEventInfo && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
           {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-80 object-contain rounded-control bg-surface" />}
 
+          {Object.keys(missing).length > 0 && <p className="text-sm text-red-400" role="alert" data-testid="missing-required">{missingSummary(missing)}</p>}
           <Field id="title" label="Event title *">
-            <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" className={`${inputClass} ${hl(lowConf('title'))}`} />
+            <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" aria-invalid={missing.title ? 'true' : undefined} className={`${inputClass} ${missing.title ? 'ring-2 ring-red-400' : hl(lowConf('title'))}`} />
+            {missing.title && <p className="mt-1 text-xs text-red-400">{missing.title}</p>}
           </Field>
           {form.dates.length >= 2 ? (
-            <DateRowsEditor rows={form.dates} flag={dateNeedsCheck}
+            <DateRowsEditor rows={form.dates} flag={dateNeedsCheck} error={missing.event_date}
               onChange={(i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))}
               onAdd={() => setForm(f => addDateRow(f))} onRemove={i => setForm(f => removeDateRow(f, i))} />
           ) : (
             <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Field id="event_date" label="Date">
-                <input id="event_date" type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className={`${inputClass} ${dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
+                <input id="event_date" type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} aria-invalid={missing.event_date ? 'true' : undefined} className={`${inputClass} ${missing.event_date ? 'ring-2 ring-red-400' : dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
+                {missing.event_date && <p className="mt-1 text-xs text-red-400">{missing.event_date}</p>}
               </Field>
               <Field id="start_time" label="Start time">
                 <input id="start_time" type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className={inputClass} />
@@ -920,7 +1004,8 @@ export default function CreateEvent() {
           )}
           <ReviewFlagsBanner />
           <Field id="venue" label="Venue *">
-            <input id="venue" value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue name" className={`${inputClass} ${hl(lowConf('venue'))}`} />
+            <input id="venue" value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue name" aria-invalid={missing.venue ? 'true' : undefined} className={`${inputClass} ${missing.venue ? 'ring-2 ring-red-400' : hl(lowConf('venue'))}`} />
+            {missing.venue && <p className="mt-1 text-xs text-red-400">{missing.venue}</p>}
           </Field>
           <Field id="venue_address" label="Street address">
             <input id="venue_address" value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className={`${inputClass} ${hl(lowConf('address'))}`} />
@@ -1037,7 +1122,13 @@ export default function CreateEvent() {
             {peopleLines}
           </div>
           {importCtx && <ImportSourcePanel source={importCtx.source} />}
-          {error && <p className="text-red-400 text-sm">{error}</p>}
+          {error && !result && (
+            <div role="alert" data-testid="publish-error" className="flex items-center gap-3 rounded-2xl px-4 py-3 text-sm" style={GOLD_GLASS_INLINE}>
+              <WarnIcon />
+              <span className="min-w-0 flex-1">{error}</span>
+              <button type="button" onClick={() => setError('')} aria-label="Dismiss" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#f6ecd0]/80"><CloseIcon width="16" height="16" /></button>
+            </div>
+          )}
           <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
             <button type="button" onClick={() => setStep(3)} className="px-6 py-3 bg-raised rounded-control">Edit</button>
             <button type="button" onClick={publish} disabled={loading} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold disabled:opacity-60">
