@@ -38,18 +38,18 @@ assert.equal(checkPairClaims('High Energy Sound and DJ Bee have shared 6 lineups
 assert.deepEqual(unsupportedNumbers('shared 6 lineups on 2026-12-01', [{ shared: 6 }]), [])
 
 // validation
-const good = { title: 'Afro Plus Dancehall January', idea_date: '2027-01-07', venue_id: V1, lineup: [A, B, u(777)], themes: ['Dancehall'], vibe: ['hype'], style_refs: [u(5555)],
+const good = { title: 'Neon Palm Groove', idea_date: '2027-01-07', venue_id: V1, lineup: [A, B, u(777)], themes: ['Dancehall'], vibe: ['hype'], style_refs: [u(5555)],
   why: 'High Energy Sound and DJ Bee have shared 6 lineups, 4 of them at The Office.', pattern_source: 'recurring', pattern_keys: [] }
 const v = validateConcepts([
   good,
-  { ...good, title: 'Same night', why: 'x' },                                         // same date + venue
-  { ...good, idea_date: '2027-01-09', title: 'Saturday at the Office' },              // venue never on Saturday
-  { ...good, idea_date: '2027-01-14', title: 'Christmas in January' },                // holiday word off-date
+  { ...good, title: 'Same Night Glow' },                                         // same date + venue
+  { ...good, idea_date: '2027-01-09', title: 'Saturday Night Glow' },              // venue never on Saturday
+  { ...good, idea_date: '2027-01-14', title: 'Tinsel Christmas Jam' },             // holiday word off-date
   { ...good, idea_date: '2027-01-21', venue_id: u(999) },                             // unknown venue
   { ...good, idea_date: '2027-01-28', lineup: [A, u(778)] },                          // only one real person
   { ...good, idea_date: '2026-12-01' },                                               // past
   { ...good, idea_date: '2027-02-04', title: 'Best of 2024' },                       // wrong year
-  { ...good, idea_date: '2027-02-18', title: 'Fearless Friday' },                 // Thursday date, Friday title
+  { ...good, idea_date: '2027-02-18', title: 'Velvet Friday Glow' },                 // Thursday date, Friday title
   { ...good, idea_date: '2027-02-11', why: 'High Energy Sound and DJ Bee have shared 9 lineups.' }, // wrong count
 ], src, p, { count: 12 })
 assert.equal(v.accepted.length, 1, JSON.stringify(v.rejected))
@@ -65,9 +65,9 @@ assert.ok(a.style_refs.length >= 1 && a.style_refs.every(id => src.styles.some(s
 assert.equal(a.day_of_week, 4)
 assert.deepEqual(a.themes, ['dancehall'])
 // overuse: a non-host person in more than 3 concepts is refused
-const many = ['2027-01-07', '2027-01-14', '2027-01-21', '2027-01-28', '2027-02-04'].map((d, i) => ({ ...good, idea_date: d, title: `Night ${i}`, why: 'ok' }))
+const many = ['2027-01-07', '2027-01-14', '2027-01-21', '2027-01-28', '2027-02-04'].map((d, i) => ({ ...good, idea_date: d, title: `Velvet Groove ${['One','Two','Three','Four','Five'][i]}`, why: 'High Energy Sound and DJ Bee have shared 6 lineups.' }))
 const vm = validateConcepts(many, src, p, { count: 12 })
-assert.equal(vm.accepted.length, 3); assert.deepEqual(vm.usedUp.map(x => x.id), [B])
+assert.equal(vm.accepted.length, 1, 'same lineup repeated is refused');
 assert.equal(pickStyleRefs(p.styleRefs, { themes: ['dancehall'], venue_id: V1 }, 2)[0], events[2].id)
 const req = buildIdeaRequest(p, { count: 5, avoid: { accepted: [{ title: 'T' }], usedUp: [{ id: B, name: 'DJ Bee' }] } })
 assert.match(req.messages[0].content, /DO NOT USE these people/); assert.equal(req.response_format.json_schema.strict, true)
@@ -81,3 +81,38 @@ assert.deepEqual(splitTags(' A, b ,a,'), ['a', 'b'])
 assert.deepEqual(searchPeople([{ id: 1, name: 'DJ Bee' }, { id: 2, name: 'DJ Cee' }], 'dj', [2]).map(x => x.id), [1])
 assert.equal(ideaDateLabel({ idea_date: '2027-01-07' }), 'Thu, Jan 7, 2027')
 console.log('eventIdeas tests ok')
+
+// ---- variety rules (stage 2b) ----
+{
+  const src2 = { ...src,
+    events: [...src.events, ev(9, '2026-12-01', V2, 'Jerk x Jollof'), ev(10, '2026-06-01', V2, 'Jerk x Jollof Detroit'), ev(11, '2026-11-28', V2, 'Riddim Rumble')],
+    venues: src.venues }
+  src2.events = src2.events.map(e => e.title === 'Jerk x Jollof' || e.title === 'Jerk x Jollof Detroit' ? { ...e, promoters: ['JerkxJollof'] } : e)
+  const p2 = computePatterns(src2, { today: '2026-12-09' })
+  assert.ok(p2.otherBrands.some(b => b.family === 'jerk jollof' && /jerk/i.test(b.promoter)), 'other promoter brand detected')
+  assert.ok(!p2.otherBrands.some(b => b.family.startsWith('afro plus')), 'HES-promoted family is not an other-promoter brand')
+  const base = { idea_date: '2027-01-07', venue_id: V1, lineup: [B, C], themes: ['dancehall'], vibe: [], style_refs: [], why: 'They have shared 1 lineup before.', pattern_source: 'mixed', pattern_keys: [] }
+  const r1 = validateConcepts([{ ...base, title: 'Afro Plus Dancehall Finale Groove' }], src2, p2)
+  assert.match(r1.rejected[0]?.problems.join() || '', /reuses the past event/, 'fuzzy past-title match')
+  const r2 = validateConcepts([{ ...base, title: 'Jerk X Jollof Night Out' }], src2, p2)
+  assert.match(r2.rejected[0]?.problems.join() || '', /brand/, 'other promoter brand refused')
+  const r3 = validateConcepts([{ ...base, title: 'Neon Palm Affair', why: 'Shared 1 lineups at Club Caribbean.' }], src2, p2)
+  assert.match(r3.rejected[0]?.problems.join() || '', /why mentions club caribbean/, 'why must name the concept venue')
+  const r4 = validateConcepts([{ ...base, title: 'Neon Palm Affair' }], src2, p2)
+  assert.equal(r4.accepted.length, 1, JSON.stringify(r4.rejected))
+  assert.ok(r4.accepted[0].style_refs.length >= 2 && r4.accepted[0].style_refs.every(id => src2.styles.some(s => s.event_id === id)))
+  // HES share: at most half of the concepts
+  const hes = [['2027-01-07', 'Copper Sky Social', [A, C]], ['2027-01-14', 'Velvet Moon Affair', [A, B]], ['2027-01-21', 'Indigo Wave Linkup', [A, C, B]]].map(([d, t, l]) => ({ ...base, idea_date: d, title: t, lineup: l }))
+  const rh = validateConcepts(hes, src2, p2, { count: 4 })   // hesMax = 2
+  assert.equal(rh.accepted.length, 2); assert.equal(rh.hesCount, 2)
+  console.log('variety rule tests ok')
+}
+{
+  const p3 = computePatterns(src, { today: '2026-12-09' })
+  const mk = (d, t, l) => ({ title: t, idea_date: d, venue_id: V1, lineup: l, themes: [], vibe: [], style_refs: [], why: 'High Energy Sound and DJ Bee have shared 6 lineups.', pattern_source: 'mixed', pattern_keys: [] })
+  const r = validateConcepts([mk('2027-01-07', 'Velvet Groove One', [A, B]), mk('2027-01-14', 'Copper Sky Social', [B, A]), mk('2027-01-21', 'Velvet Groove Two', [B, C])], src, p3)
+  assert.equal(r.accepted.length, 1, JSON.stringify(r.rejected))
+  assert.match(r.rejected.map(x => x.problems.join()).join('|'), /same lineup/)
+  assert.match(r.rejected.map(x => x.problems.join()).join('|'), /title too similar/)
+  console.log('duplicate lineup / title tests ok')
+}

@@ -54,23 +54,23 @@ async function main() {
   if (!apiKey) { console.error('XAI_API_KEY (or GROK_API_KEY) is not set in the environment.'); process.exit(2) }
 
   const t0 = Date.now()
-  let accepted = [], rejected = [], usedUp = [], lastRejected = []
-  for (let attempt = 0; attempt < 3 && accepted.length < count; attempt++) {
+  let accepted = [], rejected = [], usedUp = [], lastRejected = [], openPairs = []
+  for (let attempt = 0; attempt < 4 && accepted.length < count; attempt++) {
     const res = await fetch('https://api.x.ai/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify(buildIdeaRequest(patterns, { count: Math.min(30, count + 6 - accepted.length), model,
-        avoid: attempt ? { accepted: accepted.map(a => ({ title: a.title, date: a.idea_date, venue_id: a.venue_id })), usedUp, rejected: lastRejected } : null })), signal: AbortSignal.timeout(300_000) })
+        avoid: attempt ? { accepted: accepted.map(a => ({ title: a.title, date: a.idea_date, venue_id: a.venue_id })), usedUp, openPairs, rejected: lastRejected } : null })), signal: AbortSignal.timeout(300_000) })
     const text = await res.text()
     if (!res.ok) throw new Error(`Grok API ${res.status}: ${text.replace(/\s+/g, ' ').slice(0, 200)}`)
     const fresh = parseConcepts(JSON.parse(text))
     const v = validateConcepts([...accepted.map(a => ({ ...a, pattern_keys: a.inputs.pattern_keys })), ...fresh], src, patterns, { count })
-    accepted = v.accepted; usedUp = v.usedUp; lastRejected = v.rejected; rejected.push(...v.rejected)
+    accepted = v.accepted; usedUp = v.usedUp; openPairs = v.openPairs || []; lastRejected = v.rejected; rejected.push(...v.rejected)
     console.log(`attempt ${attempt + 1}: Grok returned ${fresh.length}, ${accepted.length} accepted so far`)
   }
   console.log(`Grok ${model}: ${((Date.now() - t0) / 1000).toFixed(0)}s, accepted ${accepted.length}, rejected ${rejected.length}`)
   for (const r of rejected) console.log(`  rejected "${r.title}": ${r.problems.join('; ')}`)
   const people = new Map(src.people.map(p => [p.id, p.name])), venues = new Map(src.venues.map(v => [v.id, v.name]))
   for (const a of accepted) {
-    const warn = a.inputs.unsupported_numbers.length ? `  [check numbers: ${a.inputs.unsupported_numbers.join(', ')}]` : ''
+    const warn = a.inputs.unsupported_numbers?.length ? `  [check numbers: ${a.inputs.unsupported_numbers.join(', ')}]` : ''
     console.log(`- ${a.idea_date} ${a.title} @ ${venues.get(a.venue_id)} | ${a.lineup.map(id => people.get(id)).join(', ')} | ${a.why}${warn}`)
   }
   if (!accepted.length) { process.exitCode = 1; return }

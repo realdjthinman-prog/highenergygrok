@@ -57,3 +57,18 @@ No /api route: a 12-idea run takes 1-3 minutes of Grok time, longer than the 60 
 
 ## Stage 3 (not started): flyer generation
 Per idea: take the 2-5 `style_refs` flyers (and their `flyer_styles` palette / layout / typography), generate wordless artwork with image generation in that style, then lay the real title, date, venue and lineup over it with our own template (so names are always spelled right). Save to storage and show on the idea card. Hidden events are already excluded from style refs (trigger + list RPC).
+
+## Stage 2b: more varied ideas (2026-12-09)
+- `admin_event_idea_source` now also returns each event's `promoters` (migration `20261226000000_event_idea_source_promoters.sql`).
+- **High Energy Sound is optional**: at most half of a batch (6 of 12) may include it, and it is capped at 3 ideas per batch like every other person.
+- **Spread**: no person in more than 3 ideas; no two ideas share the exact same lineup.
+- **Fresh titles**: a title that fuzzy-matches any past event title is rejected (`titlesSimilar`: same words, or the smaller title's words almost all in the other, or Jaccard >= 0.6; one-word past titles like "Saturday" only match one-word titles; month names and edition words ignored). Because every past title counts, a night that ran in the last 30 days is covered too. Ideas may not repeat each other's titles either.
+- **Other promoters' brands**: a title family (2+ editions) whose promoter credits (event_people role 'promoter' + events.promoter) name someone else and never High Energy Sound is an "other promoter brand" and is not offered or accepted (e.g. Jerk X Jollof, Afro Island Ting / Ghana Independence = SplashOff, Tropical Friday = Toi the Bartender).
+- **Style references**: topped up to 3 (up to 5).
+- **Why**: must cite a number; every "A and B shared N lineups, M at Venue" (including "but also K at Other") is recounted; every venue named must be the concept's venue (placeholder venue "the venue" ignored); people named must be in the concept's lineup.
+- Up to 4 Grok calls per run.
+- Follow-up Grok calls list the real pairs still open under the caps (`openPairs`), so it stops re-pitching used-up people.
+- A "why" with no number is replaced by `factualWhy`, a sentence built from the real shared-lineup counts (Grok's text is kept in `inputs.grok_why`).
+- Style refs: one flyer per distinct flyer title (two "AFRO ISLAND Ting" flyers count as one reference).
+- Venue check: "876 Exclusive" written inside "876 Exclusive Cultural Com." is the concept's own venue, not another one.
+- Other-promoter brands: HES being on the lineup of a brand does not make it ours; only a promoter credit to High Energy Sound does.
