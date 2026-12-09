@@ -139,6 +139,27 @@ assert.equal(r.statusCode, 200); assert.ok(st.log.findIndex((x) => x[0] === 'exp
 w = world({ tkt_seats_lookup: () => [mineSeat], tkt_pay_start: () => sqlError('already_paid', 'Already paid') })
 r = await call(w, 'POST', 'pay', { token: MEMBER, body: { seat_ids: [S1] } }); assert.equal(r.statusCode, 409); assert.equal(r.json().error, 'already_paid')
 
+// pay at the door (events.sell_tickets not true): refused 409 not_payable "Pay at the door", before Stripe or tkt_pay_start is touched
+for (const status of ['reserved', 'pending']) {
+  w = world({ tkt_seats_lookup: () => [{ ...mineSeat, status, raw_status: status, session_id: status === 'pending' ? 'cs_open_door' : null, pay_at_door: true }], tkt_pay_start: () => { throw new Error('must not be called') } })
+  st = fakeStripe()
+  r = await call(w, 'POST', 'pay', { token: MEMBER, body: { seat_ids: [S1] } }, { stripe: st })
+  assert.equal(r.statusCode, 409, status); assert.equal(r.json().error, 'not_payable'); assert.equal(r.json().message, 'Pay at the door')
+  assert.equal(w.did('tkt_pay_start').length, 0, 'the database is not asked'); assert.equal(st.log.length, 0, 'an open Stripe page is not expired, none is created')
+}
+// the database says it too (a seat the lookup did not flag): the same 409
+w = world({ tkt_seats_lookup: () => [mineSeat], tkt_pay_start: () => sqlError('not_payable', 'Pay at the door') })
+r = await call(w, 'POST', 'pay', { token: MEMBER, body: { seat_ids: [S1] } }, { stripe: fakeStripe() })
+assert.equal(r.statusCode, 409); assert.equal(r.json().error, 'not_payable'); assert.equal(r.json().message, 'Pay at the door')
+// a paid seat of a door event is not "pay at the door": the existing answers stay (already_paid), and a pay-link seat is never refused
+w = world({ tkt_seats_lookup: () => [{ ...mineSeat, status: 'paid', raw_status: 'paid', pay_at_door: true }], tkt_pay_start: () => sqlError('already_paid', 'Already paid') })
+r = await call(w, 'POST', 'pay', { token: MEMBER, body: { seat_ids: [S1] } }); assert.equal(r.statusCode, 409); assert.equal(r.json().error, 'already_paid')
+const AK = 'Q'.repeat(32)
+w = world({ tkt_seats_lookup: () => [{ seat_id: S1, holder_id: null, kind: 'link', pay_link_id: LINK, status: 'reserved', raw_status: 'reserved', session_id: null, access_key_hash: accessHash(AK), pay_at_door: false }],
+  tkt_pay_start: () => ({ seat_ids: [S1], amount_cents: 5000, line_items: [{ name: 'Table deposit', unit_cents: 5000, qty: 1 }], title: 'Table deposit', email: 'g@b.co', first_view_id: VIEW, seats: [seatJson({ kind: 'link' })] }), tkt_attach_session: () => null })
+r = await call(w, 'POST', 'pay', { headers: { 'x-ticket-access': AK }, body: { seat_ids: [S1] } })
+assert.equal(r.statusCode, 200, r.body); assert.equal(r.json().amount_cents, 5000, 'admin pay links still pay online')
+
 // --- cancel-seat: the holder gives back unpaid seats ---
 w = world({ tkt_seats_lookup: () => [{ ...mineSeat, raw_status: 'pending', status: 'pending', session_id: 'cs_open2' }], tkt_cancel_seats: (b) => ({ ok: true, seats: b.p_seat_ids.map((id) => seatJson({ seat_id: id, status: 'void' })) }) })
 r = await call(w, 'POST', 'cancel-seat', { token: OTHER, body: { seat_ids: [S1] } }); assert.equal(r.statusCode, 403); assert.equal(w.did('tkt_cancel_seats').length, 0)

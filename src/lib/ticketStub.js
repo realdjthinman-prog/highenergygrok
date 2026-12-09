@@ -47,8 +47,23 @@ function variant(s) {
   return out
 }
 
+// ?tixEvent=jeans : an event shaped like the live JEANS & BLAZERS once it is reserve-only (one ADM $20 tier, card checkout off,
+// reserve on, RSVP on): the picker offers Reserve only, My Tickets reads "Pay $20 at the door", the door shows "Owes $20".
+// The stub's seat still says actions.pay = true (what the server sends today), so the UI is proven not to need the server change.
+const JEANS = () => q().get('tixEvent') === 'jeans'
+function applyJeans() {
+  Object.assign(EV, { id: 'c0d6f0ca-6d25-4b95-9a76-852880eebfab', title: 'JEANS & BLAZERS', venue: '876 Community Center', venue_address: '15743 James Couzens Fwy', event_date: '2026-12-12', start_time: '21:00' })
+  TIERS.length = 0
+  TIERS.push({ id: 't85eefc', name: 'ADM', notes: null, price_cents: 2000, discount_cents: 0, due_cents: 2000 })
+}
+
 export function createStub() {
-  const seats = [
+  const jeans = JEANS()
+  if (jeans) applyJeans()
+  const seats = jeans ? [
+    seat({ seat_id: 'seat-1', view_id: '7Fq2Lm9xKp0ZaBcDeFgHiJ', seat_no: 1, seat_count: 1, seat_label: '1 of 1', status: 'reserved', price_cents: 2000, discount_cents: 0, due_cents: 2000, paid_cents: 0, owes_cents: 2000,
+      paid_via: null, paid_at: null, tier: { id: 't85eefc', name: 'ADM', notes: null }, actions: { pay: true, send: false, revoke: false, show_qr: true, cancel: true }, receipt_no: 'HE-7F3K2Q' }),
+  ] : [
     seat({}),
     seat({ seat_id: 'seat-2', view_id: '8Gr3Mn0yLq1AbCdEfGhIjK', seat_no: 2, seat_label: '2 of 2', status: 'reserved', paid_cents: 0, owes_cents: 1500, paid_via: null, paid_at: null,
       actions: { pay: true, send: false, revoke: false, show_qr: true, cancel: true }, receipt_no: 'HE-7F3K2R' }),
@@ -64,13 +79,13 @@ export function createStub() {
   const err = (status, code, message) => { const e = new Error(message || code); e.code = code; e.status = status; throw e }
   const scanResult = (result, extra = {}) => {
     const s = seats[0]
-    const base = { scan_id: `scan-${Date.now()}`, result, seat: { seat_id: s.seat_id, view_id: s.view_id, seat_label: '2 of 4', status: s.status, paid_via: 'stripe', tier: { id: 'tga001', name: 'GA' } },
+    const base = { scan_id: `scan-${Date.now()}`, result, seat: { seat_id: s.seat_id, view_id: s.view_id, seat_label: jeans ? '1 of 1' : '2 of 4', status: s.status, paid_via: 'stripe', tier: jeans ? { id: 't85eefc', name: 'ADM' } : { id: 'tga001', name: 'GA' } },
       holder_short: 'Jordan D.', holder_photo_url: null, entry: { state: 'in', entries: 1, first_at: null, last_at: null, minutes_since_last: null }, counts, context: { kind: 'event', id: EV.id, title: EV.title }, legacy_seats: null }
     const T = {
       admit: { tone: 'green', title: 'Checked in', subtitle: 'Entry #1', deal: { kind: 'paid_discount', line: 'Paid $15', detail: '$5 reservation discount · GA $20', owes_cents: 0 }, actions: ['next'] },
       reentry: { tone: 'amber', title: 'Already inside', subtitle: 'since 10:42 PM · scanned 3 min ago', deal: { kind: 'paid', line: 'Paid $15', detail: 're-entry #2', owes_cents: 0 }, actions: ['admit', 'refuse'] },
-      not_paid: { tone: 'red', title: 'Not paid yet', subtitle: 'Reserved · pay on phone or in person', deal: { kind: 'reserved_owes', line: 'Owes $15', detail: '$5 off applied · GA $20', owes_cents: 1500 }, actions: ['collect', 'recheck'], seat: { ...base.seat, status: 'reserved' } },
-      admit_collected: { tone: 'green', title: 'Checked in', subtitle: 'Collected in person', deal: { kind: 'collected', line: 'Collected $15 in person', detail: '$5 off applied', owes_cents: 0 }, actions: ['next', 'undo'] },
+      not_paid: { tone: 'red', title: 'Not paid yet', subtitle: jeans ? 'Reserved · pay at the door' : 'Reserved · pay on phone or in person', deal: jeans ? { kind: 'reserved_owes', line: 'Owes $20', detail: 'ADM $20', owes_cents: 2000 } : { kind: 'reserved_owes', line: 'Owes $15', detail: '$5 off applied · GA $20', owes_cents: 1500 }, actions: ['collect', 'recheck'], seat: { ...base.seat, status: 'reserved' } },
+      admit_collected: { tone: 'green', title: 'Checked in', subtitle: 'Collected in person', deal: jeans ? { kind: 'collected', line: 'Collected $20 in person', detail: 'ADM $20', owes_cents: 0 } : { kind: 'collected', line: 'Collected $15 in person', detail: '$5 off applied', owes_cents: 0 }, actions: ['next', 'undo'] },
       reentry_admitted: { tone: 'green', title: 'Welcome back', subtitle: 'Re-entry #2', deal: { kind: 'paid', line: 'Paid $15', detail: '', owes_cents: 0 }, actions: ['next', 'undo'] },
       wrong_event: { tone: 'red', title: 'Ticket is for another event', subtitle: 'Reggae Sunday Brunch · Sun Dec 13 · 2 PM', deal: null, actions: ['next'], seat: null, holder_short: null, event: { id: 'other-1', kind: 'event', title: 'Reggae Sunday Brunch', event_date: '2026-12-13', flyer_url: q().get('tixWrong') === 'noflyer' ? null : FLYER } },
       code_stale: { tone: 'amber', title: 'Old code', subtitle: 'Screenshot? Ask the guest to open the live ticket', deal: null, actions: ['admit', 'refuse'] },
@@ -83,14 +98,15 @@ export function createStub() {
   const admitKeys = new Map()
   const h = {
     config: () => ({ payments: true, mode: 'test' }),
-    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: true, payments: true, capacity: 100, spots_left: 37, tiers: TIERS }),
+    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: !jeans, payments: true, capacity: jeans ? null : 100, spots_left: jeans ? null : 37, tiers: TIERS }),
     book: ({ body }) => {
       const items = (body.items || []).filter(i => i.qty > 0)
+      if (jeans && body.mode === 'pay') err(409, 'closed', 'Ticket sales are off for this event')   // what the engine does today when sell_tickets is off
       if (!items.length) err(400, 'validation', 'Pick at least one ticket')
       const total = items.reduce((n, i) => n + (TIERS.find(t => t.id === i.tier_id)?.due_cents || 0) * i.qty, 0)
-      return { ok: true, order_id: 'order-2', mode: body.mode, seats: [seats[1]], total_due_cents: total, checkout_url: null, ticket_path: seats[1].view_path }
+      return { ok: true, order_id: 'order-2', mode: body.mode, seats: [seats[seats.length - 1]], total_due_cents: total, checkout_url: null, ticket_path: seats[seats.length - 1].view_path }
     },
-    pay: ({ body }) => ({ ok: true, checkout_url: null, amount_cents: 1500, seats: (body.seat_ids || []).map(find).filter(Boolean) }),
+    pay: ({ body }) => jeans ? err(409, 'not_payable', 'Pay at the door') : ({ ok: true, checkout_url: null, amount_cents: 1500, seats: (body.seat_ids || []).map(find).filter(Boolean) }),
     cancel: () => ({ ok: true }),
     mine: () => ({ seats: seats.map(variant).map(s => (offers[s.seat_id] ? { ...s, transfer: offers[s.seat_id], actions: { ...s.actions, send: false, revoke: true, show_qr: false } } : s)), orders: [{ order_id: 'order-1', kind: 'event', status: 'mixed', created_at: '2026-12-09T19:10:00Z', seat_ids: seats.map(s => s.seat_id) }] }),
     view: ({ query }) => {

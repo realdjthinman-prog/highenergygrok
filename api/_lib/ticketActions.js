@@ -222,6 +222,9 @@ export function makeTicketActions(h) {
       if (!seats?.length) throw new ApiError(404, 'not_found', 'Ticket not found')
       const mineAll = seats.every((s) => (user && s.holder_id === user.id) || (ak && s.kind === 'link' && s.access_key_hash === ak))
       if (!mineAll) throw new ApiError(403, 'forbidden', 'Not your ticket')
+      // reserve-only, paid at the door (events.sell_tickets not true): no card payment. Refused before Stripe is touched (no open page is
+      // expired, nothing is held); tkt_pay_start makes the same check in the database.
+      if (seats.some((s) => s.pay_at_door && (s.status === 'reserved' || s.status === 'pending'))) throw new ApiError(409, 'not_payable', 'Pay at the door')
       const again = await maybe(openSessionFor(ctx, svc, ids))
       if (again?.url) {   // the same Stripe page is still open (a double tap): send the buyer back to it
         const js = await svc('tkt_seats_json', { p_seat_ids: ids, p_viewer: user?.id || null, p_as_holder: !user })
