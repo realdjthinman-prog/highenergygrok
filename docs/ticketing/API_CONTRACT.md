@@ -1,6 +1,6 @@
 # Ticketing engine: API contract (v1, fixed for the UI build)
 
-Status: **contract only**. Branch `feat/ticketing-engine`, cut from origin/main @ f915fd8. The engine itself is not built yet.
+Status: **v1.1, built** on branch `feat/ticketing-engine` (cut from origin/main @ f915fd8). See the changelog at the end for what changed since v1.
 The UI branch codes against this file. If a shape has to change, this file changes first and High Energy UI is told.
 
 Sources:
@@ -135,8 +135,10 @@ The API returns computed `TierQuote` for guests:
 { "id": "uuid", "title": "BEST OF THE BEST 2026", "event_date": "2026-12-12", "end_date": null,
   "start_time": "21:00", "end_time": null, "event_tz": "America/Detroit",
   "venue": "Club Caribbean", "venue_address": "15331 Fenkell Ave",
-  "status": "active", "is_hidden": false, "ended": false, "flyer_url": "https://…" }
+  "status": "active", "is_hidden": false, "ended": false, "flyer_url": "https://…",
+  "ends_at": "2026-12-13T09:00:00Z" }
 ```
+- `ends_at` (v1.1): when the night is over. It's `events.ends_at` when set, otherwise 4 AM in `event_tz` on the day after the last day (`end_date`, else the start date). It appears wherever an `EventRef` does: `seat.event` in `mine`, `view`, `book`, `pay`, `claim`, and the quote.
 
 ### 3.3 `LinkRef`
 ```json
@@ -161,7 +163,7 @@ The API returns computed `TierQuote` for guests:
   "entry": { "state": "never", "entries": 0, "first_at": null, "last_at": null },
   "transfer": { "state": "none", "expires_at": null, "counterpart_short": null },
   "hops": 0,
-  "actions": { "pay": false, "send": true, "revoke": false, "show_qr": true },
+  "actions": { "pay": false, "send": true, "revoke": false, "show_qr": true, "cancel": false },
   "view_path": "/t/7Fq2Lm9xKp0ZaBcDeFgHiJ",
   "receipt_no": "HE-7F3K2Q",
   "event": { "...": "EventRef" }, "link": null
@@ -171,6 +173,7 @@ The API returns computed `TierQuote` for guests:
 - `owes_cents` is `due_cents − paid_cents`, and 0 once paid.
 - `actions.send` is true only when the status is `paid` or `free`, `hops = 0`, the entry state is `never`, no offer is open, and the event hasn't ended.
 - `actions.pay` is true when the status is `reserved` or `pending`.
+- `actions.cancel` (v1.1) is true when the viewer holds the seat, the status is `reserved`, `pending` or `free`, nothing was paid, it hasn't been used for entry, and the event hasn't ended (see `cancel-seat`, §6.4a).
 
 ### 3.5 `Receipt` (public view, `/t/<view_id>`)
 This is what any camera sees. No email, phone or user row is ever included.
@@ -282,6 +285,7 @@ Summary:
 | `book` | POST | signed-in | reserve or pay now, with one or more tiers and quantities. Mints one seat per ticket |
 | `pay` | POST | holder | pay reserved seats later (from My Tickets or at the door) |
 | `cancel` | POST | holder | left Stripe: release the hold (unchanged shape, plus seats) |
+| `cancel-seat` | POST | holder | give back unpaid seats (reserved, pending or free): they become `void` and the spots go back on sale (v1.1) |
 | `webhook` | POST | Stripe signature | unchanged, plus per-seat apply and card details |
 | `mine` | GET | signed-in | My Tickets: seats held, plus sent-out stubs |
 | `view` | GET | public (richer for the holder) | receipt for `/t/<view_id>` |
@@ -379,6 +383,27 @@ Errors:
 - 409 `already_paid`: every seat is already paid. The UI re-reads the seat.
 - 409 `not_payable`: a seat is refunded, void, expired, or its event has ended.
 - 502 `stripe_error`, 503 `payments_off`.
+
+### 6.4a `cancel-seat`: POST, holder (v1.1)
+The guest's **Cancel** (mockup tix-03). It gives back seats that weren't paid.
+```json
+{ "seat_ids": ["uuid"] }
+```
+- A guest pay-link payer sends `X-Ticket-Access` instead of Bearer.
+- Each seat must be held by the caller and be `reserved`, `pending` or `free`, with nothing paid and no entry. An open Stripe page for the seat is expired first.
+- The seats become `void`. Their spots (capacity, pay-link quantity) are released at once, an open transfer offer is revoked, and the QR secret is rotated.
+- Cancelling an already cancelled seat returns the same answer.
+
+Success `200`: `{ "ok": true, "seats": [Seat] }`, with `status: "void"`.
+
+Errors:
+- 400 `validation`: no seats, or more than 10.
+- 401 `unauthorized`.
+- 403 `forbidden`: a seat isn't held by the caller.
+- 404 `not_found`.
+- 409 `already_paid`: a seat is paid, or was paid on Stripe meanwhile. Paid seats are refunded by an admin (`refund`).
+- 409 `not_cancelable`: comp, refunded or expired, partly paid, or already used for entry.
+- 409 `event_ended`.
 
 ### 6.5 `mine`: GET, signed-in
 Query: `?when=upcoming|past` (optional; default is all)
@@ -521,7 +546,8 @@ Errors: 401, 403, 404, 409 `already_claimed`.
 - `state` is `open`, `claimed`, `revoked` or `expired`.
 - No email or ids of the sender beyond the short name.
 
-`POST { "token": "…", "agreement_accepted": true }`
+`POST { "token": "…", "agreement_accepted": true, "name": "Kim Moss" }`
+- `name` is optional (v1.1). It's the new holder's name on the ticket ("Kim M."). Without it, the seat shows "Guest".
 - Success `200`: `{ "ok": true, "seat": { "...": "Seat" }, "view_path": "/t/…" }`
 
 Errors:
@@ -697,7 +723,7 @@ These are saved through the existing `edit_event` by the event's owner (a creato
 - **`events.reserve_pay_later`** (bool, default false): the "RESERVE · PAY ON USE" switch.
 - **`events.rsvp_capacity`**: the existing limit.
 
-Both new items are added to `he_editable_columns()`, so creators can set them. **`sell_tickets` stays admin-only** through `sell`.
+How they become editable: `ticket_pricing_tiers` was already in `he_editable_columns()`, and `edit_event` stores the tiers array as sent, so a tier's `discount` key is saved with it (the UI must keep the key when it cleans tiers). `05_legacy_wrappers.sql` adds `reserve_pay_later` to `he_editable_columns()`. **`sell_tickets` stays admin-only** through `sell`. `rsvp_perk` stays stored; the server still accepts it from the old Edit event screen, and the new UI just doesn't offer it.
 
 ---
 
@@ -705,10 +731,22 @@ Both new items are added to `he_editable_columns()`, so creators can set them. *
 Under `supabase/deploy/ticketing-engine/`:
 1. `01_seats_schema.sql`
 2. `02_backfill_seats.sql`
-3. `03_tier_ids_discounts.sql`
+3. `03_tier_ids_discounts.sql` (stable tier ids; the per-tier `discount` key itself is saved by owners through `edit_event`)
 4. `04_engine_rpcs.sql`
 5. `05_legacy_wrappers.sql`
 6. `06_pay_links.sql`
 7. `07_check_engine.sql`
 
-Each gets an undo file, run in reverse.
+Each gets an undo file in `undo/`, run in reverse (06, 05, 04, 03, 01; 02 is undone by 01's undo).
+The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_*.sql`.
+
+---
+
+## 10. Changelog
+**v1.1** (engine build). All additive; no v1 field changed meaning.
+- New action `cancel-seat` (§6.4a) and `Seat.actions.cancel` (§3.4).
+- `EventRef.ends_at` (§3.2).
+- `claim` POST accepts an optional `name` (§6.15).
+- Error code `not_cancelable` (409).
+- `scan` is limited to 120 a minute per scanner (429 `rate_limited`, as listed in §6.8). A 403 from `scan` also carries `scan`, a ScanResult with `result: "not_staff"`, next to `result`.
+- `guests` for a pay link returns `link` (a LinkRef) instead of `event`.
