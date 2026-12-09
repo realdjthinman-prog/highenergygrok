@@ -8,6 +8,7 @@ import { eventTitle } from '../lib/text'
 import { entertainersOf } from '../lib/follow'
 import { organizersOf } from '../lib/organizer'
 import PullToRefresh from '../components/PullToRefresh'
+import { pullFocusId } from '../lib/pullRefresh'
 
 // The original's page shell: fixed inset-0 with 64px (+ notch) above for the header and the bottom tab bar below,
 // overflow hidden, a flex column of [tab strip + scrolling card]. (Deviations: the compact search bar is gone, search is
@@ -53,17 +54,14 @@ export default function Events() {
   useEffect(() => { load(focusId) }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = () => { setFocusId(null); load() }
 
-  // Pull-to-refresh: re-run the same fetch, then reopen on the card that was on screen if it is still in the list
-  // (otherwise on the first / next upcoming one). The swiper is remounted by bumping `epoch`, with focusId set to that card.
-  const currentIdRef = useRef(null)
-  const onCurrentEvent = useCallback((id) => { currentIdRef.current = id }, [])
+  // Pull-to-refresh: re-run the same fetch, then remount the swiper (bump `epoch`) with no focus, so it opens where the screen
+  // opens by default: the event happening now, else the next upcoming one. It does NOT keep the card that was on screen.
   const pullRefresh = useCallback(async () => {
-    const keep = currentIdRef.current
     const r = await loadEvents()
     if (r.error) return // keep showing what we had
     setEvents(r.events)
     setMemorials(r.memorials || [])
-    setFocusId(keep && r.events.some(e => e.id === keep) ? keep : null)
+    setFocusId(pullFocusId())
     setEpoch(n => n + 1)
     loadedAt.current = Date.now()
   }, [])
@@ -122,7 +120,7 @@ export default function Events() {
 
   return (
     <div className={SHELL}>
-      <PullToRefresh onRefresh={pullRefresh} currentIdRef={currentIdRef} />
+      <PullToRefresh onRefresh={pullRefresh} />
       <h1 className="sr-only">Events</h1>
       {!q && memorials.length > 0 && (
         <div className="px-4 pt-2">{memorials.map(g => <MemorialBanner key={g.id} group={g} />)}</div>
@@ -131,7 +129,7 @@ export default function Events() {
         <p className="px-4 py-10 text-center text-sm text-muted-foreground">No events match “{query.trim()}”.</p>
       ) : (
         <div className="min-h-0 flex-1">
-          <EventSwiper key={`${epoch}:${q}`} events={filtered} focusId={q ? null : focusId} onEventChanged={onEventChanged} onCurrentEvent={onCurrentEvent} />
+          <EventSwiper key={`${epoch}:${q}`} events={filtered} focusId={q ? null : focusId} onEventChanged={onEventChanged} />
         </div>
       )}
     </div>

@@ -27,3 +27,7 @@ export function pullDistance(dy) {
 }
 
 export const shouldRefresh = (pull) => pull >= THRESHOLD
+
+// Where a refresh lands: no focused event, so the swiper opens on its default card (initialIndex: the event happening now,
+// else the next upcoming one). It never keeps the card that was on screen.
+export const pullFocusId = () => null
