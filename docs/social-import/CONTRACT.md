@@ -72,6 +72,18 @@ business pages, Pages found, Pages without a token). It has no tokens.
 | `he_cannot_create` | as above |
 | `import_disabled`, `meta_not_configured` | feature is off |
 
+**Connect asks again (`auth_type=rerequest`).** As on the original site, the Facebook dialog URL always carries `auth_type=rerequest`
+(with `scope`, or with `config_id`), so Facebook shows the permission and Page / Instagram selection screens again on every connect.
+
+**Granular scopes.** `debug_token` also returns `data.granular_scopes`: the Pages, businesses or IG accounts each permission was granted
+for. `diag.granular` records, per scope, how many `target_ids` it has, or `'all'` when there is no `target_ids` key (granted for
+everything). Counts only, never ids. When `me/accounts` has no usable Page:
+1. Page ids in the `target_ids` of `pages_show_list` / `pages_read_engagement` are fetched directly (`{id}?fields=` the Page fields,
+   user token; at most 10, inside the 20 s budget).
+2. If `me/businesses` is empty, the `target_ids` of `business_management` are used as the businesses to search.
+The `callback_no_pages` log line adds `granular`, `granular_page_targets`, `granular_page_lookups`, `granular_business_targets` and
+`businesses_from_granular`.
+
 Success: `?connected=<n>` (n accounts, e.g. 2 = the Page plus its Instagram account), optionally `&skipped=account_taken,...`.
 
 ## HTTP endpoints (`Authorization: Bearer <supabase access token>`)

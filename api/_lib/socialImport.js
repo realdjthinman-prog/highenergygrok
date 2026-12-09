@@ -112,6 +112,9 @@ export function authorizeUrl(cfg, { provider, state }) {
   // Facebook Login for Business: the configuration (config_id) carries the permissions; classic scope otherwise.
   if (cfg.configId) u.searchParams.set('config_id', cfg.configId)
   else u.searchParams.set('scope', FB_SCOPES.join(','))
+  // As the original site did: show the permission + Page / Instagram selection screens again on every connect, so a Page that
+  // was not granted to this app before can be granted now (without it Facebook may reuse the earlier, empty selection).
+  u.searchParams.set('auth_type', 'rerequest')
   return u.toString()
 }
 
