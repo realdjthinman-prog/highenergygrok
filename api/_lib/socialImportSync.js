@@ -85,6 +85,8 @@ async function dryImage(url) {
 
 // ── Pages through a business portfolio (fallback when me/accounts is empty) ──
 const PAGE_FIELDS = 'id,name,access_token,tasks,instagram_business_account{id,username,name}'
+// A Page fetched by id (not through me/accounts) has no `tasks` field; asking for it fails with (#100).
+const PAGE_NODE_FIELDS = 'id,name,access_token,instagram_business_account{id,username,name}'
 const MAX_BIZ_PAGES = 2        // me/businesses: at most 2 result pages
 const MAX_BUSINESSES = 5       // businesses looked into
 const MAX_EDGE_PAGES = 2       // owned_pages / client_pages: at most 2 result pages each
@@ -185,7 +187,7 @@ export async function exchangeFacebook(code, cfg, { fetch: fetchImpl = fetch, dr
     for (const id of granularTargets(GRANULAR_PAGE_SCOPES).slice(0, MAX_TOKEN_LOOKUPS)) {
       if (found.has(id) || timedOut()) continue
       diag.granular_page_lookups = (diag.granular_page_lookups || 0) + 1
-      try { add([await user('GET', id, { fields: PAGE_FIELDS })]) } catch (e) { note('granular page', e) }
+      try { add([await user('GET', id, { fields: PAGE_NODE_FIELDS })]) } catch (e) { note('granular page', e) }
     }
     if (![...found.values()].some(p => p.access_token)) businesses = await listEdge(user, 'me/businesses', { fields: 'id,name', limit: 25 }, MAX_BIZ_PAGES, note, 'me/businesses')
     diag.businesses = businesses.length
