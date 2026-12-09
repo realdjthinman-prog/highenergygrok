@@ -191,6 +191,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched }) {
               className="mt-2 inline-flex min-h-[40px] items-center gap-1 rounded-full px-3 text-brand ring-1 ring-brand/40"><PlusIcon width="16" height="16" /><TicketIcon width="18" height="18" /></button>
           )}
         </fieldset>
+        <SellTickets ev={ev} onChange={(v) => { setSell(v); onPatched?.({ ...ev, sell_tickets: v }) }} />
       </>)}
       {sec('rsvp', 'Free reservations (RSVP)', rsvpSummary(form),
         <fieldset className="text-sm" data-testid="rsvp-fields">
@@ -213,7 +214,6 @@ export function Form({ ev, people, onSaved, onCancel, onPatched }) {
               {errors.rsvp_perk && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.rsvp_perk}</span>}
             </label>
           )}
-          {form.rsvp_enabled && <SellTickets ev={ev} onChange={(v) => { setSell(v); onPatched?.({ ...ev, sell_tickets: v }) }} />}
           {form.rsvp_enabled && form.ticket_url?.trim() && <p className="mt-1 text-xs text-gray-400">This event has a ticket link, so the Reserve button stays hidden. Clear the link to show it.</p>}
         </fieldset>)}
       {sec('details', 'Details', detailsSummary(form), <>
