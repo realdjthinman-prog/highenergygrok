@@ -383,6 +383,50 @@
 }
 
 
+/* Phones, events screen: round translucent glass buttons floating over the flyer's top corners (search left, + right). */
+.events-top-controls {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.glass-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  color: #fff;
+}
+.glass-btn > .glass-round {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  transition: transform 120ms ease;
+}
+.glass-btn:active > .glass-round { transform: scale(0.94); }
+.glass-round {
+  background: rgb(12 10 6 / 0.26);
+  border: 1px solid rgb(255 255 255 / 0.18);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.16);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+}
+.glass-round-gold {
+  background: hsl(var(--brand) / 0.88);
+  border-color: rgb(255 255 255 / 0.28);
+}
+/* A bottom sheet is up: the dim no longer darkens the flyer. The flyer is lifted above the dim (FlyerStage) and the dim is
+   clipped to start at the sheet's top edge, so the space above the sheet stays bright. */
+body[data-sheet-open] .badge-sheet-dim { clip-path: inset(var(--sheet-top, 0px) 0 0 0); }
+
 /* ---- Deal pill attention animation (preview: ?pillAnim=flip | shimmer) ------------------------------------------ */
 /* Flip: a vertical slide inside the pill between the deal (top) and the printed price (below). 6s loop = hold 2.52s + slide
    0.48s, twice. The two labels are stacked in a column twice the window height; the window is one label high and as wide as

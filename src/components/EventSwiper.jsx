@@ -29,6 +29,9 @@ import { shareOnWhatsApp } from '../lib/whatsappShare'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
 import StickyHeadingBar from './StickyHeadingBar'
+import EventsTopControls from './EventsTopControls'
+import FlyerStage from './FlyerStage'
+import DateFilterSheet from './DateFilterSheet'
 import { buildTabs } from '../lib/timelineTabs'
 import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 
@@ -41,7 +44,7 @@ import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 
 const NO_VERIFIED = { people: new Set() }
 
-export default function EventSwiper({ events, focusId, onEventChanged }) {
+export default function EventSwiper({ events, focusId, onEventChanged, dateTabs = [], dateFilter = null, onDateFilter, filterOpen = false, setFilterOpen }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
     const f = focusId ? events.findIndex(e => e.id === focusId) : -1
@@ -371,6 +374,8 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
       {/* Heading title + chevrons float over the flyer (no reserved bar). Vertical scroll is this page
           scroller; the Embla viewport is overflow-hidden only; the track is flex. A swipe still moves one
           flyer; the arrows jump a whole heading. */}
+      {/* Phones: the date-group label and its heading arrows are gone; the groups live in the filter sheet (top-left). Desktop keeps the heading bar. */}
+      <div className="hidden md:contents">
       <StickyHeadingBar
         ref={headingRef}
         ev={actEv}
@@ -380,10 +385,14 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
         onPrev={(t) => embla?.scrollTo(t.first)}
         onNext={(t) => embla?.scrollTo(t.first)}
       />
+      </div>
+      <EventsTopControls onFilter={setFilterOpen ? () => setFilterOpen(true) : undefined} filterActive={!!dateFilter} />
+      {filterOpen && <DateFilterSheet tabs={dateTabs} active={dateFilter} onPick={(id) => { onDateFilter?.(id); setFilterOpen(false) }} onClose={() => setFilterOpen(false)} />}
+      <FlyerStage watch={selected} />
       <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">
-          <div className="mx-auto w-full max-w-xl px-2 sm:px-4">
+          <div className="mx-auto w-full max-w-xl px-0 sm:px-4">
             {/* Desktop-only earlier/later chevrons. Hidden on phones so they don't add space above the flyer. */}
             <div className="mb-0 hidden items-center justify-end gap-2 sm:mb-6 sm:flex">
               <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
@@ -394,7 +403,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                 {events.map((ev, i) => (
                   <div
                     key={ev.id}
-                    className="min-w-0 w-full flex-shrink-0 px-1 sm:px-2"
+                    className="min-w-0 w-full flex-shrink-0 px-0 sm:px-2"
                     role="group"
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}

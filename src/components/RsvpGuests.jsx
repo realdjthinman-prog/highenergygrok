@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import RsvpScanner, { canScan } from './RsvpScanner'
 import { getGuests, checkIn } from '../lib/rsvpApi'
-import { filterGuests, totalsLine, capacityLine, tokenFromScan, perkText } from '../lib/rsvp'
+import { filterGuests, tokenFromScan, perkText } from '../lib/rsvp'
+import { ScanIcon, UsersIcon, CheckIcon, CloseIcon, SearchIcon, ChevronRightIcon } from './Icons'
 
 const input = 'min-h-[44px] w-full rounded-control bg-raised px-3 text-base'
 
-// The guest list for one event (owner / admin; the API re-checks): counts, who has checked in, a check-in / undo button per guest,
-// a camera scan where the browser supports it and a code box everywhere. Door staff see the reservation perk on every scan.
+// The door screen for one event (owner / admin; the API re-checks): a big Scan button, the live count (checked in / guests), and the
+// guest list one tap away in a bottom sheet (search, a check-in / undo circle per guest). Where the browser has no camera the code box
+// takes the Scan button's place. Door staff see the reservation perk on every scan.
 export default function RsvpGuests({ ev }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
@@ -14,6 +17,7 @@ export default function RsvpGuests({ ev }) {
   const [code, setCode] = useState('')
   const [scanning, setScanning] = useState(false)
   const [busy, setBusy] = useState('')
+  const [listOpen, setListOpen] = useState(false)
   const [result, setResult] = useState(null)   // { tone: 'ok'|'warn'|'bad', text, perk }
 
   const load = useCallback(async () => {
@@ -49,51 +53,86 @@ export default function RsvpGuests({ ev }) {
   }, [run])
 
   const shown = useMemo(() => filterGuests(data?.guests, q), [data, q])
-  const perk = perkText(data?.event?.rsvp_perk ?? ev.rsvp_perk)
   const tone = { ok: 'bg-primary/15 text-primary', warn: 'bg-raised text-foreground', bad: 'bg-red-500/15 text-red-300' }
+  const checked = Number(data?.totals?.checked_in) || 0
+  const total = Number(data?.totals?.guests) || 0
 
   if (error) return <p className="p-4 text-sm text-red-400" role="alert">{error}</p>
   if (!data) return <p className="p-4 text-sm text-gray-400" role="status">Loading…</p>
+  const submitCode = (e) => { e.preventDefault(); const t = tokenFromScan(code); if (t) { run(t); setCode('') } else setResult({ tone: 'bad', text: 'Not a ticket code', perk: '' }) }
   return (
-    <div className="space-y-3 p-4" data-testid="rsvp-guests">
-      <div>
-        <p className="text-sm font-semibold" data-testid="rsvp-totals">{totalsLine(data.totals)}</p>
-        {capacityLine(data.event.rsvp_capacity, data.totals.guests) && <p className="text-xs text-gray-400">{capacityLine(data.event.rsvp_capacity, data.totals.guests)}</p>}
-        {perk && <p className="text-xs text-gray-400">Perk: {perk}</p>}
-      </div>
-
-      {result && (
-        <p className={`rounded-control p-3 text-sm ${tone[result.tone]}`} role="status" data-testid="rsvp-result">
-          {result.text}
-          {result.perk && <span className="mt-1 block text-xs font-semibold" data-testid="rsvp-result-perk">Perk: {result.perk}</span>}
+    <div className="space-y-4 p-4" data-testid="rsvp-guests">
+      <div className="text-center" aria-live="polite">
+        <p className="font-display text-5xl font-bold tabular-nums tracking-tight" data-testid="rsvp-totals" aria-label={`${checked} of ${total} guests checked in`}>
+          <span className="text-primary">{checked}</span><span className="text-white/40"> / </span>{total}
         </p>
-      )}
+        <div className="mx-auto mt-2 h-1 w-40 overflow-hidden rounded-full bg-white/10" aria-hidden="true"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${total ? Math.round((checked / total) * 100) : 0}%` }} /></div>
+      </div>
 
       {scanning
         ? <RsvpScanner onCode={onScan} onClose={() => setScanning(false)} />
-        : canScan() && <button type="button" onClick={() => setScanning(true)} className="touch w-full rounded-control bg-brand px-3 font-semibold text-brand-fg" data-testid="rsvp-scan">Scan a ticket</button>}
+        : canScan()
+          ? (
+            <button type="button" onClick={() => setScanning(true)} aria-label="Scan a ticket" data-testid="rsvp-scan"
+              className="flex h-20 w-full items-center justify-center gap-3 rounded-2xl bg-brand font-display text-xl font-bold text-brand-fg shadow-lg shadow-black/30 active:scale-[0.98]">
+              <ScanIcon width="34" height="34" /> Scan
+            </button>
+          )
+          : (
+            <form onSubmit={submitCode} className="flex gap-2">
+              <input value={code} onChange={e => setCode(e.target.value)} placeholder="Ticket code" aria-label="Ticket code or link" className={input} data-testid="rsvp-code" autoCapitalize="none" autoCorrect="off" />
+              <button type="submit" aria-label="Check in" className="touch shrink-0 rounded-control bg-brand px-4 font-bold text-brand-fg"><CheckIcon width="20" height="20" /></button>
+            </form>
+          )}
 
-      <form onSubmit={e => { e.preventDefault(); const t = tokenFromScan(code); if (t) { run(t); setCode('') } else setResult({ tone: 'bad', text: 'Paste the 32-character code or the ticket link', perk: '' }) }} className="flex gap-2">
-        <input value={code} onChange={e => setCode(e.target.value)} placeholder="Ticket code or link" aria-label="Ticket code or link" className={input} data-testid="rsvp-code" autoCapitalize="none" autoCorrect="off" />
-        <button type="submit" className="touch shrink-0 rounded-control bg-raised px-4 text-sm font-semibold">Check in</button>
-      </form>
+      {result && (
+        <p className={`rounded-control p-3 text-center text-sm font-medium ${tone[result.tone]}`} role="status" data-testid="rsvp-result">
+          {result.text}
+          {result.perk && <span className="mt-1 block text-xs font-semibold" data-testid="rsvp-result-perk">{result.perk}</span>}
+        </p>
+      )}
 
-      <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search name or email" aria-label="Search guests" className={input} />
-      {data.guests.length === 0 && <p className="text-sm text-gray-400">No reservations yet.</p>}
-      <ul className="divide-y divide-white/10" data-testid="rsvp-list">
-        {shown.map(g => (
-          <li key={g.token} className="flex items-center gap-3 py-2" data-testid="rsvp-guest">
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{g.name} <span className="text-gray-400">· {g.party_size === 1 ? '1' : g.party_size}</span></p>
-              <p className="truncate text-xs text-gray-400">{g.email}</p>
-              {g.checked_in_at && <p className="text-xs font-semibold text-primary">Checked in</p>}
+      <button type="button" onClick={() => setListOpen(true)} aria-haspopup="dialog" data-testid="rsvp-open-list"
+        className="flex min-h-[56px] w-full items-center gap-3 rounded-control bg-raised px-4 text-left ring-1 ring-white/10 active:scale-[0.99]">
+        <UsersIcon width="22" height="22" className="shrink-0 text-white/70" />
+        <span className="flex-1 font-medium">Guests</span>
+        <ChevronRightIcon width="18" height="18" className="text-gray-400" />
+      </button>
+
+      {listOpen && createPortal(
+        <>
+          <div className="badge-sheet-dim" onClick={() => setListOpen(false)} aria-hidden="true" />
+          <div role="dialog" aria-modal="true" aria-label="Guests" className="badge-sheet animate-sheet-in" data-testid="rsvp-list-sheet" style={{ height: '82dvh' }}>
+            <div className="relative mb-2 flex h-6 items-center justify-center">
+              <div className="h-1 w-10 rounded-full bg-white/25" aria-hidden="true" />
+              <button type="button" onClick={() => setListOpen(false)} className="touch absolute -right-2 top-1/2 -translate-y-1/2 rounded-full text-white/60" aria-label="Close"><CloseIcon width="20" height="20" /></button>
             </div>
-            {g.checked_in_at
-              ? <button type="button" disabled={busy === g.token} onClick={() => run(g.token, true)} className="touch shrink-0 rounded-control bg-raised px-3 text-xs">Undo</button>
-              : <button type="button" disabled={busy === g.token} onClick={() => run(g.token)} className="touch shrink-0 rounded-control bg-brand px-3 text-sm font-semibold text-brand-fg">Check in</button>}
-          </li>
-        ))}
-      </ul>
+            <div className="mb-2 flex items-center gap-3">
+              <p className="font-display text-2xl font-bold tabular-nums"><span className="text-primary">{checked}</span><span className="text-white/40"> / </span>{total}</p>
+              <label className="relative ml-auto block min-w-0 flex-1">
+                <span className="sr-only">Search guests</span>
+                <SearchIcon width="16" height="16" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/50" />
+                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" className="min-h-[44px] w-full rounded-full bg-white/10 pl-9 pr-3 text-base text-white placeholder:text-white/40 outline-none ring-1 ring-white/10 focus:ring-primary/60" />
+              </label>
+            </div>
+            {data.guests.length === 0 && <p className="py-6 text-center text-sm text-gray-400">No guests yet</p>}
+            <ul className="divide-y divide-white/10" data-testid="rsvp-list">
+              {shown.map(g => (
+                <li key={g.token} className="flex items-center gap-3 py-2" data-testid="rsvp-guest">
+                  <p className="min-w-0 flex-1 truncate font-medium">{g.name}</p>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-sm tabular-nums text-white/60"><UsersIcon width="14" height="14" />{g.party_size}</span>
+                  <button type="button" disabled={busy === g.token} onClick={() => run(g.token, !!g.checked_in_at)} aria-pressed={!!g.checked_in_at}
+                    aria-label={g.checked_in_at ? `Undo check-in for ${g.name}` : `Check in ${g.name}`}
+                    className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition before:absolute before:-inset-1 before:content-[''] disabled:opacity-50 ${g.checked_in_at ? 'bg-primary text-primary-foreground' : 'bg-white/10 text-white/30 ring-1 ring-white/15'}`}>
+                    <CheckIcon width="18" height="18" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>,
+        document.body,
+      )}
     </div>
   )
 }
