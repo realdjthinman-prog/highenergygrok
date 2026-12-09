@@ -1,39 +1,34 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { eventTitle } from '../lib/text'
 import { withPrimaryMedia } from '../lib/primaryMedia'
 import EventEditForm from './EventEditForm'
 import RsvpGuests from './RsvpGuests'
 import { PromoFlyersEditor } from './OwnerMedia'
-import { CloseIcon } from './Icons'
+import { ImageIcon, UsersIcon } from './Icons'
 import { showToast } from '../lib/toast'
 
-// The owner / admin sheet on the event page: "Details" (every field, pre-filled) and "Flyers" (add another flyer, and which picture the card
-// leads with). Only opened for someone who may edit; the database re-checks every save. onChanged(nextEvent) keeps the card
-// behind the sheet up to date without reloading the feed (so the swiper stays on this event).
+// The owner / admin editor on the event page, as a full screen of its own (an app screen, not a form in a sheet): a flyer header and one
+// row per thing to edit (EventEditForm); "Flyers" (add another flyer, and which picture the card leads with) and "Guests" are two more
+// rows that open their own sheet. Only opened for someone who may edit; the database re-checks every save. onChanged(nextEvent) keeps the
+// card behind the screen up to date without reloading the feed (so the swiper stays on this event).
 export default function EventEditSheet({ ev, onClose, onChanged }) {
-  const [tab, setTab] = useState('details')
+  // the screen covers the card: lock the page behind it
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-  const tabs = [['details', 'Details'], ['cover', 'Flyers'], ...(ev.rsvp_enabled ? [['guests', 'Guests']] : [])]
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = prev }
+  }, [])
+  const extras = [
+    { id: 'flyers', icon: ImageIcon, label: 'Flyers', value: ev.media_count > 1 ? `${ev.media_count} flyers` : 'Cover and extra flyers',
+      render: () => <PromoFlyersEditor ev={ev} onCoverChange={(row) => onChanged?.({ ...withPrimaryMedia(ev, row), primary_media_id: row ? row.id : null })} onAdded={() => onChanged?.({ ...ev, media_count: (ev.media_count || 0) + 1 })} /> },
+    ...(ev.rsvp_enabled ? [{ id: 'guests', icon: UsersIcon, label: 'Guests', value: 'Door list and check-in', render: () => <RsvpGuests ev={ev} /> }] : []),
+  ]
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" onClick={onClose} role="dialog" aria-modal="true" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-sheet">
-      <div className="relative max-h-[92dvh] w-full max-w-md animate-sheet-in overflow-y-auto rounded-t-2xl bg-surface pb-[env(safe-area-inset-bottom)]" onClick={(e) => e.stopPropagation()}>
-        <div className="sticky top-0 z-10 flex items-center gap-2 bg-surface/95 p-3 backdrop-blur-xl">
-          <div className="flex min-w-0 flex-1 gap-2 text-sm" role="tablist" aria-label="What to edit">
-            {tabs.map(([v, l]) => (
-              <button key={v} type="button" role="tab" aria-selected={tab === v} onClick={() => setTab(v)}
-                className={`touch flex-1 rounded-control px-3 ${tab === v ? 'bg-brand text-brand-fg font-semibold' : 'bg-raised'}`}>{l}</button>
-            ))}
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="flex h-11 w-11 shrink-0 items-center justify-center text-muted-foreground"><CloseIcon width="18" height="18" /></button>
-        </div>
-        {tab === 'guests' ? <RsvpGuests ev={ev} /> : tab === 'details'
-          ? <EventEditForm ev={ev} onCancel={onClose} onPatched={(next) => onChanged?.(next)} onSaved={(next) => { onChanged?.(next); showToast({ text: 'Event updated' }); onClose() }} />
-          : <PromoFlyersEditor ev={ev} onCoverChange={(row) => onChanged?.({ ...withPrimaryMedia(ev, row), primary_media_id: row ? row.id : null })} onAdded={() => onChanged?.({ ...ev, media_count: (ev.media_count || 0) + 1 })} />}
+    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-ink animate-page-in" role="dialog" aria-modal="true" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-sheet">
+      <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 h-64 bg-[radial-gradient(60%_100%_at_50%_0%,hsl(var(--brand)/0.16),transparent)]" />
+      <div className="relative mx-auto min-h-full w-full max-w-md pt-[env(safe-area-inset-top)]">
+        <EventEditForm ev={ev} extras={extras} onCancel={onClose} onPatched={(next) => onChanged?.(next)} onSaved={(next) => { onChanged?.(next); showToast({ text: 'Event updated' }); onClose() }} />
       </div>
     </div>,
     document.body,
