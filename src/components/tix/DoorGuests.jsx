@@ -3,7 +3,8 @@ import { Chip } from './TixUi'
 import { ArrowInIcon, CheckIcon, ChevronRightIcon, FilterIcon, LockIcon, SearchIcon, InfoIcon, WifiOffIcon, CoinIcon, CloseIcon } from '../Icons'
 import { getDoorGuests, manualAdmit as sendManualAdmit, collect, ticketErrorText } from '../../lib/ticketApi'
 import { getKv, setKv } from '../../lib/ticketKeys'
-import { guestChips, guestFilter, guestView, initials, manualAdmit, manualIdempotencyKey, manualSyncOutcome, usd } from '../../lib/ticketEngine'
+import { useOnline } from './LiveQr'
+import { collectOutcome, guestChips, guestFilter, guestView, initials, manualAdmit, manualIdempotencyKey, manualSyncOutcome, usd } from '../../lib/ticketEngine'
 
 // The guest list under the scanner (tix-24) and its offline twin inside the "No connection" panel (tix-33).
 // Data: `guests` (API_CONTRACT §6.16) with a name search (?q=). The whole list is cached on the phone after each good load, so the offline
@@ -64,11 +65,12 @@ export function useDoorGuests(ctx) {
   const dismissRefused = useCallback((g) => patch(g.seat_id, () => null), []) // eslint-disable-line react-hooks/exhaustive-deps
   // 409 not_paid: the guest owes. "Collected in person" marks the seat paid at the venue and admits it (needs no scan).
   const collectRefused = useCallback(async (g) => {
-    await collect({ seatId: g.seat_id })
+    if (navigator.onLine === false) throw Object.assign(new Error('offline'), { code: 'network', status: 0 })   // never queued
+    try { await collect({ seatId: g.seat_id }) } catch (e) { if (collectOutcome(e).kind !== 'done') throw e }   // 409 already_paid = already collected: done
     await patch(g.seat_id, () => null)
     load(q)
   }, [load, q]) // eslint-disable-line react-hooks/exhaustive-deps
-  return { ...data, q, setQ, queue, syncing, flush, admitOffline, reload: () => load(q) }
+  return { ...data, q, setQ, queue, syncing, flush, admitOffline, dismissRefused, collectRefused, reload: () => load(q) }
 }
 
 const Avatar = ({ g, badge }) => (
@@ -205,13 +207,14 @@ export function OfflineGuests({ gl, tz }) {
 function RefusedActions({ g, no, gl }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const go = async () => { setBusy(true); setErr(''); try { await gl.collectRefused(g) } catch (e) { setErr(ticketErrorText(e)) } setBusy(false) }
+  const online = useOnline()
+  const go = async () => { setBusy(true); setErr(''); try { await gl.collectRefused(g) } catch (e) { setErr(collectOutcome(e).kind === 'offline' ? 'Needs a connection' : ticketErrorText(e)) } setBusy(false) }
   return (
     <span className="flex shrink-0 flex-col items-end gap-1" data-testid="offline-refused" data-code={no.code}>
       {no.collect
-        ? <button type="button" onClick={go} disabled={busy} className="flex h-11 items-center gap-1.5 rounded-2xl bg-brand px-3 text-[14px] font-bold text-brand-fg disabled:opacity-60" data-testid="offline-collect"><CoinIcon width="17" height="17" />Collected in person</button>
+        ? <button type="button" onClick={go} disabled={busy || !online} className="flex h-11 items-center gap-1.5 rounded-2xl bg-brand px-3 text-[14px] font-bold text-brand-fg disabled:opacity-60" data-testid="offline-collect"><CoinIcon width="17" height="17" />Collected in person</button>
         : <button type="button" onClick={() => gl.dismissRefused(g)} className="flex h-11 items-center gap-1.5 rounded-2xl bg-red-500/15 px-3 text-[14px] font-semibold text-red-200 ring-1 ring-red-300/30" data-testid="offline-refused-dismiss" aria-label={`Dismiss: ${no.label}`}><CloseIcon width="16" height="16" />{no.label}</button>}
-      {no.collect && <span className="text-[11px] text-red-200">{no.label}</span>}
+      {no.collect && <span className="text-[11px] text-red-200">{online ? no.label : `${no.label} · needs a connection`}</span>}
       {err && <span className="text-[11px] text-red-300" role="alert">{err}</span>}
     </span>
   )

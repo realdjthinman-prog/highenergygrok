@@ -356,6 +356,16 @@ export function manualSyncOutcome(e, res) {
   if (!(code in REFUSED) && (e.status === 401 || e.status === 403)) return { kind: 'refused', code, label: e.status === 403 ? REFUSED.forbidden : REFUSED.unauthorized, collect: false }
   return { kind: 'refused', code, label: REFUSED[code] || 'Not admitted', collect: code === 'not_paid' }
 }
+// "Collected in person" on a refused offline admit calls `collect` with {seat_id} and no scan_id (accepted by the engine). Idempotency only
+// works with a scan_id, so a retry after it already succeeded answers 409 `already_paid`: that is DONE (the seat is paid and admitted), not an error.
+// collect never goes into the offline queue: it needs the scanner online.
+// -> { kind: 'done' } | { kind: 'offline' } | { kind: 'error' }
+export function collectOutcome(e) {
+  if (!e) return { kind: 'done' }
+  if (e.code === 'already_paid') return { kind: 'done', already: true }
+  if (e.code === 'network' || e.status === 0) return { kind: 'offline' }
+  return { kind: 'error' }
+}
 export const manualIdempotencyKey = (seatId, at) => `manual-${seatId}-${at}`
 
 // ───────────── the claim page's error states (tix-22, tix-23; API_CONTRACT §6.15) ─────────────

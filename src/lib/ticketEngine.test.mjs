@@ -4,7 +4,7 @@ import { webcrypto } from 'node:crypto'
 import {
   toCents, usd, tierDeal, validateDiscount, cartTotal, cartLine, fromPrice, parseTicketQr, seatUrl, windowAt, secondsLeft, base32,
   codeMessage, liveCode, b64ToBytes, initials, seatView, SEND_BLOCK_TEXT, scanView, SCAN_TABLE,
-  claimErrorView, sharePayload, guestView, guestChips, guestFilter, manualAdmit, manualSyncOutcome, manualIdempotencyKey,
+  claimErrorView, sharePayload, guestView, guestChips, guestFilter, manualAdmit, manualSyncOutcome, manualIdempotencyKey, collectOutcome,
 } from './ticketEngine.js'
 import { cleanTiers, discountOf } from './tiers.js'
 
@@ -199,5 +199,12 @@ for (const [code, status, label] of [['refunded', 409, 'Refunded'], ['void', 409
 }
 assert.equal(manualSyncOutcome({ code: 'forbidden', status: 403 }).label, 'Not a manager')
 assert.equal(manualIdempotencyKey('s1', 123), 'manual-s1-123')
+
+// "Collected in person" (collect with {seat_id}, no scan_id): 409 already_paid means it was already collected -> done
+assert.deepEqual(collectOutcome(null), { kind: 'done' })
+assert.deepEqual(collectOutcome({ code: 'already_paid', status: 409 }), { kind: 'done', already: true })
+assert.deepEqual(collectOutcome({ code: 'network', status: 0 }), { kind: 'offline' })
+assert.deepEqual(collectOutcome({ code: 'not_payable', status: 409 }), { kind: 'error' })
+assert.deepEqual(collectOutcome({ code: 'forbidden', status: 403 }), { kind: 'error' })
 
 console.log('ticketEngine tests ok')
