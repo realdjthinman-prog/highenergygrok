@@ -34,7 +34,6 @@ import { shareOnWhatsApp } from '../lib/whatsappShare'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
 import StickyHeadingBar from './StickyHeadingBar'
-import EventsTopControls from './EventsTopControls'
 import { buildTabs } from '../lib/timelineTabs'
 import { FEED_SNAP_DURATION as SNAP_DURATION, FEED_RELEASE_DURATION as RELEASE_DURATION } from '../lib/swipeFeel'
 
@@ -404,7 +403,6 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
         onNext={(t) => embla?.scrollTo(t.first)}
       />
       </div>
-      <EventsTopControls />
       <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">

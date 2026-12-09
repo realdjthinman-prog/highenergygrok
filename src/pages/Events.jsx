@@ -8,6 +8,7 @@ import { eventTitle } from '../lib/text'
 import { entertainersOf } from '../lib/follow'
 import { organizersOf } from '../lib/organizer'
 import PullToRefresh from '../components/PullToRefresh'
+import EventsTopControls from '../components/EventsTopControls'
 import { pullFocusId } from '../lib/pullRefresh'
 
 // The original's page shell: fixed inset-0 with 64px (+ notch) above for the header and the bottom tab bar below,
@@ -125,13 +126,17 @@ export default function Events() {
       {!q && memorials.length > 0 && (
         <div className="px-4 pt-2">{memorials.map(g => <MemorialBanner key={g.id} group={g} />)}</div>
       )}
-      {shown.length === 0 ? (
-        <p className="px-4 py-10 text-center text-sm text-muted-foreground">No events match “{query.trim()}”.</p>
-      ) : (
-        <div className="min-h-0 flex-1">
+      {/* Phones: the floating search + menu buttons live here, NOT inside EventSwiper. The swiper is remounted whenever the
+          search query changes (key) and is not rendered at all when nothing matches, so controls inside it were destroyed
+          mid-typing (keyboard drops) and vanished completely on "No events match", leaving no way to edit or clear the search. */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <EventsTopControls />
+        {shown.length === 0 ? (
+          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No events match “{query.trim()}”.</p>
+        ) : (
           <EventSwiper key={`${epoch}:${q}`} events={filtered} focusId={q ? null : focusId} onEventChanged={onEventChanged} />
-        </div>
-      )}
+        )}
+      </div>
     </div>
   )
 }
