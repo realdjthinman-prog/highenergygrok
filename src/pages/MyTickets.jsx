@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { getMine } from '../lib/rsvpApi'
+import { tierChip, payState } from '../lib/rsvp'
+import { myTicketsStore } from '../lib/myTicketsStore'
+import { TicketIcon, UserIcon, CardIcon, RefundIcon } from '../components/Icons'
 
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
@@ -10,7 +13,8 @@ import FlyerImage from '../components/FlyerImage'
 import { supabase } from '../lib/supabase'
 
 // /tickets (My Tickets): the signed-in account's reservations, each opening its private ticket page with the QR code.
-// The list comes from /api/rsvp/mine, which only returns reservations whose user_id is the caller.
+// The list comes from /api/rsvp/mine, which only returns reservations whose user_id is the caller. Several tickets for one event are
+// each their own row (own QR); the tier name and guest count tell them apart.
 export default function MyTickets() {
   const { ready, user } = useAuth()
   const [list, setList] = useState(null)
@@ -22,7 +26,7 @@ export default function MyTickets() {
     if (!user) return
     let live = true
     setList(null); setError('')
-    getMine().then(r => { if (live) setList(r.reservations || []) }, e => { if (live) { setList([]); setError(e.message || 'Could not load your tickets') } })
+    getMine().then(r => { if (live) { setList(r.reservations || []); myTicketsStore.attach(user.id) } }, e => { if (live) { setList([]); setError(e.message || 'Could not load your tickets') } })
     return () => { live = false }
   }, [user])
 
@@ -58,8 +62,15 @@ export default function MyTickets() {
               <span className="min-w-0 flex-1">
                 <span className="block font-display text-base font-bold uppercase tracking-wide break-words">{eventTitle(ev)}</span>
                 {when && <span className="mt-0.5 block text-sm text-primary">{when}</span>}
+                <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-white/75">
+                  {tierChip(t).name && <span className="inline-flex min-w-0 items-center gap-1" data-testid="my-ticket-tier"><TicketIcon width="14" height="14" className="shrink-0 text-white/50" /><span className="break-words">{tierChip(t).name}{tierChip(t).price ? ` · ${tierChip(t).price}` : ''}</span></span>}
+                  <span className="inline-flex items-center gap-1 tabular-nums" aria-label={Number(t.party_size) === 1 ? '1 guest' : `${t.party_size} guests`}><UserIcon width="14" height="14" className="text-white/50" />{t.party_size || 1}</span>
+                </span>
               </span>
               <span className="flex shrink-0 flex-col items-end gap-1">
+                {payState(t) === 'paid' && <span className="booked-chip inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold" data-testid="my-ticket-paid" aria-label="Paid"><CardIcon width="14" height="14" />Paid</span>}
+                {payState(t) === 'refunded' && <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-1 text-xs font-semibold text-red-300" data-testid="my-ticket-refunded" aria-label="Refunded"><RefundIcon width="14" height="14" />Refunded</span>}
+                {payState(t) === 'pending' && <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary/25 border-t-primary" role="status" aria-label="Confirming payment" data-testid="my-ticket-pending" />}
                 {t.checked_in_at && <span className="rounded-full bg-primary/15 px-2 py-1 text-xs font-semibold text-primary">Checked in</span>}
                 {off && <span className="rounded-full bg-red-500/15 px-2 py-1 text-xs font-semibold text-red-300">{ev.status}</span>}
               </span>

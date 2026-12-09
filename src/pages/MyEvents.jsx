@@ -95,7 +95,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
           : <button type="button" disabled={busy} onClick={() => call('remove_event')} className="touch rounded-control bg-raised px-3 text-sm text-red-300">Remove</button>}
       </div>
       {error && <p className="px-3 pb-3 text-sm text-red-400" role="alert">{error}</p>}
-      {panel === 'flyers' && <PromoFlyersEditor ev={ev} onCoverChange={onChange} />}
+      {panel === 'flyers' && <PromoFlyersEditor ev={ev} onCoverChange={onChange} onAdded={onChange} />}
       {panel === 'lineup' && <LineupEditor eventId={ev.id} onChange={onChange} />}
       {panel === 'owner' && <OwnerPicker ev={ev} onDone={() => { setPanel(null); onChange() }} />}
       {panel === 'reread' && <RereadPanel ev={ev} onClose={() => setPanel(null)} onApplied={() => { setPanel(null); onChange() }} />}
