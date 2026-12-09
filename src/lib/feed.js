@@ -48,7 +48,7 @@ export function visibilityFilters(now = new Date()) {
     discontinued: 'is_discontinued.is.null,is_discontinued.eq.false',
     status: `status.is.null,status.eq.active,and(status.in.(cancelled,postponed),status_changed_at.gte.${since})`,
     mainPage: 'main_page_status.eq.approved',
-    // New accounts' first events wait for an admin (events.moderation_status, 20261222000000_abuse_protection.sql). The database already
+    // New accounts' first events wait for an admin (events.moderation_status, 20261223000000_abuse_protection.sql). The database already
     // hides them from everyone but their owner and the admins; this keeps THEIR OWN waiting events out of THEIR feed too.
     moderation: 'moderation_status.eq.approved',
   }

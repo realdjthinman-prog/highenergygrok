@@ -48,15 +48,18 @@ function TopBar() {
   const { canCreate } = useAuth()
   const { open: searching } = useEventSearch()
   const onEvents = pathname === '/'
+  // Phones: the main events screen has no top bar (search and + float over the flyer, see EventsTopControls).
+  // Desktop keeps it (it holds the desktop nav).
+  const phoneEvents = onEvents ? 'max-md:hidden' : ''
   if (onEvents && searching) {
     return (
-      <header className="sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)]">
+      <header className={`sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)] ${phoneEvents}`}>
         <SearchField />
       </header>
     )
   }
   return (
-    <header className="sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)]">
+    <header className={`sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)] ${phoneEvents}`}>
       {/* Phones: 64px, profile on the left, wordmark centred (the original has it on the right), and on the events screen
           a Search icon on the right. Desktop keeps logo left + nav. */}
       <div className="relative mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4">

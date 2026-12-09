@@ -1,4 +1,4 @@
--- Abuse protection phase 1 (20261222000000_abuse_protection.sql). Run by run_abuse_protection.sh on the live-like schema. Synthetic data only.
+-- Abuse protection phase 1 (20261223000000_abuse_protection.sql). Run by run_abuse_protection.sh on the live-like schema. Synthetic data only.
 \set ON_ERROR_STOP on
 begin;
 insert into auth.users (id, email) values
@@ -11,6 +11,8 @@ insert into auth.users (id, email) values
   ('00000000-0000-4000-c000-000000000007', 'second-admin@example.test'),
   ('00000000-0000-4000-c000-000000000008', 'new-promoter-role@example.test'),
   ('00000000-0000-4000-c000-000000000009', 'new-venue-role@example.test');
+-- content flags (live before this): every test user has agreed to the content rules, so submit_flyer reaches the events triggers
+insert into public.user_content_standing (user_id, content_rules_accepted_at) select id, now() from auth.users on conflict do nothing;
 insert into public.app_admins (user_id) values ('00000000-0000-4000-c000-000000000001'), ('00000000-0000-4000-c000-000000000007');
 insert into public.user_roles (user_id, role) values
   ('00000000-0000-4000-c000-000000000002', 'promoter'), ('00000000-0000-4000-c000-000000000003', 'promoter'),
@@ -364,6 +366,15 @@ do $$ begin
      and not has_function_privilege('anon', 'public.my_account_status()', 'execute') and not has_function_privilege('authenticated', 'public.he_user_status(uuid)', 'execute'), 'function grants';
   assert has_function_privilege('authenticated', 'public.admin_review_event(uuid,text,text)', 'execute'), 'authenticated may call (the RPC checks admin)';
   assert has_function_privilege('anon', 'public.list_event_media(uuid)', 'execute') and has_function_privilege('anon', 'public.event_primary_media(uuid[])', 'execute'), 'public readers keep anon';
+end $$;
+
+-- ── H. content flags' suspension still closes posting (he_can_create keeps the user_content_standing rule) ──
+do $$ begin
+  assert public.he_can_create('00000000-0000-4000-c000-000000000003'), 'active promoter may create';
+  update public.user_content_standing set suspended_at = now() where user_id = '00000000-0000-4000-c000-000000000003';
+  assert not public.he_can_create('00000000-0000-4000-c000-000000000003'), 'content-suspended promoter may not create';
+  update public.user_content_standing set suspended_at = null where user_id = '00000000-0000-4000-c000-000000000003';
+  assert public.he_can_create('00000000-0000-4000-c000-000000000003'), 'unsuspended: may create again';
 end $$;
 
 do $$ begin raise warning 'ABUSE PROTECTION PASSED (% events, % restrictions, % audit rows)', (select count(*) from public.events), (select count(*) from public.user_restrictions), (select count(*) from public.admin_audit_log); end $$;

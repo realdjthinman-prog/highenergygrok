@@ -20,7 +20,7 @@ The branch is `feat/abuse-protection`. Nothing is live until you merge it and do
 2. Paste `supabase/deploy/abuse-protection/check_abuse_protection.sql`, Run. Expected one row with `status = ok`.
    Right after the first run the counts are `pending_events 0, rejected_events 0, restricted_users 0, banned_users 0, pending_limit 3, daily_cap 10`.
    - `MISSING …`: step 1 didn't finish, run it again.
-   - `RE-RUN …`: someone re-ran `auth_ownership`, `event_edit` or `admin_social_posting` after it, which put the old open rules back. Paste `abuse_protection.sql` again.
+   - `RE-RUN …`: someone re-ran `auth_ownership`, `event_edit`, `admin_social_posting`, `role_gated_create` or `content_flags` after it, which put the old rules back. Paste `abuse_protection.sql` again.
    - `TOO OPEN` / `BROKEN GRANTS`: paste `abuse_protection.sql` again; if it persists, send me the row.
 
 What this does to existing data: nothing. Every existing event stays live, every existing user with an event is trusted, and nobody is restricted.
@@ -93,7 +93,9 @@ Restricting or banning here only blocks the app's own actions. To stop someone s
 
 ## Undo
 
-Paste `supabase/deploy/abuse-protection/abuse_protection_undo.sql`. It restores the previous rules and functions and drops the new objects. Events still waiting or rejected are hidden (not deleted), under the batch name `abuse-protection-undo`, so nothing silently goes public; unhide the ones you want from the admin tools. Safe to run twice.
+Paste `supabase/deploy/abuse-protection/abuse_protection_undo.sql`. It restores the previous rules and functions and drops the new objects. Events still waiting or rejected are hidden (not deleted), under the batch name `abuse-protection-undo`, so nothing silently goes public; unhide the ones you want from the admin tools. Safe to run twice. It puts back content flags' `he_can_create` (posting paused still applies).
+
+To undo content flags (`content_flags_undo.sql`), undo abuse protection first. Content flags' undo puts back an older `he_can_create` without the account-status rule, and `abuse_protection.sql` needs content flags in place.
 
 ## Known limits (phase 1)
 
@@ -111,6 +113,7 @@ Paste `supabase/deploy/abuse-protection/abuse_protection_undo.sql`. It restores 
 4. `20261213000000_admin_event_tools.sql`: `he_require_admin`, `he_audit`, `admin_find_users`
 5. `20261215000000_admin_social_posting.sql`: `he_social_match`
 6. `20261217000000_role_gated_create.sql` (roles-badges): `he_can_create`, `he_may_analyse`, `user_roles`
+7. `supabase/deploy/content-flags/content_flags.sql` (= `20261222000000_content_flags.sql`): `user_content_standing`. Abuse protection's `he_can_create` keeps content flags' "posting paused" rule and adds the account status on top.
 
 The RSVP SQL (`rsvp.sql`, then `rsvp_login.sql`) is not required: if there is no `reservations` table the RSVP guard is skipped. But if `rsvp.sql` is applied and `rsvp_login.sql` is not, `reservations.user_id` is missing and reservations would fail, so apply `rsvp_login.sql` first in that case.
 
@@ -123,6 +126,7 @@ select to_regprocedure('public.list_event_media(uuid)') is not null            a
        to_regprocedure('public.he_audit(text,uuid,jsonb,jsonb,text,text)') is not null as admin_event_tools,
        to_regprocedure('public.he_social_match(jsonb,text)') is not null       as admin_social_posting,
        to_regclass('public.user_roles') is not null                            as role_gated_create,
+       to_regclass('public.user_content_standing') is not null                 as content_flags,
        (to_regclass('public.reservations') is null
         or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'reservations' and column_name = 'user_id')) as rsvp_login_ok;
 ```

@@ -8,12 +8,13 @@ import {
 } from './moderation.js'
 import { roleErrorText, errorCode } from './roles.js'
 import { visibilityFilters } from './feed.js'
+import { classifyCreateError } from './createErrors.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (f) => readFileSync(join(root, f), 'utf8')
 
 // the limits quoted in the copy are the ones in the migration
-const sql = read('supabase/migrations/20261222000000_abuse_protection.sql')
+const sql = read('supabase/migrations/20261223000000_abuse_protection.sql')
 assert.match(sql, new RegExp(`he_new_account_pending_limit\\(\\) returns integer language sql immutable as \\$\\$ select ${NEW_ACCOUNT_PENDING_LIMIT} \\$\\$`))
 assert.match(sql, new RegExp(`he_daily_event_cap\\(\\) returns integer language sql immutable as \\$\\$ select ${DAILY_EVENT_CAP} \\$\\$`))
 assert.match(MODERATION_COPY.he_post_cap, new RegExp(`${DAILY_EVENT_CAP} new events`))
@@ -80,5 +81,14 @@ const page = read('src/pages/AdminModeration.jsx')
 for (const fn of ['adminListPendingEvents', 'adminReviewEvent', 'adminSearchUsers', 'adminSetUserStatus']) assert.match(page, new RegExp(fn))
 const api = read('src/lib/moderationApi.js')
 for (const rpc of ['my_account_status', 'admin_search_users', 'admin_set_user_status', 'admin_list_pending_events', 'admin_review_event', 'admin_moderation_counts']) { assert.match(api, new RegExp(rpc)); assert.match(sql, new RegExp(`function public\\.${rpc}\\(`)) }
+
+// main's create flow: the database's account / limit refusals (42501 / P0001 with error.details) get their own line, not "sign in again"
+for (const code of ['he_restricted', 'he_banned', 'he_post_cap', 'he_pending_limit']) {
+  const r = classifyCreateError({ code: code === 'he_post_cap' || code === 'he_pending_limit' ? 'P0001' : '42501', details: code, message: 'x' }, 'publish')
+  assert.equal(r.kind, code); assert.equal(r.text, MODERATION_COPY[code])
+}
+assert.equal(classifyCreateError({ code: '42501', message: 'new row violates row-level security' }, 'publish').kind, 'sign_in', 'other 42501s unchanged')
+assert.match(read('src/pages/CreateGate.jsx'), /approvalNote\(auth\.account, auth\.isAdmin\)/)
+assert.match(read('src/pages/CreateGate.jsx'), /SuspendedScreen/, "main's content-flags gate kept")
 
 console.log('moderation.test.mjs ok')

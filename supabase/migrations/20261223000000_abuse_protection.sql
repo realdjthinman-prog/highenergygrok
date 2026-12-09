@@ -1,7 +1,8 @@
 -- Abuse protection, phase 1 (branch feat/abuse-protection). Paste the whole file in the Supabase SQL editor. Safe to re-run.
--- Run AFTER 20261217000000_role_gated_create.sql (and everything before it). Undo: supabase/deploy/abuse-protection/abuse_protection_undo.sql.
--- RE-RUN THIS FILE if 20261209000000_auth_ownership.sql, 20261212000000_event_edit.sql or 20261215000000_admin_social_posting.sql is re-run
--- after it: those files re-create he_events_read (open to everyone), event_primary_media / list_event_media and he_social_match. The check
+-- Run AFTER 20261222000000_content_flags.sql (and everything before it: role_gated_create, event_edit, admin_social_posting ...). Undo: supabase/deploy/abuse-protection/abuse_protection_undo.sql.
+-- RE-RUN THIS FILE if 20261209000000_auth_ownership.sql, 20261212000000_event_edit.sql, 20261215000000_admin_social_posting.sql,
+-- 20261217000000_role_gated_create.sql or 20261222000000_content_flags.sql is re-run after it: those files re-create he_events_read (open to
+-- everyone), event_primary_media / list_event_media, he_social_match and he_can_create / he_may_analyse. The check
 -- file (deploy/abuse-protection/check_abuse_protection.sql) says so when that happened.
 --
 -- What it adds. Nothing here changes an existing event, flyer, lineup or category; every existing event stays live ('approved').
@@ -48,6 +49,11 @@ begin
   end if;
   if to_regprocedure('public.event_primary_media(uuid[])') is null then raise exception 'run 20261212000000_event_edit.sql first'; end if;
   if to_regprocedure('public.he_social_match(jsonb,text)') is null then raise exception 'run 20261215000000_admin_social_posting.sql first'; end if;
+  -- content flags: he_can_create below keeps its "not suspended" rule (user_content_standing)
+  if to_regclass('public.user_content_standing') is null
+     or position('user_content_standing' in pg_get_functiondef('public.he_can_create(uuid)'::regprocedure)) = 0 then
+    raise exception 'run 20261222000000_content_flags.sql first';
+  end if;
   if to_regprocedure('public.list_event_media(uuid)') is null or to_regprocedure('public.event_series_occurrences(uuid)') is null then
     raise exception 'run the release 2026-12-05 migrations first (list_event_media / event_series_occurrences are missing)';
   end if;
@@ -255,6 +261,7 @@ end $$;
 
 -- ───────────── 7. the doors that already existed: posting access, flyer reader ─────────────
 -- he_can_create is what the events insert trigger, the flyers storage policy, /api/media-upload and my_access ask. Restricted / banned = no.
+-- Same as content flags' version (20261222000000_content_flags.sql: role holder and not suspended), plus the account status.
 create or replace function public.he_can_create(p_uid uuid default auth.uid()) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
   select case
@@ -262,7 +269,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
     when p_uid is distinct from auth.uid() and not public.he_session_is_admin() then false
     else exists (select 1 from public.app_admins a where a.user_id = p_uid)
       or (public.he_user_status(p_uid) = 'active'
-          and exists (select 1 from public.user_roles r where r.user_id = p_uid and r.role in ('promoter', 'venue')))
+          and exists (select 1 from public.user_roles r where r.user_id = p_uid and r.role in ('promoter', 'venue'))
+          and not exists (select 1 from public.user_content_standing s where s.user_id = p_uid and s.suspended_at is not null))
   end
 $$;
 create or replace function public.he_may_analyse(p_event_id uuid default null) returns boolean

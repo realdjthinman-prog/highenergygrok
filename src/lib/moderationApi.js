@@ -1,4 +1,4 @@
-// RPC wrappers for account status and the approval queue (supabase/migrations/20261222000000_abuse_protection.sql).
+// RPC wrappers for account status and the approval queue (supabase/migrations/20261223000000_abuse_protection.sql).
 // Errors are thrown as ModerationError with the stable code from error.details (see moderation.js).
 import { supabase } from './supabase'
 import { moderationCode, normaliseAccount } from './moderation'

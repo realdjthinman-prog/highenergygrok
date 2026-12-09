@@ -1,5 +1,5 @@
 // Pure helpers (no React, no Supabase) for account status (active / restricted / banned) and new-account approval.
-// Shaped to supabase/migrations/20261222000000_abuse_protection.sql. Match errors on error.details (see errorCodes.js).
+// Shaped to supabase/migrations/20261223000000_abuse_protection.sql. Match errors on error.details (see errorCodes.js).
 import { SHARED_ERROR_COPY, parseErrorCode } from './errorCodes.js'
 
 // Mirrors he_new_account_pending_limit() / he_daily_event_cap() in SQL (the database is the authority; these only word the notes).

@@ -34,13 +34,15 @@ drop policy if exists he_events_read_auth on public.events;
 drop policy if exists he_events_read on public.events;
 create policy he_events_read on public.events for select to anon, authenticated using (true);
 
+-- content flags' he_can_create (20261223000000_content_flags.sql), the live body before abuse protection
 create or replace function public.he_can_create(p_uid uuid default auth.uid()) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
   select case
     when p_uid is null then false
     when p_uid is distinct from auth.uid() and not public.he_session_is_admin() then false
     else exists (select 1 from public.app_admins a where a.user_id = p_uid)
-      or exists (select 1 from public.user_roles r where r.user_id = p_uid and r.role in ('promoter', 'venue'))
+      or (exists (select 1 from public.user_roles r where r.user_id = p_uid and r.role in ('promoter', 'venue'))
+          and not exists (select 1 from public.user_content_standing s where s.user_id = p_uid and s.suspended_at is not null))
   end
 $$;
 create or replace function public.he_may_analyse(p_event_id uuid default null) returns boolean

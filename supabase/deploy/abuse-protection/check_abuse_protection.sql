@@ -15,6 +15,7 @@ select case
     or (to_regclass('public.reservations') is not null and not exists (select 1 from pg_trigger where tgname = 'he_a_reservations_gate' and not tgisinternal))
   then 'RE-RUN abuse_protection.sql: a trigger is missing'
   when (select position('he_user_status' in prosrc) from pg_proc where oid = 'public.he_can_create(uuid)'::regprocedure) = 0
+    or (select position('user_content_standing' in prosrc) from pg_proc where oid = 'public.he_can_create(uuid)'::regprocedure) = 0
     or (select position('he_user_status' in prosrc) from pg_proc where oid = 'public.he_may_analyse(uuid)'::regprocedure) = 0
     or (select position('he_event_visible' in prosrc) from pg_proc where oid = 'public.list_event_media(uuid)'::regprocedure) = 0
     or (select position('he_event_visible' in prosrc) from pg_proc where oid = 'public.event_primary_media(uuid[])'::regprocedure) = 0

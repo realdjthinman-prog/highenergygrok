@@ -1,7 +1,7 @@
 import { verifiedForCards } from '../lib/rolesApi'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
 import { initialIndex, eventStatus } from '../lib/eventTime'
@@ -20,12 +20,18 @@ import { showToast } from '../lib/toast'
 import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
 import ShareFloat from './ShareFloat'
 import TicketSheet from './TicketSheet'
+import ReserveSheet from './ReserveSheet'
+import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
+import SignInSheet from './SignInSheet'
 import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { shareOnWhatsApp } from '../lib/whatsappShare'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
 import StickyHeadingBar from './StickyHeadingBar'
+import EventsTopControls from './EventsTopControls'
+import FlyerStage from './FlyerStage'
+import DateFilterSheet from './DateFilterSheet'
 import { buildTabs } from '../lib/timelineTabs'
 import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 
@@ -38,7 +44,7 @@ import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 
 const NO_VERIFIED = { people: new Set() }
 
-export default function EventSwiper({ events, focusId, onEventChanged }) {
+export default function EventSwiper({ events, focusId, onEventChanged, dateTabs = [], dateFilter = null, onDateFilter, filterOpen = false, setFilterOpen }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
     const f = focusId ? events.findIndex(e => e.id === focusId) : -1
@@ -86,6 +92,9 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [shareMounted, setShareMounted] = useState(false)
   const [ticketOpen, setTicketOpen] = useState(false)
+  // The compact reserve sheet (RSVP pill). ?reserve=1 (the old /reserve/:id link, e.g. after signing in) opens it too.
+  const [reserveOpen, setReserveOpen] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
   const ticketBtnRef = useRef(null)
   const navigate = useNavigate()
   const actionsRef = useRef(null)
@@ -326,6 +335,31 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   }, [markCueSeen, menuOpen])
 
   const closeTickets = useCallback(() => setTicketOpen(false), [])
+  // RSVP pill: signed in -> the compact sheet over the card; signed out -> sign in, which comes back to /reserve/:id and on to
+  // this card with the sheet open (?reserve=1).
+  const rsvpQuery = searchParams.get('reserve') === '1'
+  const pillAnimOff = pillAnimDisabled(`?${searchParams.toString()}`)   // ?pillAnim=off for tests / debugging
+  const openReserve = useCallback(() => {
+    setMenuOpen(false); setShareMounted(false); setTicketOpen(false)
+    if (!user) { setSignInOpen(true); return }
+    setReserveOpen(true)
+  }, [user, actEv, navigate])
+  // Signed-out tap on the deal pill: a sign-in bottom sheet over the card instead of the RequireAuth page; once signed in,
+  // the reserve sheet opens straight away. Save is unchanged: signed out it saves on this phone (no sign-in).
+  const [signInOpen, setSignInOpen] = useState(false)
+  const closeSignIn = useCallback(() => setSignInOpen(false), [])
+  const closeReserve = useCallback(() => {
+    setReserveOpen(false)
+    if (searchParams.get('reserve')) { const next = new URLSearchParams(searchParams); next.delete('reserve'); setSearchParams(next, { replace: true }) }
+  }, [searchParams, setSearchParams])
+  useEffect(() => {
+    if (rsvpQuery && user && actEv && actTicket.rsvp) setReserveOpen(true)
+  }, [rsvpQuery, user, actEv, actTicket.rsvp])
+  useEffect(() => {
+    if (!user || !signInOpen) return
+    setSignInOpen(false)
+    if (actEv && actTicket.rsvp) setReserveOpen(true)
+  }, [user, signInOpen]) // eslint-disable-line react-hooks/exhaustive-deps
   const goTicketLink = useCallback((link) => {
     if (link?.kind === 'internal' && link.path) navigate(link.path)
     else if (link?.kind === 'external' && link.href) window.open(link.href, '_blank', 'noopener,noreferrer')
@@ -340,6 +374,8 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
       {/* Heading title + chevrons float over the flyer (no reserved bar). Vertical scroll is this page
           scroller; the Embla viewport is overflow-hidden only; the track is flex. A swipe still moves one
           flyer; the arrows jump a whole heading. */}
+      {/* Phones: the date-group label and its heading arrows are gone; the groups live in the filter sheet (top-left). Desktop keeps the heading bar. */}
+      <div className="hidden md:contents">
       <StickyHeadingBar
         ref={headingRef}
         ev={actEv}
@@ -349,10 +385,14 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
         onPrev={(t) => embla?.scrollTo(t.first)}
         onNext={(t) => embla?.scrollTo(t.first)}
       />
+      </div>
+      <EventsTopControls onFilter={setFilterOpen ? () => setFilterOpen(true) : undefined} filterActive={!!dateFilter} />
+      {filterOpen && <DateFilterSheet tabs={dateTabs} active={dateFilter} onPick={(id) => { onDateFilter?.(id); setFilterOpen(false) }} onClose={() => setFilterOpen(false)} />}
+      <FlyerStage watch={selected} />
       <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">
-          <div className="mx-auto w-full max-w-xl px-2 sm:px-4">
+          <div className="mx-auto w-full max-w-xl px-0 sm:px-4">
             {/* Desktop-only earlier/later chevrons. Hidden on phones so they don't add space above the flyer. */}
             <div className="mb-0 hidden items-center justify-end gap-2 sm:mb-6 sm:flex">
               <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
@@ -363,7 +403,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                 {events.map((ev, i) => (
                   <div
                     key={ev.id}
-                    className="min-w-0 w-full flex-shrink-0 px-1 sm:px-2"
+                    className="min-w-0 w-full flex-shrink-0 px-0 sm:px-2"
                     role="group"
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
@@ -422,24 +462,36 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
             )}
             {actUpcoming && actTicket.show && (() => {
               const isRsvp = actTicket.mode === 'rsvp'
-              const pillText = actTicket.pillText || (isRsvp ? 'RSVP' : 'Tickets')
-              const aria = isRsvp ? `Reserve, ${pillText}` : pillText
-              const cls = `${pill} action-side gap-1 px-1.5 ${ticketOpen ? 'fill-pill-open' : ''} ${shareMounted ? 'share-recess' : ''}`
-              // One line when it fits; a long perk wraps onto a second line under "RSVP ·" instead of being cut off (360px screens).
-              const cut = pillText.indexOf(' · ')
-              const stack = cut >= 0 && pillText.length > 16   // short labels ("Tickets · $20") stay on one line
+              // Text only when there is text (the perk, else the printed flyer price). With no text (a ticket link with no printed
+              // price, or RSVP with no perk and no price) the ticket icon alone; the aria-label still names the action.
+              const pillText = actTicket.pillText || ''
+              // Flipping pill: screen readers get both faces once (the back face is aria-hidden).
+              const pillAnim = pillAnimFor({ deal: actTicket.dealFace, canFlip: actTicket.canFlip }, { disabled: pillAnimOff })
+              const ariaText = pillAnim === 'flip' ? `${actTicket.dealFace}, ${actTicket.priceFace}` : pillText
+              const aria = isRsvp ? ['Reserve', ariaText].filter(Boolean).join(', ') : (ariaText ? `Tickets, ${ariaText}` : 'Tickets')
+              const cls = `${pill} action-side px-1.5 ${ticketOpen ? 'fill-pill-open' : ''} ${shareMounted ? 'share-recess' : ''}`
+              const textCls = 'min-w-0 break-words text-center text-[15px] font-semibold leading-tight tracking-tight'
+              const flip = pillAnim === 'flip'
+              const shimmer = pillAnim === 'shimmer'
               const inner = <>
-                {cut < 0 && <TicketIcon width={20} height={20} className="shrink-0" />}
-                <span className={`min-w-0 text-center font-semibold leading-tight tracking-tight ${cut < 0 ? 'text-[13px]' : 'text-[12px]'}`} data-testid={isRsvp ? 'rsvp-label' : 'ticket-price'}>
-                  {!stack ? pillText : <><span className="block">{pillText.slice(0, cut)}</span><span className="block break-words font-medium text-white/85">{pillText.slice(cut + 3)}</span></>}
-                </span>
+                {flip ? (
+                  <span className="deal-flip" data-testid="pill-flip">
+                    <span className="deal-flip-rotor">
+                      <span className={`deal-flip-face ${textCls}`} data-testid="pill-face-deal">{actTicket.dealFace}</span>
+                      <span className={`deal-flip-face deal-flip-back ${textCls}`} aria-hidden="true" data-testid="pill-face-price">{actTicket.priceFace}</span>
+                    </span>
+                  </span>
+                ) : pillText
+                  ? <span className={textCls} data-testid={isRsvp ? 'rsvp-label' : 'ticket-price'}>{pillText}</span>
+                  : <TicketIcon width={28} height={28} className="shrink-0" />}
+                {shimmer && <span className="deal-shimmer" aria-hidden="true" data-testid="pill-shimmer" />}
               </>
               const isInternal = actTicket.mode === 'link' && actTicket.link.kind === 'internal'
               const isExternal = actTicket.mode === 'link' && actTicket.link.kind === 'external'
               return (
                 <div className="relative flex min-w-0 flex-1" data-ticket-wrap="">
                   {isRsvp ? (
-                    <Link to={actTicket.rsvpPath} aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</Link>
+                    <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</button>
                   ) : isInternal ? (
                     <Link to={actTicket.link.path} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</Link>
                   ) : isExternal ? (
@@ -448,7 +500,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                     <button type="button" ref={ticketBtnRef} onClick={onTickets} aria-expanded={actTicket.mode === 'sheet' ? ticketOpen : undefined} aria-controls={ticketOpen ? 'ticket-sheet' : undefined} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</button>
                   )}
                   {ticketOpen && actTicket.mode === 'sheet' && (
-                    <TicketSheet tiers={actTicket.tiers} link={actTicket.link} rsvpPath={actTicket.rsvpPath} onClose={closeTickets} returnFocusRef={ticketBtnRef} />
+                    <TicketSheet tiers={actTicket.tiers} link={actTicket.link} rsvpPath={actTicket.rsvpPath} onReserve={actTicket.rsvp ? openReserve : null} onClose={closeTickets} returnFocusRef={ticketBtnRef} />
                   )}
                 </div>
               )
@@ -469,6 +521,8 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
       {flyer && <MediaViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} />}
 
       {editing && <EventEditSheet ev={editing} onClose={closeEdit} onChanged={editChanged} />}
+      {reserveOpen && actEv && user && <ReserveSheet ev={actEv} onClose={closeReserve} />}
+      {signInOpen && !user && <SignInSheet onClose={closeSignIn} />}
     </section>
   )
 }

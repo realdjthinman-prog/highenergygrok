@@ -38,9 +38,8 @@ function Entertainers() {
       <h2 className="mb-2 px-1 text-lg font-semibold">Your entertainers</h2>
       {!hasAny ? (
         <div className="card p-5 text-sm text-gray-400">
-          <p className="mb-3 flex items-center gap-2 text-gray-200"><StarIcon width="16" height="16" className="text-brand" /> Follow the artists, DJs and sounds you like.</p>
-          Tap a name on any event, or the Follow button, and their next event shows up here.
-          <Link to="/" className="mt-3 flex min-h-[44px] items-center justify-center rounded-full bg-brand font-semibold text-brand-fg">Find events</Link>
+          <p className="mb-3 flex items-center gap-2 text-gray-200"><StarIcon width="16" height="16" className="text-brand" /> Follow an entertainer to see their next event here.</p>
+          <Link to="/" className="flex min-h-[44px] items-center justify-center rounded-full bg-brand font-semibold text-brand-fg">Find events</Link>
         </div>
       ) : (
         <ul className="card overflow-hidden">
@@ -135,12 +134,8 @@ export default function Profile() {
         <Row>
           <div>
             <p className="font-medium">Install app</p>
-            <p className="text-xs text-gray-400">
-              {install === 'installed' && 'Installed. You’re using the app.'}
-              {install === 'prompt' && 'Full-screen, instant launch, offline-ready.'}
-              {install === 'ios' && 'Tap Share, then “Add to Home Screen”.'}
-              {install === 'none' && 'Use your browser’s menu: “Install app” or “Add to Home Screen”.'}
-            </p>
+            {install === 'installed' && <p className="text-xs text-gray-400">Installed</p>}
+            {install === 'ios' && <p className="text-xs text-gray-400">Share → Add to Home Screen</p>}
           </div>
           {install === 'prompt' && (
             <button type="button" onClick={promptInstall} className="min-h-[44px] rounded-control bg-brand px-4 text-sm font-bold text-brand-fg">Install</button>
@@ -159,11 +154,8 @@ export default function Profile() {
         )}
         {auth.user && auth.accessReady && !auth.canCreate && (
         <Row data-testid="request-access-row">
-          <div className="min-w-0">
-            <p className="font-medium">Post events?</p>
-            <p className="text-xs text-gray-400">{pendingReq ? 'Your request is being reviewed.' : latest?.status === 'denied' ? 'You can request again anytime.' : 'For promoters and venues.'}</p>
-          </div>
-          <Link to="/create" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{pendingReq ? 'View request' : 'Request access'}</Link>
+          <p className="min-w-0 font-medium">Posting access</p>
+          <Link to="/create" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{pendingReq ? 'Pending' : latest?.status === 'denied' ? 'Request again' : 'Request'}</Link>
         </Row>
         )}
         {auth.isAdmin && (
@@ -180,6 +172,12 @@ export default function Profile() {
           <Link to="/admin/access" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-access-link">
             Review{pendingN > 0 && <span className="min-w-[20px] rounded-full bg-primary px-1.5 text-center text-[11px] font-bold leading-5 text-primary-foreground" aria-label={`${pendingN} pending`}>{pendingN}</span>}
           </Link>
+        </Row>
+        )}
+        {auth.isAdmin && (
+        <Row>
+          <p className="font-medium">Flags</p>
+          <Link to="/admin/flags" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-flags-link">Review</Link>
         </Row>
         )}
       </section>
