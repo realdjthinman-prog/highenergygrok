@@ -353,6 +353,9 @@ for (const [code, status] of [['not_paid', 409], ['refunded', 409], ['void', 409
   r = await call(w, 'POST', 'admit', { token: ADMIN, body: { seat_id: S1, offline: true } }); assert.equal(r.statusCode, status, code); assert.equal(r.json().error, code)
 }
 r = await call(w, 'POST', 'manual-admit', { token: ADMIN, body: { seat_id: S1 } }); assert.equal(r.statusCode, 404, 'no manual-admit action')
+w = world({ ...doorRpcs, tkt_admit_manual: (b) => facts('admit', { offline: true, manual: true, admitted_at: b.p_admitted_at, replayed: false }) })
+r = await call(w, 'POST', 'admit', { token: ADMIN, body: { seat_id: S1, event_id: EV, at: Date.UTC(2026, 11, 13, 2, 40, 0), idempotency_key: `manual-${S1}-${Date.UTC(2026, 11, 13, 2, 40, 0)}` } })
+assert.equal(r.statusCode, 200, r.body); assert.equal(w.did('tkt_admit_manual')[0].body.p_admitted_at, '2026-12-13T02:40:00.000Z', 'the UI\'s `at` in ms')
 
 // --- v1.2: wrong_event carries the other event (flyer only when it may be shown) ---
 w = world({ ...doorRpcs, tkt_scan_apply: () => facts('wrong_event', { other: { id: LINK, kind: 'event', title: 'Other Night', event_date: '2026-12-20T00:00:00Z', flyer_url: 'https://cdn.example.test/o.jpg' } }) })

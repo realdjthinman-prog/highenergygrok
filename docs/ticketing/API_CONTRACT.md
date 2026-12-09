@@ -473,7 +473,7 @@ Errors: 400 `validation`, 401, 403 `forbidden`, 404 `not_found`, 409 `not_admiss
 { "seat_id": "uuid", "admitted_at": "2026-12-13T02:40:00Z", "offline": true,
   "event_id": "uuid", "idempotency_key": "manual-<seat_id>-<at>" }
 ```
-- `admitted_at`, `offline`, `event_id` / `link_id` and `idempotency_key` are optional. `event_id` or `link_id` is the door the guest list was open on. If it's given and the seat belongs to another event or link, the answer is 409 `wrong_event`.
+- `admitted_at`, `offline`, `event_id` / `link_id` and `idempotency_key` are optional. `at` (milliseconds since epoch, or ISO) is accepted as an alias of `admitted_at`; PR #74 sends `at`. `event_id` or `link_id` is the door the guest list was open on. If it's given and the seat belongs to another event or link, the answer is 409 `wrong_event`.
 - Only seats that are `paid`, `free` or `comp` are admitted. A reserved or pending (unpaid) seat is refused with 409 `not_paid` ("Not paid yet. Use Collected in person"). Refunded, void and expired seats are refused with `refunded` (409), `void` (409) and `expired` (410). A receipt-only pay link is refused with 409 `not_admissible`.
 - **Idempotent:** every queued item needs an identity. Send `idempotency_key`, or `admitted_at`, which is the door phone's tap time and is part of the queued item. The same item replayed returns the first answer with `"replayed": true`, and the entry is counted once. A replay with the same key for another seat is 409 `conflict`. With neither a key nor `admitted_at`, each call counts.
 - **Already inside:** a new queued admit (a different key) of a seat that is already `in` is a re-entry: `result: "reentry_admitted"`, `entries + 1`.

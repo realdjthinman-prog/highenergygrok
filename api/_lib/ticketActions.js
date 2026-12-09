@@ -146,8 +146,10 @@ export function makeTicketActions(h) {
     if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'Bad seat_id')
     const key = idem(b)
     let at = null
-    if (b.admitted_at != null && b.admitted_at !== '') {
-      const d = new Date(String(b.admitted_at))
+    // `at` (the UI's name, ms since epoch or ISO) is accepted as an alias of `admitted_at`
+    const raw = b.admitted_at != null && b.admitted_at !== '' ? b.admitted_at : b.at
+    if (raw != null && raw !== '') {
+      const d = typeof raw === 'number' || /^\d{10,16}$/.test(String(raw)) ? new Date(Number(raw) < 1e11 ? Number(raw) * 1000 : Number(raw)) : new Date(String(raw))
       if (Number.isNaN(d.getTime())) throw new ApiError(400, 'validation', 'Bad admitted_at')
       at = d.toISOString()
     }
