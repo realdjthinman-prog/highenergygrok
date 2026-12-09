@@ -11,6 +11,10 @@ export const CREATE_ERROR_TEXT = {
   sign_in: 'Please sign in again.',
   he_cannot_create: SHARED_ERROR_COPY.he_cannot_create,
   gate_unavailable: SHARED_ERROR_COPY.gate_unavailable,
+  he_restricted: SHARED_ERROR_COPY.he_restricted,
+  he_banned: SHARED_ERROR_COPY.he_banned,
+  he_post_cap: SHARED_ERROR_COPY.he_post_cap,
+  he_pending_limit: SHARED_ERROR_COPY.he_pending_limit,
   publish_failed: 'Couldn’t publish. Try again.',
   upload_failed: 'Couldn’t upload the flyer. Try again.',
 }
@@ -24,7 +28,7 @@ const rawText = (err) => [err?.message, err?.details, err?.hint, err?.code].filt
  * Classify an error from the create flow.
  * phase: 'read' (analysing the flyer) | 'publish'
  * -> { kind, text } where kind is one of: cancelled, file, offline, timeout, sign_in, he_cannot_create,
- *    gate_unavailable, failed, publish_failed, upload_failed. text is '' for cancelled (show nothing).
+ *    gate_unavailable, he_restricted, he_banned, he_post_cap, he_pending_limit, failed, publish_failed, upload_failed. text is '' for cancelled (show nothing).
  */
 export function classifyCreateError(err, phase = 'read') {
   const msg = rawText(err)
@@ -34,6 +38,8 @@ export function classifyCreateError(err, phase = 'read') {
   const gate = parseErrorCode(err)
   if (gate === 'he_cannot_create') return { kind: 'he_cannot_create', text: CREATE_ERROR_TEXT.he_cannot_create }
   if (gate === 'gate_unavailable') return { kind: 'gate_unavailable', text: CREATE_ERROR_TEXT.gate_unavailable }
+  // abuse protection: account restricted / banned, daily cap, too many events waiting (before the generic 42501 -> sign in rule)
+  if (gate === 'he_restricted' || gate === 'he_banned' || gate === 'he_post_cap' || gate === 'he_pending_limit') return { kind: gate, text: CREATE_ERROR_TEXT[gate] }
   if (code === 'sign_in' || gate === 'sign_in') return { kind: 'sign_in', text: CREATE_ERROR_TEXT.sign_in }
   if (gate === 'network' || isOffline() || /failed to fetch|networkerror|load failed|network request failed|ERR_INTERNET/i.test(msg)) {
     return { kind: 'offline', text: CREATE_ERROR_TEXT.offline }

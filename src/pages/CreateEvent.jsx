@@ -14,6 +14,7 @@ import { useAuth } from '../lib/auth'
 import SubmitResult from '../components/SubmitResult'
 import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
+import { postedToast } from '../lib/moderation'
 import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
 import { cleanTiers, formatTier } from '../lib/tiers'
 import { draftItem, linkItemEvent, IMPORT_MOCK, importMockState } from '../lib/socialImportApi'
@@ -468,7 +469,7 @@ export default function CreateEvent() {
       if (!res.ok) {
         // role gate (analyse-flyer): 401 sign_in / 403 he_cannot_create / 503 gate_unavailable
         let code = ''; try { code = JSON.parse(text)?.code || '' } catch { /* not JSON */ }
-        if (code === 'he_cannot_create') auth.refreshAccess?.()
+        if (code === 'he_cannot_create') { auth.refreshAccess?.(); auth.refreshAccount?.() }   // a restricted / banned account lands here too (he_can_create is false): the refresh swaps this form for the account notice
         throw Object.assign(new Error(`Function returned ${res.status}: ${text}`), { status: res.status, code: /^(sign_in|he_cannot_create|gate_unavailable)$/.test(code) ? code : undefined })
       }
       let data
@@ -720,11 +721,25 @@ export default function CreateEvent() {
     } catch (err) {
       const flagKind = flagErrorKind(err)
       if (flagKind) { setFlagSheet({ kind: flagKind }); return }
-      if (errorCode(err) === 'he_cannot_create') auth.refreshAccess?.()
+      const gate = errorCode(err)
+      if (gate === 'he_cannot_create') auth.refreshAccess?.()
+      if (/^he_(restricted|banned|post_cap|pending_limit)$/.test(gate)) auth.refreshAccount?.()   // abuse protection: account status / limits changed
       setError(friendlyCreateError(err, 'publish').text)
     } finally {
       setLoading(false)
     }
+  }
+
+  // true when the event just created is waiting for admin approval (and a toast says so)
+  async function noteApproval(res) {
+    if (IMPORT_MOCK || res?.action !== 'created' || !res.event_id) return false
+    try {
+      const { data } = await supabase.from('events').select('moderation_status').eq('id', res.event_id).maybeSingle()
+      if (data?.moderation_status !== 'pending') return false
+      showToast({ text: postedToast('pending'), ms: 9000 })
+      auth.refreshAccount?.()
+      return true
+    } catch { return false }
   }
 
   async function sendSubmit(choice) {
@@ -752,6 +767,8 @@ export default function CreateEvent() {
             .then(({ error: e }) => showToast({ text: e ? `Couldn’t undo: ${e.message}` : 'Removed that flyer and what it added.' })) } : {}),
         })
       }
+      // New accounts: the event is private until an admin approves it. Say so, instead of a card that never shows up in the feed.
+      const waiting = await noteApproval(res)
       // Series: an accepted suggestion is linked once the new event exists; "Not part of a series" is unlinked as belt and braces.
       if (res?.action === 'created' && res.event_id && cur.series) {
         if (cur.series.linkTo) await linkEventSeries(res.event_id, cur.series.linkTo).catch(() => {}) // the event is saved either way
@@ -768,11 +785,11 @@ export default function CreateEvent() {
         const link = !linked ? ' We couldn’t link the post, so it stays in Drafted.'
           : linked.source_link_set ? ` Your ${platform} post is linked to the event.` : ''
         const fp = cur.fpUnchecked ? ' We couldn’t check for duplicates.' : ''
-        showToast({ text: `${head}.${link}${fp}`, actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000 })
+        showToast({ text: `${head}.${link}${fp}${waiting ? ` ${postedToast('pending')}` : ''}`, actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000 })
         nav(IMPORT_MOCK ? '/import?tab=published' : `/?focus=${encodeURIComponent(res.event_id)}`)
         return
       }
-      nav(res?.event_id ? `/?focus=${encodeURIComponent(res.event_id)}` : '/')
+      nav(waiting ? '/me/events' : res?.event_id ? `/?focus=${encodeURIComponent(res.event_id)}` : '/')   // a waiting event isn't in the feed yet
       return
     }
     setResult(res)
