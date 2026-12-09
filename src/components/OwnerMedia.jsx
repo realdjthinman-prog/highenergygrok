@@ -98,6 +98,7 @@ export function RereadPanel({ ev, onApplied, onClose }) {
         const prepared = await prepareFlyerMedia(new File([blob], 'flyer', { type: blob.type || 'image/jpeg' }))
         const { data, error } = await supabase.functions.invoke('analyse-flyer', { body: { ...buildAnalyseRequest(prepared.frames, { kind: prepared.analyseKind }), event_id: ev.id } }) // event_id: owners without a promoter / venue role may still re-read their own flyer
         if (error || data?.error) throw new Error(data?.error || error.message)
+        if (data?.blocked) throw new Error('This flyer breaks the content rules.') // content flags: a high read returns no details
         const payload = rereadPayload(data)
         const { data: r, error: err } = await supabase.rpc('reread_flyer', { p_event_id: ev.id, p_event: payload.p_event, p_people: payload.p_people, p_extracted: payload.p_extracted, p_apply: false })
         if (err) throw err
