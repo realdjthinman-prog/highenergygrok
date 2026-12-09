@@ -46,7 +46,7 @@ export default function AdminEventsPanel({ renderRow }) {
   )
 }
 
-// Hide / discontinue toggles for one event (admin_set_event_visibility; every change lands in admin_audit_log).
+// Hide / archive toggles ("archived" is the events.is_discontinued flag) for one event (admin_set_event_visibility; every change lands in admin_audit_log).
 export function VisibilityControls({ ev, onChange }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -64,8 +64,8 @@ export function VisibilityControls({ ev, onChange }) {
     <>
       <button type="button" disabled={busy} onClick={() => (ev.is_hidden ? set({ p_hidden: false }) : set({ p_hidden: true }, 'Hide from the feed. Note why (optional):'))}
         className="touch rounded-control bg-raised px-3 text-sm">{ev.is_hidden ? 'Unhide' : 'Hide'}</button>
-      <button type="button" disabled={busy} onClick={() => set({ p_discontinued: !ev.is_discontinued }, ev.is_discontinued ? null : 'Mark discontinued. Note why (optional):')}
-        className="touch rounded-control bg-raised px-3 text-sm">{ev.is_discontinued ? 'Undiscontinue' : 'Discontinue'}</button>
+      <button type="button" disabled={busy} onClick={() => set({ p_discontinued: !ev.is_discontinued }, ev.is_discontinued ? null : 'Archive (off the public listings; its link still works). Note why (optional):')}
+        className="touch rounded-control bg-raised px-3 text-sm">{ev.is_discontinued ? 'Unarchive' : 'Archive'}</button>
       {error && <p className="w-full text-sm text-red-400" role="alert">{error}</p>}
     </>
   )
