@@ -9,7 +9,7 @@ M=../migrations
 db=hee_rsvp_test
 q() { psql -v ON_ERROR_STOP=1 -q -d "$db" "$@"; }
 psql -v ON_ERROR_STOP=1 -q -d postgres -c "drop database if exists $db" -c "create database $db" -c "alter database $db set search_path = \"\$user\", public, extensions"
-sed "s/:ID_TYPE/uuid/; s/:ID_DEFAULT/default gen_random_uuid()/; s/event_date date,/event_date timestamptz,/" stub_events.sql | q
+q -f stub_events_live.sql   # the LIVE column set: no city / state (the old stub_events.sql has them and hid the 42703 error)
 q -c "alter database $db set timezone = 'UTC'"
 q -f stub_supabase_auth_storage.sql
 q -c "create schema if not exists extensions; create extension if not exists pg_trgm with schema extensions; grant usage on schema extensions to anon, authenticated, service_role"

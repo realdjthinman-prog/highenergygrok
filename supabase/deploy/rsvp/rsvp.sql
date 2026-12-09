@@ -79,7 +79,7 @@ create or replace function public.rsvp_ticket(p_token text) returns jsonb
 language sql stable security definer set search_path = public, pg_temp as $$
   select jsonb_build_object('token', r.token, 'name', r.name, 'party_size', r.party_size, 'checked_in_at', r.checked_in_at, 'created_at', r.created_at,
            'event', jsonb_build_object('id', e.id, 'title', e.title, 'event_date', e.event_date, 'end_date', e.end_date, 'start_time', e.start_time, 'end_time', e.end_time,
-             'event_tz', e.event_tz, 'venue', e.venue, 'venue_address', e.venue_address, 'city', e.city, 'state', e.state, 'status', e.status, 'rsvp_perk', e.rsvp_perk))
+             'event_tz', e.event_tz, 'venue', e.venue, 'venue_address', e.venue_address, 'status', e.status, 'rsvp_perk', e.rsvp_perk))
     from public.reservations r join public.events e on e.id = r.event_id
    where r.token = btrim(coalesce(p_token, ''))
 $$;

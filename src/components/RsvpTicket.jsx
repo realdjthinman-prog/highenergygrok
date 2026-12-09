@@ -12,7 +12,7 @@ export default function RsvpTicket({ ticket, fresh = false }) {
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const url = ticketUrl(origin, ticket.token)
   const when = [formatDateRange(ev), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' · ')
-  const where = [ev.venue, [ev.city, ev.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ')
+  const where = [ev.venue, ev.venue_address].filter(Boolean).join(' · ')   // live events has no city / state column
   const off = ev.status === 'cancelled' || ev.status === 'postponed'
   async function copy() {
     try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { /* the link is shown, they can select it */ }
