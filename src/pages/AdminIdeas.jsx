@@ -1,0 +1,337 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useAuth } from '../lib/auth'
+import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue } from '../lib/eventIdeasApi'
+import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText } from '../lib/eventIdeas'
+import { flyerSrc } from '../lib/flyer'
+import { eventTitle } from '../lib/text'
+import { CheckIcon, CloseIcon, PencilIcon } from '../components/Icons'
+
+// Admin "Ideas": concept events suggested from the event history (lineups, venues, recurring nights, seasons), each with real
+// style-reference flyers. A pitch tool only: nothing here is published. Admins only (the database refuses everyone else).
+// New ideas: "New idea" (seed any or no details; Grok fills the rest via /api/admin/ideas?action=seed), "Generate 3" (action=batch),
+// or scripts/generate_event_ideas.mjs (docs/event-generation/README.md).
+export default function AdminIdeas() {
+  const auth = useAuth()
+  const [tab, setTab] = useState('new')
+  const [rows, setRows] = useState(null)
+  const [error, setError] = useState('')
+  const [options, setOptions] = useState(null)
+  const load = useCallback(async () => {
+    setError('')
+    try { setRows(await listEventIdeas(tab, 100)) } catch (e) { setError(ideaErrorText(e)); setRows([]) }
+  }, [tab])
+  useEffect(() => { if (auth.isAdmin) { setRows(null); load() } }, [load, auth.isAdmin])
+  const needOptions = useCallback(() => { if (!options) eventIdeaOptions().then(setOptions, () => setOptions({ venues: [], people: [] })) }, [options])
+  const [seeding, setSeeding] = useState(false)
+  const [openId, setOpenId] = useState(null)
+  const [batch, setBatch] = useState({ busy: false, note: '' })
+  // a person / venue created inline joins the pickers everywhere on the page
+  const addOption = useCallback((kind, item) => setOptions(o => {
+    const base = o || { venues: [], people: [] }
+    const list = base[kind] || []
+    return list.some(x => x.id === item.id) ? base : { ...base, [kind]: [...list, item].sort((a, b) => String(a.name).localeCompare(String(b.name))) }
+  }), [])
+  async function runBatch() {
+    setBatch({ busy: true, note: '' })
+    try {
+      const r = await generateIdeaBatch(3)
+      setBatch({ busy: false, note: `Added ${r.accepted} idea${r.accepted === 1 ? '' : 's'}.` })
+      if (tab === 'new') load(); else setTab('new')
+    } catch (e) { setBatch({ busy: false, note: seedErrorText(e) }) }
+  }
+  function seeded(r) {
+    setSeeding(false); setOpenId(r.id)
+    if (tab === 'new') load(); else setTab('new')
+  }
+
+  if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
+  if (!auth.isAdmin) return <div className="mx-auto max-w-xl card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
+
+  return (
+    <div className="mx-auto max-w-xl space-y-4" data-testid="admin-ideas">
+      <div>
+        <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight">Event ideas</h1>
+        <p className="text-sm text-gray-400">Concept events built from your lineups, venues, recurring nights and seasons. Only admins see these; nothing is posted.</p>
+      </div>
+      <div className="flex gap-1 rounded-full bg-raised p-1" role="tablist">
+        {IDEA_TABS.map(([k, label]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={`flex min-h-[40px] flex-1 items-center justify-center rounded-full text-sm font-semibold transition-colors ${tab === k ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`}>{label}</button>
+        ))}
+      </div>
+      {seeding ? <SeedForm options={options} addOption={addOption} onCancel={() => setSeeding(false)} onDone={seeded} />
+        : (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => { needOptions(); setSeeding(true) }} className="min-h-[44px] flex-[1.4] rounded-control bg-brand font-bold text-brand-fg" data-testid="idea-new">+ New idea</button>
+            <button type="button" onClick={runBatch} disabled={batch.busy} className="min-h-[44px] flex-1 rounded-control bg-raised text-sm font-semibold disabled:opacity-50" data-testid="idea-batch">{batch.busy ? 'Generating… (up to a minute)' : 'Generate 3'}</button>
+          </div>
+        )}
+      {batch.note && <p className="text-sm text-gray-400" role="status">{batch.note}</p>}
+      {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
+      {rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
+        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'new' ? 'No new ideas. Tap New idea or Generate 3.' : tab === 'saved' ? 'Nothing saved yet.' : 'Nothing dismissed.'}</div>
+        : <ul className="space-y-3">{rows.map(r => <IdeaCard key={r.id} idea={r} onChanged={load} options={options} needOptions={needOptions} addOption={addOption} startEditing={r.id === openId} />)}</ul>}
+    </div>
+  )
+}
+
+function IdeaCard({ idea, onChanged, options, needOptions, addOption, startEditing }) {
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [editing, setEditing] = useState(!!startEditing)
+  const ref = useRef(null)
+  useEffect(() => { if (startEditing) { needOptions(); setEditing(true); ref.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }) } }, [startEditing])
+  const warnings = idea.inputs?.warnings || []
+  const locked = idea.inputs?.locked || []
+  async function setStatus(status) {
+    setBusy(status); setError('')
+    try { await updateEventIdea(idea.id, status, null); onChanged() } catch (e) { setError(ideaErrorText(e)) } finally { setBusy('') }
+  }
+  return (
+    <li ref={ref} className="card p-4" data-testid="idea-card">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-display text-base font-bold leading-snug">{idea.title}</p>
+        <span className="shrink-0 rounded-full bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-primary">{SOURCE_LABEL[idea.pattern_source] || 'Idea'}</span>
+      </div>
+      <p className="text-[13px] text-gray-400">{[ideaDateLabel(idea), idea.venue].filter(Boolean).join(' · ')}{idea.edited ? ' · edited' : ''}</p>
+      {idea.lineup?.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">{idea.lineup.map(p => <span key={p.id} className="rounded-full bg-raised px-2.5 py-1 text-[12px]">{p.name}</span>)}</div>
+      )}
+      {(idea.themes?.length > 0 || idea.vibe?.length > 0) && (
+        <p className="mt-2 text-[12px] text-gray-400">{[...(idea.themes || []), ...(idea.vibe || [])].map(t => `#${t.replace(/\s+/g, '')}`).join('  ')}</p>
+      )}
+      {idea.why && <p className="mt-2 text-[13px] text-foreground/85">{idea.why}</p>}
+      {(locked.length > 0 || idea.inputs?.test) && (
+        <p className="mt-2 text-[11px] text-gray-500">{idea.inputs?.test ? 'Test idea · ' : ''}{locked.length ? `Your details kept: ${[...new Set(locked.map(k => LOCK_LABEL[k] || k))].join(', ')}` : ''}</p>
+      )}
+      {warnings.length > 0 && (
+        <ul className="mt-2 space-y-1 rounded-control bg-amber-500/10 p-2 text-[12px] text-amber-300" data-testid="idea-warnings">
+          {warnings.map((w, i) => <li key={i}>⚠ {w}</li>)}
+        </ul>
+      )}
+      {idea.style_refs?.length > 0 && (
+        <div className="mt-3">
+          <p className="mb-1 text-[11px] uppercase tracking-wide text-gray-500">Style references</p>
+          <div className="flex gap-2 overflow-x-auto">
+            {idea.style_refs.map(s => (
+              <Link key={s.event_id} to={`/?focus=${encodeURIComponent(s.event_id)}`} title={eventTitle({ title: s.title })} className="shrink-0">
+                <img src={flyerSrc(s.flyer_url, { w: 320 })} alt={eventTitle({ title: s.title })} className="h-28 w-20 rounded-md object-cover" loading="lazy" />
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+      {editing ? <EditIdea idea={idea} options={options} addOption={addOption} onDone={(changed) => { setEditing(false); if (changed) onChanged() }} />
+        : (
+          <div className="mt-3 flex gap-2">
+            {idea.status !== 'dismissed' && (
+              <button type="button" onClick={() => setStatus('dismissed')} disabled={!!busy} className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-control bg-raised text-sm font-semibold disabled:opacity-50" data-testid="idea-dismiss">
+                <CloseIcon width="16" height="16" /> {busy === 'dismissed' ? 'Dismissing…' : 'Dismiss'}
+              </button>
+            )}
+            <button type="button" onClick={() => { needOptions(); setEditing(true) }} className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-control bg-raised text-sm font-semibold" data-testid="idea-edit">
+              <PencilIcon width="16" height="16" /> Edit
+            </button>
+            {idea.status === 'saved' ? (
+              <button type="button" onClick={() => setStatus('new')} disabled={!!busy} className="flex min-h-[44px] flex-[1.3] items-center justify-center gap-1.5 rounded-control bg-raised text-sm font-semibold disabled:opacity-50">Unsave</button>
+            ) : (
+              <button type="button" onClick={() => setStatus('saved')} disabled={!!busy} className="flex min-h-[44px] flex-[1.3] items-center justify-center gap-1.5 rounded-control bg-brand text-sm font-bold text-brand-fg disabled:opacity-50" data-testid="idea-save">
+                <CheckIcon width="16" height="16" /> {busy === 'saved' ? 'Saving…' : idea.status === 'dismissed' ? 'Restore & save' : 'Save'}
+              </button>
+            )}
+          </div>
+        )}
+      {error && <p className="mt-2 text-sm text-red-400" role="alert">{error}</p>}
+    </li>
+  )
+}
+
+const input = 'min-h-[44px] w-full rounded-control bg-raised px-3 text-base outline-none ring-1 ring-transparent focus:ring-primary/60'
+
+function EditIdea({ idea, options, addOption, onDone }) {
+  const [form, setForm] = useState({ title: idea.title, idea_date: idea.idea_date || '', venue_id: idea.venue_id || '', lineup: idea.lineup || [], themes: (idea.themes || []).join(', ') })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  async function save() {
+    const patch = ideaPatch(idea, form)
+    if (!Object.keys(patch).length) { onDone(false); return }
+    setBusy(true); setError('')
+    try { await updateEventIdea(idea.id, null, patch); onDone(true) } catch (e) { setError(ideaErrorText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <div className="mt-3 space-y-2" data-testid="idea-edit-form">
+      <input value={form.title} onChange={e => set('title', e.target.value.slice(0, 140))} aria-label="Title" className={input} />
+      <div className="space-y-2">
+        <input type="date" value={form.idea_date} onChange={e => set('idea_date', e.target.value)} aria-label="Date" className={input} />
+        <VenuePicker value={form.venue_id} onChange={v => set('venue_id', v)} options={options} addOption={addOption} current={idea.venue_id ? { id: idea.venue_id, name: idea.venue } : null} />
+      </div>
+      <PeoplePicker value={form.lineup} onChange={v => set('lineup', v)} options={options} addOption={addOption} />
+      <input value={form.themes} onChange={e => set('themes', e.target.value)} placeholder="Themes, comma separated" aria-label="Themes" className={input} />
+      <div className="flex gap-2">
+        <button type="button" onClick={() => onDone(false)} disabled={busy} className="min-h-[44px] flex-1 rounded-control bg-raised font-semibold disabled:opacity-50">Cancel</button>
+        <button type="button" onClick={save} disabled={busy} className="min-h-[44px] flex-[1.4] rounded-control bg-brand font-bold text-brand-fg disabled:opacity-50" data-testid="idea-edit-save">{busy ? 'Saving…' : 'Save changes'}</button>
+      </div>
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+    </div>
+  )
+}
+
+const LOCK_LABEL = { title: 'title', date: 'date', date_from: 'date range', date_to: 'date range', weekday: 'weekday', venue_id: 'venue', people: 'lineup', themes: 'themes' }
+const small = 'min-h-[40px] rounded-control bg-raised px-3 text-sm font-semibold disabled:opacity-50'
+
+// Venue select with "+ New venue" (name, address, city). The database dedupes: an existing match is picked, a near match asks first.
+function VenuePicker({ value, onChange, options, addOption, current }) {
+  const [adding, setAdding] = useState(false)
+  const [f, setF] = useState({ name: '', address: '', city: 'Detroit' })
+  const [state, setState] = useState({ busy: false, near: null, error: '', note: '' })
+  async function create(force) {
+    setState({ busy: true, near: null, error: '', note: '' })
+    try {
+      const r = await createIdeaVenue(f, force)
+      if (r.status === 'near') { setState({ busy: false, near: r.candidates, error: '', note: '' }); return }
+      const v = r.venue
+      addOption('venues', { id: v.id, name: v.name, city: v.city, address: v.address, aliases: v.aliases || [] })
+      onChange(v.id); setAdding(false); setF({ name: '', address: '', city: 'Detroit' })
+      setState({ busy: false, near: null, error: '', note: r.status === 'exists' ? `${v.name} is already listed, picked it.` : `Added ${v.name}.` })
+    } catch (e) { setState({ busy: false, near: null, error: ideaErrorText(e), note: '' }) }
+  }
+  return (
+    <div className="w-full space-y-2">
+      <select value={value} onChange={e => { if (e.target.value === '__new') setAdding(true); else onChange(e.target.value) }} aria-label="Venue" className={input}>
+        <option value="">{options ? 'No venue' : 'Loading venues…'}</option>
+        {current && !options && <option value={current.id}>{current.name}</option>}
+        {(options?.venues || []).map(v => <option key={v.id} value={v.id}>{v.name}{v.city ? ` (${v.city})` : ''}</option>)}
+        {options && <option value="__new">+ New venue…</option>}
+      </select>
+      {adding && (
+        <div className="space-y-2 rounded-control bg-black/20 p-2" data-testid="venue-add">
+          <input value={f.name} onChange={e => setF({ ...f, name: e.target.value.slice(0, 120) })} placeholder="Venue name" aria-label="New venue name" className={input} />
+          <input value={f.address} onChange={e => setF({ ...f, address: e.target.value.slice(0, 200) })} placeholder="Street address" aria-label="New venue address" className={input} />
+          <input value={f.city} onChange={e => setF({ ...f, city: e.target.value.slice(0, 80) })} placeholder="City" aria-label="New venue city" className={input} />
+          {state.near && (
+            <div className="text-[12px] text-amber-300">
+              Did you mean {state.near.slice(0, 3).map(c => (
+                <button key={c.id} type="button" className="underline" onClick={() => { addOption('venues', c); onChange(c.id); setAdding(false); setState({ busy: false, near: null, error: '', note: '' }) }}>{c.name}{c.city ? ` (${c.city})` : ''}</button>
+              )).reduce((a, b) => [a, ', ', b])}?
+              <button type="button" onClick={() => create(true)} className="ml-2 font-semibold text-foreground underline">Create anyway</button>
+            </div>
+          )}
+          <div className="flex gap-2">
+            <button type="button" onClick={() => { setAdding(false); setState({ busy: false, near: null, error: '', note: '' }) }} className={`${small} flex-1`}>Cancel</button>
+            <button type="button" onClick={() => create(false)} disabled={state.busy || f.name.trim().length < 2 || !f.city.trim()} className={`${small} flex-1 bg-primary text-primary-foreground`}>{state.busy ? 'Checking…' : 'Add venue'}</button>
+          </div>
+        </div>
+      )}
+      {state.error && <p className="text-[12px] text-red-400" role="alert">{state.error}</p>}
+      {state.note && <p className="text-[12px] text-gray-400" role="status">{state.note}</p>}
+    </div>
+  )
+}
+
+// Lineup chips + search (name or alias) with "+ Add new" (name, type) when nobody matches well.
+function PeoplePicker({ value, onChange, options, addOption }) {
+  const [q, setQ] = useState('')
+  const [type, setType] = useState('dj')
+  const [state, setState] = useState({ busy: false, near: null, error: '', note: '' })
+  const matches = searchPeople(options?.people, q, value.map(p => p.id))
+  const add = (p) => { onChange([...value, { id: p.id, name: p.name }].slice(0, 12)); setQ(''); setState({ busy: false, near: null, error: '', note: '' }) }
+  async function create(force) {
+    setState({ busy: true, near: null, error: '', note: '' })
+    try {
+      const r = await createIdeaPerson(q.trim(), type, force)
+      if (r.status === 'near') { setState({ busy: false, near: r.candidates, error: '', note: '' }); return }
+      const p = r.person
+      addOption('people', { id: p.id, name: p.name, type: p.type, aliases: p.aliases || [], events: 0 })
+      add(p)
+      setState({ busy: false, near: null, error: '', note: r.status === 'exists' ? `${p.name} is already listed, added them.` : `Added ${p.name} as a new ${type}.` })
+    } catch (e) { setState({ busy: false, near: null, error: ideaErrorText(e), note: '' }) }
+  }
+  return (
+    <div className="space-y-2">
+      {value.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {value.map(p => (
+            <button key={p.id} type="button" onClick={() => onChange(value.filter(x => x.id !== p.id))} className="flex items-center gap-1 rounded-full bg-raised px-2.5 py-1 text-[12px]" aria-label={`Remove ${p.name}`}>
+              {p.name} <CloseIcon width="12" height="12" />
+            </button>
+          ))}
+        </div>
+      )}
+      <input value={q} onChange={e => { setQ(e.target.value.slice(0, 80)); setState({ busy: false, near: null, error: '', note: '' }) }} placeholder={options ? 'Add a DJ or entertainer' : 'Loading people…'} aria-label="Add to lineup" className={input} />
+      {(matches.length > 0 || q.trim().length >= 2) && (
+        <ul className="rounded-control bg-raised p-1">
+          {matches.map(p => (
+            <li key={p.id}><button type="button" onClick={() => add(p)} className="w-full rounded px-2 py-2 text-left text-sm hover:bg-black/20">
+              {p.name} <span className="text-[11px] text-gray-500">{p.type} · {p.events || 0} events</span></button></li>
+          ))}
+          {options && q.trim().length >= 2 && (
+            <li className="flex items-center gap-2 px-2 py-1" data-testid="person-add">
+              <span className="min-w-0 flex-1 truncate text-sm">+ New: “{q.trim()}”</span>
+              <select value={type} onChange={e => setType(e.target.value)} aria-label="Type" className="min-h-[36px] rounded-control bg-black/20 px-2 text-sm">
+                {PERSON_TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+              <button type="button" onClick={() => create(false)} disabled={state.busy} className={`${small} bg-primary text-primary-foreground`}>{state.busy ? '…' : 'Add'}</button>
+            </li>
+          )}
+        </ul>
+      )}
+      {state.near && (
+        <p className="text-[12px] text-amber-300">Similar names already listed: {state.near.slice(0, 3).map(c => (
+          <button key={c.id} type="button" className="underline" onClick={() => add(c)}>{c.name}</button>
+        )).reduce((a, b) => [a, ', ', b])}. <button type="button" onClick={() => create(true)} className="font-semibold text-foreground underline">Create “{q.trim()}” anyway</button></p>
+      )}
+      {state.error && <p className="text-[12px] text-red-400" role="alert">{state.error}</p>}
+      {state.note && <p className="text-[12px] text-gray-400" role="status">{state.note}</p>}
+    </div>
+  )
+}
+
+// "New idea": any or none of these; Grok fills the rest from the event history and the idea is saved as New, then opened for edits.
+function SeedForm({ options, addOption, onCancel, onDone }) {
+  const [f, setF] = useState({ description: '', title: '', dateMode: 'any', date: '', date_from: '', date_to: '', weekday: '', venue_id: '', people: [], themes: '' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }))
+  async function go() {
+    setBusy(true); setError('')
+    try { onDone(await seedIdea(seedBody(f))) } catch (e) { setError(seedErrorText(e)); setBusy(false) }
+  }
+  const modes = [['any', 'Any date'], ['exact', 'Date'], ['range', 'Range'], ['weekday', 'Weekday']]
+  return (
+    <div className="card space-y-2 p-4" data-testid="idea-seed-form">
+      <p className="font-semibold">New idea</p>
+      <p className="text-[12px] text-gray-400">Fill in as much or as little as you like. Grok fills in the rest from your event history. What you enter is kept as is.</p>
+      <textarea value={f.description} onChange={e => set('description', e.target.value.slice(0, 600))} rows={3} placeholder="Describe it (optional), e.g. old school R&B night in February at Club Caribbean" aria-label="Description" className={`${input} py-2`} />
+      <input value={f.title} onChange={e => set('title', e.target.value.slice(0, 140))} placeholder="Title (optional)" aria-label="Seed title" className={input} />
+      <div className="flex gap-1 rounded-full bg-raised p-1">
+        {modes.map(([k, l]) => (
+          <button key={k} type="button" onClick={() => set('dateMode', k)} className={`min-h-[36px] flex-1 rounded-full text-[13px] font-semibold ${f.dateMode === k ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`}>{l}</button>
+        ))}
+      </div>
+      {f.dateMode === 'exact' && <input type="date" value={f.date} onChange={e => set('date', e.target.value)} aria-label="Seed date" className={input} />}
+      {f.dateMode === 'range' && (
+        <div className="flex gap-2">
+          <input type="date" value={f.date_from} onChange={e => set('date_from', e.target.value)} aria-label="From" className={input} />
+          <input type="date" value={f.date_to} onChange={e => set('date_to', e.target.value)} aria-label="To" className={input} />
+        </div>
+      )}
+      {f.dateMode === 'weekday' && (
+        <select value={f.weekday} onChange={e => set('weekday', e.target.value)} aria-label="Weekday" className={input}>
+          <option value="">Pick a day</option>
+          {DOW_SHORT.map((d, i) => <option key={d} value={i}>{d}</option>)}
+        </select>
+      )}
+      <VenuePicker value={f.venue_id} onChange={v => set('venue_id', v)} options={options} addOption={addOption} current={null} />
+      <PeoplePicker value={f.people} onChange={v => set('people', v)} options={options} addOption={addOption} />
+      <input value={f.themes} onChange={e => set('themes', e.target.value)} placeholder="Themes, comma separated (optional)" aria-label="Seed themes" className={input} />
+      <div className="flex gap-2">
+        <button type="button" onClick={onCancel} disabled={busy} className="min-h-[44px] flex-1 rounded-control bg-raised font-semibold disabled:opacity-50">Cancel</button>
+        <button type="button" onClick={go} disabled={busy} className="min-h-[44px] flex-[1.4] rounded-control bg-brand font-bold text-brand-fg disabled:opacity-50" data-testid="idea-seed-go">{busy ? 'Grok is building it… (~20 s)' : 'Generate idea'}</button>
+      </div>
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+    </div>
+  )
+}

@@ -24,6 +24,9 @@
     "api/social-import/[action].js": {
       "maxDuration": 60,
       "memory": 1024
+    },
+    "api/admin/ideas.js": {
+      "maxDuration": 60
     }
   },
   "crons": [
