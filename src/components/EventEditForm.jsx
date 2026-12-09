@@ -1,25 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import DateRowsEditor from './DateRowsEditor'
-import { TicketIcon, PlusIcon, CardIcon } from './Icons'
-import { useAuth } from '../lib/auth'
-import { getPayConfig, setSellTickets } from '../lib/rsvpApi'
-import { TIER_NOTES_MAX, TIER_MAX } from '../lib/tiers'
-import FormSection from './FormSection'
-import AdminVisibility from './AdminVisibility'
-import { statusSummaryWithVisibility } from '../lib/eventVisibility'
-import { sectionStartsOpen, detailsSummary, lineupSummary, rsvpSummary, sectionsWithProblems, statusSummary, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
+import { BuildingIcon, CalendarIcon, CheckIcon, CloseIcon, FilterIcon, FlagIcon, ImageIcon, MapPinIcon, MusicIcon, NoteIcon, PencilIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
+import TicketsBody, { useSellTickets } from './EditTickets'
+import FloatSheet from './FloatSheet'
+import { Row, Section, SheetHead } from './EditUi'
+import { DescriptionSheet, DetailsSheet, LineupSheet, PromoterSheet, StatusSheet, TiersSheet, TitleSheet, VenueSheet, WhenSheet } from './EditSheets'
+import { detailsSectionSummary, entertainmentSummary, firstProblemRow, moreSummary, rowsWithProblems, summaries, ticketMode, ticketsSectionSummary } from '../lib/editRows'
+import { accuracyOf, openSections, sectionMarked } from '../lib/editAccuracy'
+import { namesFromText } from '../lib/myEvents'
 import { buildLineupMap } from '../lib/lineup'
+import { statusSummaryWithVisibility } from '../lib/eventVisibility'
 import { calmTitle, eventTitle } from '../lib/text'
+import { flyerSrc } from '../lib/flyer'
 import {
-  EDIT_FIELDS, STATUS_CHOICES, addDateRow, newTierRow, moveTier, removeDateRow, reasonMissing, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
-  hasChanges, textFromNames, validateEventForm,
+  STATUS_CHOICES, analysedValues, applySaved, editRequest, fullFormFromEvent, hasChanges, reasonMissing, validateEventForm,
 } from '../lib/myEvents'
-
-const input = 'mt-1 w-full min-h-[44px] rounded-control bg-raised px-3 text-base'
-const area = 'mt-1 w-full rounded-control bg-raised p-2 text-base'
-const TYPE = Object.fromEntries(EDIT_FIELDS.map(f => [f.key, f.type]))
-const LABEL = Object.fromEntries(EDIT_FIELDS.map(f => [f.key, f.label]))
 
 // The lists exactly as the card shows them: event_people (confirmed), best-billed first. One tiny query for this event.
 async function loadPeople(eventId) {
@@ -34,77 +29,80 @@ async function loadPeople(eventId) {
   } catch { return {} }
 }
 
-function Hint({ analysed, current, onUse, shown }) {
-  const a = String(analysed ?? '').trim()
-  if (!a || a === String(current ?? '').trim()) return null
-  const text = shown ?? (a.length > 140 ? `${a.slice(0, 140)}…` : a)
-  return (
-    <span className="mt-1 flex items-start justify-between gap-2 text-xs text-gray-400" data-testid="analysed-hint">
-      <span className="min-w-0 break-words">Read from the flyer: <span className="text-gray-200">{text}</span></span>
-      <button type="button" onClick={onUse} className="shrink-0 text-brand underline">Use this</button>
-    </span>
-  )
-}
+// The app-like editor for every owner / admin edit of an event. A flyer header, then four accordion sections (Details, Tickets,
+// Entertainment, More). A section whose fields were read with high accuracy starts collapsed and shows one line; one with a doubtful field
+// starts open with a subtle amber dot on exactly the rows to check (see lib/editAccuracy.js). A row opens a focused sheet that floats over
+// the screen with just that field's controls. Same fields as before, pre-filled from what is saved, the analysed value beside any field
+// that has since been changed, a clear "No start time". The form state lives here, so a closed sheet loses nothing.
+// Nothing is written until the round check button, which only appears once something changed; it saves only the changed fields through
+// the edit_event RPC, which the database only allows for the event's owner or an admin.
+//
+// Tickets: "how are tickets sold" (Link / Sell here / Prices) is DERIVED from what is stored (sell_tickets, ticket_url), so no new field is
+// saved. Reservations (rsvp_enabled / rsvp_capacity / rsvp_perk) are independent of it. Sell here is ADMINS ONLY, saved at once on its own
+// (not part of edit_event, which owners use), disabled when the Stripe keys are not set on the server.
 
-// One form for every owner / admin edit of an event: all the fields the card shows, pre-filled from what is saved (which came
-// from the flyer analysis), the analysed value beside any field that has since been changed, and a clear "No start time".
-// Saving goes through the edit_event RPC, which the database only allows for the event's owner or an admin.
-// Sell tickets (paid checkout by card, Stripe): ADMINS ONLY, saved at once on its own (not part of edit_event, which owners use).
-// Hidden for everyone else; disabled when the Stripe keys are not set on the server.
-function SellTickets({ ev, onChange }) {
-  const { isAdmin } = useAuth()
-  const [cfg, setCfg] = useState(null)
-  const [on, setOn] = useState(ev.sell_tickets === true)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  useEffect(() => { if (isAdmin) getPayConfig().then(setCfg, () => setCfg({ payments: false })) }, [isAdmin])
-  if (!isAdmin || !cfg) return null
-  const flip = async (next) => {
-    setBusy(true); setError('')
-    try { const out = await setSellTickets(ev.id, next); setOn(out.sell_tickets === true); onChange(out.sell_tickets === true) } catch (e) { setError(e.message || 'Could not save') }
-    setBusy(false)
-  }
-  return (
-    <div className="mt-2" data-testid="sell-tickets">
-      <label className={`flex min-h-[44px] items-center gap-3 rounded-control bg-raised px-3 ${cfg.payments ? '' : 'opacity-50'}`}>
-        <input type="checkbox" checked={on} disabled={busy || (!cfg.payments && !on)} onChange={e => flip(e.target.checked)} className="h-5 w-5 accent-[hsl(var(--brand))]" data-testid="sell-tickets-toggle" />
-        <CardIcon width="18" height="18" className="text-primary" />
-        <span className="flex-1">Sell tickets</span>
-        {cfg.mode === 'test' && <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200" data-testid="sell-test-mode">Test</span>}
-        {busy && <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/20 border-t-white" aria-label="Saving" />}
-      </label>
-      {!cfg.payments && <p className="mt-1 text-xs text-gray-400">Stripe keys not set</p>}
-      {error && <p className="mt-1 text-xs text-red-400" role="alert">{error}</p>}
-    </div>
-  )
-}
-
-export default function EventEditForm({ ev, onSaved, onCancel, onPatched }) {
+// extras: more rows the screen that hosts the editor adds ([{ id, icon, label, value, render() }]): Flyers and Guests on the event page.
+export default function EventEditForm({ ev, onSaved, onCancel, onPatched, extras }) {
   const [people, setPeople] = useState(null)
   useEffect(() => { let live = true; loadPeople(ev.id).then(p => { if (live) setPeople(p) }); return () => { live = false } }, [ev.id])
   if (people === null) return <p className="p-4 text-sm text-gray-400" role="status">Loading…</p>
-  return <Form ev={ev} people={people} onSaved={onSaved} onCancel={onCancel} onPatched={onPatched} />
+  return <Form ev={ev} people={people} onSaved={onSaved} onCancel={onCancel} onPatched={onPatched} extras={extras} />
 }
 
-export function Form({ ev, people, onSaved, onCancel, onPatched }) {
-  const [sell, setSell] = useState(ev.sell_tickets === true)
-  const was = useMemo(() => currentLineup(ev, people), [ev, people])
+export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) {
   const analysed = useMemo(() => analysedValues(ev), [ev])
+  const accuracy = useMemo(() => accuracyOf(ev), [ev])
   const [form, setForm] = useState(() => fullFormFromEvent(ev, people))
+  const first = useRef(JSON.stringify(form)) // the form as opened: anything different from it counts as a change, even one that would not save (an emptied title)
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reasonErr, setReasonErr] = useState(false) // cancelled / postponed without saying why
+  const [openRow, setOpenRow] = useState(null)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const [reviewed, setReviewed] = useState(() => new Set())   // rows the person has opened since: their amber mark goes away
+  // Tickets starts open when the event has no outside ticket link (so the way tickets are sold is easy to find), or when a field in it is marked.
+  const [open, setOpen] = useState(() => { const o = openSections({ marks: accuracy.marks }); return String(ev.ticket_url ?? '').trim() ? o : { ...o, tickets: true } })
+  const [picked, setPicked] = useState(null)
+  const sell = useSellTickets(ev, (v) => onPatched?.({ ...ev, sell_tickets: v }))
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const setDate = (i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))
   const setTier = (i, k, v) => setForm(f => ({ ...f, tiers: f.tiers.map((t, j) => (j === i ? { ...t, [k]: v } : t)) }))
+  const closeSheet = useCallback(() => setOpenRow(r => { if (r) setReviewed(x => new Set(x).add(r)); return null }), [])
+  const toggle = (id) => setOpen(o => ({ ...o, [id]: !o[id] }))
+
+  const dirty = useMemo(() => { if (JSON.stringify(form) !== first.current) return true; try { return hasChanges(editRequest(ev, form, people)) } catch { return true } }, [ev, form, people])
+  const bad = useMemo(() => rowsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {}), [errors, reasonErr])
+  const marks = useMemo(() => Object.fromEntries(Object.entries(accuracy.marks).filter(([r]) => !reviewed.has(r))), [accuracy, reviewed])
+  const mode = ticketMode({ sell: sell.on, ticket_url: form.ticket_url, picked })
+  // Link and Sell here never coexist: choosing Sell here clears the outside ticket link (saved with the check), choosing Link turns Sell tickets off.
+  // Turning Sell tickets on also ticks Reservations (rsvp_enabled), because checkout needs it. Sell tickets itself is saved at once, by the admin-only call.
+  const pickMode = (m) => {
+    if (m === 'sell') {
+      if (!sell.on) sell.flip(true)
+      if (form.ticket_url) set('ticket_url', '')
+      if (!form.rsvp_enabled) set('rsvp_enabled', true)
+      setPicked(null)
+      return
+    }
+    if (sell.on) sell.flip(false)
+    setPicked(m)
+    if (m === 'prices' && form.ticket_url) set('ticket_url', '')
+  }
 
   async function save(e) {
-    e.preventDefault()
+    e?.preventDefault?.()
     const problems = validateEventForm(form)
     setErrors(problems)
-    if (Object.keys(problems).length) return setError('Fix the highlighted fields first.')
-    if (reasonMissing(ev, form)) { setReasonErr(true); return setError(`Say why the event is ${form.status}.`) }
+    const noReason = !Object.keys(problems).length && reasonMissing(ev, form)
+    if (Object.keys(problems).length || noReason) {
+      setReasonErr(noReason)
+      setError(noReason ? `Say why the event is ${form.status}.` : 'Fix the highlighted fields first.')
+      const rows = rowsWithProblems(problems, noReason ? { status_reason: 'Say why' } : {})
+      setOpen(o => { const n = openSections({ problems: rows }); return Object.fromEntries(Object.keys(o).map(k => [k, o[k] || n[k]])) })
+      setOpenRow(firstProblemRow(rows))
+      return
+    }
     setReasonErr(false)
     const req = editRequest(ev, form, people)
     if (!hasChanges(req)) return onCancel()
@@ -112,140 +110,111 @@ export function Form({ ev, people, onSaved, onCancel, onPatched }) {
     const { data, error: err } = await supabase.rpc('edit_event', { p_event_id: ev.id, p_patch: req.patch, p_lineup: req.lineup })
     setBusy(false)
     if (err) return setError(/42501|only the event|sign in/i.test(`${err.code} ${err.message}`) ? 'Only the event’s owner or an admin can edit this.' : err.message || 'Could not save')
-    onSaved({ ...applySaved(ev, data, req.patch, req.lineup), sell_tickets: sell })
+    onSaved({ ...applySaved(ev, data, req.patch, req.lineup), sell_tickets: sell.on })
   }
+  const requestClose = useCallback(() => { if (dirty && !busy) setConfirmClose(true); else onCancel() }, [dirty, busy, onCancel])
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !openRow && !confirmClose) requestClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [requestClose, openRow, confirmClose])
 
-  const field = (key, extra = {}) => (
-    <label key={key} className="block text-sm">
-      <span className="text-gray-400">{LABEL[key]}{key === 'title' || key === 'event_date' ? ' *' : ''}</span>
-      {TYPE[key] === 'textarea'
-        ? <textarea value={form[key]} onChange={e => set(key, e.target.value)} rows={4} className={area} />
-        : <input type={TYPE[key] || 'text'} value={form[key]} onChange={e => set(key, e.target.value)} inputMode={extra.inputMode} className={`${input} ${errors[key] ? 'ring-2 ring-red-400' : ''}`} aria-invalid={errors[key] ? 'true' : undefined} />}
-      {errors[key] && <span className="mt-1 block text-xs text-red-400" role="alert">{errors[key]}</span>}
-      {analysed?.fields[key] != null && <Hint analysed={analysed.fields[key]} current={form[key]} onUse={() => set(key, analysed.fields[key])} />}
-    </label>
+  const sum = summaries(form)
+  const title = eventTitle({ ...ev, title: form.title }) || 'Untitled'
+  const thumb = ev.flyer_url ? flyerSrc(ev.flyer_url, { w: 320 }) : ''
+  const hintFor = (id) => (marks[id] === 'year' ? 'Year not printed' : marks[id] === 'review' ? 'Check the date' : '')
+  const row = (id, icon, label, value, extra = {}) => (
+    <Row key={id} testid={`row-${id}`} icon={icon} label={label} value={value} muted={/^(Not set|None listed|Off)$/.test(value)} problem={bad.has(id)} check={!!marks[id]} hint={hintFor(id)} onClick={() => setOpenRow(id)} {...extra} />
   )
-  const listHint = (key, list) => list?.length ? <Hint analysed={textFromNames(list)} current={form[key]} shown={list.join(', ')} onUse={() => set(key, textFromNames(list))} /> : null
+  const secBad = (id) => [...bad].some(r => (id === 'more' ? !['title', 'when', 'venue', 'promoter', 'lineup', 'tiers', 'link', 'rsvp', 'sell'].includes(r) : openSections({ problems: new Set([r]) })[id]))
+  const djs = namesFromText(form.entertainers)
 
-  // Sections open by themselves when something in them is invalid (after a failed save) or a cancelled / postponed event has no reason.
-  const bad = sectionsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {})
-  const sec = (id, title, summary, children) => <FormSection id={id} title={title} summary={summary} problem={bad.has(id)} defaultOpen={sectionStartsOpen(id)}>{children}</FormSection>
+  const sheets = {
+    title: <TitleSheet {...{ form, set, errors, analysed }} />,
+    when: <WhenSheet {...{ form, set, setForm, setDate, errors, analysed }} />,
+    venue: <VenueSheet {...{ form, set, errors, analysed }} />,
+    promoter: <PromoterSheet {...{ form, set, analysed }} />,
+    lineup: <LineupSheet {...{ form, set, analysed }} />,
+    tiers: <TiersSheet {...{ form, setForm, setTier, errors }} />,
+    description: <DescriptionSheet {...{ form, set, analysed }} />,
+    details: <DetailsSheet {...{ form, set, errors, analysed }} />,
+    status: <StatusSheet {...{ form, set, errors, reasonErr, clearReasonErr: () => setReasonErr(false), ev, onPatched }} />,
+  }
+  const extra = (id) => extras.find(x => x.id === id)
+  const statusLabel = STATUS_CHOICES.find(s => s.value === form.status)?.label || 'On'
 
   return (
-    <form onSubmit={save} className="space-y-2 p-4" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-form" noValidate>
-      {!analysed && <p className="rounded-control bg-raised p-2 text-xs text-gray-400">No flyer reading was kept for this event, so the fields show what is saved.</p>}
-      {sec('title', 'Title', titleSummary(form), field('title'))}
-      {sec('when', 'Date & time', whenSummary(form), form.dates.length >= 2 ? (
-        <DateRowsEditor rows={form.dates} onChange={setDate} onAdd={() => setForm(f => addDateRow(f))} onRemove={i => setForm(f => removeDateRow(f, i))} error={errors.dates} />
-      ) : (
-        <>
-          <div className="grid grid-cols-3 gap-2">
-            {field('event_date')}
-            <div>{field('start_time')}{form.start_time && <button type="button" onClick={() => set('start_time', '')} className="mt-1 text-xs text-brand underline">No start time</button>}</div>
-            <div>{field('end_time')}{form.end_time && <button type="button" onClick={() => set('end_time', '')} className="mt-1 text-xs text-brand underline">No end time</button>}</div>
-          </div>
-          {!form.start_time && <p className="text-xs text-gray-400">No start time: the card shows the date only.</p>}
-          {form.end_date ? field('end_date') : null}
-          <button type="button" onClick={() => setForm(f => addDateRow(f))} className="text-xs text-brand underline" data-testid="add-dates">The flyer prints more than one date</button>
-        </>
-      ))}
-      {sec('venue', 'Venue', venueSummary(form), <>
-        {field('venue')}
-        {field('venue_address')}
-        <div className="grid grid-cols-2 gap-2">{field('city')}{field('state')}</div>
-      </>)}
-      {sec('lineup', 'Lineup', lineupSummary(form), <>
-        <label className="block text-sm">
-          <span className="text-gray-400">DJs / lineup (one per line)</span>
-          <textarea value={form.entertainers} onChange={e => set('entertainers', e.target.value)} rows={4} className={area} />
-          {listHint('entertainers', analysed?.entertainers)}
-        </label>
-        <label className="block text-sm">
-          <span className="text-gray-400">Promoters (one per line)</span>
-          <textarea value={form.promoters} onChange={e => set('promoters', e.target.value)} rows={2} className={area} />
-          {listHint('promoters', analysed?.promoters)}
-        </label>
-      </>)}
-      {sec('tickets', 'Tickets', ticketsSummary(form), <>
-        {field('ticket_url')}
-        <fieldset className="min-w-0 text-sm" data-testid="tier-editor">
-          <legend className="flex items-center gap-1.5 text-gray-400"><TicketIcon width="16" height="16" />Ticket tiers</legend>
-          {form.tiers.map((t, i) => (
-            <div key={t.id || `row${i}`} className="mt-2 rounded-control bg-raised/60 p-2 ring-1 ring-white/10" data-testid="tier-row">
+    <form onSubmit={save} className="relative px-3 pb-24 pt-3" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-form" noValidate>
+      {/* header: the flyer and the title (rename it in Details), close */}
+      <div className="flex items-center gap-3.5 px-1 pb-4 pt-1">
+        {thumb ? <img src={thumb} alt="" className="h-[88px] w-[66px] shrink-0 rounded-xl object-cover ring-1 ring-white/15" /> : <span className="flex h-[88px] w-[66px] shrink-0 items-center justify-center rounded-xl bg-white/10 text-brand"><ImageIcon width="24" height="24" /></span>}
+        <div className="min-w-0 flex-1">
+          <h2 className={`m-0 line-clamp-3 font-display text-xl font-bold uppercase leading-tight tracking-wide ${bad.has('title') ? 'text-red-300' : 'text-white'}`} data-testid="edit-title">{title}</h2>
+          {form.status !== 'active' && <span className={`mt-1.5 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${form.status === 'cancelled' ? 'bg-red-400/20 text-red-300' : 'bg-amber-400/20 text-amber-200'}`}>{statusLabel}</span>}
+        </div>
+        <button type="button" onClick={requestClose} aria-label="Close" data-testid="edit-close" className="flex h-11 w-11 shrink-0 items-center justify-center self-start rounded-full bg-white/10 text-white/70"><CloseIcon width="19" height="19" /></button>
+      </div>
+
+      <div className="space-y-3">
+        <Section id="details" icon={BuildingIcon} title="Details" summary={detailsSectionSummary(form)} open={!!open.details} onToggle={() => toggle('details')} marked={sectionMarked(marks, 'details')} problem={secBad('details')}>
+          {row('title', PencilIcon, 'Name', sum.title)}
+          {row('when', CalendarIcon, 'Date & time', sum.when)}
+          {row('venue', MapPinIcon, 'Venue', sum.venue)}
+          {row('promoter', UsersIcon, 'Promoter', namesFromText(form.promoters).join(', ') || 'Not set')}
+        </Section>
+
+        <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets')}>
+          <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setOpenRow('tiers')} readLink={!!ev.ticket_url} analysed={analysed} />
+        </Section>
+
+        <Section id="entertainment" icon={MusicIcon} title="Entertainment" summary={entertainmentSummary(form)} open={!!open.entertainment} onToggle={() => toggle('entertainment')} marked={sectionMarked(marks, 'entertainment')} problem={secBad('entertainment')}>
+          {row('lineup', MusicIcon, 'Lineup', djs.length ? `${djs.length} on the lineup` : 'Not set')}
+          {djs.length > 0 && (
+            <ul className="flex flex-wrap gap-2 px-3.5 py-3" aria-label="Lineup">
+              {djs.slice(0, 8).map(n => <li key={n} className="max-w-full truncate rounded-full bg-white/10 px-3.5 py-1.5 text-sm text-white">{n}</li>)}
+              {djs.length > 8 && <li className="rounded-full px-2 py-1.5 text-sm text-white/45">+{djs.length - 8}</li>}
+            </ul>
+          )}
+        </Section>
+
+        <Section id="more" icon={FilterIcon} title="More" summary={moreSummary(form)} open={!!open.more} onToggle={() => toggle('more')} problem={secBad('more')}>
+          {row('description', NoteIcon, 'Description', sum.description)}
+          {row('details', FilterIcon, 'Age, dress, category', sum.details)}
+          {row('status', FlagIcon, 'Status', statusSummaryWithVisibility(statusLabel, ev), { muted: false })}
+          {extras.map(x => row(x.id, x.icon, x.label, x.value, { muted: false }))}
+        </Section>
+      </div>
+
+      {error && <p className="mt-3 px-2 text-sm text-red-400" role="alert">{error}</p>}
+
+      {/* the only save: a round check, shown once something changed */}
+      {dirty && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] mx-auto flex max-w-md justify-end px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          <button type="submit" disabled={busy} aria-label="Save changes" data-testid="edit-save"
+            className="pointer-events-auto flex h-16 w-16 animate-sheet-in items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_10px_30px_rgb(0_0_0/0.55),0_0_0_1px_rgb(255_255_255/0.25)_inset] disabled:opacity-70">
+            {busy ? <span className="inline-block h-6 w-6 animate-spin rounded-full border-[3px] border-black/20 border-t-black" aria-label="Saving" /> : <CheckIcon width="30" height="30" />}
+          </button>
+        </div>
+      )}
+
+      {openRow && (sheets[openRow] || extra(openRow)) && (
+        <FloatSheet label={extra(openRow)?.label || openRow} onClose={closeSheet} testid={`edit-sheet-${openRow}`}>
+          {sheets[openRow] || <><SheetHead icon={extra(openRow).icon}>{extra(openRow).label}</SheetHead>{extra(openRow).render()}</>}
+        </FloatSheet>
+      )}
+      {confirmClose && (
+        <FloatSheet label="Discard changes?" onClose={() => setConfirmClose(false)} testid="edit-discard" scroll={false}>
+          {(close) => (
+            <div className="pb-1 text-center">
+              <p className="m-0 mb-4 font-display text-lg font-semibold text-white">Discard changes?</p>
               <div className="flex gap-2">
-                <input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={e => setTier(i, 'name', e.target.value)} maxLength={200} placeholder="Name" className="min-h-[44px] min-w-0 flex-1 rounded-control bg-raised px-3 text-base" data-testid="tier-name" />
-                <span className="relative w-24 shrink-0">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true">$</span>
-                  <input aria-label={`Tier ${i + 1} price`} type="number" inputMode="decimal" min="0" step="any" value={t.price ?? ''} onChange={e => setTier(i, 'price', e.target.value)} placeholder="—" className="min-h-[44px] w-full rounded-control bg-raised pl-6 pr-2 text-base" data-testid="tier-price" />
-                </span>
-              </div>
-              <div className="mt-2 flex items-center gap-1">
-                <input aria-label={`Tier ${i + 1} fine print`} value={t.notes || ''} onChange={e => setTier(i, 'notes', e.target.value)} maxLength={TIER_NOTES_MAX} placeholder="Fine print" className="min-h-[40px] min-w-0 flex-1 rounded-control bg-raised px-3 text-sm text-gray-300" data-testid="tier-notes" />
-                <button type="button" aria-label={`Move tier ${i + 1} up`} disabled={i === 0} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, -1) }))} className="touch rounded-control px-2 text-gray-300 disabled:opacity-25">↑</button>
-                <button type="button" aria-label={`Move tier ${i + 1} down`} disabled={i === form.tiers.length - 1} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, 1) }))} className="touch rounded-control px-2 text-gray-300 disabled:opacity-25">↓</button>
-                <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="touch rounded-control px-2 text-red-300">✕</button>
+                <button type="button" onClick={close} className="min-h-[52px] flex-1 rounded-2xl bg-white/10 text-white">Keep editing</button>
+                <button type="button" onClick={onCancel} data-testid="edit-discard-confirm" className="min-h-[52px] flex-1 rounded-2xl bg-red-400/20 font-semibold text-red-300">Discard</button>
               </div>
             </div>
-          ))}
-          {errors.tiers && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.tiers}</span>}
-          {form.tiers.length < TIER_MAX && (
-            <button type="button" onClick={() => setForm(f => ({ ...f, tiers: [...f.tiers, newTierRow()] }))} aria-label="Add a ticket tier" data-testid="tier-add"
-              className="mt-2 inline-flex min-h-[40px] items-center gap-1 rounded-full px-3 text-brand ring-1 ring-brand/40"><PlusIcon width="16" height="16" /><TicketIcon width="18" height="18" /></button>
           )}
-        </fieldset>
-      </>)}
-      {sec('rsvp', 'Free reservations (RSVP)', rsvpSummary(form),
-        <fieldset className="text-sm" data-testid="rsvp-fields">
-          <legend className="sr-only">Free reservations (RSVP)</legend>
-          <label className="mt-1 flex min-h-[44px] items-center gap-3 rounded-control bg-raised px-3">
-            <input type="checkbox" checked={!!form.rsvp_enabled} onChange={e => set('rsvp_enabled', e.target.checked)} className="h-5 w-5 accent-[hsl(var(--brand))]" data-testid="rsvp-enabled" />
-            <span>Take free reservations on the event page</span>
-          </label>
-          {form.rsvp_enabled && (
-            <label className="mt-2 block">
-              <span className="text-gray-400">Limit (optional, guests in all)</span>
-              <input type="number" inputMode="numeric" min="1" step="1" value={form.rsvp_capacity} onChange={e => set('rsvp_capacity', e.target.value)} placeholder="No limit" className={`${input} ${errors.rsvp_capacity ? 'ring-2 ring-red-400' : ''}`} data-testid="rsvp-capacity" aria-invalid={errors.rsvp_capacity ? 'true' : undefined} />
-              {errors.rsvp_capacity && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.rsvp_capacity}</span>}
-            </label>
-          )}
-          {form.rsvp_enabled && (
-            <label className="mt-2 block">
-              <span className="text-gray-400">Perk for reservation holders (optional, paid at the door)</span>
-              <input value={form.rsvp_perk} onChange={e => set('rsvp_perk', e.target.value)} maxLength={120} placeholder="e.g. $5 off at the door" className={`${input} ${errors.rsvp_perk ? 'ring-2 ring-red-400' : ''}`} data-testid="rsvp-perk" aria-invalid={errors.rsvp_perk ? 'true' : undefined} />
-              {errors.rsvp_perk && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.rsvp_perk}</span>}
-            </label>
-          )}
-          {form.rsvp_enabled && <SellTickets ev={ev} onChange={(v) => { setSell(v); onPatched?.({ ...ev, sell_tickets: v }) }} />}
-          {form.rsvp_enabled && form.ticket_url?.trim() && <p className="mt-1 text-xs text-gray-400">This event has a ticket link, so the Reserve button stays hidden. Clear the link to show it.</p>}
-        </fieldset>)}
-      {sec('details', 'Details', detailsSummary(form), <>
-        <div className="grid grid-cols-2 gap-2">{field('age_restriction')}{field('dress_code')}</div>
-        {field('category')}
-        {field('description')}
-      </>)}
-      {sec('status', 'Status', statusSummaryWithVisibility(statusSummary(form), ev), <>
-        <fieldset className="text-sm">
-          <legend className="sr-only">Status</legend>
-          <div className="mt-1 flex gap-2">
-            {STATUS_CHOICES.map(s => (
-              <button key={s.value} type="button" onClick={() => set('status', s.value)} aria-pressed={form.status === s.value}
-                className={`touch flex-1 rounded-control px-3 ${form.status === s.value ? 'bg-brand text-brand-fg font-semibold' : 'bg-raised'}`}>{s.label}</button>
-            ))}
-          </div>
-        </fieldset>
-        {(form.status === 'cancelled' || form.status === 'postponed') && (
-          <label className="block text-sm">
-            <span className="text-gray-400">Why is it {form.status}? * (shown with the banner and sent to people who saved it)</span>
-            <textarea value={form.status_reason || ''} onChange={e => { set('status_reason', e.target.value); setReasonErr(false) }} rows={2} className={area} />
-          </label>
-        )}
-        <AdminVisibility ev={ev} onChanged={(next) => onPatched?.(next)} />
-      </>)}
-      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
-      <div className="flex gap-2 pt-1">
-        <button type="submit" disabled={busy} className="flex-1 min-h-[48px] rounded-control bg-brand font-bold text-brand-fg disabled:opacity-60">{busy ? 'Saving…' : 'Save changes'}</button>
-        <button type="button" onClick={onCancel} className="min-h-[48px] rounded-control bg-raised px-4">Cancel</button>
-      </div>
+        </FloatSheet>
+      )}
     </form>
   )
 }
