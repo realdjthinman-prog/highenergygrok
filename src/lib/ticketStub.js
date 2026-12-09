@@ -40,7 +40,8 @@ function variant(s) {
   if (!v || s.seat_id !== 'seat-1') return s
   const ev = { ...s.event }
   const out = { ...s, event: ev }
-  if (v === 'refunded') Object.assign(out, { status: 'refunded', refunded_cents: 1500, refunded_at: '2026-12-10T15:00:00Z', actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } })
+  if (v === 'free') Object.assign(out, { status: 'free', price_cents: 0, discount_cents: 0, due_cents: 0, paid_cents: 0, owes_cents: 0, paid_via: null, paid_at: null, tier: { id: null, name: null, notes: null }, actions: { pay: false, send: true, revoke: false, show_qr: true, cancel: true } })
+  else if (v === 'refunded') Object.assign(out, { status: 'refunded', refunded_cents: 1500, refunded_at: '2026-12-10T15:00:00Z', actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } })
   else if (v === 'void') Object.assign(out, { status: 'void', actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } })
   else if (v === 'postponed' || v === 'cancelled') ev.status = v
   else if (v === 'ended') { ev.ended = true; ev.ends_at = '2026-12-10T09:00:00Z'; Object.assign(out, { entry: { state: 'in', entries: 1, first_at: '2026-12-13T03:42:00Z', last_at: '2026-12-13T03:42:00Z' }, actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } }) }
@@ -62,7 +63,7 @@ export function createStub() {
   if (jeans) applyJeans()
   const seats = jeans ? [
     seat({ seat_id: 'seat-1', view_id: '7Fq2Lm9xKp0ZaBcDeFgHiJ', seat_no: 1, seat_count: 1, seat_label: '1 of 1', status: 'reserved', price_cents: 2000, discount_cents: 0, due_cents: 2000, paid_cents: 0, owes_cents: 2000,
-      paid_via: null, paid_at: null, tier: { id: 't85eefc', name: 'ADM', notes: null }, actions: { pay: true, send: false, revoke: false, show_qr: true, cancel: true }, receipt_no: 'HE-7F3K2Q' }),
+      paid_via: null, paid_at: null, tier: { id: 't85eefc', name: 'ADM', notes: null }, pay_at_door: true, actions: { pay: false, send: false, revoke: false, show_qr: true, cancel: true }, receipt_no: 'HE-7F3K2Q' }),
   ] : [
     seat({}),
     seat({ seat_id: 'seat-2', view_id: '8Gr3Mn0yLq1AbCdEfGhIjK', seat_no: 2, seat_label: '2 of 2', status: 'reserved', paid_cents: 0, owes_cents: 1500, paid_via: null, paid_at: null,
