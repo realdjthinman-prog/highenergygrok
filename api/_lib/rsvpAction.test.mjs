@@ -39,13 +39,19 @@ const ticket = { token: TOKEN, name: 'Ada', party_size: 2, checked_in_at: null, 
 let w = world({ rsvp_reserve: (b) => ({ token: TOKEN, name: b.p_name, party_size: b.p_party_size, event_id: b.p_event_id }) })
 let r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: ' Ada ', email: 'ada@example.com', party_size: '2' } })
 assert.equal(r.statusCode, 200)
-assert.deepEqual(r.json(), { ok: true, token: TOKEN, name: 'Ada', party_size: 2, event_id: EV, ticket_path: `/ticket/${TOKEN}` })
+assert.deepEqual(r.json(), { ok: true, token: TOKEN, name: 'Ada', party_size: 2, event_id: EV, ticket_path: `/ticket/${TOKEN}`, tier_id: null, tier_name: null, tier_price: null, tier_notes: null })
+assert.ok(!('p_tier_id' in w.calls[0].body), 'no tier picked: the same 5-argument call as before')
 assert.equal(r.headers['cache-control'], 'no-store')
 assert.deepEqual(w.calls.map(c => c.fn), ['rsvp_reserve'])
 assert.equal(w.calls[0].auth, SVC, 'writes use the service role key')
 assert.equal(w.calls[0].body.p_name, 'Ada')
 r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'Ada', email: 'ada@example.com' } })
 assert.equal(w.calls.at(-1).body.p_party_size, 1, 'party defaults to 1')
+// a picked tier goes to the database, which returns its snapshot
+w = world({ rsvp_reserve: (b) => ({ token: TOKEN, name: b.p_name, party_size: 1, event_id: b.p_event_id, tier_id: b.p_tier_id, tier_name: 'Early', tier_price: 10, tier_notes: 'Before 11PM' }) })
+r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'Ada', email: 'ada@example.com', tier_id: 't_ab12' } })
+assert.equal(r.statusCode, 200); assert.equal(w.calls.at(-1).body.p_tier_id, 't_ab12')
+assert.deepEqual([r.json().tier_id, r.json().tier_name, r.json().tier_price, r.json().tier_notes], ['t_ab12', 'Early', 10, 'Before 11PM'])
 
 for (const [body, why] of [
   [{ event_id: 'nope', name: 'A', email: 'a@b.co' }, 'bad event id'],
@@ -53,11 +59,12 @@ for (const [body, why] of [
   [{ event_id: EV, name: 'A', email: 'a@b.co', party_size: 0 }, 'party 0'],
   [{ event_id: EV, name: 'A', email: 'a@b.co', party_size: 1.5 }, 'party 1.5'],
   [{ event_id: EV, name: 'A', email: 'a@b.co', website: 'http://spam.test' }, 'honeypot'],
+  [{ event_id: EV, name: 'A', email: 'a@b.co', tier_id: 'x y;drop' }, 'bad tier id'],
 ]) { const n = w.calls.length; r = await call(w, 'POST', 'reserve', { token: MEMBER, body }); assert.equal(r.statusCode, 400, why); assert.equal(w.calls.length, n, `${why}: nothing reaches the database`) }
 r = await call(w, 'GET', 'reserve'); assert.equal(r.statusCode, 405)
 
 // the database's refusals map to statuses, with its plain message
-for (const [code, status] of [['validation', 400], ['not_found', 404], ['conflict', 409], ['closed', 409], ['full', 409]]) {
+for (const [code, status] of [['validation', 400], ['not_found', 404], ['conflict', 409], ['closed', 409], ['full', 409], ['rate_limited', 429]]) {
   w = world({ rsvp_reserve: () => sqlError(code, `msg for ${code}`) })
   r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'A', email: 'a@b.co' } })
   assert.equal(r.statusCode, status, code); assert.deepEqual(r.json(), { error: code, message: `msg for ${code}` })

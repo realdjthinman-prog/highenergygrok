@@ -1,4 +1,5 @@
 import { classifyTicketHref } from './ticketLink.js'
+import { priceOf, TIER_NOTES_MAX } from './tiers.js'
 
 // Free RSVP, the pure parts (the API is api/rsvp/[action].js, the tables are supabase/deploy/rsvp).
 
@@ -46,7 +47,7 @@ export function filterGuests(guests, q) {
   const s = String(q ?? '').trim().toLowerCase()
   const list = Array.isArray(guests) ? guests : []
   if (!s) return list
-  return list.filter(g => `${g.name} ${g.email} ${g.token}`.toLowerCase().includes(s))
+  return list.filter(g => `${g.name} ${g.email} ${g.token} ${g.tier_name || ''}`.toLowerCase().includes(s))
 }
 export function totalsLine(t) {
   const guests = Number(t?.guests) || 0, checked = Number(t?.checked_in) || 0, res = Number(t?.reservations) || 0
@@ -56,7 +57,7 @@ export const capacityLine = (cap, guests) => (cap ? `${guests} of ${cap} spots t
 
 // Error -> text for the guest. The API's own message is already plain; the rest are network / server problems.
 export function reserveErrorText(code, message) {
-  if (['validation', 'conflict', 'closed', 'full', 'not_found', 'unauthorized'].includes(code) && message) return message
+  if (['validation', 'conflict', 'closed', 'full', 'not_found', 'unauthorized', 'rate_limited', 'payments_off', 'stripe_error'].includes(code) && message) return message
   return 'Could not reserve right now. Please try again.'
 }
 
@@ -73,3 +74,80 @@ export function accountPrefill(user) {
   const name = String(meta.full_name || meta.name || '').trim()
   return { name: name.length <= 120 ? name : '', email: String(user?.email || '').trim() }
 }
+
+// ───────────── ticket tiers on the reserve sheet ─────────────
+// The event's tiers as the reserve sheet offers them: [{ key, name, price, notes }]. key = the tier's id, or "i<n>" (its 1-based position
+// in the saved list) for a flyer-read tier without one. Same rules as rsvp_tier_pick() in supabase/migrations/20261225000000_ticket_tiers.sql:
+// a tier needs a name (or label) or a price; price null = none shown (never "Free"); fine print = notes, up to 200 characters.
+export function rsvpTiers(ev) {
+  let raw = ev?.ticket_pricing_tiers
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw) } catch { raw = [] } }
+  const out = []
+  ;(Array.isArray(raw) ? raw : []).forEach((t, i) => {
+    if (!t || typeof t !== 'object') return
+    const name = String(t.name ?? t.label ?? '').trim().slice(0, 200)
+    const price = sqlPrice(t.price)
+    if (!name && price === null) return
+    const id = typeof t.id === 'string' && t.id.trim() ? t.id.trim() : ''
+    const notes = String(t.notes ?? t.fine_print ?? '').trim().slice(0, TIER_NOTES_MAX)
+    out.push({ key: id || `i${i + 1}`, name, price, notes })
+  })
+  return out
+}
+// The database only reads a number or a plain digits string ("15", "12.50") as a price.
+function sqlPrice(p) {
+  if (typeof p === 'number') return Number.isFinite(p) && p >= 0 ? p : null
+  if (typeof p === 'string' && /^\d+(\.\d+)?$/.test(p.trim())) return Number(p.trim())
+  return null
+}
+// "$15", "$12.50", "Free" only for a typed / printed 0, '' for no price.
+export function tierPrice(p) {
+  const n = priceOf({ price: p })
+  if (n === null) return ''
+  return n === 0 ? 'Free' : `$${Number.isInteger(n) ? n : n.toFixed(2)}`
+}
+// A tier chip: { name, price } with the price left out when the name already carries it ("$10 AFTER").
+// Works for an event tier ({name, price}) and for a reservation snapshot ({tier_name, tier_price}; there `name` is the guest's).
+export function tierChip(t) {
+  const snap = !!t && typeof t === 'object' && ('tier_name' in t || 'tier_id' in t || 'tier_price' in t)
+  const name = String((snap ? t.tier_name : t?.name) ?? '').trim()
+  let price = tierPrice(snap ? t.tier_price : t?.price)
+  const squash = (s) => s.toLowerCase().replace(/\s+/g, '')
+  if (name && price && (squash(name).includes(squash(price)) || (price === 'Free' && /\bfree\b/i.test(name)))) price = ''
+  return { name, price }
+}
+// The tier to preselect: the only one, else the one picked before (if it still exists), else none.
+export function initialTier(tiers, prev = '') {
+  const list = Array.isArray(tiers) ? tiers : []
+  if (list.length === 1) return list[0].key
+  return list.some(t => t.key === prev) ? prev : ''
+}
+// How many of my reservations are for this event (My Tickets list from /api/rsvp/mine). Only tickets that get in: free or paid (not a
+// checkout still on the Stripe page, an expired one or a refunded one).
+export const ticketValid = (r) => r?.pay_status == null || r.pay_status === 'paid'
+export const heldFor = (list, eventId) => (Array.isArray(list) ? list : []).filter(r => r?.event?.id === eventId && ticketValid(r)).length
+export const paidFor = (list, eventId) => (Array.isArray(list) ? list : []).some(r => r?.event?.id === eventId && r.pay_status === 'paid')
+
+// ───────────── paid tickets (Stripe Checkout) ─────────────
+// A tier is paid by card only when an admin switched "Sell tickets" on for the event AND the tier has a price above 0. Everything else
+// (no price, a printed / typed 0, sales off) keeps the free reservation and its Confirm button.
+export function payMode(ev, tier) {
+  if (ev?.sell_tickets !== true || !tier) return false
+  const n = sqlPrice(tier.price)
+  return n !== null && n > 0
+}
+// What the card is charged, in cents: the tier price x guests (the price the guest sees, no fee added; the server recomputes it).
+export const payTotalCents = (tier, party = 1) => Math.round((sqlPrice(tier?.price) || 0) * 100) * (Number(party) || 1)
+// 3000 -> "$30", 1250 -> "$12.50"
+export function money(cents) {
+  const n = Number(cents)
+  if (!Number.isFinite(n)) return ''
+  const d = n / 100
+  return `$${Number.isInteger(d) ? d.toLocaleString('en-US') : d.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+// one word for a ticket's payment: 'free' | 'pending' | 'paid' | 'expired' | 'refunded'
+export function payState(t) {
+  const s = t?.pay_status
+  return s === 'pending' || s === 'paid' || s === 'expired' || s === 'refunded' ? s : 'free'
+}
+export const PER_EVENT_MAX = 10

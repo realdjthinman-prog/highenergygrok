@@ -71,6 +71,9 @@ export default function TicketSheet({ tiers, link, rsvpPath = '', onReserve = nu
             })}
           </ul>
         )}
+        {picked !== null && typeof rows[picked]?.notes === 'string' && rows[picked].notes.trim() && (
+          <p className="mt-2 px-1 text-xs leading-snug text-white/55" data-testid="ticket-fineprint" aria-live="polite">{rows[picked].notes.trim().slice(0, 200)}</p>
+        )}
         {hasLink && (
           link.kind === 'internal' ? (
             <Link to={link.path} onClick={onClose} className="ticket-sheet-get !mt-4" data-testid="ticket-get">Get tickets</Link>

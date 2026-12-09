@@ -31,7 +31,7 @@ assert.equal(a.label, '', 'a bare 0 is not Free')
 a = ticketAction({ ...base, rsvp_enabled: true, ticket_price: 10 })
 assert.deepEqual([a.mode, a.label], ['rsvp', '$10'])
 a = ticketAction({ ...base, rsvp_enabled: true, ticket_pricing_tiers: [{ name: 'GA', price: 10 }, { name: 'VIP', price: 30 }] })
-assert.deepEqual([a.mode, a.rsvp, a.rsvpPath], ['sheet', true, '/reserve/e1'], 'two printed tiers: the sheet, with Reserve inside it')
+assert.deepEqual([a.mode, a.rsvp, a.rsvpPath], ['rsvp', true, '/reserve/e1'], 'two tiers + RSVP: the reserve sheet, which has the tier picker')
 a = ticketAction({ ...base, ticket_price: 12, rsvp_enabled: false })
 assert.deepEqual([a.mode, a.label], ['noop', '$12'], 'events without RSVP behave exactly as before')
 
@@ -144,3 +144,60 @@ assert.equal(reserveErrorText('unauthorized', 'Sign in first'), 'Sign in first')
   }
   assert.equal(jsQR(px, side, side)?.data, link, 'jsQR decodes the ticket QR')
 }
+
+// ───────────── ticket tiers (20261225000000_ticket_tiers.sql) ─────────────
+{
+  const { rsvpTiers, tierChip, tierPrice, initialTier, heldFor, filterGuests: fg, reserveErrorText: ret } = await import('./rsvp.js')
+  const { withTierIds, cleanTiers } = await import('./tiers.js')
+  const ev = { ticket_pricing_tiers: [{ id: 'early', name: 'Early bird', price: 10, notes: ' This ticket only valid before 11PM ' }, { name: 'VIP', price: '25' }, { label: 'DOOR' }, { name: '', price: null }, { name: '$10 AFTER', price: 10 }, { name: 'Odd', price: '$5' }] }
+  const t = rsvpTiers(ev)
+  assert.deepEqual(t.map(x => x.key), ['early', 'i2', 'i3', 'i5', 'i6'], 'id, else the 1-based position in the saved list (an empty tier is skipped but keeps its slot)')
+  assert.equal(t[0].notes, 'This ticket only valid before 11PM')
+  assert.equal(t[2].price, null, 'no printed price stays null')
+  assert.equal(t[4].price, null, '"$5" is not a number the database reads either')
+  assert.deepEqual(rsvpTiers({ ticket_pricing_tiers: '[{"name":"GA","price":15}]' }), [{ key: 'i1', name: 'GA', price: 15, notes: '' }], 'json text')
+  assert.deepEqual(rsvpTiers({}), [])
+  assert.deepEqual(tierChip(t[1]), { name: 'VIP', price: '$25' })
+  assert.deepEqual(tierChip(t[2]), { name: 'DOOR', price: '' }, 'no price -> no price, never Free')
+  assert.deepEqual(tierChip(t[3]), { name: '$10 AFTER', price: '' }, 'price already in the name')
+  assert.deepEqual(tierChip({ name: 'Ada', tier_name: 'GA', tier_price: 12.5 }), { name: 'GA', price: '$12.50' }, 'a reservation snapshot (name is the guest)')
+  assert.deepEqual(tierChip({ name: 'Ada', tier_id: null, tier_name: null, tier_price: null }), { name: '', price: '' }, 'a reservation without a tier')
+  assert.equal(tierPrice(0), 'Free'); assert.equal(tierPrice(null), ''); assert.equal(tierPrice(''), '')
+  assert.equal(initialTier([{ key: 'a' }]), 'a', 'one tier: preselected')
+  assert.equal(initialTier([{ key: 'a' }, { key: 'b' }]), '', 'two: the guest picks')
+  assert.equal(initialTier([{ key: 'a' }, { key: 'b' }], 'b'), 'b')
+  assert.equal(heldFor([{ event: { id: 'e1' } }, { event: { id: 'e1' } }, { event: { id: 'e2' } }], 'e1'), 2)
+  assert.equal(heldFor(null, 'e1'), 0)
+  assert.equal(fg([{ name: 'Ada', email: 'a@x', token: 't', tier_name: 'VIP' }, { name: 'Bo', email: 'b@x', token: 'u' }], 'vip').length, 1, 'search by tier')
+  assert.equal(ret('rate_limited', 'Too many at once. Try again in a minute'), 'Too many at once. Try again in a minute')
+  const ids = withTierIds([{ id: 'tkeep', name: 'A' }, { name: 'B' }, { name: 'C' }], () => 'x')
+  assert.deepEqual(ids.map(x => x.id), ['tkeep', 'tx', 'tx2'], 'kept ids stay; new ones are unique')
+  assert.deepEqual(cleanTiers([{ id: 'bad id!', name: 'A', price: 1 }, { id: 't1', name: 'B', price: null, notes: '  x ' }]), [{ name: 'A', price: 1 }, { id: 't1', name: 'B', price: null, notes: 'x' }])
+  console.log('rsvp tier tests passed')
+}
+
+// --- paid tickets (Stripe) ---
+{
+  const { payMode, payTotalCents, money, payState, heldFor, paidFor, ticketValid } = await import('./rsvp.js')
+  const on = { sell_tickets: true }
+  assert.equal(payMode(on, { price: 15 }), true)
+  assert.equal(payMode(on, { price: '12.50' }), true)
+  assert.equal(payMode(on, { price: 0 }), false, 'a $0 tier stays a free reservation')
+  assert.equal(payMode(on, { price: null }), false, 'no price stays free')
+  assert.equal(payMode(on, { price: '$15' }), false, 'only a price the database reads')
+  assert.equal(payMode({ sell_tickets: false }, { price: 15 }), false, 'sales off: Confirm as before')
+  assert.equal(payMode({}, { price: 15 }), false)
+  assert.equal(payMode({ sell_tickets: 'true' }, { price: 15 }), false, 'strictly boolean')
+  assert.equal(payMode(on, null), false)
+  assert.equal(payTotalCents({ price: 15 }, 2), 3000)
+  assert.equal(payTotalCents({ price: 12.5 }, 3), 3750)
+  assert.equal(payTotalCents({ price: '0.1' }, 3), 30, 'no float drift')
+  assert.equal(money(3000), '$30'); assert.equal(money(1250), '$12.50'); assert.equal(money(123456700), '$1,234,567'); assert.equal(money(null), '$0'); assert.equal(money('x'), '')
+  assert.deepEqual(['x', null, 'pending', 'paid', 'expired', 'refunded'].map(s => payState({ pay_status: s })), ['free', 'free', 'pending', 'paid', 'expired', 'refunded'])
+  const E = 'e1', list = [{ event: { id: E } }, { event: { id: E }, pay_status: 'paid' }, { event: { id: E }, pay_status: 'refunded' }, { event: { id: E }, pay_status: 'pending' }, { event: { id: E }, pay_status: 'expired' }, { event: { id: 'e2' }, pay_status: 'paid' }]
+  assert.equal(heldFor(list, E), 2, 'booked counts free + paid only')
+  assert.equal(paidFor(list, E), true); assert.equal(paidFor([{ event: { id: E } }], E), false)
+  assert.equal(ticketValid({ pay_status: 'refunded' }), false)
+  assert.equal(reserveErrorText('payments_off', 'Card payments are not set up yet'), 'Card payments are not set up yet')
+}
+console.log('rsvp paid-ticket tests passed')

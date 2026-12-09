@@ -1,5 +1,5 @@
 import { formInstants } from './tz.js'
-import { cleanTiers } from './tiers.js'
+import { cleanTiers, withTierIds, TIER_NOTES_MAX, TIER_MAX } from './tiers.js'
 import { parseNames } from './lineup.js'
 import { externalUrl } from './url.js'
 import { dateParts } from './eventTime.js'
@@ -146,7 +146,17 @@ export function tiersOf(ev) {
   if (typeof t === 'string') { try { t = JSON.parse(t) } catch { t = [] } }
   return cleanTiers(t)
 }
-const tierRow = (t) => ({ name: t.name || '', price: t.price ?? '', quantity: t.quantity ?? '' })
+// One editable tier row. id / currency ride along unchanged so an untouched list saves as it was; notes = the "fine print".
+const tierRow = (t) => ({ ...(t.id ? { id: t.id } : {}), name: t.name || '', price: t.price ?? '', ...(t.currency ? { currency: t.currency } : {}), notes: t.notes || '', quantity: t.quantity ?? '' })
+// A new row from "+ Tier" (the owner names it; a flyer-read tier may have only a price).
+export const newTierRow = () => ({ name: '', price: '', notes: '', quantity: '', _new: true })
+export function moveTier(tiers, i, by) {
+  const list = [...(Array.isArray(tiers) ? tiers : [])]
+  const j = i + by
+  if (i < 0 || j < 0 || i >= list.length || j >= list.length) return list
+  ;[list[i], list[j]] = [list[j], list[i]]
+  return list
+}
 
 // The lists as they are saved right now. `people` (optional) = { entertainers: [name], promoters: [name] } read from
 // event_people (what the card shows); without it the text columns are used.
@@ -199,7 +209,13 @@ export function validateEventForm(rawForm) {
   const perkProblem = validatePerk(form.rsvp_perk)
   if (perkProblem) e.rsvp_perk = perkProblem
   if (norm(form.ticket_url) && !externalUrl(form.ticket_url)) e.ticket_url = 'That does not look like a web address'
-  for (const t of Array.isArray(form.tiers) ? form.tiers : []) {
+  const tierRows = Array.isArray(form.tiers) ? form.tiers : []
+  if (tierRows.length > TIER_MAX) e.tiers = `Up to ${TIER_MAX} tiers`
+  for (const t of e.tiers ? [] : tierRows) {
+    const named = String(t?.name ?? '').trim() !== ''
+    if (!named && (t?._new || String(t?.notes ?? '').trim()) && (String(t?.price ?? '').trim() !== '' || String(t?.notes ?? '').trim())) { e.tiers = 'Give each tier a name'; break }
+    if (String(t?.name ?? '').trim().length > 200) { e.tiers = 'A tier name can be up to 200 characters'; break }
+    if (String(t?.notes ?? '').trim().length > TIER_NOTES_MAX) { e.tiers = `Fine print can be up to ${TIER_NOTES_MAX} characters`; break }
     const p = t?.price
     if (p !== '' && p !== null && p !== undefined && !(Number.isFinite(Number(p)) && Number(p) >= 0)) { e.tiers = 'A ticket price must be a number, 0 or more'; break }
     const q = t?.quantity
@@ -211,10 +227,11 @@ export function validateEventForm(rawForm) {
 // What to send to edit_event: { patch, lineup } with only what changed (lineup = null when neither list changed).
 // `people` = the lists as they were when the form opened (currentLineup). starts_at / ends_at follow date + start time + end time
 // in the event's timezone (lib/tz.js); a cleared start time sends null for both.
-export function editRequest(ev, form, people = {}) {
+export function editRequest(ev, form, people = {}, opts = {}) {
   const patch = editPatch(ev, form)
   const after = cleanTiers(form.tiers), before = tiersOf(ev)
-  if (JSON.stringify(after) !== JSON.stringify(before)) patch.ticket_pricing_tiers = after
+  // a changed list: every tier gets an id (kept from then on), so a reservation keeps pointing at the same tier after a reorder
+  if (JSON.stringify(after) !== JSON.stringify(before)) patch.ticket_pricing_tiers = withTierIds(after, opts.rand)
   const was = currentLineup(ev, people)
   const lineup = {}
   const ent = namesFromText(form.entertainers), pro = namesFromText(form.promoters)

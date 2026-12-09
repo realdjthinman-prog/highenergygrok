@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import DateRowsEditor from './DateRowsEditor'
+import { TicketIcon, PlusIcon, CardIcon } from './Icons'
+import { useAuth } from '../lib/auth'
+import { getPayConfig, setSellTickets } from '../lib/rsvpApi'
+import { TIER_NOTES_MAX, TIER_MAX } from '../lib/tiers'
 import FormSection from './FormSection'
 import { sectionStartsOpen, detailsSummary, lineupSummary, rsvpSummary, sectionsWithProblems, statusSummary, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
 import { buildLineupMap } from '../lib/lineup'
 import { calmTitle, eventTitle } from '../lib/text'
 import {
-  EDIT_FIELDS, STATUS_CHOICES, addDateRow, removeDateRow, reasonMissing, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
+  EDIT_FIELDS, STATUS_CHOICES, addDateRow, newTierRow, moveTier, removeDateRow, reasonMissing, analysedValues, applySaved, currentLineup, editRequest, fullFormFromEvent,
   hasChanges, textFromNames, validateEventForm,
 } from '../lib/myEvents'
 
@@ -43,14 +47,45 @@ function Hint({ analysed, current, onUse, shown }) {
 // One form for every owner / admin edit of an event: all the fields the card shows, pre-filled from what is saved (which came
 // from the flyer analysis), the analysed value beside any field that has since been changed, and a clear "No start time".
 // Saving goes through the edit_event RPC, which the database only allows for the event's owner or an admin.
-export default function EventEditForm({ ev, onSaved, onCancel }) {
+// Sell tickets (paid checkout by card, Stripe): ADMINS ONLY, saved at once on its own (not part of edit_event, which owners use).
+// Hidden for everyone else; disabled when the Stripe keys are not set on the server.
+function SellTickets({ ev, onChange }) {
+  const { isAdmin } = useAuth()
+  const [cfg, setCfg] = useState(null)
+  const [on, setOn] = useState(ev.sell_tickets === true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { if (isAdmin) getPayConfig().then(setCfg, () => setCfg({ payments: false })) }, [isAdmin])
+  if (!isAdmin || !cfg) return null
+  const flip = async (next) => {
+    setBusy(true); setError('')
+    try { const out = await setSellTickets(ev.id, next); setOn(out.sell_tickets === true); onChange(out.sell_tickets === true) } catch (e) { setError(e.message || 'Could not save') }
+    setBusy(false)
+  }
+  return (
+    <div className="mt-2" data-testid="sell-tickets">
+      <label className={`flex min-h-[44px] items-center gap-3 rounded-control bg-raised px-3 ${cfg.payments ? '' : 'opacity-50'}`}>
+        <input type="checkbox" checked={on} disabled={busy || (!cfg.payments && !on)} onChange={e => flip(e.target.checked)} className="h-5 w-5 accent-[hsl(var(--brand))]" data-testid="sell-tickets-toggle" />
+        <CardIcon width="18" height="18" className="text-primary" />
+        <span className="flex-1">Sell tickets</span>
+        {cfg.mode === 'test' && <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200" data-testid="sell-test-mode">Test</span>}
+        {busy && <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/20 border-t-white" aria-label="Saving" />}
+      </label>
+      {!cfg.payments && <p className="mt-1 text-xs text-gray-400">Stripe keys not set</p>}
+      {error && <p className="mt-1 text-xs text-red-400" role="alert">{error}</p>}
+    </div>
+  )
+}
+
+export default function EventEditForm({ ev, onSaved, onCancel, onPatched }) {
   const [people, setPeople] = useState(null)
   useEffect(() => { let live = true; loadPeople(ev.id).then(p => { if (live) setPeople(p) }); return () => { live = false } }, [ev.id])
   if (people === null) return <p className="p-4 text-sm text-gray-400" role="status">Loading…</p>
-  return <Form ev={ev} people={people} onSaved={onSaved} onCancel={onCancel} />
+  return <Form ev={ev} people={people} onSaved={onSaved} onCancel={onCancel} onPatched={onPatched} />
 }
 
-export function Form({ ev, people, onSaved, onCancel }) {
+export function Form({ ev, people, onSaved, onCancel, onPatched }) {
+  const [sell, setSell] = useState(ev.sell_tickets === true)
   const was = useMemo(() => currentLineup(ev, people), [ev, people])
   const analysed = useMemo(() => analysedValues(ev), [ev])
   const [form, setForm] = useState(() => fullFormFromEvent(ev, people))
@@ -75,7 +110,7 @@ export function Form({ ev, people, onSaved, onCancel }) {
     const { data, error: err } = await supabase.rpc('edit_event', { p_event_id: ev.id, p_patch: req.patch, p_lineup: req.lineup })
     setBusy(false)
     if (err) return setError(/42501|only the event|sign in/i.test(`${err.code} ${err.message}`) ? 'Only the event’s owner or an admin can edit this.' : err.message || 'Could not save')
-    onSaved(applySaved(ev, data, req.patch, req.lineup))
+    onSaved({ ...applySaved(ev, data, req.patch, req.lineup), sell_tickets: sell })
   }
 
   const field = (key, extra = {}) => (
@@ -131,17 +166,30 @@ export function Form({ ev, people, onSaved, onCancel }) {
       </>)}
       {sec('tickets', 'Tickets', ticketsSummary(form), <>
         {field('ticket_url')}
-        <fieldset className="text-sm">
-          <legend className="text-gray-400">Ticket prices (only what the flyer prints)</legend>
+        <fieldset className="min-w-0 text-sm" data-testid="tier-editor">
+          <legend className="flex items-center gap-1.5 text-gray-400"><TicketIcon width="16" height="16" />Ticket tiers</legend>
           {form.tiers.map((t, i) => (
-            <div key={i} className="mt-1 flex gap-2" data-testid="tier-row">
-              <input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={e => setTier(i, 'name', e.target.value)} placeholder="Name" className="min-h-[44px] min-w-0 flex-1 rounded-control bg-raised px-3 text-base" />
-              <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price} onChange={e => setTier(i, 'price', e.target.value)} placeholder="Price" className="min-h-[44px] w-24 rounded-control bg-raised px-3 text-base" />
-              <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="touch rounded-control bg-raised px-3 text-red-300">✕</button>
+            <div key={t.id || `row${i}`} className="mt-2 rounded-control bg-raised/60 p-2 ring-1 ring-white/10" data-testid="tier-row">
+              <div className="flex gap-2">
+                <input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={e => setTier(i, 'name', e.target.value)} maxLength={200} placeholder="Name" className="min-h-[44px] min-w-0 flex-1 rounded-control bg-raised px-3 text-base" data-testid="tier-name" />
+                <span className="relative w-24 shrink-0">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true">$</span>
+                  <input aria-label={`Tier ${i + 1} price`} type="number" inputMode="decimal" min="0" step="any" value={t.price ?? ''} onChange={e => setTier(i, 'price', e.target.value)} placeholder="—" className="min-h-[44px] w-full rounded-control bg-raised pl-6 pr-2 text-base" data-testid="tier-price" />
+                </span>
+              </div>
+              <div className="mt-2 flex items-center gap-1">
+                <input aria-label={`Tier ${i + 1} fine print`} value={t.notes || ''} onChange={e => setTier(i, 'notes', e.target.value)} maxLength={TIER_NOTES_MAX} placeholder="Fine print" className="min-h-[40px] min-w-0 flex-1 rounded-control bg-raised px-3 text-sm text-gray-300" data-testid="tier-notes" />
+                <button type="button" aria-label={`Move tier ${i + 1} up`} disabled={i === 0} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, -1) }))} className="touch rounded-control px-2 text-gray-300 disabled:opacity-25">↑</button>
+                <button type="button" aria-label={`Move tier ${i + 1} down`} disabled={i === form.tiers.length - 1} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, 1) }))} className="touch rounded-control px-2 text-gray-300 disabled:opacity-25">↓</button>
+                <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="touch rounded-control px-2 text-red-300">✕</button>
+              </div>
             </div>
           ))}
           {errors.tiers && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.tiers}</span>}
-          <button type="button" onClick={() => setForm(f => ({ ...f, tiers: [...f.tiers, { name: '', price: '', quantity: '' }] }))} className="mt-2 text-xs text-brand underline">Add a ticket price</button>
+          {form.tiers.length < TIER_MAX && (
+            <button type="button" onClick={() => setForm(f => ({ ...f, tiers: [...f.tiers, newTierRow()] }))} aria-label="Add a ticket tier" data-testid="tier-add"
+              className="mt-2 inline-flex min-h-[40px] items-center gap-1 rounded-full px-3 text-brand ring-1 ring-brand/40"><PlusIcon width="16" height="16" /><TicketIcon width="18" height="18" /></button>
+          )}
         </fieldset>
       </>)}
       {sec('rsvp', 'Free reservations (RSVP)', rsvpSummary(form),
@@ -165,6 +213,7 @@ export function Form({ ev, people, onSaved, onCancel }) {
               {errors.rsvp_perk && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.rsvp_perk}</span>}
             </label>
           )}
+          {form.rsvp_enabled && <SellTickets ev={ev} onChange={(v) => { setSell(v); onPatched?.({ ...ev, sell_tickets: v }) }} />}
           {form.rsvp_enabled && form.ticket_url?.trim() && <p className="mt-1 text-xs text-gray-400">This event has a ticket link, so the Reserve button stays hidden. Clear the link to show it.</p>}
         </fieldset>)}
       {sec('details', 'Details', detailsSummary(form), <>
