@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth'
 import { ownerState } from '../lib/myEvents'
 import { eventApprovalBadge } from '../lib/moderation'
 import { visibilityBadges } from '../lib/adminEvents'
+import { visibilityBadgesFor } from '../lib/eventVisibility'
 import { applyPrimaryMedia } from '../lib/primaryMedia'
 import { formatDateRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
@@ -45,7 +46,10 @@ const BADGE = { removed: 'bg-red-500/15 text-red-300', cancelled: 'bg-amber-500/
 const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Postponed', live: 'Live' }
 
 function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
+  const { user } = useAuth()
   const [editing, setEditing] = useState(false)
+  // admins: the admin badges (incl. "No owner"); owners: only their own Hidden / Archived badges
+  const vBadges = admin ? visibilityBadges(ev) : visibilityBadgesFor(ev, { userId: user?.id, isAdmin: false }).map(b => b.label)
   const [panel, setPanel] = useState(rereadOpen ? 'reread' : null)
   const toggle = (p) => setPanel(v => (v === p ? null : p))
   const [busy, setBusy] = useState(false)
@@ -74,7 +78,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
               ? <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${approval.tone}`} data-testid="approval-badge">{approval.label}</span>
               : <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs ${BADGE[state]}`}>{BADGE_LABEL[state]}</span>}
           {review === 'removed' && <span className="ml-1 mt-1 inline-block rounded-full bg-red-500/15 px-2 py-0.5 text-xs text-red-300">Content rules</span>}
-          {admin && visibilityBadges(ev).map(b => <span key={b} className="ml-1 mt-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-xs text-gray-300">{b}</span>)}
+          {vBadges.map(b => <span key={b} className="ml-1 mt-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-xs text-gray-300">{b}</span>)}
           {approval && state !== 'removed' && (
             <p className="mt-1 text-xs text-gray-400">{ev.moderation_status === 'pending' ? 'Only you and the admins can see it until it’s approved.' : `Only you can see it.${ev.moderation_reason ? ` Reason: ${ev.moderation_reason}` : ''}`}</p>
           )}
@@ -99,7 +103,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
       {panel === 'lineup' && <LineupEditor eventId={ev.id} onChange={onChange} />}
       {panel === 'owner' && <OwnerPicker ev={ev} onDone={() => { setPanel(null); onChange() }} />}
       {panel === 'reread' && <RereadPanel ev={ev} onClose={() => setPanel(null)} onApplied={() => { setPanel(null); onChange() }} />}
-      {editing && <div className="border-t border-white/10"><EventEditForm ev={ev} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onChange() }} /></div>}
+      {editing && <div className="border-t border-white/10"><EventEditForm ev={ev} onCancel={() => setEditing(false)} onPatched={() => onChange()} onSaved={() => { setEditing(false); onChange() }} /></div>}
     </li>
   )
 }
