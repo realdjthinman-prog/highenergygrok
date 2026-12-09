@@ -85,12 +85,27 @@ async function dryImage(url) {
 
 // ── Pages through a business portfolio (fallback when me/accounts is empty) ──
 const PAGE_FIELDS = 'id,name,access_token,tasks,instagram_business_account{id,username,name}'
+// A Page fetched by id (not through me/accounts) has no `tasks` field; asking for it fails with (#100).
+const PAGE_NODE_FIELDS = 'id,name,access_token,instagram_business_account{id,username,name}'
 const MAX_BIZ_PAGES = 2        // me/businesses: at most 2 result pages
 const MAX_BUSINESSES = 5       // businesses looked into
 const MAX_EDGE_PAGES = 2       // owned_pages / client_pages: at most 2 result pages each
 const MAX_TOKEN_LOOKUPS = 10   // GET /{page-id}?fields=access_token
 const FALLBACK_BUDGET_MS = 20000   // the whole business-portfolio fallback (the callback function allows 60 s in total)
 export const DIAG_SCOPES = ['pages_show_list', 'business_management', 'pages_read_engagement', 'instagram_basic']
+export const GRANULAR_PAGE_SCOPES = ['pages_show_list', 'pages_read_engagement']
+
+// debug_token data.granular_scopes -> { scope: number of target ids | 'all' } (no target_ids key = granted for everything).
+// Scope names are cleaned to [a-z_]; no ids are returned.
+export function granularCounts(list) {
+  const out = {}
+  for (const g of Array.isArray(list) ? list : []) {
+    const scope = String(g?.scope || '').toLowerCase().replace(/[^a-z_]/g, '').slice(0, 60)
+    if (!scope) continue
+    out[scope] = Array.isArray(g.target_ids) ? g.target_ids.length : 'all'
+  }
+  return out
+}
 
 // GET an edge, following paging.cursors.after for at most maxPages pages. Errors are noted (redacted) and give what we have.
 async function listEdge(user, path, params, maxPages, note, where) {
@@ -121,11 +136,23 @@ export async function exchangeFacebook(code, cfg, { fetch: fetchImpl = fetch, dr
   const perms = await user('GET', 'me/permissions').catch(() => ({ data: [] }))
   const scopes = (perms?.data || []).filter(p => p.status === 'granted').map(p => String(p.permission)).slice(0, 40)
   let dataAccessExpiresAt = null
+  let granularScopes = []
   try {
     const dbg = await app('GET', 'debug_token', { input_token: userToken, access_token: `${cfg.appId}|${cfg.appSecret}` })
     const s = Number(dbg?.data?.data_access_expires_at)
     if (s > 0) dataAccessExpiresAt = new Date(s * 1000).toISOString()
+    if (Array.isArray(dbg?.data?.granular_scopes)) granularScopes = dbg.data.granular_scopes
   } catch { /* optional */ }
+  // granular_scopes: which Pages / businesses / IG accounts each permission was granted for. Counts only leave this function.
+  const granular = granularCounts(granularScopes)
+  const granularTargets = (names) => {
+    const ids = []
+    for (const g of granularScopes) {
+      if (!names.includes(String(g?.scope || '')) || !Array.isArray(g?.target_ids)) continue
+      for (const id of g.target_ids) if (/^[0-9]{1,40}$/.test(String(id)) && !ids.includes(String(id))) ids.push(String(id))
+    }
+    return ids
+  }
   const diag = { me_accounts: 0, businesses: 0, business_pages: 0, page_token_lookups: 0, lookup_errors: [] }
   const found = new Map()   // page id -> page object (with access_token when known)
   const add = (list) => {
@@ -148,14 +175,29 @@ export async function exchangeFacebook(code, cfg, { fetch: fetchImpl = fetch, dr
   diag.me_accounts = (mine?.data || []).length
   add(mine?.data)
   let businesses = []
+  diag.granular = granular
+  diag.granular_page_targets = granularTargets(GRANULAR_PAGE_SCOPES).length
+  diag.granular_business_targets = granularTargets(['business_management']).length
   const deadline = now() + FALLBACK_BUDGET_MS
   const timedOut = () => { if (now() < deadline) return false; if (!diag.lookup_errors.includes('fallback: time budget reached')) diag.lookup_errors.push('fallback: time budget reached'); return true }
   if (![...found.values()].some(p => p.access_token)) {
     // Pages owned by (or shared with) a business portfolio are often missing from me/accounts. Look them up through
     // me/businesses -> owned_pages / client_pages (needs business_management).
-    businesses = await listEdge(user, 'me/businesses', { fields: 'id,name', limit: 25 }, MAX_BIZ_PAGES, note, 'me/businesses')
+    // Pages Facebook granted for specific Page ids (granular_scopes) that me/accounts did not return: fetch them directly.
+    for (const id of granularTargets(GRANULAR_PAGE_SCOPES).slice(0, MAX_TOKEN_LOOKUPS)) {
+      if (found.has(id) || timedOut()) continue
+      diag.granular_page_lookups = (diag.granular_page_lookups || 0) + 1
+      try { add([await user('GET', id, { fields: PAGE_NODE_FIELDS })]) } catch (e) { note('granular page', e) }
+    }
+    if (![...found.values()].some(p => p.access_token)) businesses = await listEdge(user, 'me/businesses', { fields: 'id,name', limit: 25 }, MAX_BIZ_PAGES, note, 'me/businesses')
     diag.businesses = businesses.length
+    if (!businesses.length && ![...found.values()].some(p => p.access_token)) {
+      // me/businesses empty: the business ids the business_management permission was granted for
+      businesses = granularTargets(['business_management']).map(id => ({ id }))
+      diag.businesses_from_granular = businesses.length
+    }
     for (const b of businesses.slice(0, MAX_BUSINESSES)) {
+      if ([...found.values()].some(p => p.access_token)) break
       if (!/^[0-9]+$/.test(String(b?.id || ''))) continue
       for (const edge of ['owned_pages', 'client_pages']) {
         if (timedOut()) break

@@ -288,7 +288,7 @@ async function connectState(env = BASE_ENV) {
   return { state: new URL(o.json().url).searchParams.get('state'), nonce: /he_si_csrf=([^;]+)/.exec(o.headers['set-cookie'])[1] }
 }
 // graph: `biz` describes the business portfolio; `perms` the /me/permissions rows
-function bizNet({ accounts = [], businesses = [], owned = {}, client = {}, pageTokens = {}, perms } = {}) {
+function bizNet({ accounts = [], businesses = [], owned = {}, client = {}, pageTokens = {}, perms, granular } = {}) {
   const calls = []
   const fetch = async (url, init = {}) => {
     const u = new URL(url); calls.push(u)
@@ -298,13 +298,15 @@ function bizNet({ accounts = [], businesses = [], owned = {}, client = {}, pageT
     if (p === 'oauth/access_token') return J({ access_token: 'EAALONGUSERTOKEN1234567890abcdef', expires_in: 5184000 })
     if (p === 'me') return J({ id: '5550001', name: 'Promo' })
     if (p === 'me/permissions') return J({ data: perms || [{ permission: 'pages_show_list', status: 'granted' }, { permission: 'instagram_basic', status: 'granted' }, { permission: 'business_management', status: 'declined' }] })
-    if (p === 'debug_token') return J({ data: {} })
+    if (p === 'debug_token') return J({ data: granular ? { granular_scopes: granular } : {} })
     if (p === 'me/accounts') return J({ data: accounts })
     if (p === 'me/businesses') return J({ data: businesses })
     let m = /^(\d+)\/(owned_pages|client_pages)$/.exec(p)
     if (m) return J({ data: (m[2] === 'owned_pages' ? owned : client)[m[1]] || [] })
     m = /^(\d+)$/.exec(p)
-    if (m && u.searchParams.get('fields')?.startsWith('access_token')) return pageTokens[m[1]] ? J(pageTokens[m[1]]) : J({ error: { message: 'no access', code: 100 } }, 400)
+    // Real Graph: a Page node has no `tasks` field (only the me/accounts edge does)
+    if (m && /(^|,)tasks(,|$)/.test(u.searchParams.get('fields') || '')) return J({ error: { message: '(#100) Tried accessing nonexisting field (tasks)', code: 100 } }, 400)
+    if (m && /access_token/.test(u.searchParams.get('fields') || '')) return pageTokens[m[1]] ? J(pageTokens[m[1]]) : J({ error: { message: 'no access', code: 100 } }, 400)
     if (p.endsWith('/subscribed_apps')) return J({ success: true })
     return J({ error: { message: `no route ${p}`, code: 100 } }, 400)
   }
@@ -360,5 +362,39 @@ function bizNet({ accounts = [], businesses = [], owned = {}, client = {}, pageT
   assert.equal(logs.find(l => l.callback_no_pages).lookup_errors.length, 2)
 }
 
+
+// ── granular_scopes: Pages / businesses Facebook granted the permission for ──
+{
+  const { state, nonce } = await connectState()
+  const cb = (net, db, logs) => call(req('GET', `/api/social-import/callback?code=abc&state=${encodeURIComponent(state)}`, { headers: { cookie: `he_si_csrf=${nonce}` } }),
+    { env: BASE_ENV, fetch: net.fetch, svc: db.svc, store: store(), waitUntil: () => {}, log: (o) => logs.push(o) })
+
+  // 7. me/accounts empty, but pages_show_list was granted for a specific Page -> fetched directly -> connected
+  let db = fakeDb(), logs = []
+  let net = bizNet({ granular: [{ scope: 'pages_show_list', target_ids: ['781'] }, { scope: 'business_management', target_ids: ['900'] }, { scope: 'public_profile' }],
+    pageTokens: { 781: { id: '781', name: 'Granular Page', access_token: 'EAAGRANULARPAGETOKEN1234567890ab' } } })
+  let o = await cb(net, db, logs)
+  assert.equal(o.headers.location, 'https://highenergy.app/import?connected=1', o.headers.location)
+  assert.equal(db.conns[0].account_id, '781'); assert.equal(openToken(db.conns[0].token_ciphertext, KEY), 'EAAGRANULARPAGETOKEN1234567890ab')
+  assert.ok(!net.calls.some(u => u.pathname.endsWith('/me/businesses')), 'found the Page before the business lookup')
+
+  // 8. me/businesses empty, business_management granted for a business -> its owned_pages searched -> connected
+  db = fakeDb(); logs = []
+  net = bizNet({ granular: [{ scope: 'business_management', target_ids: ['901'] }], owned: { 901: [{ id: '782', name: 'Portfolio Page', access_token: 'EAAPORTFOLIOPAGETOKEN123456789ab' }] } })
+  o = await cb(net, db, logs)
+  assert.equal(o.headers.location, 'https://highenergy.app/import?connected=1', o.headers.location)
+  assert.equal(db.conns[0].account_id, '782')
+
+  // 9. the live case: everything granted, me/accounts 0, one business with 0 pages, granular targets empty -> no_pages, counts logged
+  db = fakeDb(); logs = []
+  net = bizNet({ businesses: [{ id: '900' }], perms: ['pages_show_list', 'business_management', 'instagram_basic', 'pages_read_engagement', 'pages_manage_metadata', 'public_profile'].map(p => ({ permission: p, status: 'granted' })),
+    granular: [{ scope: 'pages_show_list', target_ids: [] }, { scope: 'business_management', target_ids: ['900'] }, { scope: 'instagram_basic', target_ids: [] }, { scope: 'public_profile' }] })
+  o = await cb(net, db, logs)
+  assert.equal(o.headers.location, 'https://highenergy.app/import?error=no_pages', o.headers.location)
+  const d = logs.find(l => l.callback_no_pages)
+  assert.deepEqual(d.granular, { pages_show_list: 0, business_management: 1, instagram_basic: 0, public_profile: 'all' })
+  assert.deepEqual([d.granular_page_targets, d.granular_business_targets, d.businesses_from_granular], [0, 1, 0])
+  assert.ok(!JSON.stringify(d).includes('900') && !JSON.stringify(d).includes('EAA'), 'counts only: no ids, no tokens')
+}
 
 console.log('social-import action: all tests passed')

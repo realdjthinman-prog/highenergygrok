@@ -9,14 +9,15 @@ import { DiffTable } from './SubmitResult'
 import { showToast } from '../lib/toast'
 import { formatDay } from '../lib/eventTime'
 import { isCoverCandidate } from '../lib/primaryMedia'
+import AddFlyer from './AddFlyer'
 
 const CATEGORIES = [['promo', 'Promo'], ['live', 'Live'], ['recap', 'Recap']]
 const btn = 'touch rounded-control bg-raised px-3 text-sm disabled:opacity-50'
 
 // Owner: the event's promo flyers and media, with order (up / down), category, remove, and which one is the COVER (the picture
 // the event card, the viewer and link previews lead with). onCoverChange(row | null) is told after a successful change
-// (null = the main flyer is the cover again) so the page can refresh the card.
-export function PromoFlyersEditor({ ev, onCoverChange }) {
+// (null = the main flyer is the cover again) so the page can refresh the card. onAdded() is told after a flyer was added from here.
+export function PromoFlyersEditor({ ev, onCoverChange, onAdded }) {
   const [items, setItems] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -43,12 +44,15 @@ export function PromoFlyersEditor({ ev, onCoverChange }) {
     onCoverChange?.(row)
   }
   if (items === null) return <p className="p-3 text-sm text-gray-400" role="status">Loading flyers…</p>
-  if (!items.length) return <p className="p-3 text-sm text-gray-400">Only the main flyer so far. Extra flyers you post for this event show up here.</p>
+  const adder = <AddFlyer ev={ev} onAdded={(res) => { load(); onAdded?.(res) }} />
+  if (!items.length) return <div>{adder}<p className="p-3 text-sm text-gray-400">Only the main flyer so far. Extra flyers you add for this event show up here.</p></div>
   const ids = items.map(m => m.id)
   const mainUrl = ev.flyer_original?.flyer_url || ev.flyer_url
   const coverGone = coverId && !items.some(m => m.id === coverId) // removed since: the card already shows the main flyer
   const mainIsCover = !coverId || coverGone
   return (
+    <div>
+    {adder}
     <ul className="space-y-2 p-3" aria-label="Promo flyers and media">
       <li className="flex items-center gap-3" data-testid="cover-main">
         {mainUrl && <img src={flyerSrc(mainUrl, { w: 320 })} alt="" className="h-16 w-12 shrink-0 rounded object-cover" loading="lazy" />}
@@ -81,6 +85,7 @@ export function PromoFlyersEditor({ ev, onCoverChange }) {
       })}
       {error && <li className="text-sm text-red-400" role="alert">{error}</li>}
     </ul>
+    </div>
   )
 }
 
