@@ -13,7 +13,9 @@
 // The keys are only read from the environment and only ever sent as Authorization headers; nothing secret is written.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { computePatterns, buildIdeaRequest, parseConcepts, validateConcepts, DEFAULT_MODEL, localDate } from '../api/_lib/eventIdeas.js'
+import { computePatterns, buildIdeaRequest, parseConcepts, validateConcepts, DEFAULT_MODEL, localDate, LEAD_DAYS } from '../api/_lib/eventIdeas.js'
+import { topUpSkeletons, fillTopUp } from '../api/_lib/ideaSeed.js'
+import { makeGrok } from '../api/_lib/grok.js'
 
 const SUPABASE_URL = 'https://amcigukirevotwxzjlxq.supabase.co'
 const argv = process.argv.slice(2)
@@ -57,14 +59,27 @@ async function main() {
   let accepted = [], rejected = [], usedUp = [], lastRejected = [], openPairs = []
   for (let attempt = 0; attempt < 4 && accepted.length < count; attempt++) {
     const res = await fetch('https://api.x.ai/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(buildIdeaRequest(patterns, { count: Math.min(30, count + 6 - accepted.length), model,
+      body: JSON.stringify(buildIdeaRequest(patterns, { count: Math.min(30, count + 6 - accepted.length), model, leadDays: LEAD_DAYS,
         avoid: attempt ? { accepted: accepted.map(a => ({ title: a.title, date: a.idea_date, venue_id: a.venue_id })), usedUp, openPairs, rejected: lastRejected } : null })), signal: AbortSignal.timeout(300_000) })
     const text = await res.text()
     if (!res.ok) throw new Error(`Grok API ${res.status}: ${text.replace(/\s+/g, ' ').slice(0, 200)}`)
     const fresh = parseConcepts(JSON.parse(text))
-    const v = validateConcepts([...accepted.map(a => ({ ...a, pattern_keys: a.inputs.pattern_keys })), ...fresh], src, patterns, { count })
+    const v = validateConcepts([...accepted.map(a => ({ ...a, pattern_keys: a.inputs.pattern_keys })), ...fresh], src, patterns, { count, leadDays: LEAD_DAYS })
     accepted = v.accepted; usedUp = v.usedUp; openPairs = v.openPairs || []; lastRejected = v.rejected; rejected.push(...v.rejected)
     console.log(`attempt ${attempt + 1}: Grok returned ${fresh.length}, ${accepted.length} accepted so far`)
+  }
+  // Top-up: when Grok stops short, build the missing ideas from open real pairs (a venue they played, its usual night,
+  // at least LEAD_DAYS out) and let Grok fill only the title, themes, references and why.
+  if (accepted.length < count) {
+    const sk = topUpSkeletons(openPairs, patterns, accepted, count - accepted.length, { leadDays: LEAD_DAYS })
+    if (sk.length) {
+      const before = accepted.length
+      try {
+        const f = await fillTopUp({ skeletons: sk, accepted, src, patterns, callGrok: makeGrok({ key: apiKey }), model, count, leadDays: LEAD_DAYS, timeoutMs: 300_000 })
+        accepted = f.accepted; rejected.push(...f.rejected)
+        console.log(`top-up: ${sk.length} skeletons, ${accepted.length - before} accepted`)
+      } catch (e) { console.log(`top-up skipped: ${String(e?.message || e).slice(0, 160)}`) }
+    }
   }
   console.log(`Grok ${model}: ${((Date.now() - t0) / 1000).toFixed(0)}s, accepted ${accepted.length}, rejected ${rejected.length}`)
   for (const r of rejected) console.log(`  rejected "${r.title}": ${r.problems.join('; ')}`)

@@ -9,6 +9,8 @@ const DAY = 86400000
 export const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 export const GENERIC_VENUE = /^(the venue|tba|tbd|unknown)$/i
 export const HOST_CREW = 'High Energy Sound'
+// generated dates are at least this many days out (time to book, design and promote); a date the admin gives is exempt
+export const LEAD_DAYS = 14
 const PERFORMER_TYPES = new Set(['dj', 'artist', 'sound_system', 'host', 'singer', 'mc', 'live_band', 'rapper'])
 
 // ---- dates ----
@@ -298,7 +300,8 @@ export function promptPayload(p) {
 
 
 // `avoid` (follow-up calls): concepts already accepted and people already used up, so Grok fills the gaps instead of repeating itself.
-export function buildIdeaRequest(patterns, { count = 12, model = DEFAULT_MODEL, avoid = null } = {}) {
+export function buildIdeaRequest(patterns, { count = 12, model = DEFAULT_MODEL, avoid = null, leadDays = 0 } = {}) {
+  const earliest = addDays(patterns.today, Math.max(1, leadDays))
   const avoidText = avoid ? `\nALREADY ACCEPTED (do not repeat these titles, dates at the same venue, or nights): ${JSON.stringify(avoid.accepted || [])}
 DO NOT USE these people (already in 3 concepts): ${JSON.stringify(avoid.usedUp || [])}
 Lineups still available (real pairs that fit the caps; build concepts around these): ${JSON.stringify(avoid.openPairs || [])}
@@ -308,7 +311,7 @@ From the PATTERNS below (computed from the real event history) pitch ${count} co
 
 Rules:
 - Use ONLY ids that appear in the PATTERNS: venue_id from a venue in the data, lineup = 2 to 5 person ids from the data, style_refs = 3 to 5 ids from style_refs. Never invent a person, venue, flyer or id.
-- idea_date: a real upcoming date (YYYY-MM-DD) after ${patterns.today} and within the horizon, on a sensible night (match the venue's usual days, the series' usual day, or the holiday).
+- idea_date: a real upcoming date (YYYY-MM-DD) on or after ${earliest}${leadDays ? ` (at least ${leadDays} days out, to leave time to book and promote)` : ''} and within the horizon, on a sensible night (match the venue's usual days, the series' usual day, or the holiday).
 - Pick style_refs whose themes, venue or designer match the concept (3 to 5 of them).
 - why: 1-2 plain sentences that cite the real counts from the patterns (e.g. "DJ A and DJ B have shared 6 lineups, 4 of them at Venue X"). Do not state any number that is not in the patterns. If you say "M at Venue", Venue must be the concept's own venue.
 - pattern_source: the main pattern used; pattern_keys: the "key" values of the patterns you used.
@@ -406,14 +409,23 @@ export function factualWhy(lineup, venue_id, src, today) {
 }
 
 // Validate Grok's concepts against the real data. Unknown ids are dropped; a concept without a valid venue, at least 2 real people,
-// a date in the horizon or a why is rejected. Style refs are topped up from matching described flyers when fewer than 2 survive.
-export function validateConcepts(concepts, src, patterns, { count = 12, maxUses = 3 } = {}) {
+// a date in the window or a why is rejected. Style refs are topped up from matching described flyers when fewer than 3 survive.
+//
+// Options
+//   count / maxUses   batch size and the per-person cap (High Energy Sound included; HES also at most half a batch)
+//   caps              false for a single seeded idea: no per-person / repeated-lineup caps
+//   leadDays          generated dates must be at least this many days out (LEAD_DAYS = 14); a date the admin gave is exempt
+//   repairWhy         a why with a wrong or missing count is replaced by factualWhy() instead of rejecting the concept
+//   avoidTitles       titles of ideas already on the board (new / saved): a concept may not reuse them
+// Per concept, `c._lock` (from a seed, see normalizeSeed) holds the fields the admin gave. They are copied over Grok's values and
+// always respected: a soft rule they break (unusual night for the venue, reused title, holiday word on another date, ...) becomes a
+// warning on the idea instead of a rejection. Hard rules (real ids, date not in the past) still apply.
+export function validateConcepts(concepts, src, patterns, { count = 12, maxUses = 3, caps = true, leadDays = 0, repairWhy = false, avoidTitles = [] } = {}) {
   const people = new Map((src.people || []).filter(p => usableName(p.name)).map(p => [p.id, p]))
   const venues = new Map((src.venues || []).map(v => [v.id, v]))
   const venueByName = new Map((src.venues || []).map(v => [String(v.name).toLowerCase().trim(), v.id]))
   const styleIds = new Set(patterns.styleRefs.map(s => s.event_id))
   const pastTitles = patterns.pastTitles || []
-  const recentFrom = addDays(patterns.today, -30)
   const brands = patterns.otherBrands || []
   const hesIds = new Set([...people.values()].filter(x => /high\s*energy/i.test(x.name || '')).map(x => x.id))
   const hesMax = Math.max(1, Math.floor(count / 2))
@@ -421,24 +433,43 @@ export function validateConcepts(concepts, src, patterns, { count = 12, maxUses 
   const allPatterns = [...patterns.pairs, ...patterns.venueFit, ...patterns.recurring, ...patterns.seasonal]
   const byKey = new Map(allPatterns.map(x => [x.key, x]))
   const end = addDays(patterns.today, patterns.horizon)
+  const tomorrow = addDays(patterns.today, 1)
+  const leadMin = addDays(patterns.today, Math.max(1, leadDays))
   const accepted = [], rejected = [], seen = new Set(), uses = new Map(), lineupsUsed = new Set(), acceptedTitles = []
+  const boardTitles = (avoidTitles || []).filter(Boolean)
   for (const c of Array.isArray(concepts) ? concepts : []) {
-    const problems = []
+    const lk = c?._lock || null
+    const problems = [], warnings = []
+    // a soft rule broken because of a field the admin gave is a warning; otherwise the concept is rejected
+    const soft = (msg, byAdmin) => (byAdmin ? warnings : problems).push(msg)
+    const dateLocked = !!(lk && (lk.date || lk.date_from || lk.date_to || lk.weekday != null))
     let noCount = false
-    const title = clean(c?.title, 140)
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(c?.idea_date || '') ? c.idea_date : null
+    const title = clean(lk?.title || c?.title, 140)
+    let date = lk?.date || (/^\d{4}-\d{2}-\d{2}$/.test(c?.idea_date || '') ? c.idea_date : null)
     if (!title) problems.push('no title')
-    if (!date || date <= patterns.today || date > end) problems.push(`date ${c?.idea_date} outside ${patterns.today}..${end}`)
-    const venue_id = UUID.test(c?.venue_id || '') && venues.has(c.venue_id) ? c.venue_id : null
-    if (!venue_id) problems.push(`unknown venue ${c?.venue_id}`)
-    const lineupIn = Array.isArray(c?.lineup) ? c.lineup : []
+    if (lk?.date) {
+      if (date <= patterns.today) problems.push(`date ${date} is not in the future`)
+    } else {
+      let lo = leadMin, hi = end
+      if (lk?.date_from || lk?.date_to) {
+        const f = lk.date_from || tomorrow, t = lk.date_to || addDays(f, 60)
+        hi = t; lo = f > leadMin ? f : (t >= leadMin ? leadMin : (f > tomorrow ? f : tomorrow))
+      }
+      if (!date || date < lo || date > hi) problems.push(`date ${c?.idea_date} outside ${lo}..${hi}${lo === leadMin && leadDays ? ` (at least ${leadDays} days out)` : ''}`)
+      if (date && lk?.weekday != null && dowOf(date) !== lk.weekday) problems.push(`date ${date} is not a ${DOW[lk.weekday]}`)
+    }
+    const venue_id = lk?.venue_id || (UUID.test(c?.venue_id || '') && venues.has(c.venue_id) ? c.venue_id : null)
+    if (!venue_id || !venues.has(venue_id)) problems.push(`unknown venue ${c?.venue_id}`)
+    const lineupIn = [...(lk?.people || []), ...(Array.isArray(c?.lineup) ? c.lineup : [])]
     const lineup = [...new Set(lineupIn.filter(id => UUID.test(id) && people.has(id)))].slice(0, 6)
     const droppedPeople = lineupIn.filter(id => !lineup.includes(id))
-    if (lineup.length < 2) problems.push('fewer than 2 real people')
+    if (lineup.length < (lk?.people?.length ? 1 : 2)) problems.push(lk?.people?.length ? 'no real people' : 'fewer than 2 real people')
+    if (lk?.people?.some(id => !lineup.includes(id))) problems.push('a person the admin picked is missing')
     const why = clean(c?.why, 600)
+    const whyProblems = []
     if (!why) problems.push('no why')
     else {
-      problems.push(...checkPairClaims(why, src, patterns.today))
+      whyProblems.push(...checkPairClaims(why, src, patterns.today))
       let wy = why.replace(/\d{4}-\d{2}-\d{2}/g, ' ')
       const strip = [...venueByName.keys(), ...[...people.values()].map(x => String(x.name).toLowerCase())].filter(n => /\d/.test(n)).sort((a, b) => b.length - a.length)
       for (const n of strip) wy = wy.toLowerCase().split(n).join(' ')
@@ -448,58 +479,71 @@ export function validateConcepts(concepts, src, patterns, { count = 12, maxUses 
       for (const x of people.values()) {
         const n = String(x.name).toLowerCase().trim()
         if (n.length < 4 || inLineup.has(x.id) || venueByName.has(n)) continue
-        if (new RegExp(`(^|[^a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(wl)) { problems.push(`why names ${x.name}, who is not in this lineup`); break }
+        if (new RegExp(`(^|[^a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(wl)) { whyProblems.push(`why names ${x.name}, who is not in this lineup`); break }
+      }
+      // venue-consistent why: every venue named in the why must be the concept's venue
+      if (venue_id) {
+        const own = String(venues.get(venue_id)?.name || '').toLowerCase()
+        for (const [vn, vid] of venueByName) {
+          if (vn.length < 4 || GENERIC_VENUE.test(vn) || vid === venue_id || !wl.includes(vn)) continue
+          // "876 Exclusive" inside "876 Exclusive Cultural Com." is the concept's own venue, not another one
+          if (own.includes(vn) && wl.split(own).join(' ').indexOf(vn) < 0) continue
+          whyProblems.push(`why mentions ${vn}, but the concept is at ${venues.get(venue_id)?.name}`); break
+        }
       }
     }
     const dup = `${date}|${venue_id}`
     if (seen.has(dup)) problems.push('same date and venue as another concept')
-    if (date && venue_id) {
+    if (date && venue_id && venues.has(venue_id)) {
       const nearHoliday = SEASONS.filter(x => !x.zodiac).some(x => Math.abs(ymdToMs(x.date(Number(date.slice(0, 4)))) - ymdToMs(date)) <= 2 * DAY)
       for (const x of SEASONS.filter(x => !x.zodiac && x.key !== 'white_party')) {
         if (!x.re.test(title)) continue
         const yrs = [Number(date.slice(0, 4)) - 1, Number(date.slice(0, 4)), Number(date.slice(0, 4)) + 1]
-        if (!yrs.some(y => { const d = (ymdToMs(x.date(y)) - ymdToMs(date)) / DAY; return d >= -3 && d <= 10 })) problems.push(`title says ${x.label} but the date is ${date}`)
+        if (!yrs.some(y => { const d = (ymdToMs(x.date(y)) - ymdToMs(date)) / DAY; return d >= -3 && d <= 10 })) soft(`title says ${x.label} but the date is ${date}`, !!(lk?.title && dateLocked))
       }
       const days = patterns.venueDays?.[venue_id] || []
-      if ((patterns.venueCounts?.[venue_id] || 0) >= 3 && !days.includes(DOW[dowOf(date)]) && !nearHoliday) problems.push(`${venues.get(venue_id)?.name} has never hosted on a ${DOW[dowOf(date)]}`)
+      if ((patterns.venueCounts?.[venue_id] || 0) >= 3 && !days.includes(DOW[dowOf(date)]) && !nearHoliday) soft(`${venues.get(venue_id)?.name} has never hosted on a ${DOW[dowOf(date)]}`, !!(lk?.venue_id && dateLocked))
       const months = patterns.venueMonths?.[venue_id] || []
       // a summer-only venue (patio, boat, park: every past event April-October) is not pitched for November-March
       const mo = Number(date.slice(5, 7))
       if (months.length >= 1 && (patterns.venueCounts?.[venue_id] || 0) >= 2 && months.every(m => m >= 4 && m <= 10) && (mo >= 11 || mo <= 3))
-        problems.push(`${venues.get(venue_id)?.name} only hosts in the warm months (${months.join(', ')})`)
+        soft(`${venues.get(venue_id)?.name} only hosts in the warm months (${months.join(', ')})`, !!(lk?.venue_id && dateLocked))
     }
     const named = DOW.filter(d => new RegExp(`\\b${d}s?\\b|\\b${d.slice(0, 3)}\\b`, 'i').test(title.replace(/fridayz/i, 'Friday')))
-    if (date && named.length && !named.includes(DOW[dowOf(date)])) problems.push(`title says ${named.join('/')} but ${date} is a ${DOW[dowOf(date)]}`)
-    for (const yy of title.match(/\b20\d\d\b/g) || []) if (date && ![Number(date.slice(0, 4)), Number(date.slice(0, 4)) + 1].includes(Number(yy))) problems.push(`title year ${yy} does not fit ${date}`)
-    const over = lineup.filter(id => (uses.get(id) || 0) >= maxUses)
-    if (over.length) problems.push(`${over.map(id => people.get(id)?.name).join(', ')} already in ${maxUses} concepts`)
+    if (date && named.length && !named.includes(DOW[dowOf(date)])) soft(`title says ${named.join('/')} but ${date} is a ${DOW[dowOf(date)]}`, !!(lk?.title && dateLocked))
+    for (const yy of title.match(/\b20\d\d\b/g) || []) if (date && ![Number(date.slice(0, 4)), Number(date.slice(0, 4)) + 1].includes(Number(yy))) soft(`title year ${yy} does not fit ${date}`, !!(lk?.title && dateLocked))
     const hasHes = lineup.some(id => hesIds.has(id))
-    if (hasHes && hesCount >= hesMax) problems.push(`High Energy Sound already in ${hesCount} concepts (max ${hesMax}, half)`)
-    // fresh titles: not a past title (fuzzy; this also covers nights that ran in the last 30 days), not another promoter's brand
+    if (caps) {
+      const over = lineup.filter(id => (uses.get(id) || 0) >= maxUses)
+      if (over.length) problems.push(`${over.map(id => people.get(id)?.name).join(', ')} already in ${maxUses} concepts`)
+      if (hasHes && hesCount >= hesMax) problems.push(`High Energy Sound already in ${hesCount} concepts (max ${hesMax}, half)`)
+    }
+    // fresh titles: not a past title (fuzzy; this also covers nights that ran in the last 30 days), not another promoter's brand,
+    // not an idea already on the board
     if (title) {
       const tk = titleTokens(title)
       const same = pastTitles.find(t => titlesSimilar(tk, new Set(t.tokens)))
-      if (same) problems.push(`title reuses the past event "${same.title}"`)
+      if (same) soft(`title reuses the past event "${same.title}"`, !!lk?.title)
       const fr = titleKey(title)
       const brand = brands.find(b => b.family === fr || (b.family.length >= 4 && fr.includes(b.family)) || titlesSimilar(tk, titleTokens(b.family)))
-      if (brand) problems.push(`"${brand.family}" is ${brand.promoter || 'another promoter'}'s brand`)
-    }
-    // venue-consistent why: every venue named in the why must be the concept's venue
-    if (venue_id && why) {
-      const wl = why.toLowerCase()
-      const own = String(venues.get(venue_id)?.name || '').toLowerCase()
-      for (const [vn, vid] of venueByName) {
-        if (vn.length < 4 || GENERIC_VENUE.test(vn) || vid === venue_id || !wl.includes(vn)) continue
-        // "876 Exclusive" inside "876 Exclusive Cultural Com." is the concept's own venue, not another one
-        if (own.includes(vn) && wl.split(own).join(' ').indexOf(vn) < 0) continue
-        problems.push(`why mentions ${vn}, but the concept is at ${venues.get(venue_id)?.name}`); break
-      }
+      if (brand) soft(`"${brand.family}" is ${brand.promoter || 'another promoter'}'s brand`, !!lk?.title)
+      const board = boardTitles.find(t => titlesSimilar(title, t))
+      if (board) soft(`title is close to the idea "${board}" already on the board`, !!lk?.title)
     }
     const lineupKey = [...lineup].sort().join(',')
-    if (lineupsUsed.has(lineupKey)) problems.push('same lineup as another concept')
+    if (caps && lineupsUsed.has(lineupKey)) problems.push('same lineup as another concept')
     if (acceptedTitles.some(t => titlesSimilar(title, t))) problems.push('title too similar to another concept')
+    // why: wrong counts, other people or another venue -> rebuilt from the real history when allowed
+    let whyFinal = why, whyRewritten = false
+    if (why && (whyProblems.length || noCount)) {
+      const fw = (repairWhy || noCount) ? factualWhy(lineup, venue_id, src, patterns.today) : null
+      if (fw) { whyFinal = fw; whyRewritten = true }
+      else if (whyProblems.length) problems.push(...whyProblems)
+      else if (lk) warnings.push('no shared history in the data for this lineup at this venue')
+      else problems.push('why cites no real count and the data has none for this lineup')
+    }
     if (problems.length) { rejected.push({ title, problems }); continue }
-    const themes = tags(c.themes, 5), vibe = tags(c.vibe, 4)
+    const themes = [...new Set([...(lk?.themes || []), ...tags(c.themes, 5)])].slice(0, 6), vibe = tags(c.vibe, 4)
     let refs = [...new Set((Array.isArray(c.style_refs) ? c.style_refs : []).filter(id => styleIds.has(id)))].slice(0, 5)
     const droppedRefs = (c.style_refs || []).filter(id => !refs.includes(id))
     // one flyer per distinct flyer title (two "AFRO ISLAND Ting" flyers are not two different references)
@@ -514,28 +558,24 @@ export function validateConcepts(concepts, src, patterns, { count = 12, maxUses 
     const ls = new Set(lineup)
     const related = [...patterns.pairs.filter(x => ls.has(x.a.id) && ls.has(x.b.id)), ...patterns.venueFit.filter(x => x.venue.id === venue_id)]
     const cited = [...new Map([...keys.map(k => byKey.get(k)), ...related].map(x => [x.key, x])).values()]
-    let whyFinal = why, whyRewritten = false
-    if (noCount) {
-      const fw = factualWhy(lineup, venue_id, src, patterns.today)
-      if (fw) { whyFinal = fw; whyRewritten = true } else problems.push('why cites no real count and the data has none for this lineup')
-    }
     const ps = ['lineup_pair', 'venue_fit', 'recurring', 'seasonal', 'mixed'].includes(c.pattern_source) ? c.pattern_source : 'mixed'
-    if (problems.length) { rejected.push({ title, problems }); continue }
     if (hasHes) hesCount++
     lineupsUsed.add(lineupKey); acceptedTitles.push(title)
     seen.add(dup)
     for (const id of lineup) uses.set(id, (uses.get(id) || 0) + 1)
-    accepted.push({ title, idea_date: date, day_of_week: dowOf(date), venue_id, lineup, themes, vibe, style_refs: refs, why: whyFinal, pattern_source: ps,
-      inputs: { pattern_keys: keys, patterns: cited, dropped_people: droppedPeople, dropped_style_refs: droppedRefs, ...(whyRewritten ? { grok_why: why } : {}) } })
+    const inputs = { pattern_keys: keys, patterns: cited, dropped_people: droppedPeople, dropped_style_refs: droppedRefs, ...(whyRewritten ? { grok_why: why } : {}) }
+    if (warnings.length) inputs.warnings = warnings
+    if (lk) inputs.locked = Object.keys(lk).filter(k => k !== 'source' && lk[k] != null && !(Array.isArray(lk[k]) && !lk[k].length))
+    accepted.push({ title, idea_date: date, day_of_week: dowOf(date), venue_id, lineup, themes, vibe, style_refs: refs, why: whyFinal, pattern_source: ps, inputs })
     if (accepted.length >= count) break
   }
-  const usedUp = [...uses.entries()].filter(([id, n]) => n >= maxUses).map(([id]) => ({ id, name: people.get(id)?.name }))
   // real pairs whose two people are both still under the per-person cap (and HES under its share), for follow-up calls
   const usedPairs = new Set()
   for (const a of accepted) for (let i = 0; i < a.lineup.length; i++) for (let j = i + 1; j < a.lineup.length; j++) usedPairs.add([a.lineup[i], a.lineup[j]].sort().join(','))
   const openPairs = patterns.pairs.filter(x => (uses.get(x.a.id) || 0) < maxUses && (uses.get(x.b.id) || 0) < maxUses
       && !(hesCount >= hesMax && (hesIds.has(x.a.id) || hesIds.has(x.b.id))) && !usedPairs.has([x.a.id, x.b.id].sort().join(',')))
     .slice(0, 12).map(x => ({ a: x.a.name, a_id: x.a.id, b: x.b.name, b_id: x.b.id, shared: x.shared, venues: (x.top_venues || []).slice(0, 2).map(v => ({ id: v.id, name: v.name })) }))
+  const usedUp = [...uses.entries()].filter(([id, n]) => n >= maxUses).map(([id]) => ({ id, name: people.get(id)?.name }))
   return { accepted, rejected, usedUp, hesCount, openPairs }
 }
 

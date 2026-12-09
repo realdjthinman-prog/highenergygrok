@@ -30,10 +30,42 @@ export function ideaPatch(idea, form) {
 
 export const splitTags = (s) => [...new Set((Array.isArray(s) ? s : String(s || '').split(',')).map(t => String(t).trim().toLowerCase()).filter(Boolean))].slice(0, 6)
 
-// people picker: match by name, skip people already in the lineup
+// people picker: match by name or alias, skip people already in the lineup
 export function searchPeople(people, q, exclude = [], n = 8) {
   const t = String(q || '').trim().toLowerCase()
   if (t.length < 2) return []
   const ex = new Set(exclude)
-  return (people || []).filter(p => !ex.has(p.id) && String(p.name || '').toLowerCase().includes(t)).slice(0, n)
+  const hit = (p) => String(p.name || '').toLowerCase().includes(t) || (p.aliases || []).some(a => String(a).toLowerCase().includes(t))
+  return (people || []).filter(p => !ex.has(p.id) && hit(p)).slice(0, n)
 }
+
+export const PERSON_TYPES = [['dj', 'DJ'], ['mc', 'MC'], ['singer', 'Singer'], ['rapper', 'Rapper'], ['live_band', 'Live band'], ['sound_system', 'Sound system'], ['artist', 'Artist'], ['host', 'Host']]
+
+// Seed form -> the body for /api/admin/ideas?action=seed. Every field is optional; empty ones are left out so Grok fills them.
+export function seedBody(form) {
+  const f = form || {}
+  const b = {}
+  if ((f.description || '').trim()) b.description = f.description.trim().slice(0, 600)
+  if ((f.title || '').trim()) b.title = f.title.trim().slice(0, 140)
+  if (f.dateMode === 'exact' && f.date) b.date = f.date
+  if (f.dateMode === 'range' && (f.date_from || f.date_to)) { if (f.date_from) b.date_from = f.date_from; if (f.date_to) b.date_to = f.date_to }
+  if (f.dateMode === 'weekday' && f.weekday !== '' && f.weekday != null) b.weekday = Number(f.weekday)
+  if (f.venue_id) b.venue_id = f.venue_id
+  if ((f.people || []).length) b.people = f.people.map(p => p.id)
+  const themes = splitTags(f.themes)
+  if (themes.length) b.themes = themes
+  return b
+}
+
+export function seedErrorText(e) {
+  if (e?.status === 401) return 'Sign in again, then retry.'
+  if (e?.status === 403) return 'Only an admin can do that.'
+  if (e?.code === 'not_configured') return 'Idea generation is not set up on the server yet (XAI_API_KEY).'
+  if (e?.code === 'network') return 'Network problem. Try again.'
+  if (e?.status === 504 || e?.status === 502) return 'Grok did not answer in time. Try again.'
+  if (e?.message && (e.status === 400 || e.status === 422)) return e.message
+  return 'Something went wrong. Try again.'
+}
+
+// Human text for the add-person / add-venue result.
+export const nearText = (cands) => (cands || []).slice(0, 3).map(c => c.name + (c.city ? ` (${c.city})` : '')).join(', ')

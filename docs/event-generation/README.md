@@ -72,3 +72,42 @@ Per idea: take the 2-5 `style_refs` flyers (and their `flyer_styles` palette / l
 - Style refs: one flyer per distinct flyer title (two "AFRO ISLAND Ting" flyers count as one reference).
 - Venue check: "876 Exclusive" written inside "876 Exclusive Cultural Com." is the concept's own venue, not another one.
 - Other-promoter brands: HES being on the lineup of a brand does not make it ours; only a promoter credit to High Energy Sound does.
+
+# Phase A: seeded ideas, inline add, lead time, batch top-up (2026-12-09)
+
+**Seeded ideas.** On /admin/ideas, **+ New idea** opens a form where every field is optional: description, title, date (exact, range or weekday), venue, DJs/entertainers and themes. `POST /api/admin/ideas?action=seed` fills in the rest with Grok from the same real-data patterns and runs the same checks (`validateConcepts`): real ids only, recounted claims, venue-night fit, a fresh title, 3-5 style refs from the last 2 years. Fields the admin gave, or that were parsed exactly from the description (venue or person name/alias, month/day, weekday, theme words), are **locked**: they are copied over Grok's values and are never the reason for a rejection. A soft rule broken by a locked field shows as a warning on the card. Hard rules still apply: real ids, a future date, locked people in the lineup. With no input at all it returns one good idea. The result is saved as **New** and opens in the editor. Code: `api/_lib/ideaSeed.js` (`parseSeedText`, `normalizeSeed`, `generateSeeded`), `api/_lib/grok.js`.
+
+**Generate 3.** `POST /api/admin/ideas?action=batch` (count 1-4) makes one Grok call, then one top-up call if time is left (the function's maxDuration is 60 s; one call takes about 15-25 s).
+
+**Top-up** (web batch and `scripts/generate_event_ideas.mjs`). When Grok stops short, skeletons are built from real open pairs: a venue the pair played, on its usual night, at least 14 days out. Grok then fills only the title, themes, refs and why. A skeleton that fails only on its title gets an "A x B" working title.
+
+**Lead time.** Generated dates are at least `LEAD_DAYS` = 14 days out. A date the admin gives is used as given.
+
+**Inline add (editor and seed form).** "+ New: <name>" with a type in the people picker, and "+ New venue…" (name, street address, city) in the venue select. Both go through admin-only RPCs:
+- `admin_create_idea_person(name, type, force)`
+- `admin_create_idea_venue(name, address, city, state, force)`
+
+Each returns one of three statuses:
+- `exists`: an exact name or alias match. The existing record is picked and nothing is created.
+- `near`: a similar name (match_person / match_venue plus a trigram pass). The UI shows "Did you mean…" and "Create anyway".
+- `created`: a new record, made the way the app makes them (people: roles {entertainer}, unverified; venues: parse_address, America/Detroit for MI), with source `admin_ideas` and an `admin_audit_log` row.
+
+**One function for every idea action.** `api/admin/ideas.js` takes `?action=`. Flyer and publish will be added here as actions, not as new functions. Vercel functions: 10 of the Hobby limit of 12.
+
+**Auth.** Bearer token → `userFromToken` → `he_is_admin()` as that user. Every RPC runs as the user, and the `admin_*` RPCs re-check `he_require_admin`. No service role key is needed.
+
+**SQL.** `supabase/migrations/20261227000000_event_ideas_seed.sql` (applied to prod on 2026-12-09; undo: `supabase/deploy/event-generation/event_ideas_seed_undo.sql`) adds:
+- `admin_insert_event_idea`
+- `admin_create_idea_person`
+- `admin_create_idea_venue`
+- a wider `admin_event_idea_options`: venue address and aliases; people aliases; performers with 0 events.
+
+## What merging feat/event-generation puts live
+- `/admin/ideas` (admins only) and its link from Profile: idea cards with Save, Dismiss and Edit; New idea; Generate 3; warnings and "Your details kept" on cards; inline add of a DJ/entertainer or venue.
+- `api/admin/ideas.js`: the 10th Vercel function, with `maxDuration` 60 in vercel.json.
+- No database step: every migration on this branch is already applied to prod. The ideas tables and RPCs are admin-only.
+
+## Vercel env (Production)
+- `XAI_API_KEY` (or `GROK_API_KEY`): required for New idea and Generate 3. Without it the route answers 503 `not_configured`. The social import already reads the same name, so it may be set already.
+- `GROK_MODEL` (optional; default `grok-4.3`).
+- `SUPABASE_URL` and the anon key: already used by the other functions. No service role key.
