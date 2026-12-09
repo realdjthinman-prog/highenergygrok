@@ -117,7 +117,8 @@ const dims = async (b) => { const m = await sharp(b).metadata(); return [m.width
 // ── connect asks for the publish permissions only with META_SHARE_ENABLED ──
 {
   const off = new URL(authorizeUrl(importEnv({ ...ENV, META_SHARE_ENABLED: '' }), { provider: 'facebook', state: 's' }))
-  assert.ok(!off.searchParams.get('scope').includes('pages_manage_posts') && !off.searchParams.has('auth_type'), 'import only')
+  assert.ok(!off.searchParams.get('scope').includes('pages_manage_posts'), 'import only scopes')
+  assert.equal(off.searchParams.get('auth_type'), 'rerequest', 'rerequest on every connect (as the original site)')
   const on = new URL(authorizeUrl(importEnv(ENV), { provider: 'facebook', state: 's' }))
   assert.ok(on.searchParams.get('scope').includes('pages_manage_posts') && on.searchParams.get('scope').includes('instagram_content_publish'))
   assert.ok(on.searchParams.get('scope').includes('pages_show_list'), 'import permissions kept')

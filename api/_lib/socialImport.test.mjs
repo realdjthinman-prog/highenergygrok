@@ -41,6 +41,8 @@ const now = 1_800_000_000_000
   assert.equal(u.searchParams.get('scope'), FB_SCOPES.join(',')); assert.equal(u.searchParams.get('state'), 'S'); assert.equal(u.searchParams.get('response_type'), 'code')
   const u2 = new URL(authorizeUrl({ ...cfg, configId: '999' }, { provider: 'facebook', state: 'S' }))
   assert.equal(u2.searchParams.get('config_id'), '999'); assert.equal(u2.searchParams.get('scope'), null, 'config_id replaces scope (Login for Business)')
+  assert.equal(u.searchParams.get('auth_type'), 'rerequest', 'Facebook shows the Page selection again (as the original site)')
+  assert.equal(u2.searchParams.get('auth_type'), 'rerequest', 'also with config_id')
   const u3 = new URL(authorizeUrl({ ...cfg, igAppId: '77' }, { provider: 'instagram', state: 'S' }))
   assert.equal(u3.origin + u3.pathname, 'https://www.instagram.com/oauth/authorize'); assert.equal(u3.searchParams.get('scope'), 'instagram_business_basic')
   const sep = importEnv({ META_APP_ID: '1', META_APP_SECRET: 'old', META_IMPORT_APP_ID: '2', META_IMPORT_APP_SECRET: 'new' })

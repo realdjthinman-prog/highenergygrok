@@ -144,7 +144,9 @@ export function authorizeUrl(cfg, { provider, state }) {
   // classic scope otherwise. rerequest: someone who declined a permission before (e.g. connected for import only) is asked again.
   if (cfg.configId) u.searchParams.set('config_id', cfg.configId)
   else u.searchParams.set('scope', fbScopes(cfg).join(','))
-  if (cfg.shareEnabled) u.searchParams.set('auth_type', 'rerequest')
+  // As the original site did: show the permission + Page / Instagram / publish selection screens again on every connect, so a Page
+  // or permission that was not granted to this app before (e.g. connected for import only) can be granted now.
+  u.searchParams.set('auth_type', 'rerequest')
   return u.toString()
 }
 

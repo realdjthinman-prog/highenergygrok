@@ -222,7 +222,8 @@ const actions = {
       const missing = (d.missing || []).filter(x => /^[a-z_]+$/.test(x))
       ctx.log({ callback_no_pages: v.userId, granted: d.granted || got.scopes || [], declined: d.declined || [], me_accounts: d.me_accounts ?? null,
                 businesses: d.businesses ?? null, business_pages: d.business_pages ?? null, pages_found: d.pages_found ?? null,
-                pages_without_token: d.pages_without_token ?? null, page_token_lookups: d.page_token_lookups ?? null,
+                pages_without_token: d.pages_without_token ?? null, page_token_lookups: d.page_token_lookups ?? null, granular: d.granular || {}, granular_page_targets: d.granular_page_targets ?? null, granular_page_lookups: d.granular_page_lookups ?? 0,
+                granular_business_targets: d.granular_business_targets ?? null, businesses_from_granular: d.businesses_from_granular ?? 0,
                 ...(d.lookup_errors?.length ? { lookup_errors: d.lookup_errors } : {}) })
       return back({ error: 'no_pages', ...(missing.length ? { missing: missing.join(',') } : {}) })
     }
