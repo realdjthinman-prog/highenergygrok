@@ -98,7 +98,7 @@ export default function TierPickerSheet({ ev, onClose }) {
           <div className="mt-3 flex gap-2.5">
             {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
             {canReserve && (door
-              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
+              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve Only</GoldButton>
               : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
           </div>
         )}
