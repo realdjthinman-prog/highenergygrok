@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { SearchIcon, CloseIcon } from './Icons'
+import DateChips from './DateChips'
 import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventSearch'
 
 // The events search, in the top bar. Closed: a Search icon on the right. Open: the whole bar becomes a close button
@@ -24,7 +25,7 @@ export function SearchField() {
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-foreground">
         <CloseIcon width="20" height="20" />
       </button>
-      <form role="search" className="relative min-w-0 max-w-xl flex-1" onSubmit={(e) => { e.preventDefault(); input.current?.blur() }}>
+      <form role="search" className="relative min-w-0 max-w-md flex-1" onSubmit={(e) => { e.preventDefault(); input.current?.blur() }}>
         <SearchIcon className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" width="16" height="16" />
         <input
           ref={input}
@@ -44,6 +45,8 @@ export function SearchField() {
           </button>
         )}
       </form>
+      {/* Same row as the field, so nothing hangs over the page below (its sticky date bar sits above a dropdown). */}
+      <DateChips className="ml-2 shrink-0 flex-nowrap" />
     </div>
   )
 }

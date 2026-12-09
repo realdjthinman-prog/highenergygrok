@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import DateChips from './DateChips'
 import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventSearch'
 import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon } from './Icons'
 import { useAuth } from '../lib/auth'
@@ -84,6 +85,7 @@ function SearchPanel({ onClosed }) {
           <CloseIcon width="18" height="18" />
         </button>
       </form>
+      <DateChips className="px-3 pb-3 pt-0.5" />
     </div>
   )
 }
