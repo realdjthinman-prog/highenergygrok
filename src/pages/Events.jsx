@@ -132,7 +132,7 @@ export default function Events() {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <EventsTopControls />
         {shown.length === 0 ? (
-          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No events match “{query.trim()}”.</p>
+          <p className="px-4 py-10 pt-32 text-center text-sm text-muted-foreground md:pt-10">No events match “{query.trim()}”.</p>
         ) : (
           <EventSwiper key={`${epoch}:${q}`} events={filtered} focusId={q ? null : focusId} onEventChanged={onEventChanged} />
         )}
