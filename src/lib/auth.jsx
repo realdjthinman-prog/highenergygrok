@@ -73,8 +73,8 @@ export function AuthProvider({ children }) {
     async signInWithPassword(email, password) {
       await signInWithPasswordCall(supabase, email, password)
     },
-    async signUp(email, password) {
-      return signUpWithPasswordCall(supabase, email, password, window.location.origin)
+    async signUp(email, password, next) {
+      return signUpWithPasswordCall(supabase, email, password, window.location.origin, next)
     },
     async resetPassword(email) {
       await requestPasswordResetCall(supabase, email, window.location.origin)

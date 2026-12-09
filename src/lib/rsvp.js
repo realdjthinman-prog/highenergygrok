@@ -56,7 +56,7 @@ export const capacityLine = (cap, guests) => (cap ? `${guests} of ${cap} spots t
 
 // Error -> text for the guest. The API's own message is already plain; the rest are network / server problems.
 export function reserveErrorText(code, message) {
-  if (['validation', 'conflict', 'closed', 'full', 'not_found'].includes(code) && message) return message
+  if (['validation', 'conflict', 'closed', 'full', 'not_found', 'unauthorized'].includes(code) && message) return message
   return 'Could not reserve right now. Please try again.'
 }
 
@@ -65,3 +65,11 @@ export function reserveErrorText(code, message) {
 export const PERK_MAX = 120
 export const perkText = (v) => (typeof v === 'string' ? v.trim().slice(0, PERK_MAX) : '')
 export const validatePerk = (v) => (String(v ?? '').trim().length > PERK_MAX ? `Keep it under ${PERK_MAX} characters` : '')
+
+// What to put in the reserve form from the signed-in account: the name only when the account has a real one (full_name / name in
+// user_metadata; never the email), and the account email.
+export function accountPrefill(user) {
+  const meta = user?.user_metadata || {}
+  const name = String(meta.full_name || meta.name || '').trim()
+  return { name: name.length <= 120 ? name : '', email: String(user?.email || '').trim() }
+}

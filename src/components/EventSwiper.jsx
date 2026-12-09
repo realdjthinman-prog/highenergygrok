@@ -390,7 +390,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
               if (menuOpen && !e.target.closest?.('[data-share-wrap]')) closeShare()
               if (ticketOpen && !e.target.closest?.('[data-ticket-wrap]')) closeTickets()
             }}>
-            <div className="relative flex min-w-0 flex-1" data-share-wrap="">
+            <div className={`relative flex min-w-0 ${actUpcoming && actTicket.show && (actTicket.pillText || '').length > 16 ? 'flex-[0.8]' : 'flex-1'}`} data-share-wrap="">
               <button ref={shareBtnRef} type="button" onPointerDown={(e) => { if (!menuOpen) e.preventDefault() }} onClick={toggleShare} aria-expanded={menuOpen} aria-controls={shareMounted ? 'share-float' : undefined} aria-label="Share" data-testid="share-bar"
                 className={`${pill} fill-pill-gold w-full ${shareMounted ? 'fill-pill-open' : ''} ${!cueSeen ? 'anim-share-cue' : ''}`}>
                 <ShareIcon width="28" height="28" />
@@ -421,15 +421,18 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
               </Link>
             )}
             {actUpcoming && actTicket.show && (() => {
-              const label = actTicket.label
               const isRsvp = actTicket.mode === 'rsvp'
-              const aria = isRsvp ? 'Reserve' : label ? `Tickets, ${label}` : 'Tickets'
-              const icon = label || isRsvp ? 22 : 28
+              const pillText = actTicket.pillText || (isRsvp ? 'RSVP' : 'Tickets')
+              const aria = isRsvp ? `Reserve, ${pillText}` : pillText
               const cls = `${pill} action-side gap-1 px-1.5 ${ticketOpen ? 'fill-pill-open' : ''} ${shareMounted ? 'share-recess' : ''}`
+              // One line when it fits; a long perk wraps onto a second line under "RSVP ·" instead of being cut off (360px screens).
+              const cut = pillText.indexOf(' · ')
+              const stack = cut >= 0 && pillText.length > 16   // short labels ("Tickets · $20") stay on one line
               const inner = <>
-                <TicketIcon width={icon} height={icon} />
-                {label ? <span className="max-w-[4.25rem] truncate text-[13px] font-semibold tabular-nums leading-none tracking-tight" data-testid="ticket-price">{label}</span> : null}
-                {isRsvp ? <span className="text-[13px] font-semibold leading-none tracking-tight" data-testid="rsvp-label">RSVP</span> : null}
+                {cut < 0 && <TicketIcon width={20} height={20} className="shrink-0" />}
+                <span className={`min-w-0 text-center font-semibold leading-tight tracking-tight ${cut < 0 ? 'text-[13px]' : 'text-[12px]'}`} data-testid={isRsvp ? 'rsvp-label' : 'ticket-price'}>
+                  {!stack ? pillText : <><span className="block">{pillText.slice(0, cut)}</span><span className="block break-words font-medium text-white/85">{pillText.slice(cut + 3)}</span></>}
+                </span>
               </>
               const isInternal = actTicket.mode === 'link' && actTicket.link.kind === 'internal'
               const isExternal = actTicket.mode === 'link' && actTicket.link.kind === 'external'

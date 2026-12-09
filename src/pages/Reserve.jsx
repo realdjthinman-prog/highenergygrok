@@ -5,6 +5,8 @@ import { eventTitle } from '../lib/text'
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { rsvpOffered, perkText, validateReserve, reserveErrorText, ticketPath } from '../lib/rsvp'
 import { reserve } from '../lib/rsvpApi'
+import { useAuth } from '../lib/auth'
+import { accountPrefill } from '../lib/rsvp'
 
 const input = 'mt-1 w-full min-h-[44px] rounded-control bg-raised px-3 text-base'
 const mine = (id) => `he-rsvp:${id}`
@@ -22,6 +24,10 @@ export default function Reserve() {
   const [error, setError] = useState('')
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const had = saved(id)
+  const { user } = useAuth()
+  // prefill from the account, without overwriting anything the guest already typed (the name stays editable)
+  const prefill = accountPrefill(user)
+  useEffect(() => { setForm(f => ({ ...f, name: f.name || prefill.name, email: f.email || prefill.email })) }, [prefill.name, prefill.email])
 
   useEffect(() => {
     let live = true

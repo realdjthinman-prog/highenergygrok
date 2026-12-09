@@ -34,7 +34,7 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
       if (mode === 'signin') {
         await auth.signInWithPassword(email, password)
       } else if (mode === 'signup') {
-        const result = await auth.signUp(email, password)
+        const result = await auth.signUp(email, password, next !== '/' ? next : undefined)
         if (result?.needsEmailConfirm) {
           setCheckBlurb(`Check ${email.trim()} to confirm your account, then come back and sign in.`)
           setMode('check-email')

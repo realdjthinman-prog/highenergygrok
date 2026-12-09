@@ -44,7 +44,7 @@ export default function App() {
         <Route path="/me/events" element={<RequireAuth title="Sign in to see your events" blurb=""><MyEvents /></RequireAuth>} />
         <Route path="/calendar" element={<EventCalendar />} />
         <Route path="/me/calendar" element={<MyCalendar />} />
-        <Route path="/reserve/:id" element={<Reserve />} />
+        <Route path="/reserve/:id" element={<RequireAuth title="Sign in to reserve" blurb="Reservations are tied to your account, so you can find your ticket again under My Tickets."><Reserve /></RequireAuth>} />
         <Route path="/ticket/:token" element={<Ticket />} />
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
