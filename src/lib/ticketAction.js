@@ -3,6 +3,7 @@ import { cleanTiers } from './tiers.js'
 import { classifyTicketHref } from './ticketLink.js'
 import { rsvpOffered, reservePath, perkText } from './rsvp.js'
 import { pillFaces } from './dealPill.js'
+import { ticketLinkWithCode } from './ticketLinkCode.js'
 
 // What the Tickets pill should do for an event (the caller still hides it on past events).
 // Tiers are what the flyer printed or the owner typed (cleanTiers). A sheet is only for 2+ tiers without in-app reservations;
@@ -10,7 +11,10 @@ import { pillFaces } from './dealPill.js'
 export function ticketAction(ev, siteOrigin = '') {
   const label = ticketPillLabel(ev)
   const tiers = cleanTiers(ev?.ticket_pricing_tiers)
-  const link = classifyTicketHref(ev?.ticket_url, siteOrigin)
+  // High Energy code (creator-entered): Eventbrite links get discount=CODE; other outside links stay as typed and the code becomes a chip.
+  const coded = ticketLinkWithCode(classifyTicketHref(ev?.ticket_url, siteOrigin), ev?.ticket_link_code, ev?.ticket_url)
+  const link = coded.link
+  const codeChip = coded.codeChip
   const hasLink = link.kind !== 'none'
   // Free reservations: only when RSVP is on for the event and there is no ticket link. Same pill.
   const rsvp = rsvpOffered(ev, siteOrigin)
@@ -28,5 +32,5 @@ export function ticketAction(ev, siteOrigin = '') {
   const pillText = rsvp ? (perk || label) : label
   // Faces for the attention animation: the flip needs both a printed price and a perk (pillFaces).
   const faces = pillFaces({ rsvp, perk, label })
-  return { show, label, mode, tiers, link, rsvp, rsvpPath: rsvp ? reservePath(ev.id) : '', pillText, priceFace: faces.price, dealFace: faces.deal, canFlip: faces.canFlip }
+  return { show, label, mode, codeChip, tiers, link, rsvp, rsvpPath: rsvp ? reservePath(ev.id) : '', pillText, priceFace: faces.price, dealFace: faces.deal, canFlip: faces.canFlip }
 }
