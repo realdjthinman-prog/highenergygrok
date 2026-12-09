@@ -88,6 +88,13 @@ export function presentScan(facts, { tz = 'America/Detroit', photo = null } = {}
     counts: facts?.counts ?? null,
     context: facts?.context ?? null,
     legacy_seats: result === 'legacy_multi' ? (facts?.legacy_seats || []) : null,
+    // v1.2: wrong_event -> the other event / link { id, kind, title, event_date, flyer_url } (flyer_url null unless it may be shown)
+    ...(result === 'wrong_event' && facts?.other?.kind ? { event: { id: facts.other.id ?? null, kind: facts.other.kind, title: facts.other.title ?? '',
+      event_date: facts.other.event_date ?? null, flyer_url: facts.other.flyer_url ?? null } } : {}),
+    // v1.2: an offline manual admit (the door's guest list) and whether this answer repeats an earlier one (a replayed queue item)
+    offline: facts?.offline === true, manual: facts?.manual === true,
+    ...(facts?.offline === true ? { admitted_at: facts?.admitted_at ?? null } : {}),
+    ...(typeof facts?.replayed === 'boolean' ? { replayed: facts.replayed } : {}),
   }
 }
 

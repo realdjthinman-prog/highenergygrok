@@ -11,3 +11,4 @@ begin
     execute 'drop function ' || f;
   end loop;
 end $u$;
+-- v1.2 added four columns to ticket_scans (offline, manual, client_at, idem_key). They stay: harmless, and 01's undo drops the table.

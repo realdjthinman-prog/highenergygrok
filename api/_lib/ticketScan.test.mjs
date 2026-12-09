@@ -53,7 +53,7 @@ const facts = (result, o = {}) => ({ scan_id: 's1', result, seat: { seat_id: 'x'
 let r = presentScan(facts('admit'))
 assert.equal(r.tone, 'green'); assert.equal(r.title, 'Checked in'); assert.equal(r.subtitle, 'Entry #1'); assert.deepEqual(r.actions, ['next'])
 assert.equal(r.deal.line, 'Paid $15'); assert.equal(r.deal.detail, '$5 reservation discount · GA $20'); assert.equal(r.holder_photo_url, null)
-assert.deepEqual(Object.keys(r).sort(), ['actions', 'context', 'counts', 'deal', 'entry', 'holder_photo_url', 'holder_short', 'legacy_seats', 'result', 'scan_id', 'seat', 'subtitle', 'title', 'tone'].sort(), 'the contract shape')
+assert.deepEqual(Object.keys(r).sort(), ['actions', 'context', 'counts', 'deal', 'entry', 'holder_photo_url', 'holder_short', 'legacy_seats', 'manual', 'offline', 'result', 'scan_id', 'seat', 'subtitle', 'title', 'tone'].sort(), 'the contract shape (v1.2: + offline, manual)')
 assert.deepEqual(Object.keys(r.seat).sort(), ['paid_via', 'seat_id', 'seat_label', 'status', 'tier', 'view_id'].sort(), 'the scan seat carries no money internals or ids beyond the contract')
 r = presentScan(facts('reentry'))
 assert.equal(r.tone, 'amber'); assert.equal(r.title, 'Already inside'); assert.equal(r.subtitle, 'since 10:42 PM · scanned 3 min ago'); assert.deepEqual(r.actions, ['admit', 'refuse'])
@@ -79,4 +79,14 @@ const tones = { admit: 'green', admit_collected: 'green', reentry_admitted: 'gre
   not_found: 'red', not_staff: 'red', rate_limited: 'grey' }
 for (const [k, t] of Object.entries(tones)) assert.equal(presentScan(facts(k)).tone, t, k)
 for (const k of ['code_reused', 'code_stale', 'static_link', 'legacy_code']) assert.deepEqual(presentScan(facts(k)).actions, ['admit', 'refuse'], k)
+// --- v1.2 ---
+r = presentScan(facts('wrong_event', { other: { id: 'e2', kind: 'event', title: 'Other Night', event_date: '2026-12-20T00:00:00Z', flyer_url: 'https://cdn.example.test/o.jpg' } }))
+assert.deepEqual(r.event, { id: 'e2', kind: 'event', title: 'Other Night', event_date: '2026-12-20T00:00:00Z', flyer_url: 'https://cdn.example.test/o.jpg' })
+r = presentScan(facts('wrong_event', { other: { id: 'e2', kind: 'event', title: 'Hidden', event_date: null, flyer_url: null } }))
+assert.equal(r.event.flyer_url, null, 'a hidden / not visible event: no flyer')
+assert.ok(!('event' in presentScan(facts('admit'))), 'event only on wrong_event')
+r = presentScan(facts('admit', { offline: true, manual: true, admitted_at: '2026-12-13T02:40:00Z', replayed: true }))
+assert.equal(r.offline, true); assert.equal(r.manual, true); assert.equal(r.admitted_at, '2026-12-13T02:40:00Z'); assert.equal(r.replayed, true)
+r = presentScan(facts('admit'))
+assert.equal(r.offline, false); assert.equal(r.manual, false); assert.ok(!('replayed' in r) && !('admitted_at' in r), 'online scans: no offline fields beyond the flags')
 console.log('ticket scan / math tests PASSED')

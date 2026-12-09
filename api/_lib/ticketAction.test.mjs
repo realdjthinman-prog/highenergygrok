@@ -334,4 +334,36 @@ w = world({ tkt_guests: () => ({ event: { id: EV }, counts: { in: 0 }, by_tier: 
 r = await call(w, 'GET', 'guests', { token: OTHER, query: `?event_id=${EV}&q=ada` }); assert.equal(r.json().totals.guests, 3); assert.equal(w.did('tkt_guests')[0].body.p_q, 'ada')
 r = await call(w, 'GET', 'guests', { token: MEMBER, query: `?event_id=${EV}` }); assert.equal(r.statusCode, 403)
 r = await call(w, 'GET', 'guests', { token: OTHER, query: `?link_id=${LINK}` }); assert.equal(r.statusCode, 403, 'a pay link\'s list is admin only')
+// --- v1.2: offline manual admit = admit with a seat_id and no scan_id ---
+w = world({ ...doorRpcs, tkt_admit_manual: (b) => facts('admit', { offline: true, manual: true, admitted_at: b.p_admitted_at, replayed: false }) })
+r = await call(w, 'POST', 'admit', { token: ADMIN, body: { seat_id: S1, admitted_at: '2026-12-13T02:40:00Z', offline: true, event_id: EV, idempotency_key: 'manual-' + S1 + '-1' } })
+assert.equal(r.statusCode, 200, r.body); assert.equal(r.json().result, 'admit'); assert.equal(r.json().offline, true); assert.equal(r.json().manual, true); assert.equal(r.json().replayed, false)
+assert.equal(r.json().admitted_at, '2026-12-13T02:40:00.000Z')
+assert.deepEqual(w.did('tkt_admit_manual')[0].body, { p_scanner: ID[ADMIN], p_seat_id: S1, p_admitted_at: '2026-12-13T02:40:00.000Z', p_idem: 'manual-' + S1 + '-1' })
+r = await call(w, 'POST', 'admit', { token: ADMIN, body: { seat_id: S1, admitted_at: '2026-12-13T02:41:00Z' } })
+assert.equal(w.did('tkt_admit_manual')[1].body.p_idem, `${ID[ADMIN]}:${S1}:2026-12-13T02:41:00.000Z`, 'no key: the tap time identifies the queued item')
+r = await call(w, 'POST', 'admit', { token: MEMBER, body: { seat_id: S1, offline: true } }); assert.equal(r.statusCode, 403); assert.equal(r.json().result, 'not_staff')
+r = await call(w, 'POST', 'admit', { body: { seat_id: S1 } }); assert.equal(r.statusCode, 401)
+r = await call(w, 'POST', 'admit', { token: ADMIN, body: { seat_id: S1, event_id: LINK } }); assert.equal(r.statusCode, 409); assert.equal(r.json().error, 'wrong_event')
+r = await call(w, 'POST', 'admit', { token: ADMIN, body: { seat_id: S1, admitted_at: 'yesterday-ish' } }); assert.equal(r.statusCode, 400)
+r = await call(w, 'POST', 'admit', { token: ADMIN, body: {} }); assert.equal(r.statusCode, 400)
+assert.equal(w.did('tkt_admit_manual').length, 2, 'refused calls reach nothing')
+for (const [code, status] of [['not_paid', 409], ['refunded', 409], ['void', 409], ['expired', 410], ['not_found', 404]]) {
+  w = world({ ...doorRpcs, tkt_admit_manual: () => sqlError(code, 'no') })
+  r = await call(w, 'POST', 'admit', { token: ADMIN, body: { seat_id: S1, offline: true } }); assert.equal(r.statusCode, status, code); assert.equal(r.json().error, code)
+}
+r = await call(w, 'POST', 'manual-admit', { token: ADMIN, body: { seat_id: S1 } }); assert.equal(r.statusCode, 404, 'no manual-admit action')
+
+// --- v1.2: wrong_event carries the other event (flyer only when it may be shown) ---
+w = world({ ...doorRpcs, tkt_scan_apply: () => facts('wrong_event', { other: { id: LINK, kind: 'event', title: 'Other Night', event_date: '2026-12-20T00:00:00Z', flyer_url: 'https://cdn.example.test/o.jpg' } }) })
+r = await call(w, 'POST', 'scan', { token: ADMIN, body: { qr: `https://highenergy.app/t/${VIEW}#c=${live}`, event_id: EV } })
+assert.deepEqual(r.json().event, { id: LINK, kind: 'event', title: 'Other Night', event_date: '2026-12-20T00:00:00Z', flyer_url: 'https://cdn.example.test/o.jpg' })
+assert.equal(r.json().subtitle, 'Other Night · Sun Dec 20')
+w = world(doorRpcs)
+r = await call(w, 'POST', 'scan', { token: ADMIN, body: { qr: `https://highenergy.app/t/${VIEW}#c=${live}`, event_id: EV } }); assert.ok(!('event' in r.json()), 'no event object on other results')
+
+// --- v1.2: claim preview claimed_at / already_used ---
+w = world({ tkt_claim_preview: () => ({ state: 'already_used', claimed_at: null, used_at: '2026-12-13T03:00:00Z' }), tkt_claim: () => sqlError('already_used', 'Ticket already used') })
+r = await call(w, 'GET', 'claim', { query: `?token=${'Z'.repeat(32)}` }); assert.equal(r.json().state, 'already_used')
+r = await call(w, 'POST', 'claim', { token: OTHER, body: { token: 'Z'.repeat(32), agreement_accepted: true } }); assert.equal(r.statusCode, 409); assert.equal(r.json().error, 'already_used')
 console.log('ticket action tests PASSED')

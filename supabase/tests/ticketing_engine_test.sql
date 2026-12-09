@@ -270,5 +270,87 @@ do $$ declare o jsonb; r jsonb; left_before integer; begin
   assert public.he_editable_columns() @> array['reserve_pay_later', 'ticket_pricing_tiers'] and not ('sell_tickets' = any(public.he_editable_columns())), 'owners edit tiers (with their discount) and pay-on-use';
 end $$;
 
+-- 12. v1.2: offline manual admit (idempotent, re-entry when already inside, refusals), wrong_event flyer, claim preview / already_used
+do $$ declare o jsonb; r jsonb; s1 uuid; ev uuid := 'b1111111-1111-4111-8111-111111111111'; sc uuid := '00000000-0000-4000-e000-0000000000ad';
+        res_seat uuid; c jsonb; n integer; begin
+  o := public.tkt_book(ev, '00000000-0000-4000-e000-000000000002', 'pay', '[{"tier_id":"ga","qty":1},{"tier_id":"list","qty":1}]', 'Bo Diddley', 'bo@example.test');
+  s1 := (o->'pending_seat_ids'->>0)::uuid;
+  -- a pending Pay-now seat (unfinished payment) can't be admitted by hand
+  assert pg_temp.fails(format('select public.tkt_admit_manual(%L, %L)', sc, s1), 'not_paid:'), 'pending: not paid';
+  perform public.tkt_attach_session(array[s1], 'cs_off_1', now() + interval '31 minutes');
+  perform public.tkt_stripe_apply('evt_off_1', 'checkout.session.completed', 'cs_off_1', 'pi_off_1', null, true);
+  -- first offline admit
+  r := public.tkt_admit_manual(sc, s1, now() - interval '20 minutes', 'manual-key-0001');
+  assert r->>'result' = 'admit' and (r->>'offline')::boolean and (r->>'manual')::boolean and (r->>'replayed')::boolean = false, 'offline admit';
+  assert (r->>'admitted_at')::timestamptz between now() - interval '21 minutes' and now() - interval '19 minutes', 'the door phone''s time';
+  assert (select entries = 1 and entry_state = 'in' and first_entry_at < now() - interval '19 minutes' from public.ticket_seats where id = s1), 'one entry at the tap time';
+  assert (select offline and manual and resolution = 'admitted' from public.ticket_scans where idem_key = 'admit:manual-key-0001'), 'scan row marked offline / manual';
+  -- the queue replays it: same answer, nothing counted again
+  r := public.tkt_admit_manual(sc, s1, now() - interval '20 minutes', 'manual-key-0001');
+  assert (r->>'replayed')::boolean and r->>'result' = 'admit', 'replay';
+  assert (select entries from public.ticket_seats where id = s1) = 1, 'replayed twice counts once';
+  select count(*) into n from public.ticket_scans where seat_id = s1 and manual;
+  assert n = 1, 'one manual scan row';
+  assert pg_temp.fails(format('select public.tkt_admit_manual(%L, %L, null, %L)', sc, (o->'seat_ids'->>1), 'manual-key-0001'), 'conflict:'), 'a key is for one ticket';
+  -- a different queued admit of a seat already inside: a re-entry
+  r := public.tkt_admit_manual(sc, s1, null, 'manual-key-0002');
+  assert r->>'result' = 'reentry_admitted' and (r->'entry'->>'entries')::int = 2, 'already inside: re-entry';
+  -- free seats are admitted; refusals with clear codes
+  r := public.tkt_admit_manual(sc, (o->'seat_ids'->>1)::uuid);
+  assert r->>'result' = 'admit', 'free seat';
+  res_seat := (select id from public.ticket_seats where order_id = (pg_temp.get('res')->>'order_id')::uuid and seat_no = 2);   -- collected in person earlier -> paid
+  o := public.tkt_book(ev, '00000000-0000-4000-e000-000000000003', 'reserve', '[{"tier_id":"ga","qty":1}]', 'Cy Young', 'cy@example.test');
+  assert pg_temp.fails(format('select public.tkt_admit_manual(%L, %L)', sc, o->'seat_ids'->>0), 'not_paid: Not paid yet. Use Collected in person'), 'reserved unpaid: collect';
+  perform public.tkt_cancel_seats(array[(o->'seat_ids'->>0)::uuid], '00000000-0000-4000-e000-000000000003');
+  assert pg_temp.fails(format('select public.tkt_admit_manual(%L, %L)', sc, o->'seat_ids'->>0), 'void:'), 'void';
+  assert pg_temp.fails(format('select public.tkt_admit_manual(%L, %L)', sc, pg_temp.seat('ref1')), 'refunded:'), 'refunded';
+  assert pg_temp.fails(format('select public.tkt_admit_manual(%L, %L)', sc, pg_temp.seat('gone1')), 'expired:'), 'expired';
+  assert pg_temp.fails(format('select public.tkt_admit_manual(%L, %L)', sc, gen_random_uuid()), 'not_found:'), 'unknown seat';
+  -- a receipt-only pay link is not an entry ticket
+  o := public.link_create(sc, 'Receipt only', null, 1000, null, 2, null, null, false);
+  o := public.link_book(o->'link'->>'slug', 1, 'rr@example.test', 'Rae', repeat('ef', 32));
+  perform public.tkt_stripe_apply(null, 'checkout.session.completed', null, 'pi_ro', array[(o->'pending_seat_ids'->>0)::uuid], true);
+  assert pg_temp.fails(format('select public.tkt_admit_manual(%L, %L)', sc, o->'pending_seat_ids'->>0), 'not_admissible: Receipt'), 'receipt-only link';
+end $$;
+
+do $$ declare r jsonb; ev uuid := 'b1111111-1111-4111-8111-111111111111'; sc uuid := '00000000-0000-4000-e000-0000000000ad'; s uuid; begin
+  update public.events set flyer_url = 'https://cdn.example.test/legacy-night.jpg' where id = ev;
+  s := (select id from public.ticket_seats t where t.event_id = ev and t.status = 'paid' and t.entry_state = 'never' and t.kind = 'event' order by t.created_at desc limit 1);
+  r := public.tkt_scan_apply(sc, 'event', 'a1111111-1111-4111-8111-111111111111', s, 'live', 77000);
+  assert r->>'result' = 'wrong_event', 'wrong door';
+  assert r->'other'->>'id' = ev::text and r->'other'->>'kind' = 'event' and r->'other'->>'title' = 'Engine Night'
+         and r->'other'->>'flyer_url' = 'https://cdn.example.test/legacy-night.jpg' and r->'other' ? 'event_date', 'other event with its flyer';
+  update public.events set is_hidden = true where id = ev;
+  r := public.tkt_scan_apply(sc, 'event', 'a1111111-1111-4111-8111-111111111111', s, 'live', 77001);
+  assert r->'other'->>'title' = 'Engine Night' and r->'other'->>'flyer_url' is null, 'hidden: no flyer, even for an admin scanner';
+  update public.events set is_hidden = false, moderation_status = 'pending' where id = ev;
+  r := public.tkt_scan_apply(sc, 'event', 'a1111111-1111-4111-8111-111111111111', s, 'live', 77002);
+  assert r->'other'->>'flyer_url' is null, 'not public and the scanner does not manage it: no flyer';
+  insert into public.app_admins (user_id) values (sc) on conflict do nothing;
+  r := public.tkt_scan_apply(sc, 'event', 'a1111111-1111-4111-8111-111111111111', s, 'live', 77003);
+  assert r->'other'->>'flyer_url' is not null, 'an admin scanner sees it';
+  delete from public.app_admins where user_id = sc;
+  update public.events set moderation_status = 'approved' where id = ev;
+end $$;
+
+do $$ declare o jsonb; s uuid; c jsonb; p jsonb; ev uuid := 'b1111111-1111-4111-8111-111111111111'; begin
+  o := public.tkt_book(ev, '00000000-0000-4000-e000-000000000001', 'pay', '[{"tier_id":"list","qty":2}]', 'Ada Lovelace', 'ada@example.test');
+  s := (o->'seat_ids'->>0)::uuid;
+  c := public.tkt_transfer_offer('00000000-0000-4000-e000-000000000001', s, 'Ada Lovelace');
+  assert public.tkt_claim_preview(c->>'claim_token')->>'state' = 'open' and public.tkt_claim_preview(c->>'claim_token')->>'claimed_at' is null, 'open';
+  perform public.tkt_claim('00000000-0000-4000-e000-000000000002', c->>'claim_token', 'Bo Diddley', true);
+  p := public.tkt_claim_preview(c->>'claim_token');
+  assert p->>'state' = 'claimed' and p->>'claimed_at' is not null, 'claimed_at in the preview';
+  assert p::text !~ '@', 'no email';
+  assert pg_temp.fails(format('select public.tkt_claim(%L, %L, %L, true)', '00000000-0000-4000-e000-000000000003', c->>'claim_token', 'Cy'), 'already_claimed:'), 'claimed';
+  -- a seat used for entry while its link is out
+  s := (o->'seat_ids'->>1)::uuid;
+  c := public.tkt_transfer_offer('00000000-0000-4000-e000-000000000001', s, 'Ada Lovelace');
+  update public.ticket_seats set entry_state = 'in', entries = 1, first_entry_at = now() where id = s;
+  p := public.tkt_claim_preview(c->>'claim_token');
+  assert p->>'state' = 'already_used' and p->>'used_at' is not null, 'preview: already used';
+  assert pg_temp.fails(format('select public.tkt_claim(%L, %L, %L, true)', '00000000-0000-4000-e000-000000000003', c->>'claim_token', 'Cy'), 'already_used:'), 'POST: already used';
+end $$;
+
 select 'TICKETING ENGINE PASSED' as result;
 rollback;

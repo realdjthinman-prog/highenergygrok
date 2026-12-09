@@ -10,6 +10,13 @@ do $pre$ begin
   if to_regclass('public.ticket_seats') is null or to_regclass('public.ticket_tier_id_backfill') is null then raise exception 'run 01-03 first'; end if;
 end $pre$;
 
+-- v1.2: offline manual admits from the door's guest list (admit with a seat_id and no scan_id)
+alter table public.ticket_scans add column if not exists offline boolean not null default false;
+alter table public.ticket_scans add column if not exists manual boolean not null default false;
+alter table public.ticket_scans add column if not exists client_at timestamptz;     -- when the door tapped it, by the door phone's clock
+alter table public.ticket_scans add column if not exists idem_key text;
+create unique index if not exists ticket_scans_idem_uniq on public.ticket_scans (idem_key) where idem_key is not null;
+
 -- ───────────── 1. small helpers ─────────────
 -- A tier by id (or the old positional "iN"), with its discount: { id, name, price (dollars|null), notes, price_cents, discount_cents, due_cents }
 create or replace function public.tkt_tier_pick(p_tiers jsonb, p_tier_id text) returns jsonb
@@ -581,6 +588,22 @@ language sql stable security definer set search_path = public, pg_temp as $$
    where (p_ctx_kind = 'event' and event_id = p_ctx_id) or (p_ctx_kind = 'link' and pay_link_id = p_ctx_id)
 $$;
 
+-- The other event (or pay link) of a wrong_event scan. Its flyer only when that event is public (live, approved, not removed, not
+-- hidden) or the scanner manages it (its owner or an admin) -- and never when it is hidden.
+create or replace function public.tkt_other_ctx(p_kind text, p_id uuid, p_scanner uuid) returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select case when p_kind = 'event' then
+    (select jsonb_build_object('id', e.id, 'kind', 'event', 'title', e.title, 'event_date', e.event_date,
+       'flyer_url', case when not coalesce(e.is_hidden, false)
+                          and (((coalesce(e.status, 'active') = 'active' and coalesce(e.moderation_status, 'approved') = 'approved' and e.removed_at is null))
+                               or (p_scanner is not null and (e.owner_id = p_scanner or exists (select 1 from public.app_admins a where a.user_id = p_scanner))))
+                         then e.flyer_url end)
+       from public.events e where e.id = p_id)
+  else
+    (select jsonb_build_object('id', l.id, 'kind', 'link', 'title', l.title, 'event_date', l.date, 'flyer_url', null) from public.pay_links l where l.id = p_id)
+  end
+$$;
+
 -- The facts of one scan (the API turns them into title / deal line / buttons: api/_lib/ticketScan.js).
 create or replace function public.tkt_scan_facts(p_scan_id uuid, p_minutes_since integer default null, p_legacy_seats jsonb default null,
                                                  p_other jsonb default null) returns jsonb
@@ -601,6 +624,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
     'context', jsonb_build_object('kind', sc.ctx_kind, 'id', sc.ctx_id,
               'title', case when sc.ctx_kind = 'event' then (select e.title from public.events e where e.id = sc.ctx_id) else (select l.title from public.pay_links l where l.id = sc.ctx_id) end),
     'other', p_other,
+    'offline', sc.offline, 'manual', sc.manual,
+    'admitted_at', case when sc.resolution in ('admitted', 'collected') then coalesce(sc.client_at, sc.resolved_at) end,
     'legacy_seats', p_legacy_seats,
     'legacy_past', sc.result = 'expired' and coalesce((p_other->>'legacy_past')::boolean, false))
     from public.ticket_scans sc left join public.ticket_seats t on t.id = sc.seat_id where sc.id = p_scan_id
@@ -622,7 +647,7 @@ begin
     select * into r from public.reservations where token = btrim(coalesce(p_token, '')) and kind = 'event';
     if not found then res := 'not_found';
     elsif p_ctx_kind <> 'event' or r.event_id <> p_ctx_id then
-      res := 'wrong_event'; other := (select jsonb_build_object('title', e.title, 'event_date', e.event_date) from public.events e where e.id = r.event_id);
+      res := 'wrong_event'; other := public.tkt_other_ctx('event', r.event_id, p_scanner);
     else
       select count(*) into n from public.ticket_seats where order_id = r.id;
       if exists (select 1 from public.events e where e.id = r.event_id and public.tkt_event_ended(e.event_date, e.end_date)) then
@@ -649,8 +674,7 @@ begin
       mins := case when s.last_scan_at is null then null else floor(extract(epoch from now() - s.last_scan_at) / 60)::integer end;
       if (p_ctx_kind = 'event' and s.event_id is distinct from p_ctx_id) or (p_ctx_kind = 'link' and s.pay_link_id is distinct from p_ctx_id) then
         res := 'wrong_event';
-        other := case when s.kind = 'event' then (select jsonb_build_object('title', e.title, 'event_date', e.event_date) from public.events e where e.id = s.event_id)
-                      else (select jsonb_build_object('title', l.title, 'event_date', l.date) from public.pay_links l where l.id = s.pay_link_id) end;
+        other := public.tkt_other_ctx(s.kind, coalesce(s.event_id, s.pay_link_id), p_scanner);
       elsif st = 'refunded' then res := 'refunded';
       elsif st = 'void' then res := 'void';
       elsif st = 'expired' then res := 'expired';
@@ -694,6 +718,53 @@ language sql stable security definer set search_path = public, pg_temp as $$
     (select jsonb_build_object('ctx_kind', sc.ctx_kind, 'ctx_id', sc.ctx_id, 'seat_id', sc.seat_id) from public.ticket_scans sc where sc.id = p_scan_id),
     (select jsonb_build_object('ctx_kind', t.kind, 'ctx_id', coalesce(t.event_id, t.pay_link_id), 'seat_id', t.id) from public.ticket_seats t where t.id = p_seat_id))
 $$;
+
+-- Offline manual admit (the door's guest list, while the scanner had no connection): a seat_id and no scan. Only paid / free / comp seats.
+-- Idempotent per p_idem: the same queued admit replayed counts once. A seat already inside is a re-entry. Recorded as an offline, manual scan.
+create or replace function public.tkt_admit_manual(p_scanner uuid, p_seat_id uuid, p_admitted_at timestamptz default null, p_idem text default null) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare s public.ticket_seats; prior public.ticket_scans; st text; was text; res text; sid uuid; at timestamptz;
+begin
+  if p_seat_id is null then raise exception 'validation: seat_id required'; end if;
+  if p_idem is not null then
+    select * into prior from public.ticket_scans where idem_key = 'admit:' || p_idem;
+    if found then
+      if prior.seat_id is distinct from p_seat_id then raise exception 'conflict: That idempotency key was used for another ticket'; end if;
+      return prior.final || jsonb_build_object('replayed', true);
+    end if;
+  end if;
+  select * into s from public.ticket_seats where id = p_seat_id for update;
+  if not found then raise exception 'not_found: Ticket not found'; end if;
+  if p_idem is not null then   -- a parallel replay that waited on the seat lock
+    select * into prior from public.ticket_scans where idem_key = 'admit:' || p_idem;
+    if found then return prior.final || jsonb_build_object('replayed', true); end if;
+  end if;
+  st := public.tkt_eff_status(s.status, s.hold_until, s.from_reserve);
+  if st in ('reserved', 'pending') then raise exception 'not_paid: Not paid yet. Use Collected in person'; end if;
+  if st = 'refunded' then raise exception 'refunded: Refunded. This ticket is void'; end if;
+  if st = 'void' then raise exception 'void: Cancelled ticket'; end if;
+  if st = 'expired' then raise exception 'expired: Expired. Unfinished payment'; end if;
+  if st not in ('paid', 'free', 'comp') then raise exception 'not_admissible: % ticket', initcap(st); end if;
+  if s.kind = 'link' and not exists (select 1 from public.pay_links l where l.id = s.pay_link_id and l.admits_entry) then
+    raise exception 'not_admissible: Receipt, not an entry ticket';
+  end if;
+  -- the door phone's clock: only a time between the seat's booking and now (+5 min of clock skew)
+  at := case when p_admitted_at is not null and p_admitted_at <= now() + interval '5 minutes' and p_admitted_at >= s.created_at - interval '1 day'
+             then p_admitted_at end;
+  was := s.entry_state;
+  update public.ticket_seats set entry_state = 'in', entries = entries + 1,
+         first_entry_at = least(coalesce(first_entry_at, coalesce(at, now())), coalesce(at, now())),
+         last_entry_at = greatest(coalesce(last_entry_at, coalesce(at, now())), coalesce(at, now())), last_scan_at = now(), updated_at = now()
+   where id = s.id;
+  perform public.tkt_sync_order(s.order_id);
+  res := case when was = 'in' then 'reentry_admitted' else 'admit' end;
+  insert into public.ticket_scans (scanner_id, ctx_kind, ctx_id, seat_id, order_id, result, resolution, resolved_by, resolved_at, offline, manual, client_at, idem_key)
+  values (p_scanner, s.kind, coalesce(s.event_id, s.pay_link_id), s.id, s.order_id, res, 'admitted', p_scanner, now(), true, true, at,
+          case when p_idem is null then null else 'admit:' || p_idem end)
+  returning id into sid;
+  update public.ticket_scans set final = public.tkt_scan_facts(sid) where id = sid;
+  return (select final from public.ticket_scans where id = sid) || jsonb_build_object('replayed', false);
+end $$;
 
 -- Admit after a warning (re-entry, reused / stale code, static link, legacy code; legacy_multi needs p_seat_id). Idempotent.
 create or replace function public.tkt_admit(p_scanner uuid, p_scan_id uuid, p_seat_id uuid default null) returns jsonb
@@ -829,11 +900,14 @@ end $$;
 create or replace function public.tkt_claim_preview(p_token text) returns jsonb
 language sql stable security definer set search_path = public, pg_temp as $$
   select jsonb_build_object(
-    'state', case when x.status = 'claimed' then 'claimed' when x.status = 'revoked' then 'revoked' when x.expires_at <= now() then 'expired' else 'open' end,
+    'state', case when x.status = 'claimed' then 'claimed' when x.status = 'revoked' then 'revoked'
+                  when t.entry_state <> 'never' then 'already_used' when x.expires_at <= now() then 'expired' else 'open' end,
     'from_short', public.tkt_initials(x.from_name), 'seat_label', 'Ticket ' || t.seat_no || ' of ' || t.seat_count,
     'tier', jsonb_build_object('id', t.tier_id, 'name', coalesce(t.tier_name, '')),
     'status', public.tkt_eff_status(t.status, t.hold_until, t.from_reserve), 'hops_after', t.hops + 1, 'expires_at', x.expires_at,
-    'event', public.tkt_event_ref(t.event_id))
+    'event', public.tkt_event_ref(t.event_id),
+    'claimed_at', x.claimed_at,
+    'used_at', case when t.entry_state <> 'never' then t.first_entry_at end)
     from public.ticket_transfers x join public.ticket_seats t on t.id = x.seat_id where x.claim_token = btrim(coalesce(p_token, ''))
 $$;
 
@@ -847,11 +921,12 @@ begin
   if not found then raise exception 'not_found: Claim link not found'; end if;
   if x.status = 'claimed' then raise exception 'already_claimed: Already claimed'; end if;
   if x.status = 'revoked' then raise exception 'revoked: The sender took this ticket back'; end if;
+  select * into s from public.ticket_seats where id = x.seat_id for update;
+  if s.entry_state <> 'never' then raise exception 'already_used: Ticket already used. Checked in, can''t be sent after entry'; end if;
   if x.expires_at <= now() then raise exception 'expired: This link has expired'; end if;
   if x.from_user = p_user_id then raise exception 'own_ticket: This is your own ticket'; end if;
-  select * into s from public.ticket_seats where id = x.seat_id for update;
   st := public.tkt_eff_status(s.status, s.hold_until, s.from_reserve);
-  if st not in ('paid', 'free') or s.entry_state <> 'never' or s.hops >= 1 or s.holder_id is distinct from x.from_user then
+  if st not in ('paid', 'free') or s.hops >= 1 or s.holder_id is distinct from x.from_user then
     raise exception 'revoked: This ticket can''t be claimed any more';
   end if;
   update public.ticket_transfers set status = 'claimed', to_user = p_user_id, to_name = left(coalesce(nullif(btrim(p_name), ''), 'Guest'), 120), claimed_at = now()

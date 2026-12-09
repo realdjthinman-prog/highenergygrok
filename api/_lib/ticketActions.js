@@ -142,6 +142,27 @@ export function makeTicketActions(h) {
     return { claim_url: url, share: { title: `Your ticket · ${title}`, text: `${from} sent you a ticket: ${title}${when ? ', ' + when : ''}`, url } }
   }
 
+  async function admitManual(req, ctx, b) {
+    if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'Bad seat_id')
+    const key = idem(b)
+    let at = null
+    if (b.admitted_at != null && b.admitted_at !== '') {
+      const d = new Date(String(b.admitted_at))
+      if (Number.isNaN(d.getTime())) throw new ApiError(400, 'validation', 'Bad admitted_at')
+      at = d.toISOString()
+    }
+    const { user, c } = await doorFor(req, ctx, { seatId: b.seat_id })
+    // the door the offline guest list was open on (optional): a seat of another event / link is refused
+    const ev = b.event_id == null ? null : String(b.event_id), ln = b.link_id == null ? null : String(b.link_id)
+    if ((ev && (c.ctx_kind !== 'event' || ev.toLowerCase() !== String(c.ctx_id).toLowerCase())) || (ln && (c.ctx_kind !== 'link' || ln.toLowerCase() !== String(c.ctx_id).toLowerCase()))) {
+      throw new ApiError(409, 'wrong_event', 'That ticket is for another event')
+    }
+    // no key: the door phone's own tap time identifies the queued item (a replay carries the same time)
+    const idemKey = key || (at ? `${user.id}:${String(b.seat_id).toLowerCase()}:${at}` : null)
+    const facts = await needSvc(ctx)('tkt_admit_manual', { p_scanner: user.id, p_seat_id: b.seat_id, p_admitted_at: at, p_idem: idemKey })
+    return presentScan(facts)
+  }
+
   return {
     async quote(req, ctx) {
       get(req)
@@ -298,7 +319,9 @@ export function makeTicketActions(h) {
     async admit(req, ctx) {
       post(req)
       const b = await body(req)
-      if (!UUID.test(String(b.scan_id || ''))) throw new ApiError(400, 'validation', 'scan_id required')
+      // v1.2: offline manual admit from the door's guest list: { seat_id, admitted_at?, offline: true }, no scan_id
+      if ((b.scan_id == null || b.scan_id === '') && b.seat_id != null) return admitManual(req, ctx, b)
+      if (!UUID.test(String(b.scan_id || ''))) throw new ApiError(400, 'validation', 'scan_id required (or seat_id for an offline manual admit)')
       if (b.seat_id != null && !UUID.test(String(b.seat_id))) throw new ApiError(400, 'validation', 'Bad seat_id')
       idem(b)
       const { user } = await doorFor(req, ctx, { scanId: b.scan_id })

@@ -1,6 +1,6 @@
 # Ticketing engine: API contract (v1, fixed for the UI build)
 
-Status: **v1.1, built** on branch `feat/ticketing-engine` (cut from origin/main @ f915fd8). See the changelog at the end for what changed since v1.
+Status: **v1.2, built** on branch `feat/ticketing-engine` (cut from origin/main @ f915fd8). See the changelog at the end for what changed since v1.
 The UI branch codes against this file. If a shape has to change, this file changes first and High Energy UI is told.
 
 Sources:
@@ -468,6 +468,26 @@ Admits after a warning result: `reentry`, `code_reused`, `code_stale`, `static_l
 Success `200`: a `ScanResult` with `result: "admit"` or `"reentry_admitted"`, `entry.entries` incremented.
 Errors: 400 `validation`, 401, 403 `forbidden`, 404 `not_found`, 409 `not_admissible` (the seat became refunded or void).
 
+**Offline manual admit (v1.2).** The door's guest list admits a guest by hand while the scanner is offline and syncs the queue later. It uses the same `admit` action with a `seat_id` and **no** `scan_id`. There is no `manual-admit` action.
+```json
+{ "seat_id": "uuid", "admitted_at": "2026-12-13T02:40:00Z", "offline": true,
+  "event_id": "uuid", "idempotency_key": "manual-<seat_id>-<at>" }
+```
+- `admitted_at`, `offline`, `event_id` / `link_id` and `idempotency_key` are optional. `event_id` or `link_id` is the door the guest list was open on. If it's given and the seat belongs to another event or link, the answer is 409 `wrong_event`.
+- Only seats that are `paid`, `free` or `comp` are admitted. A reserved or pending (unpaid) seat is refused with 409 `not_paid` ("Not paid yet. Use Collected in person"). Refunded, void and expired seats are refused with `refunded` (409), `void` (409) and `expired` (410). A receipt-only pay link is refused with 409 `not_admissible`.
+- **Idempotent:** every queued item needs an identity. Send `idempotency_key`, or `admitted_at`, which is the door phone's tap time and is part of the queued item. The same item replayed returns the first answer with `"replayed": true`, and the entry is counted once. A replay with the same key for another seat is 409 `conflict`. With neither a key nor `admitted_at`, each call counts.
+- **Already inside:** a new queued admit (a different key) of a seat that is already `in` is a re-entry: `result: "reentry_admitted"`, `entries + 1`.
+- `admitted_at` is kept as the entry time when it falls between the seat's booking and now (+5 min of clock skew). Otherwise the server's time is used.
+- The attempt is recorded in `ticket_scans` with `offline = true`, `manual = true`, `resolution = 'admitted'`, the door phone's time in `client_at` and the key in `idem_key`.
+
+Success `200`: a `ScanResult` with `result: "admit"` or `"reentry_admitted"`, plus:
+```json
+{ "offline": true, "manual": true, "admitted_at": "2026-12-13T02:40:00Z", "replayed": false }
+```
+- Every ScanResult has `offline` and `manual` (false for scans). `admitted_at` is added only for offline manual admits, and `replayed` only for them too.
+
+Errors (manual admit): 400 `validation` (bad seat_id, bad admitted_at, bad idempotency_key), 401, 403 `forbidden` (not a manager), 404 `not_found`, 409 `not_paid`, 409 `refunded`, 409 `void`, 410 `expired`, 409 `not_admissible`, 409 `wrong_event`, 409 `conflict`.
+
 ### 6.10 `refuse`: POST, manager
 ```json
 { "scan_id": "uuid" }
@@ -543,8 +563,9 @@ Errors: 401, 403, 404, 409 `already_claimed`.
   "hops_after": 1, "expires_at": "…",
   "event": { "...": "EventRef" } }
 ```
-- `state` is `open`, `claimed`, `revoked` or `expired`.
-- No email or ids of the sender beyond the short name.
+- `state` is `open`, `claimed`, `revoked`, `expired` or `already_used` (v1.2: the seat was admitted while the link was out). Checked in this order: claimed, revoked, already_used, expired, open.
+- `claimed_at` (v1.2): when the link was claimed, or `null`. `used_at` (v1.2): the seat's first entry, or `null`.
+- No email, phone, user id or other contact detail of the sender or holder is ever returned, beyond the short name. **No contact channel is planned** for "Ask J. D." / "Contact J. D.": that button can only open the share sheet, and the recipient sends the message from their own app. The holder's contact details are never exposed.
 
 `POST { "token": "…", "agreement_accepted": true, "name": "Kim Moss" }`
 - `name` is optional (v1.1). It's the new holder's name on the ticket ("Kim M."). Without it, the seat shows "Guest".
@@ -557,9 +578,12 @@ Errors:
 | 401 | `unauthorized` (POST) |
 | 404 | `not_found` |
 | 409 | `already_claimed` |
+| 409 | `already_used` (v1.2: the seat was admitted; it can't be sent after entry) |
 | 409 | `own_ticket` |
 | 410 | `expired` |
 | 410 | `revoked` |
+
+- POST checks in this order: claimed, revoked, already_used, expired, own ticket.
 
 ### 6.16 `guests`: GET, manager
 Query: `?event_id=` or `?link_id=`, plus optional `&q=<name search>`
@@ -702,6 +726,12 @@ Old error codes keep their statuses: `unauthorized` 401, `validation` 400, `not_
 | `expired` | red | Expired | "Unfinished payment" / "Old ticket for a past event" | next |
 | `transfer_pending` | red | Being sent to someone | "Not valid until claimed" | next |
 | `wrong_event` | red | Ticket is for another event | "<title> · <date>" | next |
+
+- `wrong_event` (v1.2) also carries the other event or pay link:
+  ```json
+  "event": { "id": "uuid", "kind": "event", "title": "Other Night", "event_date": "2026-12-20T00:00:00Z", "flyer_url": "https://…" }
+  ```
+  - `flyer_url` is `null` unless the other event is publicly visible (live, approved, not removed, not hidden) or the scanner manages it (its owner or an admin). It is **always `null` for a hidden event**, even for an admin. For a pay link it is always `null`.
 | `receipt_only` | amber | Receipt, not an entry ticket | pay link with `admits_entry = false` | next |
 | `not_found` | red | Not a High Energy ticket | | next |
 | `not_staff` | red | You can't scan for this event | | |
@@ -750,3 +780,10 @@ The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_
 - Error code `not_cancelable` (409).
 - `scan` is limited to 120 a minute per scanner (429 `rate_limited`, as listed in §6.8). A 403 from `scan` also carries `scan`, a ScanResult with `result: "not_staff"`, next to `result`.
 - `guests` for a pay link returns `link` (a LinkRef) instead of `event`.
+
+**v1.2** (UI agent PR #74 gaps). All additive; no v1.1 field changed meaning, except one claim case noted below.
+- `admit` accepts `{ seat_id, admitted_at?, offline: true, event_id? | link_id?, idempotency_key? }` with no `scan_id`: the offline manual admit (§6.9). ScanResult gains `offline`, `manual`, and for manual admits `admitted_at` and `replayed`.
+- `wrong_event` ScanResult gains `event` with the other event's id, title, date and flyer (§7).
+- Claim preview gains `claimed_at`, `used_at` and the state `already_used`. Claim POST returns 409 `already_used` (§6.15). *Changed case:* a seat admitted while its link was out used to make POST answer 410 `revoked`; it now answers 409 `already_used`.
+- No contact channel for "Ask J. D."; the holder's contact details are never exposed (§6.15).
+- SQL: `04_engine_rpcs.sql` changed (four `ticket_scans` columns, `tkt_admit_manual`, `tkt_other_ctx`, the claim functions). Same run order 01–07.
