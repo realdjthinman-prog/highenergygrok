@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { getMine } from '../lib/rsvpApi'
-import { tierChip } from '../lib/rsvp'
+import { tierChip, payState } from '../lib/rsvp'
 import { myTicketsStore } from '../lib/myTicketsStore'
-import { TicketIcon, UserIcon } from '../components/Icons'
+import { TicketIcon, UserIcon, CardIcon, RefundIcon } from '../components/Icons'
 
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
@@ -68,6 +68,9 @@ export default function MyTickets() {
                 </span>
               </span>
               <span className="flex shrink-0 flex-col items-end gap-1">
+                {payState(t) === 'paid' && <span className="booked-chip inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold" data-testid="my-ticket-paid" aria-label="Paid"><CardIcon width="14" height="14" />Paid</span>}
+                {payState(t) === 'refunded' && <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-1 text-xs font-semibold text-red-300" data-testid="my-ticket-refunded" aria-label="Refunded"><RefundIcon width="14" height="14" />Refunded</span>}
+                {payState(t) === 'pending' && <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary/25 border-t-primary" role="status" aria-label="Confirming payment" data-testid="my-ticket-pending" />}
                 {t.checked_in_at && <span className="rounded-full bg-primary/15 px-2 py-1 text-xs font-semibold text-primary">Checked in</span>}
                 {off && <span className="rounded-full bg-red-500/15 px-2 py-1 text-xs font-semibold text-red-300">{ev.status}</span>}
               </span>

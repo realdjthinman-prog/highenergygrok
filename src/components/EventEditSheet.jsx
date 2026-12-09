@@ -32,7 +32,7 @@ export default function EventEditSheet({ ev, onClose, onChanged }) {
           <button type="button" onClick={onClose} aria-label="Close" className="flex h-11 w-11 shrink-0 items-center justify-center text-muted-foreground"><CloseIcon width="18" height="18" /></button>
         </div>
         {tab === 'guests' ? <RsvpGuests ev={ev} /> : tab === 'details'
-          ? <EventEditForm ev={ev} onCancel={onClose} onSaved={(next) => { onChanged?.(next); showToast({ text: 'Event updated' }); onClose() }} />
+          ? <EventEditForm ev={ev} onCancel={onClose} onPatched={(next) => onChanged?.(next)} onSaved={(next) => { onChanged?.(next); showToast({ text: 'Event updated' }); onClose() }} />
           : <PromoFlyersEditor ev={ev} onCoverChange={(row) => onChanged?.({ ...withPrimaryMedia(ev, row), primary_media_id: row ? row.id : null })} />}
       </div>
     </div>,

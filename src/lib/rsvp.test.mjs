@@ -175,3 +175,29 @@ assert.equal(reserveErrorText('unauthorized', 'Sign in first'), 'Sign in first')
   assert.deepEqual(cleanTiers([{ id: 'bad id!', name: 'A', price: 1 }, { id: 't1', name: 'B', price: null, notes: '  x ' }]), [{ name: 'A', price: 1 }, { id: 't1', name: 'B', price: null, notes: 'x' }])
   console.log('rsvp tier tests passed')
 }
+
+// --- paid tickets (Stripe) ---
+{
+  const { payMode, payTotalCents, money, payState, heldFor, paidFor, ticketValid } = await import('./rsvp.js')
+  const on = { sell_tickets: true }
+  assert.equal(payMode(on, { price: 15 }), true)
+  assert.equal(payMode(on, { price: '12.50' }), true)
+  assert.equal(payMode(on, { price: 0 }), false, 'a $0 tier stays a free reservation')
+  assert.equal(payMode(on, { price: null }), false, 'no price stays free')
+  assert.equal(payMode(on, { price: '$15' }), false, 'only a price the database reads')
+  assert.equal(payMode({ sell_tickets: false }, { price: 15 }), false, 'sales off: Confirm as before')
+  assert.equal(payMode({}, { price: 15 }), false)
+  assert.equal(payMode({ sell_tickets: 'true' }, { price: 15 }), false, 'strictly boolean')
+  assert.equal(payMode(on, null), false)
+  assert.equal(payTotalCents({ price: 15 }, 2), 3000)
+  assert.equal(payTotalCents({ price: 12.5 }, 3), 3750)
+  assert.equal(payTotalCents({ price: '0.1' }, 3), 30, 'no float drift')
+  assert.equal(money(3000), '$30'); assert.equal(money(1250), '$12.50'); assert.equal(money(123456700), '$1,234,567'); assert.equal(money(null), '$0'); assert.equal(money('x'), '')
+  assert.deepEqual(['x', null, 'pending', 'paid', 'expired', 'refunded'].map(s => payState({ pay_status: s })), ['free', 'free', 'pending', 'paid', 'expired', 'refunded'])
+  const E = 'e1', list = [{ event: { id: E } }, { event: { id: E }, pay_status: 'paid' }, { event: { id: E }, pay_status: 'refunded' }, { event: { id: E }, pay_status: 'pending' }, { event: { id: E }, pay_status: 'expired' }, { event: { id: 'e2' }, pay_status: 'paid' }]
+  assert.equal(heldFor(list, E), 2, 'booked counts free + paid only')
+  assert.equal(paidFor(list, E), true); assert.equal(paidFor([{ event: { id: E } }], E), false)
+  assert.equal(ticketValid({ pay_status: 'refunded' }), false)
+  assert.equal(reserveErrorText('payments_off', 'Card payments are not set up yet'), 'Card payments are not set up yet')
+}
+console.log('rsvp paid-ticket tests passed')

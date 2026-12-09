@@ -34,3 +34,5 @@ export const ScanIcon = (p) => (<svg {...base} {...p}><path d="M4 8V6.5A2.5 2.5 
 export const UsersIcon = (p) => (<svg {...base} {...p}><circle cx="9" cy="8.5" r="3.4" /><path d="M2.8 19.5c.8-3.2 3.1-4.8 6.2-4.8s5.4 1.6 6.2 4.8" /><path d="M16 5.4a3.2 3.2 0 0 1 0 6.2M18.4 15.2c1.6.7 2.7 2.2 3.1 4.3" /></svg>)
 export const FilterIcon = (p) => (<svg {...base} {...p}><path d="M4 7h16M7 12h10M10 17h4" /></svg>)
 export const MenuIcon = (p) => (<svg {...base} {...p}><path d="M4 7h16M4 12h16M4 17h16" /></svg>)
+export const CardIcon = (p) => (<svg {...base} {...p}><rect x="3" y="5.5" width="18" height="13" rx="2.5" /><path d="M3 10h18M7 15h3" /></svg>)
+export const RefundIcon = (p) => (<svg {...base} {...p}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>)

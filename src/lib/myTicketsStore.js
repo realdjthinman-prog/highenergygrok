@@ -11,11 +11,11 @@ let seq = 0
 export const myTicketsStore = {
   get: () => state,
   subscribe(fn) { subs.add(fn); return () => subs.delete(fn) },
-  async attach(uid) {
-    if (uid === state.uid && state.ready) return
+  async attach(uid, { force = false } = {}) {
+    if (uid === state.uid && state.ready && !force) return
     const n = ++seq
     if (!uid) { set({ uid: null, list: [], ready: true }); return }
-    set({ uid, list: [], ready: false })
+    if (!(force && uid === state.uid)) set({ uid, list: [], ready: false })
     try {
       const r = await getMine()
       if (n === seq) set({ list: Array.isArray(r?.reservations) ? r.reservations : [], ready: true })

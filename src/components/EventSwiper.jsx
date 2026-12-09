@@ -22,10 +22,10 @@ import ShareSheet from './ShareSheet'
 import TicketSheet from './TicketSheet'
 import ReserveSheet from './ReserveSheet'
 import { useMyTickets } from '../lib/myTicketsStore'
-import { heldFor } from '../lib/rsvp'
+import { heldFor, paidFor } from '../lib/rsvp'
 import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
 import SignInSheet from './SignInSheet'
-import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon, CheckIcon } from './Icons'
+import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { shareOnWhatsApp } from '../lib/whatsappShare'
 import MediaViewer from './MediaViewer'
@@ -448,12 +448,14 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
               // reserve sheet, which adds another ticket.
               const booked = isRsvp && user ? heldFor(myTickets.list, actEv.id) : 0
               if (booked > 0) {
+                const paid = paidFor(myTickets.list, actEv.id)
                 return (
                   <div className="relative flex min-w-0 flex-1" data-ticket-wrap="">
-                    <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={booked === 1 ? 'Booked, 1 ticket. Add another' : `Booked, ${booked} tickets. Add another`}
+                    <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={`${booked === 1 ? 'Booked, 1 ticket' : `Booked, ${booked} tickets`}${paid ? ', paid' : ''}. Add another`}
                       data-testid="rail-rsvp" data-booked={booked} className={`${pill} action-side fill-pill-booked px-1.5 ${pillAnimOff ? '' : 'anim-booked'}`}>
                       <span className="booked-check" aria-hidden="true"><CheckIcon width="20" height="20" /></span>
                       {booked > 1 && <span className="ml-1.5 text-[15px] font-semibold tabular-nums" aria-hidden="true" data-testid="booked-count">{booked}</span>}
+                      {paid && <span className="booked-paid ml-1.5" aria-hidden="true" data-testid="booked-paid"><CardIcon width="16" height="16" /></span>}
                     </button>
                   </div>
                 )

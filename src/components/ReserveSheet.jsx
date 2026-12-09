@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { accountPrefill, perkText, validateReserve, reserveErrorText, ticketPath, rsvpTiers, tierChip, initialTier, heldFor } from '../lib/rsvp'
+import { accountPrefill, perkText, validateReserve, reserveErrorText, ticketPath, rsvpTiers, tierChip, initialTier, heldFor, payMode, payTotalCents, money } from '../lib/rsvp'
 import { useMyTickets, myTicketsStore } from '../lib/myTicketsStore'
-import { reserve } from '../lib/rsvpApi'
+import { reserve, startCheckout } from '../lib/rsvpApi'
 import { eventTitle } from '../lib/text'
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { useSheetPresence } from '../lib/sheetPresence'
-import { TicketIcon, UserIcon, CloseIcon, CheckIcon, PlusIcon } from './Icons'
+import { TicketIcon, UserIcon, CloseIcon, CheckIcon, PlusIcon, CardIcon } from './Icons'
 import QrCode from './QrCode'
 
 const mine = (id) => `he-rsvp:${id}`
@@ -24,6 +24,8 @@ export function TierLabel({ t, className = '' }) {
 //                 one tier is preselected), a guests stepper (− n +), the name prefilled from the account, ONE Confirm.
 //                 The email is the account's, so there is no email field (it only appears if the account has none).
 //                 Already holding tickets for this event: a ✓ n chip (to My Tickets); the form still adds another one.
+//                 Paid tier (an admin switched Sell tickets on and the tier has a price): the button reads "Pay $30" (price x guests) and
+//                 opens Stripe's own checkout page; Stripe sends the guest back to /ticket/:token, which waits for the payment.
 //   confirmation: QR, event name, date, tier, perk, guest count, fine print. Same content as /ticket/:token. + adds another ticket.
 export default function ReserveSheet({ ev, onClose, initialDone = null }) {
   useSheetPresence()   // body data-sheet-open / --sheet-top while this sheet is up (shared signal, src/lib/sheetPresence.js)
@@ -62,6 +64,14 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
     if (Object.keys(problems).length) return
     if (tiers.length && !tier) { setError('Pick a ticket'); return }
     setBusy(true); setError('')
+    if (pay) {
+      try {
+        const out = await startCheckout({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', tier_id: tier.key })
+        try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
+        window.location.assign(out.url)   // Stripe's hosted page; the spinner stays until the browser leaves
+      } catch (err) { setError(reserveErrorText(err.code, err.message)); setBusy(false) }
+      return
+    }
     try {
       const out = await reserve({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', ...(tier ? { tier_id: tier.key } : {}) })
       try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
@@ -81,6 +91,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
   }
 
   const perk = perkText(ev?.rsvp_perk)
+  const pay = payMode(ev, tier)
   const when = ev ? [formatDateRange(ev), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' · ') : ''
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const step = 'flex h-11 w-11 items-center justify-center rounded-full border border-primary/40 bg-white/5 text-2xl leading-none text-primary disabled:opacity-30'
@@ -176,7 +187,8 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
             )}
             {error && <p className="mt-3 text-center text-sm text-red-400" role="alert" data-testid="reserve-error">{error}</p>}
             <button type="submit" disabled={busy || (tiers.length > 0 && !tier)} className="ticket-sheet-get !mt-4 !min-h-[3rem] disabled:opacity-60" data-testid="reserve-confirm">
-              {busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-[#17120a]/30 border-t-[#17120a]" aria-label="Confirming" /> : 'Confirm'}
+              {busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-[#17120a]/30 border-t-[#17120a]" aria-label={pay ? 'Opening checkout' : 'Confirming'} />
+                : pay ? <span className="inline-flex items-center gap-2" data-testid="reserve-pay"><CardIcon width="20" height="20" />Pay {money(payTotalCents(tier, party))}</span> : 'Confirm'}
             </button>
           </form>
         )}

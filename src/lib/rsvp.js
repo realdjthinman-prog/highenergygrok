@@ -57,7 +57,7 @@ export const capacityLine = (cap, guests) => (cap ? `${guests} of ${cap} spots t
 
 // Error -> text for the guest. The API's own message is already plain; the rest are network / server problems.
 export function reserveErrorText(code, message) {
-  if (['validation', 'conflict', 'closed', 'full', 'not_found', 'unauthorized', 'rate_limited'].includes(code) && message) return message
+  if (['validation', 'conflict', 'closed', 'full', 'not_found', 'unauthorized', 'rate_limited', 'payments_off', 'stripe_error'].includes(code) && message) return message
   return 'Could not reserve right now. Please try again.'
 }
 
@@ -122,6 +122,32 @@ export function initialTier(tiers, prev = '') {
   if (list.length === 1) return list[0].key
   return list.some(t => t.key === prev) ? prev : ''
 }
-// How many of my reservations are for this event (My Tickets list from /api/rsvp/mine).
-export const heldFor = (list, eventId) => (Array.isArray(list) ? list : []).filter(r => r?.event?.id === eventId).length
+// How many of my reservations are for this event (My Tickets list from /api/rsvp/mine). Only tickets that get in: free or paid (not a
+// checkout still on the Stripe page, an expired one or a refunded one).
+export const ticketValid = (r) => r?.pay_status == null || r.pay_status === 'paid'
+export const heldFor = (list, eventId) => (Array.isArray(list) ? list : []).filter(r => r?.event?.id === eventId && ticketValid(r)).length
+export const paidFor = (list, eventId) => (Array.isArray(list) ? list : []).some(r => r?.event?.id === eventId && r.pay_status === 'paid')
+
+// ───────────── paid tickets (Stripe Checkout) ─────────────
+// A tier is paid by card only when an admin switched "Sell tickets" on for the event AND the tier has a price above 0. Everything else
+// (no price, a printed / typed 0, sales off) keeps the free reservation and its Confirm button.
+export function payMode(ev, tier) {
+  if (ev?.sell_tickets !== true || !tier) return false
+  const n = sqlPrice(tier.price)
+  return n !== null && n > 0
+}
+// What the card is charged, in cents: the tier price x guests (the price the guest sees, no fee added; the server recomputes it).
+export const payTotalCents = (tier, party = 1) => Math.round((sqlPrice(tier?.price) || 0) * 100) * (Number(party) || 1)
+// 3000 -> "$30", 1250 -> "$12.50"
+export function money(cents) {
+  const n = Number(cents)
+  if (!Number.isFinite(n)) return ''
+  const d = n / 100
+  return `$${Number.isInteger(d) ? d.toLocaleString('en-US') : d.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+// one word for a ticket's payment: 'free' | 'pending' | 'paid' | 'expired' | 'refunded'
+export function payState(t) {
+  const s = t?.pay_status
+  return s === 'pending' || s === 'paid' || s === 'expired' || s === 'refunded' ? s : 'free'
+}
 export const PER_EVENT_MAX = 10
