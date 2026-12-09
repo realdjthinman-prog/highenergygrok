@@ -14,6 +14,9 @@
     "api/media-upload.js": {
       "maxDuration": 10
     },
+    "api/rsvp/[action].js": {
+      "maxDuration": 10
+    },
     "api/social/[action].js": {
       "maxDuration": 60,
       "memory": 1024

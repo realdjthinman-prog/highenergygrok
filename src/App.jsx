@@ -17,6 +17,8 @@ import MemorialView from './pages/MemorialView'
 import EventCalendar from './pages/EventCalendar'
 import MyCalendar from './pages/MyCalendar'
 import ImportFlyers from './pages/ImportFlyers'
+import Reserve from './pages/Reserve'
+import Ticket from './pages/Ticket'
 
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
@@ -42,6 +44,8 @@ export default function App() {
         <Route path="/me/events" element={<RequireAuth title="Sign in to see your events" blurb=""><MyEvents /></RequireAuth>} />
         <Route path="/calendar" element={<EventCalendar />} />
         <Route path="/me/calendar" element={<MyCalendar />} />
+        <Route path="/reserve/:id" element={<Reserve />} />
+        <Route path="/ticket/:token" element={<Ticket />} />
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />
