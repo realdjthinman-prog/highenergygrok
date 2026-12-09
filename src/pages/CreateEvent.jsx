@@ -23,17 +23,18 @@ import { useImportStatus, useConnections } from '../lib/useSocialImport'
 import ImportSourcePanel, { ImportSourceBanner, ImportEntry } from '../components/ImportSource'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 import { friendlyCreateError, missingRequired, missingSummary } from '../lib/createErrors'
+import { callAnalyseFlyer } from '../lib/analyseFlyerApi'
 import { CloseIcon, RefreshIcon, PencilIcon } from '../components/Icons'
 import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
+import FormSection from '../components/FormSection'
+import { checkTags, detailsSummary, lineupSummary, sectionsWithProblems, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
 
 const GOLD_GLASS_INLINE = { ...GOLD_GLASS, boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 0.14)' }
 import ContentFlagSheet from '../components/ContentFlagSheet'
 import { flagErrorKind, moderationOf, withModeration } from '../lib/contentFlags'
 import { acceptRules } from '../lib/contentFlagsApi'
 
-// Public anon key (same one as src/lib/supabase.js); not a secret.
 const LINK_IMPORT_ACTIONS = new Set(['created', 'replaced', 'replaced_flyer', 'added_promo'])
-const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
 
 // Small badge shown next to the date when the analysis inferred the year or wants a second look
 function DateBadge({ meta }) {
@@ -452,29 +453,14 @@ export default function CreateEvent() {
       setAnalyzeNote('')
       const requestBody = buildAnalyseRequest(prepared.frames, { kind: prepared.analyseKind, durationSeconds: prepared.duration })
 
-      const url = 'https://amcigukirevotwxzjlxq.supabase.co/functions/v1/analyse-flyer'
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${auth.accessToken || ANON_KEY}`, // the user's JWT (analyse-flyer can require it)
-          'apikey': ANON_KEY
-        },
-        body: JSON.stringify(requestBody),
-        signal: ctrl.signal
-      })
-
-      const text = await res.text()
-      if (run !== readRunRef.current) return // cancelled while the flyer was being read
-      if (!res.ok) {
-        // role gate (analyse-flyer): 401 sign_in / 403 he_cannot_create / 503 gate_unavailable
-        let code = ''; try { code = JSON.parse(text)?.code || '' } catch { /* not JSON */ }
-        if (code === 'he_cannot_create') { auth.refreshAccess?.(); auth.refreshAccount?.() }   // a restricted / banned account lands here too (he_can_create is false): the refresh swaps this form for the account notice
-        throw Object.assign(new Error(`Function returned ${res.status}: ${text}`), { status: res.status, code: /^(sign_in|he_cannot_create|gate_unavailable)$/.test(code) ? code : undefined })
-      }
       let data
-      try { data = JSON.parse(text) } catch { throw new Error(`Unreadable answer from analyse-flyer: ${text.slice(0, 300)}`) }
-      if (data.error) throw new Error(data.error)
+      try {
+        data = await callAnalyseFlyer({ body: requestBody, accessToken: auth.accessToken, signal: ctrl.signal })
+      } catch (e) {
+        if (run === readRunRef.current && e?.code === 'he_cannot_create') { auth.refreshAccess?.(); auth.refreshAccount?.() }   // a restricted / banned account lands here too (he_can_create is false): the refresh swaps this form for the account notice
+        throw e
+      }
+      if (run !== readRunRef.current) return // cancelled while the flyer was being read
 
       await applyAnalysis(data, run)
     } catch (err) {
@@ -605,6 +591,10 @@ export default function CreateEvent() {
   const lowKeys = Object.keys(dateMeta?.confidence || {}).filter(lowConf)
   const dateNeedsCheck = !!dateMeta && (dateMeta.year_inferred || dateMeta.needs_review || lowConf('date_info') || dateMeta.is_range || dateMeta.date_count > 1 || !!dateMeta.recurring)
   const reviewCount = flags.length + lowKeys.length + (partial ? 1 : 0)
+  // Sections open by themselves for a missing title / date / venue (after publishing was tried) and for a venue or person that still needs a match;
+  // an unsure reading only adds a small "Check" tag to the closed section.
+  const bad = sectionsWithProblems(missing, unresolved(selections).length ? { matches: 'Pick a match' } : {})
+  const checks = checkTags({ dateMeta, lowConf })
 
   function updateField(key, value) { setForm(prev => ({ ...prev, [key]: value })) }
 
@@ -1010,120 +1000,129 @@ export default function CreateEvent() {
           {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-80 object-contain rounded-control bg-surface" />}
 
           {Object.keys(missing).length > 0 && <p className="text-sm text-red-400" role="alert" data-testid="missing-required">{missingSummary(missing)}</p>}
-          <Field id="title" label="Event title *">
-            <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" aria-invalid={missing.title ? 'true' : undefined} className={`${inputClass} ${missing.title ? 'ring-2 ring-red-400' : hl(lowConf('title'))}`} />
-            {missing.title && <p className="mt-1 text-xs text-red-400">{missing.title}</p>}
-          </Field>
-          {form.dates.length >= 2 ? (
-            <DateRowsEditor rows={form.dates} flag={dateNeedsCheck} error={missing.event_date}
-              onChange={(i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))}
-              onAdd={() => setForm(f => addDateRow(f))} onRemove={i => setForm(f => removeDateRow(f, i))} />
-          ) : (
-            <>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <Field id="event_date" label="Date">
-                <input id="event_date" type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} aria-invalid={missing.event_date ? 'true' : undefined} className={`${inputClass} ${missing.event_date ? 'ring-2 ring-red-400' : dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
-                {missing.event_date && <p className="mt-1 text-xs text-red-400">{missing.event_date}</p>}
-              </Field>
-              <Field id="start_time" label="Start time">
-                <input id="start_time" type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className={inputClass} />
-              </Field>
-              <Field id="end_time" label="End time">
-                <input id="end_time" type="time" value={form.end_time} onChange={e => updateField('end_time', e.target.value)} className={inputClass} />
-              </Field>
-            </div>
-              {form.end_date && (
-                <Field id="end_date" label="Last date">
-                  <input id="end_date" type="date" value={form.end_date} onChange={e => updateField('end_date', e.target.value)} className={inputClass} />
-                </Field>
-              )}
-              <button type="button" onClick={() => setForm(f => addDateRow(f))} className="text-xs text-brand underline" data-testid="add-dates">The flyer prints more than one date</button>
-            </>
-          )}
-          {dateMeta && (dateMeta.raw_date_text || dateMeta.tz || dateNeedsCheck) && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 -mt-3">
-              {dateMeta.raw_date_text && <span>Flyer says: <span className="text-gray-200">{dateMeta.raw_date_text}</span></span>}
-              <DateBadge meta={dateMeta} />
-              {dateMeta.tz && <span className={dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? 'text-amber-400' : ''}>Time zone: {dateMeta.tz}{dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? ' (estimated)' : ''}</span>}
-              {!dateMeta.tz && <span className="text-amber-400">Time zone: unknown</span>}
-              {dateMeta.year_inferred && <span className="text-amber-400">Year: inferred</span>}
-            </div>
-          )}
           <ReviewFlagsBanner />
-          <Field id="venue" label="Venue *">
-            <input id="venue" value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue name" aria-invalid={missing.venue ? 'true' : undefined} className={`${inputClass} ${missing.venue ? 'ring-2 ring-red-400' : hl(lowConf('venue'))}`} />
-            {missing.venue && <p className="mt-1 text-xs text-red-400">{missing.venue}</p>}
-          </Field>
-          <Field id="venue_address" label="Street address">
-            <input id="venue_address" value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className={`${inputClass} ${hl(lowConf('address'))}`} />
-          </Field>
-          <div className="grid grid-cols-2 gap-4">
-            <Field id="city" label="City">
-              <input id="city" value={form.city} onChange={e => updateField('city', e.target.value)} placeholder="City" className={inputClass} />
-            </Field>
-            <Field id="state" label="State">
-              <input id="state" value={form.state} onChange={e => updateField('state', e.target.value)} placeholder="State" className={inputClass} />
-            </Field>
-          </div>
-          <Field id="description" label="Description">
-            <textarea id="description" value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className={inputClass} />
-          </Field>
 
-          <Field id="ticket_url" label="Ticket URL">
-            <input id="ticket_url" value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="https://" className={`${inputClass} ${hl(lowConf('ticket_url'))}`} />
-          </Field>
-          <Field id="promoter" label="Main promoter">
-            <input id="promoter" value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className={inputClass} />
-          </Field>
-          <div className="grid grid-cols-2 gap-4">
-            <Field id="age_restriction" label="Age restriction">
-              <input id="age_restriction" value={form.age_restriction} onChange={e => updateField('age_restriction', e.target.value)} placeholder="21+" className={inputClass} />
+          <FormSection id="title" title="Title" summary={titleSummary(form)} problem={bad.has('title')} check={checks.has('title')}>
+            <Field id="title" label="Event title *">
+              <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" aria-invalid={missing.title ? 'true' : undefined} className={`${inputClass} ${missing.title ? 'ring-2 ring-red-400' : hl(lowConf('title'))}`} />
+              {missing.title && <p className="mt-1 text-xs text-red-400">{missing.title}</p>}
             </Field>
-            <Field id="dress_code" label="Dress code">
-              <input id="dress_code" value={form.dress_code} onChange={e => updateField('dress_code', e.target.value)} placeholder="Dress code" className={inputClass} />
-            </Field>
-          </div>
-          <Field id="category" label="Category">
-            <input id="category" value={form.category} onChange={e => updateField('category', e.target.value)} placeholder="Category" className={inputClass} />
-          </Field>
-
-          {peopleLines}
-
-          <div className="border border-white/10 rounded-card p-4">
-            <div className="flex justify-between mb-3">
-              <span className="font-medium">Ticket Tiers</span>
-              <button type="button" onClick={() => setTiers([...tiers, { name: '', price: null, quantity: null }])} className="touch -my-2 -mr-2 px-3 text-sm font-semibold text-brand">+ Add</button>
-            </div>
-            {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
-            <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs text-gray-400 px-1">
-              <span className="col-span-5">Label</span>
-              <span className="col-span-3">Price</span>
-              <span className="col-span-3">Quantity</span>
-            </div>
-            {tiers.map((t, i) => (
-              <div key={i} className="grid grid-cols-2 sm:grid-cols-12 gap-2 mb-2 text-sm">
-                <input
-                  aria-label={`Tier ${i + 1} label`}
-                  value={t.name ?? ''}
-                  onChange={e => updateTier(i, 'name', e.target.value)}
-                  placeholder="Tier label (exact, from flyer)"
-                  className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${lowConf('ticket_pricing_tiers') ? 'ring-2 ring-amber-400' : ''}`}
-                />
-                <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price ?? ''} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price (blank = not printed)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
-                <input aria-label={`Tier ${i + 1} quantity`} type="number" min="1" value={t.quantity ?? ''} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
-                <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="touch text-red-400 sm:col-span-1 justify-self-start sm:justify-self-center" aria-label={`Remove tier ${i + 1}`}>✕</button>
+          </FormSection>
+          <FormSection id="when" title="Date & time" summary={whenSummary(form)} problem={bad.has('when')} check={checks.has('when')}>
+            {form.dates.length >= 2 ? (
+              <DateRowsEditor rows={form.dates} flag={dateNeedsCheck} error={missing.event_date}
+                onChange={(i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))}
+                onAdd={() => setForm(f => addDateRow(f))} onRemove={i => setForm(f => removeDateRow(f, i))} />
+            ) : (
+              <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <Field id="event_date" label="Date">
+                  <input id="event_date" type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} aria-invalid={missing.event_date ? 'true' : undefined} className={`${inputClass} ${missing.event_date ? 'ring-2 ring-red-400' : dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
+                  {missing.event_date && <p className="mt-1 text-xs text-red-400">{missing.event_date}</p>}
+                </Field>
+                <Field id="start_time" label="Start time">
+                  <input id="start_time" type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className={inputClass} />
+                </Field>
+                <Field id="end_time" label="End time">
+                  <input id="end_time" type="time" value={form.end_time} onChange={e => updateField('end_time', e.target.value)} className={inputClass} />
+                </Field>
               </div>
-            ))}
-          </div>
-
-          {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
-            <div className="border border-white/10 rounded-card p-4 text-sm">
-              <p className="font-medium mb-1">Table reservations</p>
-              {dateMeta.table_reservation_info.text && <p className="text-gray-300">{dateMeta.table_reservation_info.text}</p>}
-              {dateMeta.table_reservation_info.contact && <p className="text-gray-400">Contact: {dateMeta.table_reservation_info.contact}</p>}
-              {dateMeta.table_reservation_info.url && <p className="text-gray-400">{dateMeta.table_reservation_info.url}</p>}
+                {form.end_date && (
+                  <Field id="end_date" label="Last date">
+                    <input id="end_date" type="date" value={form.end_date} onChange={e => updateField('end_date', e.target.value)} className={inputClass} />
+                  </Field>
+                )}
+                <button type="button" onClick={() => setForm(f => addDateRow(f))} className="text-xs text-brand underline" data-testid="add-dates">The flyer prints more than one date</button>
+              </>
+            )}
+            {dateMeta && (dateMeta.raw_date_text || dateMeta.tz || dateNeedsCheck) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
+                {dateMeta.raw_date_text && <span>Flyer says: <span className="text-gray-200">{dateMeta.raw_date_text}</span></span>}
+                <DateBadge meta={dateMeta} />
+                {dateMeta.tz && <span className={dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? 'text-amber-400' : ''}>Time zone: {dateMeta.tz}{dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? ' (estimated)' : ''}</span>}
+                {!dateMeta.tz && <span className="text-amber-400">Time zone: unknown</span>}
+                {dateMeta.year_inferred && <span className="text-amber-400">Year: inferred</span>}
+              </div>
+            )}
+          </FormSection>
+          <FormSection id="venue" title="Venue" summary={venueSummary(form)} problem={bad.has('venue')} check={checks.has('venue')}>
+            <Field id="venue" label="Venue *">
+              <input id="venue" value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue name" aria-invalid={missing.venue ? 'true' : undefined} className={`${inputClass} ${missing.venue ? 'ring-2 ring-red-400' : hl(lowConf('venue'))}`} />
+              {missing.venue && <p className="mt-1 text-xs text-red-400">{missing.venue}</p>}
+            </Field>
+            <Field id="venue_address" label="Street address">
+              <input id="venue_address" value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className={`${inputClass} ${hl(lowConf('address'))}`} />
+            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field id="city" label="City">
+                <input id="city" value={form.city} onChange={e => updateField('city', e.target.value)} placeholder="City" className={inputClass} />
+              </Field>
+              <Field id="state" label="State">
+                <input id="state" value={form.state} onChange={e => updateField('state', e.target.value)} placeholder="State" className={inputClass} />
+              </Field>
             </div>
-          )}
+          </FormSection>
+          <FormSection id="lineup" title="Lineup & matches" summary={lineupSummary({ entertainers, promoters: promoters.length ? promoters : [form.promoter] })} problem={bad.has('lineup')}>
+            <Field id="promoter" label="Main promoter">
+              <input id="promoter" value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className={inputClass} />
+            </Field>
+            {peopleLines}
+          </FormSection>
+          <FormSection id="tickets" title="Tickets" summary={ticketsSummary({ ticket_url: form.ticket_url, tiers })} problem={bad.has('tickets')} check={checks.has('tickets')}>
+            <Field id="ticket_url" label="Ticket URL">
+              <input id="ticket_url" value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="https://" className={`${inputClass} ${hl(lowConf('ticket_url'))}`} />
+            </Field>
+            <div className="border border-white/10 rounded-card p-4">
+              <div className="flex justify-between mb-3">
+                <span className="font-medium">Ticket Tiers</span>
+                <button type="button" onClick={() => setTiers([...tiers, { name: '', price: null, quantity: null }])} className="touch -my-2 -mr-2 px-3 text-sm font-semibold text-brand">+ Add</button>
+              </div>
+              {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
+              <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs text-gray-400 px-1">
+                <span className="col-span-5">Label</span>
+                <span className="col-span-3">Price</span>
+                <span className="col-span-3">Quantity</span>
+              </div>
+              {tiers.map((t, i) => (
+                <div key={i} className="grid grid-cols-2 sm:grid-cols-12 gap-2 mb-2 text-sm">
+                  <input
+                    aria-label={`Tier ${i + 1} label`}
+                    value={t.name ?? ''}
+                    onChange={e => updateTier(i, 'name', e.target.value)}
+                    placeholder="Tier label (exact, from flyer)"
+                    className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${lowConf('ticket_pricing_tiers') ? 'ring-2 ring-amber-400' : ''}`}
+                  />
+                  <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price ?? ''} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price (blank = not printed)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                  <input aria-label={`Tier ${i + 1} quantity`} type="number" min="1" value={t.quantity ?? ''} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                  <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="touch text-red-400 sm:col-span-1 justify-self-start sm:justify-self-center" aria-label={`Remove tier ${i + 1}`}>✕</button>
+                </div>
+              ))}
+            </div>
+            {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
+              <div className="border border-white/10 rounded-card p-4 text-sm">
+                <p className="font-medium mb-1">Table reservations</p>
+                {dateMeta.table_reservation_info.text && <p className="text-gray-300">{dateMeta.table_reservation_info.text}</p>}
+                {dateMeta.table_reservation_info.contact && <p className="text-gray-400">Contact: {dateMeta.table_reservation_info.contact}</p>}
+                {dateMeta.table_reservation_info.url && <p className="text-gray-400">{dateMeta.table_reservation_info.url}</p>}
+              </div>
+            )}
+          </FormSection>
+          <FormSection id="details" title="Details" summary={detailsSummary(form)} problem={bad.has('details')}>
+            <Field id="description" label="Description">
+              <textarea id="description" value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className={inputClass} />
+            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field id="age_restriction" label="Age restriction">
+                <input id="age_restriction" value={form.age_restriction} onChange={e => updateField('age_restriction', e.target.value)} placeholder="21+" className={inputClass} />
+              </Field>
+              <Field id="dress_code" label="Dress code">
+                <input id="dress_code" value={form.dress_code} onChange={e => updateField('dress_code', e.target.value)} placeholder="Dress code" className={inputClass} />
+              </Field>
+            </div>
+            <Field id="category" label="Category">
+              <input id="category" value={form.category} onChange={e => updateField('category', e.target.value)} placeholder="Category" className={inputClass} />
+            </Field>
+          </FormSection>
 
           <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
             <button type="button" onClick={() => (file ? goToReview() : setStep(1))} className="px-6 py-3 bg-raised rounded-control">
