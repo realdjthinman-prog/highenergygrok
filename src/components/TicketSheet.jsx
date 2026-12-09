@@ -6,7 +6,7 @@ import { tierPriceText } from '../lib/tiers'
 // (frosted gold rim, soft shadow) and the same rule: no full-screen blur, just an
 // invisible dismiss layer. Lists each printed tier as printed (label only if the
 // flyer had one) and a "Get tickets" action when there is a link.
-export default function TicketSheet({ tiers, link, onClose, returnFocusRef }) {
+export default function TicketSheet({ tiers, link, rsvpPath = '', onClose, returnFocusRef }) {
   const panelRef = useRef(null)
 
   useEffect(() => {
@@ -57,6 +57,9 @@ export default function TicketSheet({ tiers, link, onClose, returnFocusRef }) {
           ) : (
             <a href={link.href} target="_blank" rel="noopener noreferrer" onClick={onClose} className="ticket-sheet-get" data-testid="ticket-get">Get tickets</a>
           )
+        )}
+        {rsvpPath && !hasLink && (
+          <Link to={rsvpPath} onClick={onClose} className="ticket-sheet-get" data-testid="ticket-reserve">Reserve</Link>
         )}
       </div>
     </>

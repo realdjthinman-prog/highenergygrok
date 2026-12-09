@@ -422,18 +422,22 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
             )}
             {actUpcoming && actTicket.show && (() => {
               const label = actTicket.label
-              const aria = label ? `Tickets, ${label}` : 'Tickets'
-              const icon = label ? 22 : 28
+              const isRsvp = actTicket.mode === 'rsvp'
+              const aria = isRsvp ? 'Reserve' : label ? `Tickets, ${label}` : 'Tickets'
+              const icon = label || isRsvp ? 22 : 28
               const cls = `${pill} action-side gap-1 px-1.5 ${ticketOpen ? 'fill-pill-open' : ''} ${shareMounted ? 'share-recess' : ''}`
               const inner = <>
                 <TicketIcon width={icon} height={icon} />
                 {label ? <span className="max-w-[4.25rem] truncate text-[13px] font-semibold tabular-nums leading-none tracking-tight" data-testid="ticket-price">{label}</span> : null}
+                {isRsvp ? <span className="text-[13px] font-semibold leading-none tracking-tight" data-testid="rsvp-label">RSVP</span> : null}
               </>
               const isInternal = actTicket.mode === 'link' && actTicket.link.kind === 'internal'
               const isExternal = actTicket.mode === 'link' && actTicket.link.kind === 'external'
               return (
                 <div className="relative flex min-w-0 flex-1" data-ticket-wrap="">
-                  {isInternal ? (
+                  {isRsvp ? (
+                    <Link to={actTicket.rsvpPath} aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</Link>
+                  ) : isInternal ? (
                     <Link to={actTicket.link.path} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</Link>
                   ) : isExternal ? (
                     <a href={actTicket.link.href} target="_blank" rel="noopener noreferrer" aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</a>
@@ -441,7 +445,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                     <button type="button" ref={ticketBtnRef} onClick={onTickets} aria-expanded={actTicket.mode === 'sheet' ? ticketOpen : undefined} aria-controls={ticketOpen ? 'ticket-sheet' : undefined} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</button>
                   )}
                   {ticketOpen && actTicket.mode === 'sheet' && (
-                    <TicketSheet tiers={actTicket.tiers} link={actTicket.link} onClose={closeTickets} returnFocusRef={ticketBtnRef} />
+                    <TicketSheet tiers={actTicket.tiers} link={actTicket.link} rsvpPath={actTicket.rsvpPath} onClose={closeTickets} returnFocusRef={ticketBtnRef} />
                   )}
                 </div>
               )

@@ -3,6 +3,7 @@ import { cleanTiers } from './tiers.js'
 import { parseNames } from './lineup.js'
 import { externalUrl } from './url.js'
 import { dateParts } from './eventTime.js'
+import { validateCapacity, validatePerk } from './rsvp.js'
 
 // Fields the owner can edit (event page and My events). Must stay a subset of he_editable_columns() (20261209000000_auth_ownership.sql;
 // end_date and event_dates are added by 20261216000000_multi_date_range.sql). The dates list (event_dates) is edited as rows, see below.
@@ -38,6 +39,9 @@ export function formFromEvent(ev) {
   for (const { key, type } of EDIT_FIELDS) f[key] = type === 'time' ? timeOf(ev?.[key]) || '' : type === 'date' ? dayOf(ev?.[key]) || '' : ev?.[key] ?? ''
   f.status = ['active', 'postponed', 'cancelled'].includes(ev?.status) ? ev.status : 'active'
   f.status_reason = ev?.status_reason ?? ''
+  f.rsvp_enabled = ev?.rsvp_enabled === true            // free reservations (20261220000000_rsvp.sql)
+  f.rsvp_capacity = ev?.rsvp_capacity == null ? '' : String(ev.rsvp_capacity)
+  f.rsvp_perk = ev?.rsvp_perk ?? ''
   return f
 }
 
@@ -93,6 +97,13 @@ export function editPatch(ev, rawForm) {
   if (JSON.stringify(listAfter) !== JSON.stringify(listBefore)) patch.event_dates = listAfter.length ? listAfter : null
   if (key_changed(patch, 'title') && !patch.title) delete patch.title // a title can't be blanked
   if ((form.status || 'active') !== (ev?.status || 'active')) patch.status = form.status
+  // RSVP: only sent when it changed, so events (and databases without the migration) never see these keys otherwise
+  if ('rsvp_enabled' in rawForm && (rawForm.rsvp_enabled === true) !== (ev?.rsvp_enabled === true)) patch.rsvp_enabled = rawForm.rsvp_enabled === true
+  if ('rsvp_capacity' in rawForm) {
+    const capAfter = norm(rawForm.rsvp_capacity) === null ? null : Number(rawForm.rsvp_capacity)
+    if (capAfter !== (ev?.rsvp_capacity ?? null)) patch.rsvp_capacity = capAfter
+  }
+  if ('rsvp_perk' in rawForm && norm(rawForm.rsvp_perk) !== norm(ev?.rsvp_perk)) patch.rsvp_perk = norm(rawForm.rsvp_perk)
   if (isOff(form.status) && norm(form.status_reason) !== norm(ev?.status_reason)) patch.status_reason = norm(form.status_reason)
   if ('event_date' in patch || 'start_time' in patch || 'end_time' in patch) {
     const date = patch.event_date ?? dayOf(ev?.event_date)
@@ -183,6 +194,10 @@ export function validateEventForm(rawForm) {
     else if (rows.some(r => !timeOk(r.start_time) || !timeOk(r.end_time))) e.dates = 'Use a time like 9:00 PM'
     else if (rows.some(r => String(r.label ?? '').length > 120)) e.dates = 'A label can be up to 120 characters'
   }
+  const capProblem = validateCapacity(form.rsvp_capacity)
+  if (capProblem) e.rsvp_capacity = capProblem
+  const perkProblem = validatePerk(form.rsvp_perk)
+  if (perkProblem) e.rsvp_perk = perkProblem
   if (norm(form.ticket_url) && !externalUrl(form.ticket_url)) e.ticket_url = 'That does not look like a web address'
   for (const t of Array.isArray(form.tiers) ? form.tiers : []) {
     const p = t?.price

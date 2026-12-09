@@ -130,6 +130,28 @@ function Form({ ev, people, onSaved, onCancel }) {
         {errors.tiers && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.tiers}</span>}
         <button type="button" onClick={() => setForm(f => ({ ...f, tiers: [...f.tiers, { name: '', price: '', quantity: '' }] }))} className="mt-2 text-xs text-brand underline">Add a ticket price</button>
       </fieldset>
+      <fieldset className="text-sm" data-testid="rsvp-fields">
+        <legend className="text-gray-400">Free reservations (RSVP)</legend>
+        <label className="mt-1 flex min-h-[44px] items-center gap-3 rounded-control bg-raised px-3">
+          <input type="checkbox" checked={!!form.rsvp_enabled} onChange={e => set('rsvp_enabled', e.target.checked)} className="h-5 w-5 accent-[hsl(var(--brand))]" data-testid="rsvp-enabled" />
+          <span>Take free reservations on the event page</span>
+        </label>
+        {form.rsvp_enabled && (
+          <label className="mt-2 block">
+            <span className="text-gray-400">Limit (optional, guests in all)</span>
+            <input type="number" inputMode="numeric" min="1" step="1" value={form.rsvp_capacity} onChange={e => set('rsvp_capacity', e.target.value)} placeholder="No limit" className={`${input} ${errors.rsvp_capacity ? 'ring-2 ring-red-400' : ''}`} data-testid="rsvp-capacity" aria-invalid={errors.rsvp_capacity ? 'true' : undefined} />
+            {errors.rsvp_capacity && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.rsvp_capacity}</span>}
+          </label>
+        )}
+        {form.rsvp_enabled && (
+          <label className="mt-2 block">
+            <span className="text-gray-400">Perk for reservation holders (optional, paid at the door)</span>
+            <input value={form.rsvp_perk} onChange={e => set('rsvp_perk', e.target.value)} maxLength={120} placeholder="e.g. $5 off at the door" className={`${input} ${errors.rsvp_perk ? 'ring-2 ring-red-400' : ''}`} data-testid="rsvp-perk" aria-invalid={errors.rsvp_perk ? 'true' : undefined} />
+            {errors.rsvp_perk && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.rsvp_perk}</span>}
+          </label>
+        )}
+        {form.rsvp_enabled && form.ticket_url?.trim() && <p className="mt-1 text-xs text-gray-400">This event has a ticket link, so the Reserve button stays hidden. Clear the link to show it.</p>}
+      </fieldset>
       <div className="grid grid-cols-2 gap-2">{field('age_restriction')}{field('dress_code')}</div>
       {field('category')}
       {field('description')}
