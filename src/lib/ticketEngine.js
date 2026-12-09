@@ -1,3 +1,4 @@
+import { formatShortDate } from './eventTime.js'
 // The ticket engine, the PURE parts the screens share (no React, no fetch, no Supabase): the discount math, a seat's state -> what its
 // ticket shows, a door scan result -> what the host sees, the QR text and its rotating 30 s code. Spec:
 // /workspace/he-knowledge/ticketing-engine-proposal.md (§3.4 code, §3.5 re-entry, §4.1 seat states, §4.2 scan results).
@@ -259,7 +260,8 @@ export function scanView(r) {
 }
 // The extra bits some results draw (tix-30..33): a chip next to the tier, an explainer box, the other event of a wrong_event, the offline list.
 //   code_stale  -> chip "Stale code" + the box "Live code changes every 30 s"
-//   wrong_event -> other: { title, when, flyer } (the contract puts "<title> · <date>" in subtitle; `event` is read if the server adds it)
+//   wrong_event -> other: { title, when, flyer } (v1.2: `event` {id, kind, title, event_date, flyer_url} is the other event; flyer_url is null for
+//                   hidden events and pay links, and then the box is text only. Older servers only put "<title> · <date>" in subtitle)
 //   not_found   -> hint: the "Try the guest list" box
 //   offline     -> guestList: true (the cached guest list with manual Admit)
 function scanExtra(res, r) {
@@ -271,7 +273,8 @@ function scanExtra(res, r) {
     const ev = r?.event || r?.other_event || null
     const sub = String(r?.subtitle || '')
     const cut = sub.indexOf(' · ')
-    out.other = { title: ev?.title || (cut > 0 ? sub.slice(0, cut) : sub), when: ev?.when || (cut > 0 ? sub.slice(cut + 3) : ''), flyer: ev?.flyer_url || '' }
+    const when = ev?.event_date ? formatShortDate(ev.event_date).replace(',', '') : ''
+    out.other = { title: ev?.title || (cut > 0 ? sub.slice(0, cut) : sub), when: (cut > 0 ? sub.slice(cut + 3) : '') || when, flyer: ev?.flyer_url || '' }
   } else if (res === 'not_found') {
     out.hint = { title: 'Try the guest list', sub: 'Search by name and check ID' }
   } else if (res === 'offline') {
@@ -335,15 +338,35 @@ export function manualAdmit(g) {
   return { ok: false, lock: g?.status === 'reserved' ? 'Unpaid' : g?.status === 'refunded' ? 'Refunded' : g?.status === 'void' ? 'Cancelled' : g?.status === 'pending' ? 'Pending' : 'Not valid' }
 }
 
+// ───────────── syncing the offline manual admits (API_CONTRACT v1.2 §6.9) ─────────────
+// What to do with one queued admit after the sync call. e: the TicketError (null on success); res: the ScanResult that came back.
+//   done      the server admitted it, or it was a replay of this same admit (`replayed: true`, counted once): leave the queue
+//   retry     no connection / engine not deployed yet: keep it queued
+//   refused   the server refused it: keep it, show the reason; `collect` = offer "Collected in person" (409 not_paid)
+// 403 (not a manager) and 401 keep the item too, so nothing is lost silently.
+const REFUSED = {
+  not_paid: 'Not paid yet', refunded: 'Refunded', void: 'Cancelled', expired: 'Expired',
+  not_admissible: 'Not an entry ticket', wrong_event: 'Wrong event', conflict: 'Sync conflict', not_found: 'Ticket not found',
+  forbidden: 'Not a manager', unauthorized: 'Sign in again',
+}
+export function manualSyncOutcome(e, res) {
+  if (!e) return { kind: 'done', replayed: !!res?.replayed, result: res?.result || '' }
+  const code = e.code || 'error'
+  if (code === 'network' || code === 'engine_pending' || e.status === 0 || e.status >= 500 || code === 'rate_limited') return { kind: 'retry' }
+  if (!(code in REFUSED) && (e.status === 401 || e.status === 403)) return { kind: 'refused', code, label: e.status === 403 ? REFUSED.forbidden : REFUSED.unauthorized, collect: false }
+  return { kind: 'refused', code, label: REFUSED[code] || 'Not admitted', collect: code === 'not_paid' }
+}
+export const manualIdempotencyKey = (seatId, at) => `manual-${seatId}-${at}`
+
 // ───────────── the claim page's error states (tix-22, tix-23; API_CONTRACT §6.15) ─────────────
-// code: a `claim` GET `state` (claimed / revoked / expired) or a POST error code. p: the preview (from_short, event, claimed_at?). ->
+// code: a `claim` GET `state` (claimed / revoked / already_used / expired; v1.2 order claimed → revoked → already_used → expired → open) or a POST error code (409 already_used). p: the preview (from_short, event, claimed_at?). ->
 // { key, tone, icon, title, sub, action: { id, label, text? } } or null for an unknown code.
 //   expired + event over -> "Event over" (nothing to ask for); already_entered -> "Ticket already used".
 export function claimErrorView(code, p = {}) {
   const from = p?.from_short || 'the sender'
   const ev = p?.event || {}
   const claimedAt = p?.claimed_at ? whenShort(p.claimed_at, ev.event_tz) : ''
-  const c = { claimed: 'already_claimed', used: 'already_entered', over: 'event_over' }[code] || code
+  const c = { claimed: 'already_claimed', used: 'already_entered', already_used: 'already_entered', over: 'event_over' }[code] || code
   if (c === 'expired' && ev.ended) return claimErrorView('event_over', p)
   switch (c) {
     case 'expired': return { key: 'expired', tone: 'amber', icon: 'clock', title: 'Link expired', sub: 'Claim links end after 48 h or when the event starts',
@@ -352,7 +375,8 @@ export function claimErrorView(code, p = {}) {
     case 'revoked': return { key: 'revoked', tone: 'red', icon: 'undo', title: 'Link revoked', sub: `${from} took this ticket back before it was claimed`,
       action: { id: 'ask', label: `Contact ${from}`, text: `Hi! The ticket link for ${ev.title || 'the event'} was revoked. Can you send it again?` } }
     case 'own_ticket': return { key: 'own', tone: 'grey', icon: 'user', title: 'This is your own ticket', sub: 'You sent this link · it can’t be claimed by you', action: { id: 'tickets', label: 'Open My Tickets' } }
-    case 'already_entered': return { key: 'used', tone: 'red', icon: 'in', title: 'Ticket already used', sub: 'Checked in · can’t be sent after entry', action: null }
+    case 'already_entered': { const at = p?.used_at ? whenShort(p.used_at, ev.event_tz) : ''
+      return { key: 'used', tone: 'red', icon: 'in', title: 'Ticket already used', sub: `${at ? `Checked in ${at}` : 'Checked in'} · can’t be sent after entry`, action: null } }
     case 'event_over': return { key: 'over', tone: 'grey', icon: 'calendar-x', title: 'Event over', sub: `${ev.title ? `${titleCase(ev.title)} ended` : 'This event ended'}${ev.end_date || ev.event_date ? ` · ${monthDay(ev.end_date || ev.event_date)}` : ''}`, action: { id: 'events', label: 'See upcoming events' } }
     case 'not_found': return { key: 'missing', tone: 'grey', icon: 'close', title: 'Link not found', sub: 'Check the link you were sent', action: null }
     default: return null

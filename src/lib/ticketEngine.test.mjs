@@ -4,7 +4,7 @@ import { webcrypto } from 'node:crypto'
 import {
   toCents, usd, tierDeal, validateDiscount, cartTotal, cartLine, fromPrice, parseTicketQr, seatUrl, windowAt, secondsLeft, base32,
   codeMessage, liveCode, b64ToBytes, initials, seatView, SEND_BLOCK_TEXT, scanView, SCAN_TABLE,
-  claimErrorView, sharePayload, guestView, guestChips, guestFilter, manualAdmit,
+  claimErrorView, sharePayload, guestView, guestChips, guestFilter, manualAdmit, manualSyncOutcome, manualIdempotencyKey,
 } from './ticketEngine.js'
 import { cleanTiers, discountOf } from './tiers.js'
 
@@ -174,5 +174,30 @@ assert.deepEqual([s.tone, s.title, s.sub, s.guestList], ['grey', 'No connection'
 s = scanView({ result: 'not_staff', title: 'You can’t scan for this event' })
 assert.deepEqual([s.tone, s.title, s.sub], ['red', 'Not staff', 'You can’t scan for this event'], 'v1.1: a 403 from scan reads "Not staff"')
 assert.equal(scanView({ result: 'admit' }).chip, null)
+
+
+// --- contract v1.2 ---
+// claim: `already_used` (GET state and POST 409) reads "Ticket already used"; used_at dates it
+assert.equal(claimErrorView('already_used', {}).key, 'used')
+assert.equal(claimErrorView('already_used', { used_at: '2026-12-13T03:42:00Z' }).sub, 'Checked in Dec 12 · 10:42 PM · can’t be sent after entry')
+assert.equal(claimErrorView('already_entered', {}).sub, 'Checked in · can’t be sent after entry', 'no used_at: no made-up time')
+// wrong_event: the other event from `event`; flyer_url null -> text only
+s = scanView({ result: 'wrong_event', subtitle: '', event: { id: 'o1', kind: 'event', title: 'Reggae Sunday Brunch', event_date: '2026-12-13', flyer_url: null } })
+assert.deepEqual(s.other, { title: 'Reggae Sunday Brunch', when: 'Sun Dec 13', flyer: '' })
+s = scanView({ result: 'wrong_event', subtitle: 'Reggae Sunday Brunch · Sun Dec 13 · 2 PM', event: { title: 'Reggae Sunday Brunch', event_date: '2026-12-13', flyer_url: 'https://x/f.jpg' } })
+assert.deepEqual(s.other, { title: 'Reggae Sunday Brunch', when: 'Sun Dec 13 · 2 PM', flyer: 'https://x/f.jpg' }, 'the subtitle keeps the time')
+// offline manual admit sync outcomes
+assert.deepEqual(manualSyncOutcome(null, { result: 'admit', replayed: false }), { kind: 'done', replayed: false, result: 'admit' })
+assert.equal(manualSyncOutcome(null, { result: 'admit', replayed: true }).kind, 'done', 'replayed: true is success')
+assert.equal(manualSyncOutcome(null, { result: 'reentry_admitted' }).result, 'reentry_admitted')
+assert.deepEqual(manualSyncOutcome({ code: 'network', status: 0 }), { kind: 'retry' })
+assert.deepEqual(manualSyncOutcome({ code: 'engine_pending', status: 404 }), { kind: 'retry' })
+assert.deepEqual(manualSyncOutcome({ code: 'not_paid', status: 409 }), { kind: 'refused', code: 'not_paid', label: 'Not paid yet', collect: true }, '409 not_paid offers Collected in person')
+for (const [code, status, label] of [['refunded', 409, 'Refunded'], ['void', 409, 'Cancelled'], ['expired', 410, 'Expired'], ['not_admissible', 409, 'Not an entry ticket'], ['wrong_event', 409, 'Wrong event'], ['conflict', 409, 'Sync conflict']]) {
+  const o = manualSyncOutcome({ code, status })
+  assert.deepEqual([o.kind, o.label, o.collect], ['refused', label, false], code)
+}
+assert.equal(manualSyncOutcome({ code: 'forbidden', status: 403 }).label, 'Not a manager')
+assert.equal(manualIdempotencyKey('s1', 123), 'manual-s1-123')
 
 console.log('ticketEngine tests ok')

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chip } from './TixUi'
-import { ArrowInIcon, CheckIcon, ChevronRightIcon, FilterIcon, LockIcon, SearchIcon, InfoIcon, WifiOffIcon } from '../Icons'
-import { getDoorGuests, manualAdmit as sendManualAdmit } from '../../lib/ticketApi'
+import { ArrowInIcon, CheckIcon, ChevronRightIcon, FilterIcon, LockIcon, SearchIcon, InfoIcon, WifiOffIcon, CoinIcon, CloseIcon } from '../Icons'
+import { getDoorGuests, manualAdmit as sendManualAdmit, collect, ticketErrorText } from '../../lib/ticketApi'
 import { getKv, setKv } from '../../lib/ticketKeys'
-import { guestChips, guestFilter, guestView, initials, manualAdmit, usd } from '../../lib/ticketEngine'
+import { guestChips, guestFilter, guestView, initials, manualAdmit, manualIdempotencyKey, manualSyncOutcome, usd } from '../../lib/ticketEngine'
 
 // The guest list under the scanner (tix-24) and its offline twin inside the "No connection" panel (tix-33).
 // Data: `guests` (API_CONTRACT §6.16) with a name search (?q=). The whole list is cached on the phone after each good load, so the offline
@@ -14,7 +14,7 @@ const queueKey = (ctx) => `he.tix.door.queue.${ctx.eventId || `link.${ctx.linkId
 export function useDoorGuests(ctx) {
   const [data, setData] = useState({ list: null, counts: null, byTier: [], head: null, cached: false })
   const [q, setQ] = useState('')
-  const [queue, setQueue] = useState([])      // [{ seat_id, at }] manual admits waiting to sync
+  const [queue, setQueue] = useState([])      // [{ seat_id, at, key, refused? }] manual admits waiting to sync / refused
   const [syncing, setSyncing] = useState(false)
   const ctxRef = useRef(ctx); ctxRef.current = ctx
   const load = useCallback(async (query = '') => {
@@ -33,24 +33,41 @@ export function useDoorGuests(ctx) {
   }, [])
   useEffect(() => { const t = setTimeout(() => load(q), q ? 200 : 0); return () => clearTimeout(t) }, [q, ctx.eventId, ctx.linkId]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { getKv(queueKey(ctxRef.current)).then(v => setQueue(Array.isArray(v) ? v : [])) }, [ctx.eventId, ctx.linkId])
+  // Queue item: { seat_id, at, key } waiting, or { seat_id, at, key, refused: { code, label, collect } } once the server refused it.
+  const save = async (items) => { await setKv(queueKey(ctxRef.current), items); setQueue(items) }
+  const patch = async (seatId, fn) => { const items = (await getKv(queueKey(ctxRef.current))) || []; await save(items.map(x => (x.seat_id === seatId ? fn(x) : x)).filter(Boolean)) }
   const flush = useCallback(async () => {
     const items = (await getKv(queueKey(ctxRef.current))) || []
-    if (!items.length) return
+    const todo = items.filter(x => !x.refused)
+    if (!todo.length) return
     setSyncing(true)
-    const left = []
-    for (const it of items) {
-      try { await sendManualAdmit({ seatId: it.seat_id, ...ctxRef.current, at: it.at }) } catch (e) { if (e.code === 'network' || e.code === 'engine_pending') left.push(it) }   // a real refusal (409 …) is dropped
+    let left = items
+    for (const it of todo) {
+      let out
+      try {
+        const res = await sendManualAdmit({ seatId: it.seat_id, ...ctxRef.current, at: it.at, idempotencyKey: it.key || manualIdempotencyKey(it.seat_id, it.at) })
+        out = manualSyncOutcome(null, res)
+      } catch (e) { out = manualSyncOutcome(e) }
+      if (out.kind === 'done') left = left.filter(x => x.seat_id !== it.seat_id)
+      else if (out.kind === 'refused') left = left.map(x => (x.seat_id === it.seat_id ? { ...x, refused: { code: out.code, label: out.label, collect: out.collect } } : x))
+      // retry: stays queued as it is
     }
-    await setKv(queueKey(ctxRef.current), left); setQueue(left); setSyncing(false)
-    if (!left.length) load(q)
-  }, [load, q])
-  useEffect(() => { const on = () => flush(); window.addEventListener('online', on); return () => window.removeEventListener('online', on) }, [flush])
+    await save(left); setSyncing(false)
+    load(q)
+  }, [load, q]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (navigator.onLine !== false) flush(); const on = () => flush(); window.addEventListener('online', on); return () => window.removeEventListener('online', on) }, [flush])   // also sync what was left queued from an earlier visit
   const admitOffline = useCallback(async (g) => {
-    const item = { seat_id: g.seat_id, at: Date.now() }
+    const at = Date.now()
     const cur = ((await getKv(queueKey(ctxRef.current))) || []).filter(x => x.seat_id !== g.seat_id)
-    const next = [...cur, item]
-    await setKv(queueKey(ctxRef.current), next); setQueue(next)
-  }, [])
+    await save([...cur, { seat_id: g.seat_id, at, key: manualIdempotencyKey(g.seat_id, at) }])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const dismissRefused = useCallback((g) => patch(g.seat_id, () => null), []) // eslint-disable-line react-hooks/exhaustive-deps
+  // 409 not_paid: the guest owes. "Collected in person" marks the seat paid at the venue and admits it (needs no scan).
+  const collectRefused = useCallback(async (g) => {
+    await collect({ seatId: g.seat_id })
+    await patch(g.seat_id, () => null)
+    load(q)
+  }, [load, q]) // eslint-disable-line react-hooks/exhaustive-deps
   return { ...data, q, setQ, queue, syncing, flush, admitOffline, reload: () => load(q) }
 }
 
@@ -72,8 +89,25 @@ export function GuestList({ gl, tz }) {
   const chips = useMemo(() => guestChips(list, gl.q ? null : gl.counts), [list, gl.counts, gl.q])
   const rows = useMemo(() => guestFilter(list, chip, '', tier), [list, chip, tier])   // the name search is the server's (?q=)
   const tiers = gl.byTier.map(t => t.tier_name).filter(Boolean)
+  const refusedItems = gl.queue.filter(x => x.refused)
   return (
     <div data-testid="guest-list">
+      {refusedItems.length > 0 && (
+        <div className="mb-3 rounded-2xl bg-red-500/10 p-3 ring-1 ring-red-300/30" data-testid="refused-box">
+          <p className="mb-1 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-red-200"><WifiOffIcon width="14" height="14" />Offline admits not accepted</p>
+          <ul className="divide-y divide-white/10">
+            {refusedItems.map(it => {
+              const g = (gl.list || []).find(x => x.seat_id === it.seat_id) || { seat_id: it.seat_id }
+              return (
+                <li key={it.seat_id} className="flex items-center gap-3 py-2" data-testid="refused-row" data-code={it.refused.code}>
+                  <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{g.holder_short || g.name || 'Guest'}</span>
+                  <RefusedActions g={g} no={it.refused} gl={gl} />
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
       <div className="flex gap-2">
         <label className="relative min-w-0 flex-1">
           <SearchIcon width="19" height="19" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/55" />
@@ -129,7 +163,8 @@ export function GuestList({ gl, tz }) {
 export function OfflineGuests({ gl, tz }) {
   const [q, setQ] = useState('')
   const rows = useMemo(() => guestFilter(gl.list, 'all', q).filter(g => g.entry?.state !== 'in').slice(0, 40), [gl.list, q])
-  const queued = new Set(gl.queue.map(x => x.seat_id))
+  const queued = new Set(gl.queue.filter(x => !x.refused).map(x => x.seat_id))
+  const refused = new Map(gl.queue.filter(x => x.refused).map(x => [x.seat_id, x.refused]))
   return (
     <div className="mt-4 flex flex-1 flex-col" data-testid="offline-guests">
       <label className="relative block">
@@ -143,6 +178,7 @@ export function OfflineGuests({ gl, tz }) {
             const m = manualAdmit(g)
             const v = guestView(g, tz)
             const done = queued.has(g.seat_id)
+            const no = refused.get(g.seat_id)
             return (
               <li key={g.seat_id} className="flex items-center gap-3 py-3" data-testid="offline-row" data-admit={m.ok ? '1' : '0'}>
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-[14px] font-bold">{initials(g.holder_short || g.name)}</span>
@@ -150,7 +186,8 @@ export function OfflineGuests({ gl, tz }) {
                   <span className="flex items-center gap-2"><span className="truncate text-[17px] font-semibold">{g.holder_short || g.name}</span>{g.tier_name && <Chip>{g.tier_name}</Chip>}</span>
                   <span className="mt-1 block"><Chip tone={v.tone}>{v.text}</Chip></span>
                 </span>
-                {done ? <span className="flex h-11 items-center gap-1.5 rounded-2xl bg-emerald-400/15 px-3 text-[14px] font-bold text-emerald-300 ring-1 ring-emerald-400/30" data-testid="offline-admitted"><CheckIcon width="17" height="17" />Admitted</span>
+                {no ? <RefusedActions g={g} no={no} gl={gl} />
+                  : done ? <span className="flex h-11 items-center gap-1.5 rounded-2xl bg-emerald-400/15 px-3 text-[14px] font-bold text-emerald-300 ring-1 ring-emerald-400/30" data-testid="offline-admitted"><CheckIcon width="17" height="17" />Admitted</span>
                   : m.ok ? <button type="button" onClick={() => gl.admitOffline(g)} className="flex h-11 items-center gap-1.5 rounded-2xl bg-brand px-4 text-[16px] font-bold text-brand-fg" data-testid="offline-admit"><CheckIcon width="18" height="18" />Admit</button>
                   : <span className="flex h-11 items-center gap-1.5 rounded-2xl bg-white/[0.07] px-3 text-[14px] font-semibold text-white/40" data-testid="offline-locked"><LockIcon width="15" height="15" />{m.lock}</span>}
               </li>
@@ -159,7 +196,23 @@ export function OfflineGuests({ gl, tz }) {
           {!rows.length && <li className="py-6 text-center text-sm text-white/55">{gl.list.length ? 'No one by that name' : 'No saved guest list · open the door once online'}</li>}
         </ul>
       )}
-      <p className="mt-auto flex items-start gap-2 pt-3 text-[12.5px] text-white/55"><InfoIcon width="15" height="15" className="mt-0.5 shrink-0" /><span>Manual admits: paid, free, comp only · syncs when online{gl.queue.length ? ` · ${gl.queue.length} waiting` : ''}</span></p>
+      <p className="mt-auto flex items-start gap-2 pt-3 text-[12.5px] text-white/55"><InfoIcon width="15" height="15" className="mt-0.5 shrink-0" /><span>Manual admits: paid, free, comp only · syncs when online{gl.queue.filter(x => !x.refused).length ? ` · ${gl.queue.filter(x => !x.refused).length} waiting` : ''}{gl.queue.some(x => x.refused) ? ` · ${gl.queue.filter(x => x.refused).length} refused` : ''}</span></p>
     </div>
+  )
+}
+
+// A queued offline admit the server refused when it synced (v1.2 §6.9): the reason, and for 409 not_paid a "Collected in person" button.
+function RefusedActions({ g, no, gl }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const go = async () => { setBusy(true); setErr(''); try { await gl.collectRefused(g) } catch (e) { setErr(ticketErrorText(e)) } setBusy(false) }
+  return (
+    <span className="flex shrink-0 flex-col items-end gap-1" data-testid="offline-refused" data-code={no.code}>
+      {no.collect
+        ? <button type="button" onClick={go} disabled={busy} className="flex h-11 items-center gap-1.5 rounded-2xl bg-brand px-3 text-[14px] font-bold text-brand-fg disabled:opacity-60" data-testid="offline-collect"><CoinIcon width="17" height="17" />Collected in person</button>
+        : <button type="button" onClick={() => gl.dismissRefused(g)} className="flex h-11 items-center gap-1.5 rounded-2xl bg-red-500/15 px-3 text-[14px] font-semibold text-red-200 ring-1 ring-red-300/30" data-testid="offline-refused-dismiss" aria-label={`Dismiss: ${no.label}`}><CloseIcon width="16" height="16" />{no.label}</button>}
+      {no.collect && <span className="text-[11px] text-red-200">{no.label}</span>}
+      {err && <span className="text-[11px] text-red-300" role="alert">{err}</span>}
+    </span>
   )
 }

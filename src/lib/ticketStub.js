@@ -3,7 +3,9 @@
 // All names and amounts are example data (the approved mockups' "Best of the Best" sample), never shown in production.
 // Handy dev switches (query string): tixScan=<result> picks what the next door scan returns (admit, reentry, not_paid, code_stale, wrong_event,
 // not_found, not_staff, offline); tixViewer=guest|holder|other_account; tixClaim=open|claimed|revoked|expired|over|own_ticket|already_entered;
-// tixSeat=refunded|void|postponed|cancelled|ended changes how the example seats read; tixRefund=inperson makes `refund` answer not_stripe.
+// tixSeat=refunded|void|postponed|cancelled|ended changes how the example seats read; tixRefund=inperson makes `refund` answer not_stripe;
+// tixManual=<code> refuses the offline manual admit (not_paid | refunded | void | expired | not_admissible | wrong_event | conflict), =replay answers replayed:true;
+// tixWrong=noflyer makes the wrong_event scan result carry flyer_url: null.
 const FLYER = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/legacy/objects/uploads/f97ed0f9-4e16-4251-b6fa-bef121770fa5.jpeg'
 const EV = {
   id: 'bff966c7-1ce9-45fc-ba5b-8e015f48eb87', title: 'BEST OF THE BEST 2026', event_date: '2026-12-12', end_date: null, start_time: '21:00', end_time: null,
@@ -70,7 +72,7 @@ export function createStub() {
       not_paid: { tone: 'red', title: 'Not paid yet', subtitle: 'Reserved · pay on phone or in person', deal: { kind: 'reserved_owes', line: 'Owes $15', detail: '$5 off applied · GA $20', owes_cents: 1500 }, actions: ['collect', 'recheck'], seat: { ...base.seat, status: 'reserved' } },
       admit_collected: { tone: 'green', title: 'Checked in', subtitle: 'Collected in person', deal: { kind: 'collected', line: 'Collected $15 in person', detail: '$5 off applied', owes_cents: 0 }, actions: ['next', 'undo'] },
       reentry_admitted: { tone: 'green', title: 'Welcome back', subtitle: 'Re-entry #2', deal: { kind: 'paid', line: 'Paid $15', detail: '', owes_cents: 0 }, actions: ['next', 'undo'] },
-      wrong_event: { tone: 'red', title: 'Ticket is for another event', subtitle: 'Reggae Sunday Brunch · Sun Dec 13 · 2 PM', deal: null, actions: ['next'], seat: null, holder_short: null, event: { flyer_url: FLYER } },
+      wrong_event: { tone: 'red', title: 'Ticket is for another event', subtitle: 'Reggae Sunday Brunch · Sun Dec 13 · 2 PM', deal: null, actions: ['next'], seat: null, holder_short: null, event: { id: 'other-1', kind: 'event', title: 'Reggae Sunday Brunch', event_date: '2026-12-13', flyer_url: q().get('tixWrong') === 'noflyer' ? null : FLYER } },
       code_stale: { tone: 'amber', title: 'Old code', subtitle: 'Screenshot? Ask the guest to open the live ticket', deal: null, actions: ['admit', 'refuse'] },
       not_found: { tone: 'red', title: 'Not a High Energy ticket', subtitle: '', deal: null, actions: ['next'], seat: null, holder_short: null },
       not_staff: { tone: 'red', title: 'You can’t scan for this event', subtitle: '', deal: null, actions: ['next'], seat: null, holder_short: null },
@@ -78,6 +80,7 @@ export function createStub() {
     return { ...base, ...(T[result] || { tone: '', title: '', subtitle: '', deal: null, actions: null }), ...extra }
   }
   let scanCount = 0
+  const admitKeys = new Map()
   const h = {
     config: () => ({ payments: true, mode: 'test' }),
     quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: true, payments: true, capacity: 100, spots_left: 37, tiers: TIERS }),
@@ -112,8 +115,8 @@ export function createStub() {
     },
     revoke: ({ body }) => { delete offers[body.seat_id]; return { ok: true, seat: find(body.seat_id) } },
     claim: ({ method }) => (method === 'POST'
-      ? { ok: true, seat: seat({ seat_id: 'seat-9', view_id: '9Hs4No1zMr2BcDeFgHiJkL', holder_short: 'Kim M.', hops: 1, transfer: { state: 'received', expires_at: null, counterpart_short: 'J. D.' }, actions: { pay: false, send: false, revoke: false, show_qr: true } }), view_path: '/t/9Hs4No1zMr2BcDeFgHiJkL' }
-      : { state: ({ over: 'expired' })[q().get('tixClaim')] || q().get('tixClaim') || 'open', claimed_at: '2026-12-10T20:20:00Z', from_short: 'J. D.', seat_label: 'Ticket 1 of 2', tier: { id: 'tga001', name: 'GA' }, status: 'paid', hops_after: 1, expires_at: iso(Date.now() + 47 * 3600e3), event: q().get('tixClaim') === 'over' ? { ...EV, ended: true, end_date: '2026-12-13' } : EV }),
+      ? (q().get('tixClaim') === 'already_used' ? err(409, 'already_used', 'Ticket already used') : { ok: true, seat: seat({ seat_id: 'seat-9', view_id: '9Hs4No1zMr2BcDeFgHiJkL', holder_short: 'Kim M.', hops: 1, transfer: { state: 'received', expires_at: null, counterpart_short: 'J. D.' }, actions: { pay: false, send: false, revoke: false, show_qr: true } }), view_path: '/t/9Hs4No1zMr2BcDeFgHiJkL' })
+      : { state: ({ over: 'expired' })[q().get('tixClaim')] || q().get('tixClaim') || 'open', claimed_at: '2026-12-10T20:20:00Z', used_at: q().get('tixClaim') === 'already_used' ? '2026-12-13T03:42:00Z' : null, from_short: 'J. D.', seat_label: 'Ticket 1 of 2', tier: { id: 'tga001', name: 'GA' }, status: 'paid', hops_after: 1, expires_at: iso(Date.now() + 47 * 3600e3), event: q().get('tixClaim') === 'over' ? { ...EV, ended: true, end_date: '2026-12-13' } : EV }),
     scan: () => {
       scanCount++
       const pick = q().get('tixScan')
@@ -121,8 +124,21 @@ export function createStub() {
       if (pick === 'not_staff') { const e = new Error('forbidden'); e.code = 'forbidden'; e.status = 403; e.body = { error: 'forbidden', result: 'not_staff', scan: scanResult('not_staff') }; throw e }   // v1.1: 403 carries scan.result
       return scanResult(pick || ['admit', 'reentry', 'not_paid'][(scanCount - 1) % 3])
     },
-    'manual-admit': ({ body }) => ({ ok: true, seat_id: body.seat_id }),   // PLACEHOLDER action (offline manual admit), not in the contract
-    admit: () => scanResult('reentry_admitted'),
+    // `admit` (§6.9). Offline manual admit (v1.2): { seat_id, offline: true, idempotency_key, at } and no scan_id.
+    // ?tixManual=<code> makes it refuse: not_paid | refunded | void | expired | not_admissible | wrong_event | conflict. ?tixManual=replay answers replayed:true.
+    admit: ({ body }) => {
+      if (body.scan_id || !body.offline) return scanResult('reentry_admitted')
+      if (!body.seat_id) err(400, 'validation', 'seat_id required')
+      const mode = q().get('tixManual')
+      const refuse = { not_paid: [409, 'not_paid', 'Not paid yet. Use Collected in person'], refunded: [409, 'refunded', 'Refunded'], void: [409, 'void', 'Cancelled'], expired: [410, 'expired', 'Expired'],
+        not_admissible: [409, 'not_admissible', 'Not an entry ticket'], wrong_event: [409, 'wrong_event', 'Wrong event'], conflict: [409, 'conflict', 'This key was used for another seat'] }
+      if (refuse[mode]) err(...refuse[mode])
+      const seen = admitKeys.get(body.idempotency_key)
+      if (seen && seen !== body.seat_id) err(409, 'conflict', 'This key was used for another seat')
+      const replayed = !!seen || mode === 'replay'
+      if (body.idempotency_key) admitKeys.set(body.idempotency_key, body.seat_id)
+      return { ...scanResult('admit'), offline: true, manual: true, admitted_at: new Date(Number(body.at) || Date.now()).toISOString(), replayed }
+    },
     refuse: ({ body }) => ({ ok: true, scan_id: body.scan_id, result: 'refused' }),
     collect: () => scanResult('admit_collected'),
     undo: ({ body }) => ({ ok: true, seat_id: body.seat_id, entry: { state: 'never', entries: 0 } }),

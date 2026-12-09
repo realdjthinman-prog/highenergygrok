@@ -77,11 +77,14 @@ export const claimSeat = (token, name) => call('claim', { method: 'POST', body: 
 export const scan = ({ qr, eventId, linkId }) => call('scan', { method: 'POST', body: { qr, ...(eventId ? { event_id: eventId } : { link_id: linkId }) } })
 export const admit = ({ scanId, seatId }) => call('admit', { method: 'POST', body: { scan_id: scanId, ...(seatId ? { seat_id: seatId } : {}), idempotency_key: idem() } })
 export const refuse = (scanId) => call('refuse', { method: 'POST', body: { scan_id: scanId } })
-export const collect = ({ seatId, scanId }) => call('collect', { method: 'POST', body: { seat_id: seatId, scan_id: scanId, idempotency_key: idem() } })
-// TODO(contract): the door's OFFLINE manual admit (tix-33: paid / free / comp from the cached guest list, synced when online) has no action
-// in API_CONTRACT v1.1. `manual-admit` is a PLACEHOLDER name; Code Guardian to confirm (or say to use admit with seat_id and no scan_id).
-// `at` is when the host tapped Admit on the phone (ms); the server should record that time, not the sync time.
-export const manualAdmit = ({ seatId, eventId, linkId, at }) => call('manual-admit', { method: 'POST', body: { seat_id: seatId, ...(eventId ? { event_id: eventId } : { link_id: linkId }), at, idempotency_key: `manual-${seatId}-${at}` } })
+export const collect = ({ seatId, scanId }) => call('collect', { method: 'POST', body: { seat_id: seatId, ...(scanId ? { scan_id: scanId } : {}), idempotency_key: idem() } })
+// Offline manual admit (API_CONTRACT v1.2 §6.9): the same `admit` action with a seat_id and NO scan_id. Managers only.
+// Body: { seat_id, offline: true, idempotency_key, at, event_id | link_id }. `idempotency_key` is fixed when the admit is queued, so a replay
+// returns the first answer with `replayed: true` and counts once; the same key on another seat is 409 `conflict`. `at` (ms) is the tap time.
+export const manualAdmit = ({ seatId, eventId, linkId, at, idempotencyKey }) => call('admit', { method: 'POST', body: {
+  seat_id: seatId, offline: true, idempotency_key: idempotencyKey || `manual-${seatId}-${at}`, at,
+  ...(eventId ? { event_id: eventId } : linkId ? { link_id: linkId } : {}),
+} })
 export const undoEntry = (seatId) => call('undo', { method: 'POST', body: { seat_id: seatId } })
 export const getDoorGuests = ({ eventId, linkId, q }) => call('guests', { query: { event_id: eventId, link_id: linkId, q } })
 // ── admin (§6.18) ──

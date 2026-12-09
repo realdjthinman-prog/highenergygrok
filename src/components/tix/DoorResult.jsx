@@ -60,7 +60,7 @@ export default function DoorResult({ result, head = null, busy = '', onNext, onA
       {v.other && (
         <>
           <div className={`mt-4 flex items-center gap-3 rounded-2xl p-3 ring-1 ${L.box}`} data-testid="door-other-event">
-            <span className="block h-14 w-12 shrink-0 overflow-hidden rounded-lg bg-black/30">{v.other.flyer && <FlyerImage src={flyerSrc(v.other.flyer, { w: 160 })} alt="" className="h-full w-full object-cover" />}</span>
+            {v.other.flyer && <span className="block h-14 w-12 shrink-0 overflow-hidden rounded-lg bg-black/30"><FlyerImage src={flyerSrc(v.other.flyer, { w: 160 })} alt="" className="h-full w-full object-cover" /></span>}
             <div className="min-w-0">
               <p className="text-[11px] font-medium uppercase tracking-wide text-white/50">Ticket is for</p>
               <p className="font-display text-[19px] font-semibold leading-tight">{v.other.title}</p>
