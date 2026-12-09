@@ -62,6 +62,14 @@ export function buildStyleRequest({ imageUrl, model = DEFAULT_MODEL }) {
 const HEX = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i
 const clean = (s, n = 200) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 
+// Designer credits that are spelling variants of the same studio -> one canonical name (the owner confirmed these are all MD GRAPHIC DESIGNS).
+export const DESIGNER_ALIASES = [[/^\s*m\s*\.?\s*[do]\s*\.?\s*(graphics?\s*)?designs?\s*$/i, 'MD GRAPHIC DESIGNS']]
+export function normaliseDesigner(name) {
+  if (!name) return null
+  for (const [re, canon] of DESIGNER_ALIASES) if (re.test(name)) return canon
+  return name
+}
+
 // Chat completion JSON (or its content string) -> normalised style object, or null when unusable.
 export function parseStyle(resp) {
   let content = typeof resp === 'string' ? resp : resp?.choices?.[0]?.message?.content
@@ -96,7 +104,7 @@ export function parseStyle(resp) {
     text_density: pick(o.text_density, TEXT_DENSITY, 'medium'),
     themes,
     mood: clean(o.mood, 60),
-    designer: designer && !/^(none|null|n\/a|unknown)$/i.test(designer) ? designer : null,
+    designer: designer && !/^(none|null|n\/a|unknown)$/i.test(designer) ? normaliseDesigner(designer) : null,
     summary: clean(o.summary, 300),
   }
 }

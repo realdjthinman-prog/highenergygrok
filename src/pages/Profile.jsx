@@ -177,6 +177,12 @@ export default function Profile() {
           <Link to="/admin/flags" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-flags-link">Review</Link>
         </Row>
         )}
+        {auth.isAdmin && (
+        <Row>
+          <p className="font-medium">Event ideas</p>
+          <Link to="/admin/ideas" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-ideas-link">Open</Link>
+        </Row>
+        )}
       </section>
     </div>
   )

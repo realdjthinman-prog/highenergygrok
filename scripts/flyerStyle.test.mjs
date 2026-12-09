@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { isMemorial, parseStyle, inWindow, isDescribable, pickDiverse, styleSql, mapLimit, buildStyleRequest, STYLE_JSON_SCHEMA } from './flyerStyle.mjs'
+import { normaliseDesigner, isMemorial, parseStyle, inWindow, isDescribable, pickDiverse, styleSql, mapLimit, buildStyleRequest, STYLE_JSON_SCHEMA } from './flyerStyle.mjs'
 
 const wrap = (o) => ({ choices: [{ message: { content: JSON.stringify(o) } }] })
 const good = { palette: ['#FFF', '#12AB34', 'nope', '#fff'], layout: 'centered_portrait', layout_notes: 'x', typography: 'bold', background: 'photo', imagery: 'djs', dj_photos: true, text_density: 'low', themes: ['White Party', 'white party', 'day party'], mood: 'luxe', designer: 'None', summary: 'ok' }
@@ -51,3 +51,9 @@ assert.equal(isMemorial({ title: 'HOMEGOING SERVICE' }), 'title')
 assert.ok(!isMemorial({ title: 'LIFE OF A CAPRICORN BIRTHDAY CELEBRATION', category: 'nightlife' }))
 assert.ok(!isMemorial({ title: 'Riptide Party' }))
 assert.ok(!isMemorial({ title: 'RIPPIN FRIDAY' }))
+
+// designer aliases
+for (const n of ['MD DESIGNS', 'MD GRAPHIC DESIGNS', 'MO DESIGNS', 'M.O DESIGNS', 'md graphics design', 'M.D. Designs']) assert.equal(normaliseDesigner(n), 'MD GRAPHIC DESIGNS', n)
+for (const n of ['Goldenthrone Graphic Designs', 'Lavish Event Designs BY TANYA', 'MDX Designs', 'Fox Grafix']) assert.equal(normaliseDesigner(n), n, n)
+assert.equal(parseStyle(wrap({ ...good, designer: 'MD DESIGNS' })).designer, 'MD GRAPHIC DESIGNS')
+console.log('designer alias tests ok')
