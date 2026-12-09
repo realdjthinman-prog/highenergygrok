@@ -33,7 +33,7 @@ import EventEditSheet from './EventEditSheet'
 import StickyHeadingBar from './StickyHeadingBar'
 import EventsTopControls from './EventsTopControls'
 import { buildTabs } from '../lib/timelineTabs'
-import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
+import { FEED_SNAP_DURATION as SNAP_DURATION, FEED_RELEASE_DURATION as RELEASE_DURATION } from '../lib/swipeFeel'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, one full-width
