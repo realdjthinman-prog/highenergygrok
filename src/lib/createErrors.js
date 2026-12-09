@@ -7,7 +7,7 @@ const FILE_CODES = new Set(['type', 'size', 'duration', 'empty', 'none', 'heic',
 export const CREATE_ERROR_TEXT = {
   offline: SHARED_ERROR_COPY.network,
   timeout: 'Reading the flyer took too long. Try again.',
-  failed: 'We couldn’t read that flyer. Try again, or enter the details yourself.',
+  failed: 'Unable to gather event details.',
   sign_in: 'Please sign in again.',
   he_cannot_create: SHARED_ERROR_COPY.he_cannot_create,
   gate_unavailable: SHARED_ERROR_COPY.gate_unavailable,

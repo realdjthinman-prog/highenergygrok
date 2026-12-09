@@ -22,7 +22,7 @@ import { useImportStatus, useConnections } from '../lib/useSocialImport'
 import ImportSourcePanel, { ImportSourceBanner, ImportEntry } from '../components/ImportSource'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 import { friendlyCreateError, missingRequired, missingSummary } from '../lib/createErrors'
-import { CloseIcon, RefreshIcon, PencilIcon, ImportIcon } from '../components/Icons'
+import { CloseIcon, RefreshIcon, PencilIcon } from '../components/Icons'
 import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
 
 const GOLD_GLASS_INLINE = { ...GOLD_GLASS, boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 0.14)' }
@@ -144,6 +144,15 @@ function FlyerPreview({ src, isVideo, className }) {
 
 // Problems with the file itself (type, size, length) send the user back to the picker instead of the retry screen.
 // Small warning glyph for the create-flow error sheet (local so the sheet stays easy to restyle).
+// Upload glyph: an arrow going UP out of a tray (the old "another flyer" icon pointed down and read as a download).
+function UploadGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 15V4" /><path d="m7.5 8.5 4.5-4.5 4.5 4.5" /><path d="M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15" />
+    </svg>
+  )
+}
+
 function WarnIcon() {
   return (
     <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="rgb(232 186 48)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -900,7 +909,7 @@ export default function CreateEvent() {
 
       {step === 2 && (
         <div className="text-center py-4 pb-56">
-          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-72 object-contain rounded-control bg-surface" />}
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-[max(9rem,calc(100dvh_-_var(--tabbar)_-_27rem))] object-contain rounded-control bg-surface" />}
           {analyzing ? (
             <CreateStatusSheet
               testId="reading-sheet"
@@ -930,19 +939,17 @@ export default function CreateEvent() {
               testId="read-error"
               kind={readErr?.kind || 'failed'}
               icon={<WarnIcon />}
-              text={readErr?.text || 'We couldn\u2019t read that flyer. Try again, or enter the details yourself.'}
+              text={readErr?.text || 'Unable to gather event details.'}
               onClose={() => { setError(''); setReadErr(null); setStep(1) }}
-              closeLabel="Choose another flyer"
+              closeLabel="Close"
               primary={readErr?.kind === 'he_cannot_create'
                 ? { node: <Link to="/create" onClick={() => auth.refreshAccess?.()} className="mt-4 flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-[rgb(232_186_48/0.92)] text-[15px] font-semibold text-[#17120a]">Request access</Link> }
                 : readErr?.kind === 'sign_in'
                   ? { node: <Link to="/signin?next=%2Fcreate" className="mt-4 flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-[rgb(232_186_48/0.92)] text-[15px] font-semibold text-[#17120a]">Sign in</Link> }
-                  : { label: 'Try again', icon: <RefreshIcon width="18" height="18" />, onClick: () => file && analyzeFlyer(file) }}
-              secondary={[
-                ...(readErr?.kind !== 'he_cannot_create' && readErr?.kind !== 'sign_in'
-                  ? [{ label: 'Enter details manually', icon: <PencilIcon width="18" height="18" />, onClick: () => { setError(''); setReadErr(null); setStep(3) } }]
-                  : []),
-                { label: 'Choose another flyer', icon: <ImportIcon width="18" height="18" />, onClick: () => { setError(''); setReadErr(null); setStep(1) } },
+                  : null}
+              choices={readErr?.kind === 'he_cannot_create' || readErr?.kind === 'sign_in' ? [] : [
+                { label: 'Upload', icon: <UploadGlyph />, onClick: () => { setError(''); setReadErr(null); setStep(1) } },
+                { label: 'Enter details', icon: <PencilIcon width="18" height="18" />, onClick: () => { setError(''); setReadErr(null); setStep(3) } },
               ]}
             />
           )}

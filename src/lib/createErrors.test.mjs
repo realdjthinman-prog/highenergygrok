@@ -6,8 +6,10 @@ const text = (err, phase) => classifyCreateError(err, phase).text
 
 // --- reading the flyer ---
 assert.equal(kind(new Error('Function returned 500: {"error":"Grok API error 500: boom"}')), 'failed')
-assert.equal(text(new Error('Function returned 500: {"error":"Grok API error 500: boom"}')), 'We couldn’t read that flyer. Try again, or enter the details yourself.')
+assert.equal(text(new Error('Function returned 500: {"error":"Grok API error 500: boom"}')), 'Unable to gather event details.')
 assert.ok(!/Function returned|500|\{/.test(text(new Error('Function returned 500: {"x":1}'))), 'no raw server text')
+assert.equal(text(Object.assign(new Error('x'), { status: 504 })), 'Reading the flyer took too long. Try again.', 'timed out keeps its one short line')
+assert.equal(text(new TypeError('Failed to fetch')), 'You look offline. Check your connection and try again.', 'offline keeps its one short line')
 assert.equal(kind(Object.assign(new Error('x'), { status: 504 })), 'timeout')
 assert.equal(kind(Object.assign(new Error('The operation timed out'), { name: 'TimeoutError' })), 'timeout')
 assert.equal(kind(new TypeError('Failed to fetch')), 'offline')
