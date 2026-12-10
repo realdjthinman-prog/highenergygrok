@@ -1,6 +1,8 @@
 // Pure helpers for sign-in (no Supabase import, so node tests can load them).
+import { PASSWORD_MIN_LENGTH, PASSWORD_HINT, joinWords, passwordProblem } from './passwordPolicy.js'
 
-export const MIN_PASSWORD_LENGTH = 6 // Supabase Auth default
+// Minimum for a NEW password (sign-up, reset). Existing passwords still sign in whatever their length.
+export const MIN_PASSWORD_LENGTH = PASSWORD_MIN_LENGTH // 8, matching Supabase Auth -> Email -> minimum password length
 
 // Google and Apple are parked until those providers are switched on in the dashboard.
 export const AUTH_OAUTH_ENABLED = false
@@ -16,7 +18,8 @@ export const emailFieldProps = {
 export const passwordFieldProps = (kind = 'current') => ({
   id: 'password', name: 'password', type: 'password',
   autoComplete: kind === 'new' ? 'new-password' : 'current-password',
-  minLength: MIN_PASSWORD_LENGTH,
+  // only new passwords get the length rule from the browser; signing in must accept older, shorter passwords
+  ...(kind === 'new' ? { minLength: MIN_PASSWORD_LENGTH } : {}),
 })
 
 // Only same-site paths are allowed as the "back to" target after sign-in (no open redirect).
@@ -48,20 +51,66 @@ export const CAPTCHA_LOAD_FAILED = 'We couldn’t load the human check. An ad bl
 
 export const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || '').trim())
 
+// Supabase says "weak_password" (AuthWeakPasswordError, with reasons: length | characters | pwned) when the server's
+// password rules reject a new password. Name the unmet rules instead of showing the raw message.
+const REASON_TEXT = {
+  length: `at least ${PASSWORD_MIN_LENGTH} characters`,
+  characters: 'a lowercase letter, an uppercase letter and a number',
+}
+export const PWNED_TEXT = 'That password has appeared in a data breach. Choose a different one.'
+
+export function isWeakPasswordError(err) {
+  if (!err || typeof err !== 'object') return false
+  return err.code === 'weak_password' || err.name === 'AuthWeakPasswordError' || (Array.isArray(err.reasons) && err.reasons.length > 0 && /password/i.test(String(err.message || '')))
+}
+
+export function weakPasswordMessage(err) {
+  const reasons = Array.isArray(err?.reasons) ? err.reasons.map(String) : []
+  const m = String(err?.message || '')
+  const unmet = []
+  for (const r of ['length', 'characters']) if (reasons.includes(r)) unmet.push(REASON_TEXT[r])
+  const pwned = reasons.includes('pwned')
+  if (!unmet.length && !pwned) {
+    // no reasons given: read the message, else fall back to all our rules
+    const len = m.match(/at least (\d+) characters/i)
+    if (len) unmet.push(`at least ${len[1]} characters`)
+    if (/lowercase|uppercase|digit|character of each|characters:/i.test(m)) unmet.push(REASON_TEXT.characters)
+    if (/pwned|data breach|leaked|known to be weak|easy to guess/i.test(m)) return PWNED_TEXT
+    if (!unmet.length) return `That password doesn’t meet the requirements. ${PASSWORD_HINT}`
+  }
+  const parts = []
+  if (unmet.length) parts.push(`Your password needs ${joinWords(unmet)}.`)
+  if (pwned) parts.push(PWNED_TEXT)
+  return parts.join(' ')
+}
+
+const GENERIC_AUTH_ERROR = 'Something went wrong. Please try again.'
+
+// Always returns a short, human sentence. Never returns "[object Object]" or a JSON dump.
 export function friendlyAuthError(err) {
-  const m = String(err?.message || err || '')
+  if (isWeakPasswordError(err)) return weakPasswordMessage(err)
+  const raw = err && typeof err === 'object' ? err.message : err
+  const m = typeof raw === 'string' ? raw.trim() : ''
+  const code = err && typeof err === 'object' ? String(err.code || '') : ''
+  if (code === 'over_request_rate_limit' || code === 'over_email_send_rate_limit') return 'Too many tries. Wait a minute and try again.'
+  if (code === 'email_exists' || code === 'user_already_exists') return 'An account with that email already exists. Sign in, or reset your password.'
+  if (code === 'email_address_invalid') return 'That email address doesn’t look right.'
+  if (code === 'signup_disabled' || code === 'email_provider_disabled') return 'Creating accounts with email is switched off right now. Please try again later.'
   if (/captcha/i.test(m)) return 'The human check didn’t pass. Wait for it to finish, then try again.'
   if (/invalid login credentials|invalid_credentials/i.test(m)) return 'Wrong email or password.'
   if (/email not confirmed|email_not_confirmed/i.test(m)) return 'Check your email and confirm your account, then try again.'
-  if (/user already registered|already been registered|already registered/i.test(m)) return 'An account with that email already exists. Sign in, or reset your password.'
-  if (/password.*(too short|at least|6 character)|weak password/i.test(m)) return `Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`
+  if (/user already registered|already been registered|already registered|already exists/i.test(m)) return 'An account with that email already exists. Sign in, or reset your password.'
+  if (/weak password|password.*(too short|at least \d+ character|should contain)|should contain at least one character/i.test(m)) return `That password doesn’t meet the requirements. ${PASSWORD_HINT}`
   if (/same password|should be different/i.test(m)) return 'Choose a password you haven’t used on this account.'
   if (/expired|invalid.*(token|link)|otp_expired/i.test(m)) return 'That link has expired. Request a new one and try again.'
   if (/rate limit|too many|security purposes/i.test(m)) return 'Too many tries. Wait a minute and try again.'
   if (/provider is not enabled|unsupported provider/i.test(m)) return 'That sign-in option isn’t switched on yet. Use your email and password.'
   if (/invalid.*email|email address.*invalid/i.test(m)) return 'That email address doesn’t look right.'
   if (/sign in to post|sign in first|jwt|not authenticated|42501/i.test(m)) return 'Please sign in again.'
-  return m || 'Sign-in failed. Try again.'
+  if (/failed to fetch|network|load failed/i.test(m)) return 'We couldn’t reach the server. Check your connection and try again.'
+  // Unknown: show a plain sentence only if it reads like one; otherwise a generic message.
+  if (m && m.length <= 160 && !/^[[{]/.test(m) && !/\[object/.test(m)) return m
+  return GENERIC_AUTH_ERROR
 }
 
 export function userLabel(user) {
@@ -83,7 +132,8 @@ export async function signInWithPassword(client, email, password, captchaToken) 
 
 export async function signUpWithPassword(client, email, password, origin, next, captchaToken) {
   if (!isEmail(email)) throw new Error('Enter your email address.')
-  if (String(password || '').length < MIN_PASSWORD_LENGTH) throw new Error(`Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`)
+  const problem = passwordProblem(password)
+  if (problem) throw new Error(problem)
   const { data, error } = await client.auth.signUp({
     email: trimEmail(email), password,
     // `next`: where to land after confirming the email (e.g. back on the reserve page). /signin reads it and goes on.
@@ -104,7 +154,8 @@ export async function requestPasswordReset(client, email, origin, captchaToken) 
 }
 
 export async function updatePassword(client, password) {
-  if (String(password || '').length < MIN_PASSWORD_LENGTH) throw new Error(`Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`)
+  const problem = passwordProblem(password)
+  if (problem) throw new Error(problem)
   const { error } = await client.auth.updateUser({ password })
   if (error) throw new Error(friendlyAuthError(error))
 }

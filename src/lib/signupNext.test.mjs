@@ -5,7 +5,7 @@ import { signUpWithPassword } from './authCore.js'
 const run = async (next) => {
   let called
   const client = { auth: { signUp: async (a) => { called = a; return { data: { user: { identities: [{}] }, session: null } } } } }
-  await signUpWithPassword(client, 'new@example.com', 'secret1', 'https://preview.example/', next)
+  await signUpWithPassword(client, 'new@example.com', 'Secret12', 'https://preview.example/', next)
   return called.options.emailRedirectTo
 }
 assert.equal(await run(undefined), 'https://preview.example/signin', 'unchanged when there is no page to return to')
