@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { resolveEventId } from './lib/eventMerge'
+import { useCanonical } from './lib/canonical'
 import AppShell from './components/AppShell'
 import Events from './pages/Events'
+import Landing from './pages/Landing'
 import CreateGate from './pages/CreateGate'
 import AdminAccess from './pages/AdminAccess'
 import AdminModeration from './pages/AdminModeration'
@@ -17,6 +19,7 @@ import MyEvents from './pages/MyEvents'
 import RequireAuth from './components/RequireAuth'
 import EventRecap from './pages/EventRecap'
 import MemorialView from './pages/MemorialView'
+import NotFound from './pages/NotFound'
 import EventCalendar from './pages/EventCalendar'
 import MyCalendar from './pages/MyCalendar'
 import ImportFlyers from './pages/ImportFlyers'
@@ -40,7 +43,30 @@ function ShareRedirect() {
   return <Navigate to={`/?focus=${encodeURIComponent(to)}`} replace />
 }
 
+// Old-site event address /events/<slug> (the server redirects it; this covers an installed app that answers offline-first).
+function LandingKind() {
+  const { kindSeg } = useParams()
+  return ['dj', 'venue', 'p'].includes(kindSeg) ? <Landing /> : <Navigate to="/" replace />
+}
+
+function LegacyEventRedirect() {
+  const { slug } = useParams()
+  const [to, setTo] = useState(null)
+  useEffect(() => {
+    let live = true
+    supabase.from('events').select('id').eq('slug', slug).limit(1).then(({ data }) => {
+      if (!live) return
+      const id = data?.[0]?.id
+      setTo(id ? `/?focus=${encodeURIComponent(id)}` : '/')
+    }, () => { if (live) setTo('/') })
+    return () => { live = false }
+  }, [slug])
+  if (to === null) return null
+  return <Navigate to={to} replace />
+}
+
 export default function App() {
+  useCanonical()
   return (
     <AppShell>
       <Routes>
@@ -74,6 +100,13 @@ export default function App() {
         <Route path="/profile" element={<Profile />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />
         <Route path="/memorial/:id" element={<MemorialView />} />
+        <Route path="/events/:slug" element={<LegacyEventRedirect />} />
+        <Route path="/rentals" element={<Navigate to="/dj/high-energy-sound" replace />} />
+        <Route path="/genre/:slug" element={<Landing />} />
+        <Route path="/this-weekend" element={<Landing />} />
+        <Route path="/:kindSeg/:slug" element={<LandingKind />} />
+        {['/about', '/help', '/users/*', '/events'].map(p => <Route key={p} path={p} element={<Navigate to="/" replace />} />)}
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </AppShell>
   )

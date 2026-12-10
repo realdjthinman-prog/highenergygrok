@@ -13,6 +13,7 @@ import { dirname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { fingerprintImage, hamming } from '../api/_lib/fingerprint.js'
 import { flyerAbsolute, SUPABASE_FLYERS } from '../src/lib/flyer.js'
+import { EVENT_SELECT } from '../src/lib/eventColumns.js'
 
 const SUPABASE_URL = 'https://amcigukirevotwxzjlxq.supabase.co'
 const ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
@@ -29,7 +30,7 @@ export const sqlStr = (s) => s == null ? 'null' : `'${String(s).replace(/'/g, "'
 export async function fetchEvents(fetchImpl = fetch, limit = Infinity) {
   const rows = []
   for (let from = 0; rows.length < limit; from += 1000) {
-    const r = await fetchImpl(`${SUPABASE_URL}/rest/v1/events?select=*&order=event_date.asc,id.asc`, {
+    const r = await fetchImpl(`${SUPABASE_URL}/rest/v1/events?select=${EVENT_SELECT}&order=event_date.asc,id.asc`, {
       headers: { apikey: ANON, Authorization: `Bearer ${ANON}`, Range: `${from}-${from + 999}`, 'Range-Unit': 'items' } })
     if (!r.ok) throw new Error(`events read failed: ${r.status}`)
     const page = await r.json()
