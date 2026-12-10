@@ -1,0 +1,99 @@
+import { useState } from 'react'
+import { CardIcon, CheckIcon, ChevronRightIcon, HandIcon, LinkIcon, MoreIcon, PercentIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
+import { Chip, Row, Stepper } from './EditUi'
+import { doorLine, printedPrices } from '../lib/reserveDefault'
+
+// Create > Tickets when the flyer reading found NO outside ticket link: a prompt card asks the promoter to allow RSVP (the starting choice;
+// a reservation, pay at the door) or to sell tickets here. One tap on OK is the whole job; the spot count and ⋯ (tiers & prices, door deal,
+// per person) are only there if wanted. Sell is admin-only today (the server's sell action), so it is greyed for everyone else.
+const SPOTS = ['25', '50', '100']
+export const FINE_RSVP = 'No obligation to buy. Track who’s coming and offer door deals to people who RSVP.'
+export const FINE_SELL = 'Guests pay by card on the site. RSVP stays open too.'
+
+// Small, muted print under the card: read once, not priority info.
+export function ReserveFine({ sell }) {
+  return <p className="px-6 pb-4 pt-2 text-center text-[11px] leading-snug text-white/35" data-testid="reserve-fine">{sell ? FINE_SELL : FINE_RSVP}</p>
+}
+
+function Tile({ icon: Icon, title, sub, note, on, onClick, testid, disabled }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} aria-disabled={disabled || undefined} onClick={disabled ? undefined : onClick} data-testid={testid}
+      className={`relative flex min-h-[128px] flex-col items-center justify-center gap-1.5 rounded-2xl px-2 py-3 text-center transition ${on ? 'bg-brand text-brand-fg shadow-[0_6px_24px_rgb(232_186_48/0.22)]' : 'bg-white/[0.06] text-white ring-1 ring-white/10'} ${disabled ? 'opacity-45' : ''}`}>
+      <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${on ? 'bg-black/10' : 'bg-white/10 text-brand'}`}><Icon width="26" height="26" /></span>
+      <span>
+        <span className="block font-display text-[20px] font-semibold leading-tight">{title}</span>
+        <span className={`block text-[12.5px] leading-snug ${on ? 'text-brand-fg/75' : 'text-white/50'}`}>{sub}</span>
+        {note && <span className="mt-0.5 block text-[10.5px] leading-tight text-white/60" data-testid="sell-note">{note}</span>}
+      </span>
+      {on && <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/15"><CheckIcon width="14" height="14" /></span>}
+    </button>
+  )
+}
+
+// sell = Sell is chosen. canSell = this person can turn selling on (admin, payments set up); sellNote = why not, shown tiny under Sell.
+export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, canSell, sellNote, onOk, onTiers, onLink, done }) {
+  const [edit, setEdit] = useState(false)
+  const [more, setMore] = useState(false)
+  const door = doorLine(tiers)
+  const prices = printedPrices(tiers)
+  const rsvpSub = door || 'Hold a spot, pay at the door'
+  const summary = [sell ? 'Sell' : 'RSVP', sell ? '' : spots || '∞', sell ? prices : door || prices].filter(Boolean).join(' · ')
+  if (done) {
+    return (
+      <>
+        <button type="button" onClick={onOk} data-testid="reserve-done" aria-label={`${summary}. Change it`} className="flex min-h-[64px] w-full items-center gap-3 px-3.5 py-2 text-left">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><CheckIcon width="20" height="20" /></span>
+          <span className="min-w-0 flex-1 text-[15px] leading-snug text-white">{summary}</span>
+          <ChevronRightIcon width="18" height="18" className="shrink-0 text-white/30" />
+        </button>
+        <ReserveFine sell={sell} />
+      </>
+    )
+  }
+  return (
+    <div data-testid="reserve-default" data-choice={sell ? 'sell' : 'rsvp'}>
+      <div className="flex items-center gap-2.5 px-3.5 pt-3.5">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-brand"><TicketIcon width="17" height="17" /></span>
+        <span className="min-w-0 flex-1 text-[14px] font-medium text-white/80">No online tickets found</span>
+        <button type="button" onClick={() => setMore(m => !m)} aria-expanded={more} aria-label="More ticket options" data-testid="reserve-more"
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${more ? 'bg-brand/20 text-brand' : 'bg-white/10 text-white/70'}`}><MoreIcon width="20" height="20" /></button>
+      </div>
+      <div className="grid grid-cols-2 gap-2 px-3.5 pt-3" role="radiogroup" aria-label="RSVP or Sell">
+        <Tile icon={HandIcon} title="RSVP" sub={rsvpSub} on={!sell} onClick={() => setSell(false)} testid="choice-rsvp" />
+        <Tile icon={CardIcon} title="Sell" sub="Sell tickets here" note={canSell ? '' : sellNote} on={sell} onClick={() => setSell(true)} disabled={!canSell} testid="choice-sell" />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 px-3.5 pb-3 pt-3">
+        {sell
+          ? prices && <span className="inline-flex h-9 items-center rounded-full bg-brand/15 px-3.5 text-[15px] font-bold text-brand ring-1 ring-brand/30" data-testid="reserve-price">{prices}</span>
+          : (
+            <button type="button" onClick={() => setEdit(e => !e)} aria-expanded={edit} aria-label={`${spots || 'No limit'} spots. Change`} data-testid="reserve-spots"
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold tabular-nums ring-1 ${edit ? 'bg-white/15 text-white ring-brand/50' : 'bg-white/[0.07] text-white/70 ring-white/10'}`}><UsersIcon width="16" height="16" className="text-brand" />{spots || '∞'}</button>
+          )}
+      </div>
+      {edit && !sell && (
+        <div className="px-3.5 pb-3.5" data-testid="reserve-count">
+          <Stepper value={spots} onChange={setSpots} ariaLabel="RSVP spots (optional)" testid="reserve-spots-input" />
+          <div className="mt-2.5 flex flex-wrap justify-center gap-2">
+            {SPOTS.map(v => <Chip key={v} active={spots === v} onClick={() => setSpots(v)}>{v}</Chip>)}
+            <Chip active={spots === ''} onClick={() => setSpots('')} label="No limit">∞</Chip>
+          </div>
+        </div>
+      )}
+      {more && (
+        <div className="divide-y divide-white/[0.07] border-t border-white/[0.07]" data-testid="reserve-more-list">
+          <Row icon={TagIcon} label="Tiers & prices" value={door || prices || 'None listed'} muted={!door && !prices} onClick={onTiers} testid="more-tiers" />
+          <Row icon={PercentIcon} label="Door deal" value="None" muted onClick={onTiers} testid="more-discount" />
+          <Row icon={UsersIcon} label="Per person" value="Auto · 2" muted onClick={onTiers} testid="more-per-person" />
+        </div>
+      )}
+      <div className={`px-3.5 pb-2 ${more ? 'pt-3.5' : ''}`}>
+        <button type="button" onClick={onOk} data-testid="reserve-ok" aria-label="OK"
+          className="flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-brand text-[18px] font-bold text-brand-fg shadow-[0_6px_24px_rgb(232_186_48/0.25)] active:scale-[0.98]"><CheckIcon width="22" height="22" />OK</button>
+      </div>
+      <div className="pb-1 text-center">
+        <button type="button" onClick={onLink} data-testid="reserve-add-link" className="inline-flex min-h-[40px] items-center gap-1.5 px-3 text-[13px] text-white/50 underline decoration-white/25 underline-offset-4"><LinkIcon width="14" height="14" />Have a ticket link? Add it</button>
+      </div>
+      <ReserveFine sell={sell} />
+    </div>
+  )
+}
