@@ -11,6 +11,7 @@ import AdminFlags from './pages/AdminFlags'
 import AdminIdeas from './pages/AdminIdeas'
 import MyTickets from './pages/MyTickets'
 import Profile from './pages/Profile'
+import Unsubscribe from './pages/Unsubscribe'
 import SignIn from './pages/SignIn'
 import ResetPassword from './pages/ResetPassword'
 import MyEvents from './pages/MyEvents'
@@ -70,6 +71,7 @@ export default function App() {
         <Route path="/admin/pay-links/:id" element={<RequireAuth title="Sign in" blurb=""><PayLinkDetail /></RequireAuth>} />
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/unsubscribe" element={<Unsubscribe />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />
         <Route path="/memorial/:id" element={<MemorialView />} />
       </Routes>
