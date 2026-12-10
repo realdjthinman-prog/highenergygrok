@@ -22,7 +22,7 @@
  * Cost: grok-4.3 list price, $1.25 / 1M input tokens, $2.50 / 1M output tokens (override with PRICE_IN / PRICE_OUT per 1M).
  */
 import { buildPeopleOnlyRequestBody } from "../functions/_shared/analyse-flyer-prompt.ts";
-import { buildRoster, DEFAULT_AUTOFILL_MIN, norm, peopleFromFlyer, type RosterEntry } from "../functions/_shared/organizerMarks.ts";
+import { buildRoster, DEFAULT_AUTOFILL_MIN, norm, peopleFromFlyer, type RosterEntry, rosterScores } from "../functions/_shared/organizerMarks.ts";
 
 const args = new Map<string, string | true>();
 for (let i = 0; i < Deno.args.length; i++) {
@@ -57,7 +57,16 @@ const getAll = async (path: string) => {
 
 const events = (await getAll("events?select=id,title,event_date,flyer_url,flyer_original_url,is_hidden&is_hidden=eq.false&order=event_date.desc")) as Array<Record<string, string>>;
 const links = (await getAll("event_people?select=event_id,role,status,billing_order,people(name)&order=billing_order.asc")) as Array<{ event_id: string; role: string; status: string; people: { name: string } | null }>;
-const roster = buildRoster((await getAll("people?select=name,aliases,primary_type,roles&order=name.asc")) as RosterEntry[]);
+// Same ranking as the edge function: people seen most often and most recently come first when the prompt list is capped.
+const eventDates = new Map(events.map((e) => [e.id, e.event_date]));
+const scores = rosterScores(
+  ((await getAll("event_people?select=person_id,event_id&order=id.asc")) as Array<{ person_id: string; event_id: string }>)
+    .filter((l) => eventDates.has(l.event_id)).map((l) => ({ person_id: l.person_id, at: eventDates.get(l.event_id) })),
+  new Date(),
+);
+const roster = buildRoster(
+  ((await getAll("people?select=id,name,aliases,primary_type,roles&order=name.asc")) as RosterEntry[]).map((p) => ({ ...p, score: scores.get(String(p.id)) ?? 0 })),
+);
 
 const byEvent = new Map<string, { promoter: string[]; entertainer: string[] }>();
 for (const l of links) {

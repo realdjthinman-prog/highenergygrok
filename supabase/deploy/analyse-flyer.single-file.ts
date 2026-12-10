@@ -1222,62 +1222,119 @@ var compact = (s) => norm(s).replace(/ /g, "");
 var stripRosterAnnotation = (s) => s.replace(/\s*\([^)]*\)\s*$/g, "").trim();
 var STOP = /* @__PURE__ */ new Set(["and", "the", "of", "for", "a", "an", "in", "at", "to"]);
 var initials = (s) => norm(s).split(" ").filter((w) => w && !STOP.has(w)).map((w) => w[0]).join("");
-function namesAlign(a, b) {
-  if (norm(a) === norm(b) || compact(a) === compact(b)) return true;
-  const ca = compact(a), cb = compact(b);
-  return ca.length >= 6 && cb.length >= 6 && (ca.includes(cb) || cb.includes(ca));
+function nameMatch(a, b) {
+  const na = norm(a), nb = norm(b);
+  if (!na || !nb) return null;
+  if (na === nb || compact(a) === compact(b)) return "exact";
+  const [short, long] = na.length <= nb.length ? [na, nb] : [nb, na];
+  if (short.replace(/ /g, "").length < 6) return null;
+  return ` ${long} `.includes(` ${short} `) ? "contained" : null;
 }
 function autofillMin(env) {
   const n = Number(env("ORGANIZER_AUTOFILL_MIN"));
   return Number.isFinite(n) && n > 0 && n <= 1 ? n : DEFAULT_AUTOFILL_MIN;
 }
 function buildRoster(rows, maxChars = 14e3) {
+  const items = [];
+  rows.forEach((r, i) => {
+    const name = String(r?.name ?? "").trim();
+    if (!name || /^unnamed\b/i.test(name)) return;
+    const aliases = (r.aliases ?? []).map((a) => String(a).trim()).filter((a) => a && norm(a) !== norm(name));
+    items.push({ id: r.id ? String(r.id) : `#${i}`, name, aliases, r });
+  });
+  const owners = /* @__PURE__ */ new Map();
+  const claim = (key, id, name) => {
+    if (!key) return;
+    let m = owners.get(key);
+    if (!m) owners.set(key, m = /* @__PURE__ */ new Map());
+    m.set(id, name);
+  };
+  for (const it of items) {
+    claim(norm(it.name), it.id, it.name);
+    for (const a of it.aliases) claim(norm(a), it.id, it.name);
+  }
   const names = /* @__PURE__ */ new Map();
+  const ambiguous = /* @__PURE__ */ new Map();
+  for (const [key, m] of owners) {
+    if (m.size === 1) names.set(key, [...m.values()][0]);
+    else ambiguous.set(key, [...m.values()]);
+  }
   const lines = [];
   let used = 0;
-  for (const r of rows) {
-    const name = String(r?.name ?? "").trim();
-    if (!name || /^unnamed\b/i.test(name)) continue;
-    const aliases = (r.aliases ?? []).map((a) => String(a).trim()).filter((a) => a && norm(a) !== norm(name));
-    names.set(norm(name), name);
-    for (const a of aliases) if (!names.has(norm(a))) names.set(norm(a), name);
+  const ranked = items.map((it, i) => ({ it, i })).sort((x, y) => (y.it.r.score ?? 0) - (x.it.r.score ?? 0) || x.i - y.i);
+  for (const { it } of ranked) {
+    const { name, aliases, r } = it;
     const kind = r.primary_type ? ` (${r.primary_type}${aliases.length ? `; also ${aliases.slice(0, 3).join(", ")}` : ""})` : aliases.length ? ` (also ${aliases.slice(0, 3).join(", ")})` : "";
     const line = `- ${name}${kind}`;
     if (used + line.length + 1 > maxChars) continue;
     lines.push(line);
     used += line.length + 1;
   }
-  return { names, list: lines.join("\n") };
+  return { names, ambiguous, list: lines.join("\n") };
+}
+var DAY = 864e5;
+function rosterScores(appearances, now) {
+  const out = /* @__PURE__ */ new Map();
+  for (const a of appearances) {
+    if (!a?.person_id) continue;
+    const t = a.at ? Date.parse(a.at) : NaN;
+    const age = Number.isFinite(t) ? now.getTime() - t : Infinity;
+    out.set(a.person_id, (out.get(a.person_id) ?? 0) + (age <= 180 * DAY ? 3 : age <= 365 * DAY ? 2 : 1));
+  }
+  return out;
+}
+async function fetchPages(deps, base, headers, maxPages = 5) {
+  const out = [];
+  for (let page = 0; page < maxPages; page++) {
+    const res = await deps.fetch(`${base}&limit=1000&offset=${page * 1e3}`, { headers, signal: AbortSignal.timeout(5e3) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const rows = await res.json();
+    if (!Array.isArray(rows)) throw new Error("not a list");
+    out.push(...rows);
+    if (rows.length < 1e3) break;
+  }
+  return out;
 }
 async function loadRoster(deps) {
   const url = deps.env("SUPABASE_URL");
   const key = deps.env("SUPABASE_SERVICE_ROLE_KEY") ?? deps.env("SUPABASE_ANON_KEY");
   if (!url || !key) return null;
+  const root = `${url.replace(/\/+$/, "")}/rest/v1`;
+  const headers = { apikey: key, Authorization: `Bearer ${key}` };
   try {
-    const res = await deps.fetch(
-      `${url.replace(/\/+$/, "")}/rest/v1/people?select=name,aliases,primary_type,roles&order=name.asc&limit=2000`,
-      { headers: { apikey: key, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(5e3) }
-    );
-    if (!res.ok) return null;
-    const rows = await res.json();
-    return Array.isArray(rows) ? buildRoster(rows) : null;
+    const soft = (p) => p.catch(() => []);
+    const [people, links, events] = await Promise.all([
+      fetchPages(deps, `${root}/people?select=id,name,aliases,primary_type,roles&order=name.asc`, headers),
+      soft(fetchPages(deps, `${root}/event_people?select=person_id,event_id&or=(status.is.null,status.neq.removed)&order=id.asc`, headers)),
+      soft(fetchPages(deps, `${root}/events?select=id,event_date&is_hidden=eq.false&order=id.asc`, headers))
+    ]);
+    const dates = new Map(events.map((e) => [e.id, e.event_date]));
+    const seen = links.filter((l) => l?.event_id && dates.has(l.event_id)).map((l) => ({ person_id: l.person_id, at: dates.get(l.event_id) }));
+    const scores = rosterScores(seen, deps.now?.() ?? /* @__PURE__ */ new Date());
+    const rows = people.map((p) => ({ ...p, score: p.id ? scores.get(String(p.id)) ?? 0 : 0 }));
+    return buildRoster(rows);
   } catch {
     return null;
   }
 }
 var clamp01 = (n) => typeof n === "number" && Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0;
 var ROLES = /* @__PURE__ */ new Set(["organizer", "entertainer", "host", "sponsor", "venue", "designer", "ticketing", "other"]);
-function rosterLookup(roster, raw) {
+function rosterResolve(roster, raw) {
   const cleaned = stripRosterAnnotation(raw);
-  if (!cleaned) return null;
-  const exact = roster.names.get(norm(cleaned));
-  if (exact) return exact;
+  if (!cleaned) return { status: "none" };
+  const key = norm(cleaned);
+  const amb = roster.ambiguous?.get(key);
+  if (amb) return { status: "ambiguous", candidates: amb };
+  const exact = roster.names.get(key);
+  if (exact) return { status: "exact", name: exact };
   const c = compact(cleaned);
-  if (c.length < 8) return null;
-  for (const [key, canon] of roster.names) {
-    if (compact(key) === c) return canon;
-  }
-  return null;
+  if (c.length < 8) return { status: "none" };
+  const hits = /* @__PURE__ */ new Set();
+  for (const [k, canon] of roster.names) if (compact(k) === c) hits.add(canon);
+  for (const [k, cands] of roster.ambiguous ?? []) if (compact(k) === c) cands.forEach((n) => hits.add(n));
+  if (hits.size === 1) return { status: "exact", name: [...hits][0] };
+  if (hits.size > 1) return { status: "ambiguous", candidates: [...hits] };
+  return { status: "none" };
 }
 function dropAcronymDuplicates(entities, min = DEFAULT_AUTOFILL_MIN) {
   const out = [];
@@ -1309,11 +1366,31 @@ function resolveEntities(flyer, roster, min = DEFAULT_AUTOFILL_MIN) {
     const source = e?.source === "logo" || e?.source === "both" ? e.source : "text";
     let confidence = clamp01(e?.confidence);
     let matched = null;
+    let status = null;
+    let candidates = [];
     const km = typeof e?.known_match === "string" ? e.known_match.trim() : "";
-    if (km && roster) matched = rosterLookup(roster, km);
-    if (!matched && roster) matched = rosterLookup(roster, name);
-    const lookOnly = !!matched && source === "logo" && !namesAlign(name, matched) && !(roster && rosterLookup(roster, name));
-    if (lookOnly) confidence = Math.min(confidence, LOGO_ONLY_KNOWN_MATCH_CAP);
+    const byName = roster ? rosterResolve(roster, name) : { status: "none" };
+    const byKm = roster && km ? rosterResolve(roster, km) : { status: "none" };
+    if (byName.status === "exact") matched = byName.name;
+    else if (byKm.status === "exact") matched = byKm.name;
+    else if (byKm.status === "ambiguous") {
+      status = "ambiguous";
+      candidates = byKm.candidates;
+    } else if (byName.status === "ambiguous") {
+      status = "ambiguous";
+      candidates = byName.candidates;
+    }
+    if (matched) {
+      const rel = nameMatch(name, matched);
+      if (rel === "contained") {
+        status = "contained";
+        candidates = [matched];
+        matched = null;
+      } else if (rel === "exact") status = "exact";
+    }
+    const lookOnly = !!matched && source === "logo" && nameMatch(name, matched) === null && byName.status !== "exact";
+    const ambiguousLook = status === "ambiguous" && source === "logo" && byName.status !== "exact";
+    if (lookOnly || ambiguousLook) confidence = Math.min(confidence, LOGO_ONLY_KNOWN_MATCH_CAP);
     let finalName = name;
     if (matched && source !== "text") {
       if (lookOnly) finalName = matched;
@@ -1337,6 +1414,8 @@ function resolveEntities(flyer, roster, min = DEFAULT_AUTOFILL_MIN) {
       evidence: String(e?.evidence ?? "").slice(0, 240),
       known_match: km || null,
       matched_name: matched,
+      match_status: status,
+      match_candidates: candidates,
       auto: confidence >= min
     });
   }
@@ -1383,6 +1462,11 @@ function peopleFromFlyer(flyer, roster, min = DEFAULT_AUTOFILL_MIN) {
     else if (res.unresolved_marks.some((m) => m.likely_role === "organizer" || /^(top|upper|corner|footer)$/.test(m.placement))) {
       res.review_notes.push("There is a logo in the presenter spot that couldn't be read. Check the organizer.");
     }
+  }
+  for (const e of details) {
+    if (!ROLE_TO_FIELD[e.role] || !e.auto && e.confidence < SUGGEST_FLOOR) continue;
+    if (e.match_status === "contained") res.review_notes.push(`"${e.name}" may be the same as "${e.match_candidates[0]}" in our people list, but the names differ. Check before treating them as one.`);
+    else if (e.match_status === "ambiguous") res.review_notes.push(`"${e.name}" matches more than one person in our people list (${e.match_candidates.slice(0, 4).join(", ")}). Pick the right one.`);
   }
   if (res.suggestions.entertainers.length) res.review_notes.push(`Possible entertainers: ${res.suggestions.entertainers.map((s) => s.name).join(", ")} (tap to add)`);
   return res;

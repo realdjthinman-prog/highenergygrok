@@ -298,6 +298,66 @@ Deno.test("analyse-flyer: organizer read from a logo is auto-filled, canonicaliz
   clearRosterCache();
 });
 
+Deno.test("analyse-flyer: the prompt roster is ranked by event appearances, so a late-alphabet regular beats unseen A-names under the 14k cap", async () => {
+  const people = [
+    ...Array.from({ length: 900 }, (_, i) => ({ id: `a${i}`, name: `Aaa Person ${String(i).padStart(4, "0")}`, aliases: [], primary_type: "dj", roles: [] })),
+    { id: "z1", name: "Zed Zeppelin Sound", aliases: [], primary_type: "sound_system", roles: [] },
+  ];
+  const eventPeople = [{ person_id: "z1", event_id: "e1" }, { person_id: "z1", event_id: "e2" }, { person_id: "a899", event_id: "e1" }, { person_id: "z1", event_id: "hidden" }];
+  const events = [{ id: "e1", event_date: "2026-11-30T00:00:00Z" }, { id: "e2", event_date: "2026-09-01T00:00:00Z" }];
+  let grokBody = "";
+  const d = deps({
+    now: () => new Date("2026-12-10T12:00:00Z"),
+    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "svc", ANALYSE_GATE: "off" } as Record<string, string>)[n],
+    fetch: ((url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("api.x.ai")) { grokBody = String(init?.body); return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(flyer) } }] }))); }
+      if (u.includes("/rest/v1/event_people")) return Promise.resolve(new Response(JSON.stringify(eventPeople)));
+      if (u.includes("/rest/v1/events")) return Promise.resolve(new Response(JSON.stringify(events)));
+      if (u.includes("/rest/v1/people")) return Promise.resolve(new Response(JSON.stringify(people)));
+      if (u.includes("rpc/match_entities")) return Promise.resolve(new Response(JSON.stringify({ venue: null, people: [] })));
+      return Promise.resolve(new Response(JSON.stringify([{ lat: "30.2672", lon: "-97.7431" }])));
+    }) as unknown as typeof fetch,
+  });
+  clearRosterCache();
+  await createHandler(d)(post({ imageBase64: "AAAA" }));
+  const prompt = JSON.parse(grokBody).messages.map((m: { content: unknown }) => JSON.stringify(m.content)).join("\n");
+  assert(prompt.includes("- Zed Zeppelin Sound (sound_system)"));
+  assert(prompt.indexOf("Zed Zeppelin Sound") < prompt.indexOf("Aaa Person 0899")); // most-seen first, then the seen A-name
+  assert(prompt.includes("Aaa Person 0899"));
+  const listed = prompt.split("- Aaa Person").length - 1;
+  assert(listed > 100 && listed < 900); // the 14k roster cap still applies: not all 901 names fit
+  assert(!prompt.includes("Aaa Person 0898")); // an unseen name from the same alphabetical stretch was cut instead
+  clearRosterCache();
+});
+
+Deno.test("analyse-flyer: a read for a name two people share is not linked, and is flagged for review", async () => {
+  const modelFlyer = { ...flyer, entities: [
+    { name: "DJ SMOOTH", role: "entertainer", source: "text", placement: "lineup", confidence: 0.95, evidence: "bill", known_match: "DJ Smooth" },
+  ], unresolved_marks: [] };
+  const d = deps({
+    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "svc", ANALYSE_GATE: "off" } as Record<string, string>)[n],
+    fetch: ((url: string) => {
+      const u = String(url);
+      if (u.includes("api.x.ai")) return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(modelFlyer) } }] })));
+      if (u.includes("/rest/v1/event_people") || u.includes("/rest/v1/events")) return Promise.resolve(new Response("[]"));
+      if (u.includes("/rest/v1/people")) return Promise.resolve(new Response(JSON.stringify([
+        { id: "p1", name: "DJ Smooth", aliases: [], primary_type: "dj", roles: [] },
+        { id: "p2", name: "Dj  smooth", aliases: [], primary_type: "dj", roles: [] },
+      ])));
+      if (u.includes("rpc/match_entities")) return Promise.resolve(new Response(JSON.stringify({ venue: null, people: [] })));
+      return Promise.resolve(new Response(JSON.stringify([{ lat: "30.2672", lon: "-97.7431" }])));
+    }) as unknown as typeof fetch,
+  });
+  clearRosterCache();
+  const out = await (await createHandler(d)(post({ imageBase64: "AAAA" }))).json();
+  assertEquals(out.entertainers, ["DJ SMOOTH"]);
+  assertEquals(out.entity_details[0].matched_name, null);
+  assertEquals(out.entity_details[0].match_status, "ambiguous");
+  assert(JSON.stringify(out).includes("more than one person"));
+  clearRosterCache();
+});
+
 // ---- posting access (role-gated create): checked before any Grok call ----
 function gated(may: boolean | number, extraEnv: Record<string, string> = {}) {
   const calls: { url: string; init?: RequestInit }[] = [];
