@@ -41,6 +41,7 @@ import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { shareOnWhatsApp } from '../lib/whatsappShare'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
+import { setCurrentEvent } from '../lib/currentEvent'
 import StickyHeadingBar from './StickyHeadingBar'
 import { buildTabs } from '../lib/timelineTabs'
 import { FEED_SNAP_DURATION as SNAP_DURATION, FEED_RELEASE_DURATION as RELEASE_DURATION } from '../lib/swipeFeel'
@@ -384,6 +385,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
 
   // The floating bar acts on the occurrence on screen (falls back to the selected event until the slide reports in).
   const actEv = activeEv && activeEv.index === selected ? activeEv.ev : cur
+  useEffect(() => { setCurrentEvent(actEv, openEdit); return () => setCurrentEvent(null, null) }, [actEv, openEdit])
   const actUpcoming = actEv ? eventStatus(actEv, now) !== 'past' : false
   const actSaved = actEv ? saved.has(actEv.id) : false
   const actTicket = actEv ? ticketAction(actEv, typeof window !== 'undefined' ? window.location.origin : '') : { show: false, label: '', mode: 'noop', tiers: [], link: { kind: 'none' } }
@@ -463,7 +465,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} onEdit={openEdit} />
+                    <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} />
                   </div>
                 ))}
               </div>
