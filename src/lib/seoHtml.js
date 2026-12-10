@@ -20,7 +20,7 @@ export const canonicalUrl = (path = '/') => SITE_ORIGIN + (String(path || '/').s
 // no stable Maps cid URL could be read from it, so the share link is used as-is.
 export const ORG_SAME_AS = [
   'https://share.google/wr5EERAQiTl9ye3AZ',
-  'https://www.instagram.com/highenergysound/',
+  'https://www.instagram.com/realdjthinman/',
   'https://www.facebook.com/932000630007914/',
 ]
 
