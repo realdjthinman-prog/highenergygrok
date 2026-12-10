@@ -131,8 +131,9 @@ export default function MyEvents() {
     setError('')
     if (scope !== 'mine') return
     if (SHARE_MOCK) { setRows(mockEventsFor()); return }
-    const { data, error: err } = await supabase.from('events').select('*').eq('owner_id', user.id).order('event_date', { ascending: false }).limit(200)
-    if (err) { setError(err.message); setRows([]) } else setRows(await applyPrimaryMedia(supabase, data || []))
+    // my_events(): my own rows as a JSON array (events.owner_id is private, so the table can't be filtered by it any more)
+    const { data, error: err } = await supabase.rpc('my_events')
+    if (err) { setError(err.message); setRows([]) } else setRows(await applyPrimaryMedia(supabase, Array.isArray(data) ? data : []))
   }, [scope, user.id])
   useEffect(() => { load() }, [load])
   useEffect(() => { if (scope === 'pending' && unread.length) markRead() }, [scope, unread.length, markRead])

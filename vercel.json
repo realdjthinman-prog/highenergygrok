@@ -43,10 +43,35 @@
       "schedule": "30 13 * * *"
     }
   ],
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.highenergy.app"
+        }
+      ],
+      "destination": "https://highenergy.app/:path*",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
+    },
+    {
+      "source": "/sitemap-pages.xml",
+      "destination": "/api/sitemap?part=pages"
+    },
+    {
+      "source": "/sitemap-upcoming.xml",
+      "destination": "/api/sitemap?part=upcoming"
+    },
+    {
+      "source": "/sitemap-archive.xml",
+      "destination": "/api/sitemap?part=archive"
     },
     {
       "source": "/privacy",

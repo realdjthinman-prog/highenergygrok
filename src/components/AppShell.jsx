@@ -1,7 +1,7 @@
 import { NavLink, Link, useLocation } from 'react-router-dom'
 import { useEffect, useRef } from 'react'
 import { clearTicketKeys } from '../lib/ticketKeys'
-import { EventsIcon, PlusIcon, TicketIcon, UserIcon, CalendarIcon, CalendarCheckIcon } from './Icons'
+import { PlusIcon, UserIcon, CalendarCheckIcon } from './Icons'
 import { supabase } from '../lib/supabase'
 import { savedStore } from '../lib/savedStore'
 import { followStore } from '../lib/follow'
@@ -15,16 +15,17 @@ import ShareOutSheet from './share/ShareSheet'
 import ShareHost from './share/ShareHost'
 import { SearchButton, SearchField } from './HeaderSearch'
 import { useEventSearch } from '../lib/eventSearch'
+import { PageTopControls } from './EventsTopControls'
 
 // Menu rule: the bottom bar is the app (universal features), the top bar is personal.
 // Bottom: Events, the Event calendar (every event, public), My Tickets, Profile. Create Event is not in the main menu
 // for regular users. Admins and approved promoters / venues (my_access().can_create) get a small + in the top bar,
 // Create Event on desktop and on Profile; /create shows everyone else the request-access screen.
 const TABS = [
-  { to: '/', label: 'Events', Icon: EventsIcon, end: true },
-  { to: '/calendar', label: 'Calendar', Icon: CalendarIcon },
-  { to: '/tickets', label: 'My Tickets', Icon: TicketIcon },
-  { to: '/profile', label: 'Profile', Icon: UserIcon },
+  { to: '/', label: 'Events', end: true },
+  { to: '/calendar', label: 'Calendar' },
+  { to: '/tickets', label: 'My Tickets' },
+  { to: '/profile', label: 'Profile' },
 ]
 
 // Personal, top-right: My calendar (saved events) for everyone, no count badge (undecided); + Create for people who can post (phones; desktop has the
@@ -51,9 +52,9 @@ function TopBar() {
   const { canCreate } = useAuth()
   const { open: searching } = useEventSearch()
   const onEvents = pathname === '/'
-  // Phones: the main events screen has no top bar (search and + float over the flyer, see EventsTopControls).
+  // Phones: no top bar on any page (the floating search + ☰ buttons replace it, see EventsTopControls / PageTopControls).
   // Desktop keeps it (it holds the desktop nav).
-  const phoneEvents = onEvents ? 'max-md:hidden' : ''
+  const phoneEvents = 'max-md:hidden'
   if (onEvents && searching) {
     return (
       <header className={`sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)] ${phoneEvents}`}>
@@ -94,33 +95,6 @@ function TopBar() {
   )
 }
 
-// Phones: the main events screen has no bottom tab bar (the ☰ menu at the top right of the flyer has Events, Calendar, My
-// Tickets, Profile and Create). Every other page keeps it. Desktop never had it.
-function TabBar() {
-  const { pathname } = useLocation()
-  if (pathname === '/') return null
-  return (
-    <nav
-      className="md:hidden fixed inset-x-0 bottom-0 z-40 glass border-t border-white/10 pb-[env(safe-area-inset-bottom)]"
-      aria-label="Main"
-    >
-      <ul className="mx-auto grid h-14 max-w-md grid-cols-4 items-stretch">
-        {TABS.map(({ to, label, Icon, end }) => (
-          <li key={to} className="flex">
-            <NavLink to={to} end={end} className="flex flex-1 flex-col items-center justify-center gap-0.5 min-h-[44px] press" aria-label={label}>
-              {({ isActive }) => (
-                <>
-                  <Icon className={isActive ? 'text-brand' : 'text-gray-400'} />
-                  <span className={`text-[10px] font-semibold ${isActive ? 'text-brand' : 'text-gray-400'}`}>{label}</span>
-                </>
-              )}
-            </NavLink>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  )
-}
 
 // Keeps the saved-events store on the right account: device saves when signed out, the account's rows once signed in
 // (device saves are pushed up on sign-in).
@@ -157,18 +131,18 @@ export default function AppShell({ children }) {
   const bare = BARE.test(pathname)
   useEffect(() => {
     const root = document.documentElement
-    if (pathname === '/') root.setAttribute('data-no-tabbar', '')
-    else root.removeAttribute('data-no-tabbar')
+    root.setAttribute('data-no-tabbar', '')
     return () => root.removeAttribute('data-no-tabbar')
-  }, [pathname])
+  }, [])
   return (
     <div className={pathname === '/' ? '' : 'min-h-[100dvh]'}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>
       <SavedSync />
       <TicketKeysSync />
       {!bare && <TopBar />}
+      {!bare && pathname !== '/' && <PageTopControls />}
       {/* key restarts the fade/slide-in on every route change; reduced-motion users get none (see index.css). */}
-      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : bare ? 'animate-page-in max-w-5xl px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)]' : 'animate-page-in max-w-5xl px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6'}`}>
+      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : bare ? 'animate-page-in max-w-5xl px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)]' : 'animate-page-in max-w-5xl px-4 pt-[calc(env(safe-area-inset-top)+3.5rem)] pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 md:pt-6'}`}>
         {children}
       </main>
       <InstallPrompt />
@@ -177,7 +151,6 @@ export default function AppShell({ children }) {
       <RolesMockBar />
       <ShareHost />
       <ShareOutSheet />
-      {!bare && <TabBar />}
     </div>
   )
 }
