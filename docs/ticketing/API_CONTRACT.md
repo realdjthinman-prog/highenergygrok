@@ -370,7 +370,7 @@ Errors:
 | 404 | `not_found` | event missing or hidden |
 | 409 | `closed` | reservations off, event passed, event not active |
 | 409 | `reserve_off` | `mode:"reserve"` but "Reserve: pay on use" is off and a seat has a price |
-| 409 | `full` | capacity ("Only 2 spots left") |
+| 409 | `full` | capacity: "This event is full" or "Not enough spots left. Pick fewer" (v1.5: no number; was "Only 2 spots left") |
 | 409 | `tier_sold_out` | (v1.5) a tier's quantity: "GA is sold out" or "Not enough GA left. Pick fewer" (never a number) |
 | 409 | `conflict` | more than 10 seats per account per event |
 | 429 | `rate_limited` | more than 5 bookings a minute |
@@ -854,5 +854,6 @@ The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_
 - `TierQuote.sold_out` for everyone; `quantity` and `remaining` for the event's manager / an admin only (§3.1, §6.2).
 - Error code `tier_sold_out` (409) on `book` and the legacy `reserve` / `checkout` (§6.3).
 - New action `tier-stock` (§6.16a).
+- `full` messages carry no number (`tkt_book` and the legacy `rsvp_book`). `quote.spots_left` stays (the stepper cap; the UI never shows it).
 - `events.ticket_pricing_tiers[i].quantity` no longer readable by guests after 12; stored in private `events.ticket_tier_quantities` (§8).
 - SQL: `11_tier_quantity.sql` (helpers, a `ticket_seats` trigger, `tkt_quote` / `tkt_book`, private column), `12_tier_quantity_private.sql`.

@@ -141,6 +141,54 @@ begin
   return public.tkt_book_answer(o.id, p_mode);
 end $$;
 
+-- rsvp_book exactly as 20261226000000_stripe_checkout.sql made it (live too)
+create or replace function public.rsvp_book(p_event_id uuid, p_name text, p_email text, p_party_size integer, p_user_id uuid, p_tier_id text, p_paid boolean)
+returns public.reservations language plpgsql security definer set search_path = public, pg_temp as $$
+declare e record; nm text := btrim(coalesce(p_name, '')); em text := lower(btrim(coalesce(p_email, ''))); party integer := coalesce(p_party_size, 1);
+        tid text := nullif(btrim(coalesce(p_tier_id, '')), ''); tier jsonb; price numeric; mine integer; recent integer;
+        taken integer; last_day date; r public.reservations;
+begin
+  if p_user_id is null then raise exception 'unauthorized: Sign in first'; end if;
+  if not exists (select 1 from auth.users where id = p_user_id) then raise exception 'unauthorized: Sign in first'; end if;
+  if nm = '' or length(nm) > 120 then raise exception 'validation: Enter your name'; end if;
+  if em !~ '^[^@\s]+@[^@\s]+\.[^@\s]{2,}$' or length(em) > 254 then raise exception 'validation: Enter a valid email'; end if;
+  if party < 1 or party > 10 then raise exception 'validation: Party size is 1 to 10'; end if;
+  if tid is not null and length(tid) > 64 then raise exception 'validation: Pick a ticket'; end if;
+  -- rate limit: at most 5 new reservations per account per minute (any event)
+  select count(*) into recent from public.reservations where user_id = p_user_id and created_at > now() - interval '1 minute';
+  if recent >= 5 then raise exception 'rate_limited: Too many at once. Try again in a minute'; end if;
+  select id, status, removed_at, rsvp_enabled, rsvp_capacity, event_date, end_date, ticket_pricing_tiers, sell_tickets into e from public.events where id = p_event_id for update;   -- the lock makes the cap checks exact
+  if not found then raise exception 'not_found: Event not found'; end if;
+  if e.removed_at is not null or coalesce(e.status, 'active') <> 'active' or e.rsvp_enabled is not true then raise exception 'closed: Reservations are not open for this event'; end if;
+  begin last_day := left(coalesce(e.end_date::text, e.event_date::text), 10)::date; exception when others then last_day := null; end;
+  if last_day is not null and last_day < current_date - 1 then raise exception 'closed: This event has passed'; end if;
+  if tid is not null then
+    tier := public.rsvp_tier_pick(e.ticket_pricing_tiers, tid);
+    if tier is null then raise exception 'validation: That ticket changed. Pick again'; end if;
+    price := (tier->>'price')::numeric;
+  end if;
+  if p_paid then
+    if e.sell_tickets is not true then raise exception 'closed: Ticket sales are off for this event'; end if;
+    if tier is null or price is null or price <= 0 then raise exception 'validation: Pick a ticket with a price'; end if;
+    if price < 0.5 then raise exception 'validation: Card payments start at $0.50'; end if;
+  elsif e.sell_tickets is true then
+    -- selling tickets: a priced tier is paid by card, never booked free
+    if price > 0 then raise exception 'validation: Pay for this ticket'; end if;
+    if tier is null and public.rsvp_has_priced_tier(e.ticket_pricing_tiers) then raise exception 'validation: Pick a ticket'; end if;
+  end if;
+  select count(*) into mine from public.reservations where event_id = p_event_id and user_id = p_user_id and public.rsvp_live(pay_status, hold_until);
+  if mine >= 10 then raise exception 'conflict: Up to 10 tickets per event'; end if;
+  select coalesce(sum(party_size), 0) into taken from public.reservations where event_id = p_event_id and public.rsvp_live(pay_status, hold_until);
+  if e.rsvp_capacity is not null and taken + party > e.rsvp_capacity then
+    raise exception 'full: %', case when taken >= e.rsvp_capacity then 'This event is full' else format('Only %s spot%s left', e.rsvp_capacity - taken, case when e.rsvp_capacity - taken = 1 then '' else 's' end) end;
+  end if;
+  insert into public.reservations (event_id, name, email, party_size, user_id, tier_id, tier_name, tier_price, tier_notes, pay_status, hold_until, currency)
+  values (p_event_id, nm, em, party, p_user_id, tier->>'id', tier->>'name', price, tier->>'notes',
+          case when p_paid then 'pending' end, case when p_paid then now() + interval '35 minutes' end, case when p_paid then 'usd' end)
+  returning * into r;
+  return r;
+end $$;
+
 drop function if exists public.tkt_tier_stock(uuid);
 drop function if exists public.tkt_tier_sold_out_msg(text, boolean);
 drop function if exists public.tkt_tier_taken(uuid, text);

@@ -112,6 +112,15 @@ begin
   perform public.tkt_book(cap, pg_temp.u(16), 'reserve', '[{"tier_id":"ga","qty":2}]', 'Q Sixteen', 'q16@example.test');
   assert pg_temp.fails(format('select public.tkt_book(%L, %L, ''reserve'', ''[{"tier_id":"ga","qty":1}]'', ''Q Seventeen'', ''q17@example.test'')', cap, pg_temp.u(17)), '^full: This event is full$'), '9: capacity';
   assert not pg_temp.sold(cap, 'ga') and (public.tkt_quote(cap)->>'spots_left')::int = 0, '9b: tier not sold out, event full';
+  -- capacity answers carry no number (new API and legacy)
+  update public.events set rsvp_capacity = 4, sell_tickets = false where id = cap;
+  m := pg_temp.err(format('select public.tkt_book(%L, %L, ''reserve'', ''[{"tier_id":"ga","qty":3}]'', ''Q Eighteen'', ''q18@example.test'')', cap, pg_temp.u(17)));
+  assert m = 'full: Not enough spots left. Pick fewer', '9c: tkt_book partial: ' || coalesce(m, 'no error');
+  m := pg_temp.err(format('select public.rsvp_reserve(%L, ''Q Eighteen'', ''q18@example.test'', 3, %L, ''ga'')', cap, pg_temp.u(17)));
+  assert m = 'full: Not enough spots left. Pick fewer', '9d: rsvp_book partial: ' || coalesce(m, 'no error');
+  update public.events set rsvp_capacity = 2 where id = cap;
+  m := pg_temp.err(format('select public.rsvp_reserve(%L, ''Q Eighteen'', ''q18@example.test'', 1, %L, ''ga'')', cap, pg_temp.u(17)));
+  assert m = 'full: This event is full', '9e: rsvp_book full: ' || coalesce(m, 'no error');
 
   -- 10. the legacy /reserve (rsvp_book -> tkt_mint_legacy) is held by the seat trigger
   perform public.rsvp_reserve(leg, 'Q Eighteen', 'q18@example.test', 2, pg_temp.u(18), 'ga');

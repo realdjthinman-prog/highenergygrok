@@ -77,7 +77,7 @@ echo "   09 sell opens booking: ok (twice), 09_check: $r9, test passed, 08 still
 cmp -s $D/11_tier_quantity.sql $M/20261231100001_ticketing_tier_quantity.sql || { echo "FAIL: $M/20261231100001_ticketing_tier_quantity.sql differs from $D/11_tier_quantity.sql"; exit 1; }
 cmp -s $D/12_tier_quantity_private.sql $M/20261231100002_ticketing_tier_quantity_private.sql || { echo "FAIL: $M/20261231100002_ticketing_tier_quantity_private.sql differs from $D/12_tier_quantity_private.sql"; exit 1; }
 q -c "revoke select on public.events from anon, authenticated" -c "do \$g\$ begin execute 'grant select (' || (select string_agg(quote_ident(attname), ', ') from pg_attribute where attrelid = 'public.events'::regclass and attnum > 0 and not attisdropped) || ') on public.events to anon, authenticated'; end \$g\$"
-fp11() { q -At -c "select md5(string_agg(pg_get_functiondef(p.oid), E'\n' order by p.proname)) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('tkt_book', 'tkt_quote')"; }
+fp11() { q -At -c "select md5(string_agg(pg_get_functiondef(p.oid), E'\n' order by p.proname)) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('tkt_book', 'tkt_quote', 'rsvp_book')"; }
 fpb=$(fp11)
 for run in 1 2; do out=$(q -At -f $D/11_tier_quantity.sql 2>&1) || { echo "$out" | tail -5; echo "FAIL: 11 (run $run)"; exit 1; }; done
 r11=$(q -At -f $D/11_check_tier_quantity.sql); [ "$r11" = "ok|t|t|t|t|t|t|0" ] || { echo "FAIL: 11_check_tier_quantity ($r11)"; exit 1; }
@@ -111,7 +111,7 @@ for run in 1 2; do out=$(q -At -f $D/undo/11_tier_quantity_undo.sql 2>&1) || { e
    (select count(*) from pg_trigger where tgname in ('tkt_seats_tier_quantity', 'he_events_tier_quantity_private')))")" = "0|0|0" ] || { echo "FAIL: 11 undo leftovers"; exit 1; }
 out=$(q -f ticketing_engine_test.sql 2>&1) || { echo "FAIL: ticketing_engine_test.sql after 11 undo"; exit 1; }
 q -c "delete from public.events where id = 'f5555555-5555-4555-8555-555555555555'" -c "grant select on public.events to anon, authenticated"
-echo "   11 + 12 undo (twice each): quantities back in the tiers, tkt_book / tkt_quote exactly as before 11, nothing left"
+echo "   11 + 12 undo (twice each): quantities back in the tiers, tkt_book / tkt_quote / rsvp_book exactly as before 11, nothing left"
 # undo twice, newest first: the old site still works on its own, old tokens too, nothing of the engine is left
 for run in 1 2; do
   [ "$run" = 1 ] && q -At -f $D/undo/08_pay_at_door_undo.sql >/dev/null   # first: it needs the engine tables (the others remove them)
