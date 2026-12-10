@@ -276,12 +276,27 @@ export async function r2Put(supabase, files, { fetchImpl = fetch } = {}) {
   const out = {}
   for (const [i, f] of files.entries()) {
     const slot = j.files[i]
-    const put = await fetchImpl(slot.uploadUrl, { method: 'PUT', headers: slot.headers, body: f.body })
-    if (!put.ok) throw new Error(`Could not upload the ${f.what} (${put.status})`)
+    // The browser PUT goes straight to the R2 S3 endpoint, so it depends on the bucket's CORS policy. A CORS refusal or
+    // a dropped connection rejects with a bare TypeError ("Load failed" on iPhone), which the create flow would show as
+    // "You look offline". Neither should stop a publish: return null and the caller uses the Supabase flyers bucket
+    // (same u/<user id>/ paths). The fallback is remembered for the session so later uploads skip R2.
+    let put
+    try { put = await fetchImpl(slot.uploadUrl, { method: 'PUT', headers: slot.headers, body: f.body }) } catch (e) {
+      console.warn(`[r2Put] PUT of the ${f.what} failed (CORS or network); using the Supabase bucket`, e?.message || e)
+      r2Off = true
+      return null
+    }
+    if (!put.ok) {
+      console.warn(`[r2Put] PUT of the ${f.what} returned ${put.status}; using the Supabase bucket`)
+      return null
+    }
     out[f.path] = slot.publicUrl
   }
   return out
 }
+
+// tests only: forget the session's "R2 is off" memory
+export function _resetR2ForTests() { r2Off = false }
 
 // Uploads the original (and the poster for animated media).
 // -> { flyer_url, flyer_media_type, flyer_media_url }  (flyer_url is always a static image)

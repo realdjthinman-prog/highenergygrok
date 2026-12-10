@@ -60,6 +60,20 @@ sb = fakeSupabase()
 m = await uploadFlyerMedia(sb, file, { kind: 'image' }, { userId: U, fetchImpl: offFetch })
 assert.equal(sb.uploads.length, 1); assert.match(m.flyer_url, /^https:\/\/sb\.test\/flyers\/u\//)
 
+// R2 PUT refused by CORS / dropped (TypeError "Load failed" on iPhone) -> Supabase, not a thrown "offline" error
+const { _resetR2ForTests } = await import('./flyerMediaBrowser.js')
+_resetR2ForTests()
+const corsFetch = async (url, init) => { if (url === '/api/media-upload') return r2Fetch(url, init); throw new TypeError('Load failed') }
+sb = fakeSupabase()
+m = await uploadFlyerMedia(sb, file, { kind: 'image' }, { userId: U, fetchImpl: corsFetch })
+assert.equal(sb.uploads.length, 1, 'fell back to the Supabase bucket'); assert.match(m.flyer_url, /^https:\/\/sb\.test\/flyers\/u\//)
+// R2 PUT answered non-OK (e.g. 403 bad signature) -> Supabase too
+_resetR2ForTests()
+const badFetch = async (url, init) => { if (url === '/api/media-upload') return r2Fetch(url, init); return new Response('<Error/>', { status: 403 }) }
+sb = fakeSupabase()
+m = await uploadFlyerMedia(sb, { name: 'clip.mov', type: 'video/mov', size: 9000 }, { kind: 'video', posterBlob: { size: 50, type: 'image/jpeg' } }, { userId: U, fetchImpl: badFetch })
+assert.equal(sb.uploads.length, 2, 'poster and original both go to Supabase'); assert.match(m.flyer_url, /^https:\/\/sb\.test\/flyers\/u\/.*-poster\.jpg$/)
+
 // ---- admin loop ----
 const seq = []
 const counts = { copy: 3, verify: 2 }
