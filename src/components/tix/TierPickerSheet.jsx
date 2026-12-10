@@ -12,6 +12,8 @@ import { accountPrefill } from '../../lib/rsvp'
 import { tierSoldOut, tierStepperMax } from '../../lib/tierStock'
 import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
+import LiveQr from './LiveQr'
+import QrCode from '../QrCode'
 
 // "Already have n" for a tier: the booked mint (same as the card's booked pill and the old reserve sheet's ✓ chip), check + count.
 function HeldBadge({ n, className = '' }) {
@@ -25,24 +27,37 @@ function HeldBadge({ n, className = '' }) {
 // After a successful Reserve: the confirmation, in the reserve sheet's earlier confirmed look (gold check, event name in display type, chips).
 // OK, a tap outside or waiting a few seconds closes the sheet and leaves the guest on the event they came from.
 export const CONFIRM_AUTO_CLOSE_MS = 5000
-function ReservedConfirmation({ ev, guests, doorNote, onOk }) {
+export const CONFIRM_QR_AUTO_CLOSE_MS = 12000   // with the ticket QR on the confirmation, a little longer so the guest can show it at the door
+// The ticket QR, as on the earlier reserve sheet's confirmation: the engine's live ticket QR for the booked seat (the same one My Tickets
+// shows), else the plain ticket link the booking returned.
+function ConfirmationQr({ seat, path }) {
+  if (seat?.seat_id && seat?.view_id) return <div data-testid="reserved-qr"><LiveQr seat={seat} size="h-[150px] w-[150px]" /></div>
+  if (!path) return null
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const url = /^https?:/.test(path) ? path : `${origin}${path}`
+  return <div className="rounded-2xl bg-white p-2.5" data-testid="reserved-qr"><QrCode text={url} label="Ticket QR code" className="h-[150px] w-[150px] !rounded-none" /></div>
+}
+
+function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk }) {
   const ok = useRef(onOk)
   ok.current = onOk
+  const hasQr = !!((seat?.seat_id && seat?.view_id) || path)
   useEffect(() => {
-    const t = setTimeout(() => ok.current?.(), CONFIRM_AUTO_CLOSE_MS)
+    const t = setTimeout(() => ok.current?.(), hasQr ? CONFIRM_QR_AUTO_CLOSE_MS : CONFIRM_AUTO_CLOSE_MS)
     return () => clearTimeout(t)
-  }, [])
+  }, [hasQr])
   const chip = 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-semibold'
   return (
     <div className="flex flex-col items-center pb-1 pt-2 text-center" role="status" data-testid="reserved-confirmation">
-      <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary text-[#17120a]" aria-hidden="true"><CheckIcon width="26" height="26" /></span>
-      <h2 className="font-display text-[24px] font-bold uppercase tracking-wide text-white" data-testid="reserved-title">Reserved</h2>
+      <span className={`flex items-center justify-center rounded-full bg-primary text-[#17120a] ${hasQr ? 'mb-2 h-9 w-9' : 'mb-3 h-12 w-12'}`} aria-hidden="true"><CheckIcon width={hasQr ? 20 : 26} height={hasQr ? 20 : 26} /></span>
+      {hasQr && <div className="mb-5 mt-1"><ConfirmationQr seat={seat} path={path} /></div>}
+      <h2 className={`font-display font-bold uppercase tracking-wide text-white ${hasQr ? 'text-[22px]' : 'text-[24px]'}`} data-testid="reserved-title">Reserved</h2>
       <p className="mt-1 max-w-full break-words font-display text-[17px] font-semibold uppercase leading-tight text-primary" data-testid="reserved-event">{ev.title}</p>
       <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
         <span className={`${chip} border-white/15 bg-white/5 text-white/90`} aria-label={guests === 1 ? '1 guest' : `${guests} guests`} data-testid="reserved-guests"><UserIcon width="16" height="16" />{guests === 1 ? '1 guest' : `${guests} guests`}</span>
         {doorNote && <span className={`${chip} border-primary/40 bg-primary/15 text-primary`} data-testid="reserved-door"><ClockIcon width="15" height="15" />{doorNote}</span>}
       </div>
-      <div className="mt-5 w-full"><GoldButton onClick={onOk} data-testid="reserved-ok" className="!text-[16px]">OK</GoldButton></div>
+      <div className={`w-full ${hasQr ? 'mt-4' : 'mt-5'}`}><GoldButton onClick={onOk} data-testid="reserved-ok" className="!text-[16px]">OK</GoldButton></div>
     </div>
   )
 }
@@ -106,7 +121,7 @@ export default function TierPickerSheet({ ev, onClose }) {
       if (mode === 'reserve') {
         // Reserve: the confirmation shows in this sheet, over the event (like the earlier reserve sheet); closing it leaves the guest on the event.
         // The reservation stays in My Tickets.
-        setConfirmed({ guests: count, doorNote: door && cart.net > 0 ? `${usd(cart.net)} at the door` : '' })
+        setConfirmed({ guests: count, doorNote: door && cart.net > 0 ? `${usd(cart.net)} at the door` : '', seat: out.seats?.[0] || null, path: out.ticket_path || '' })
         setBusy('')
         return
       }
@@ -121,7 +136,7 @@ export default function TierPickerSheet({ ev, onClose }) {
   }
   return (
     <FloatSheet label={confirmed ? 'Reserved' : party ? 'Party request' : 'Tickets'} onClose={onClose} testid={confirmed ? 'reserve-confirmed' : 'tier-picker'}>
-      {(close) => (confirmed ? <ReservedConfirmation ev={ev} guests={confirmed.guests} doorNote={confirmed.doorNote} onOk={close} /> : party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
+      {(close) => (confirmed ? <ReservedConfirmation ev={ev} guests={confirmed.guests} doorNote={confirmed.doorNote} seat={confirmed.seat} path={confirmed.path} onOk={close} /> : party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
         <div className="mb-3 flex items-center gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><TicketIcon width="22" height="22" /></span>
           <span className="min-w-0 flex-1"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
