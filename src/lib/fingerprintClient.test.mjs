@@ -22,3 +22,10 @@ const media = { flyer_media_type: 'image', flyer_media_url: null, storage_paths:
 assert.equal(fpForSubmit(media, null, sha).sha256, sha); assert.equal(fpForSubmit(media, { sha256: 'b'.repeat(64), sig: 's' }, sha).sig, 's')
 assert.deepEqual(fpForSubmit(media, null, null).storage_paths, ['u/x/a.jpg'])
 console.log('fingerprintClient tests passed')
+{ // sha256Hex: string and bytes, same digest as sha256OfBlob
+  const { sha256Hex, sha256OfBlob } = await import('./fingerprintClient.js')
+  assert.equal(await sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+  assert.equal(await sha256Hex(new TextEncoder().encode('abc')), await sha256OfBlob(new Blob(['abc'])))
+  assert.equal(await sha256Hex(null), null)
+  assert.equal(await sha256Hex('abc', null), null)
+}

@@ -8,7 +8,10 @@ import { accountLabel, connectionState, reconnectDays, importErrorCode, newCount
 import { when } from '../lib/roles'
 import { showToast } from '../lib/toast'
 import { ConnectButton, ImportErrorNote } from './ConnectBox'
-import { InstagramIcon, FacebookIcon, ChevronRightIcon, CloseIcon } from './Icons'
+import { useShareStatus, useShareConnections } from '../lib/shareStore'
+import { accountState, missingLine } from '../lib/socialShare'
+import { ShareConnectButton } from './share/ShareSheet'
+import { InstagramIcon, FacebookIcon, ChevronRightIcon, CloseIcon, ShareIcon } from './Icons'
 
 // Profile -> Connected accounts, as logo rows: [logo + status dot] [account] [on/off switch]. On = connected; switching it off asks
 // once (bottom sheet) and disconnects; switching an off row on starts the Facebook connect (one login brings the Page and its
@@ -78,7 +81,7 @@ function DisconnectSheet({ c, busy, onKeep, onGo }) {
   )
 }
 
-function Row({ c, canCreate, onChanged, onError }) {
+function Row({ c, canCreate, onChanged, onError, sc = null }) {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const state = connectionState(c)
@@ -110,6 +113,7 @@ function Row({ c, canCreate, onChanged, onError }) {
         </div>
         <Switch on busy={busy} onChange={() => setConfirming(true)} label={`Disconnect ${accountLabel(c)}`} />
       </div>
+      {sc && accountState(sc) !== 'ready' && state !== 'reconnect' && <p className="mt-2 text-xs leading-snug text-orange-300" data-testid="share-off"><span className="font-semibold">Sharing is off.</span> <span className="text-orange-200/80">{missingLine(sc)}</span></p>}
       {state === 'reconnect' && canCreate && (
         <div className="mt-2.5" data-testid="reconnect-note"><ConnectButton reconnect label="Reconnect" className="touch min-h-[44px] w-full rounded-control bg-brand text-sm font-bold text-brand-fg" onError={onError} /></div>
       )}
@@ -121,15 +125,23 @@ function Row({ c, canCreate, onChanged, onError }) {
 export default function ConnectedAccounts() {
   const auth = useAuth()
   const status = useImportStatus(!!auth.user)
-  // The list only needs sign-in. Ask for it when import is on, and also when the status check itself failed, so a failed
+  const shareSt = useShareStatus(!!auth.user)
+  // The card keys off connect_enabled (POST connect works: import OR share on, Meta configured); share rows off share_enabled.
+  // Older /status bodies without connect_enabled fall back to the import flag.
+  const connectOn = !!(status && (typeof status.connect_enabled === 'boolean' ? status.connect_enabled : (shareSt?.connect_enabled || status.enabled)))
+  // The list only needs sign-in. Ask for it when connecting is on, and also when the status check itself failed, so a failed
   // status call can't hide accounts that are connected.
-  const { conns, error: loadError, reload } = useConnections(!!auth.user && (!!status?.enabled || statusUnavailable(status)))
+  const { conns, error: loadError, reload } = useConnections(!!auth.user && (connectOn || statusUnavailable(status)))
   const [connectError, setConnectError] = useState('')
+  const shareOn = !!shareSt?.enabled
+  const share = useShareConnections(!!auth.user && shareOn)
+  const shareById = new Map((share.conns || []).map(x => [x.id, x]))
+  const staleShare = (conns || []).map(c => shareById.get(c.id)).filter(sc => sc && accountState(sc) === 'reconnect')
+  const lastShared = (share.conns || []).map(x => x.last_shared_at).filter(Boolean).sort().pop() || null
   const { hash } = useLocation()
   useEffect(() => { if (hash === '#accounts' && conns) document.getElementById('accounts')?.scrollIntoView({ block: 'start' }) }, [hash, conns])
-  if (!auth.user || !status) return null
-  if (!status.enabled && !statusUnavailable(status) && !conns?.length) return null // switched off: no entry point
-  if (statusUnavailable(status) && !conns?.length) return null // status unknown and nothing connected: no entry point
+  if (!auth.user || !status || !shareSt) return null
+  if (!connectOn && !conns?.length) return null // connecting switched off (or status unknown) and nothing connected: no entry point
   const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
   const canCreate = auth.canCreate
   const fresh = newCount(conns)
@@ -146,9 +158,24 @@ export default function ConnectedAccounts() {
         ) : (
           <>
             <ul>
-              {conns.map(c => <Row key={c.id} c={c} canCreate={canCreate} onChanged={reload} onError={setConnectError} />)}
+              {conns.map(c => <Row key={c.id} c={c} canCreate={canCreate} onChanged={reload} onError={setConnectError} sc={shareOn ? shareById.get(c.id) || null : null} />)}
               {missing.map(([key, name, Icon]) => <OffRow key={key} name={name} Icon={Icon} canCreate={canCreate} onError={setConnectError} />)}
             </ul>
+            {shareOn && staleShare.length > 0 && (
+              <div className="border-t border-white/10 p-4" data-testid="share-reconnect-note">
+                <div className="rounded-control border border-orange-400/35 bg-orange-500/10 p-3.5 text-[13px] leading-snug text-orange-100">
+                  <p><span className="font-semibold">Turn on sharing.</span> Reconnect once so High Energy can post when you tap Post.</p>
+                  {canCreate ? <div className="mt-3"><ShareConnectButton label="Reconnect to enable sharing" onDone={share.reload} onError={setConnectError} /></div> : <p className="mt-2 text-orange-200/80">Sharing needs posting access. Request it below.</p>}
+                </div>
+              </div>
+            )}
+            {shareOn && conns.length > 0 && (
+              <Link to="/shares" className="flex min-h-[52px] items-center gap-3 border-t border-white/10 px-4 py-3 text-sm text-gray-200" data-testid="open-shares">
+                <ShareIcon width="18" height="18" className="shrink-0 text-brand" />
+                <span className="min-w-0 flex-1">Shares{lastShared && <span className="text-xs text-gray-500"> · {when(lastShared)}</span>}</span>
+                <ChevronRightIcon width="18" height="18" className="shrink-0 text-gray-400" />
+              </Link>
+            )}
             {conns.length > 0 && canCreate && missing.length === 0 && (
               <div className="border-t border-white/10 px-4 py-2"><ConnectButton label="Add account" className="touch min-h-[44px] w-full rounded-control text-sm font-semibold text-gray-200" onError={setConnectError} /></div>
             )}

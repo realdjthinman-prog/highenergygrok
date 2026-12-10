@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { listItems, dismissItem, restoreItem, syncNow, IMPORT_MOCK } from '../lib/socialImportApi'
 import { useImportStatus, useConnections } from '../lib/useSocialImport'
+import { useShareSelection, useShareStatus } from '../lib/shareStore'
 import {
   TABS, tabFromParam, connectedText, tabCounts, lastSynced, cooldownLeftMs, clock, syncSummary,
   connectionState, accountLabel, importErrorCode, importErrorText, itemCover, sourceLabel,
@@ -147,6 +148,8 @@ export default function ImportFlyers() {
   const [params, setParams] = useSearchParams()
   const tab = tabFromParam(params.get('tab'))
   const status = useImportStatus(!!auth.user)
+  const shareSt = useShareStatus(!!auth.user)
+  const picks = useShareSelection().items.length
   const allowed = auth.canCreate
   const { conns, error: connError, reload } = useConnections(!!status?.enabled)
   const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
@@ -268,6 +271,13 @@ export default function ImportFlyers() {
       )}
       {banner && <ImportErrorNote code={banner} onDismiss={() => setBanner('')} />}
 
+      {shareSt?.enabled && picks > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-control border border-primary/30 bg-primary/10 p-3.5 text-sm" data-testid="share-resume">
+          <p className="min-w-0 flex-1 text-gray-200"><span className="font-semibold text-primary">Your {picks === 1 ? 'event is' : `${picks} events are`} waiting to share.</span> Pick up where you left off.</p>
+          <Link to="/me/events?share=1" className="touch rounded-control bg-brand px-4 text-sm font-bold text-brand-fg" data-testid="share-resume-go">Continue sharing</Link>
+        </div>
+      )}
+
       {!allowed && (
         <div className="flex gap-2.5 rounded-control border border-primary/30 bg-primary/10 p-3 text-[13px] leading-snug text-gray-200" role="status" data-testid="import-readonly">
           <p><span className="font-semibold text-primary">View only.</span> You can still see your imported posts, dismiss or restore them, and disconnect accounts. Syncing and making events need posting access, so ask for access from your profile.</p>
@@ -281,7 +291,7 @@ export default function ImportFlyers() {
           <div className="flex flex-col items-center text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-full border border-primary/40 bg-primary/10 text-primary"><ImportIcon width="22" height="22" /></span>
             <h2 className="mt-3 text-lg font-semibold">Connect your accounts</h2>
-            <p className="mt-1 max-w-sm text-sm text-gray-400">Connect the Facebook Page you manage and its Instagram account. We’ll pull in the posts that look like flyers. We never post for you.</p>
+            <p className="mt-1 max-w-sm text-sm text-gray-400">Connect the Facebook Page you manage and its Instagram account. We’ll pull in the posts that look like flyers. {shareSt?.enabled ? 'We only post when you tap Post.' : 'We never post for you.'}</p>
           </div>
           <BusinessOnlyNotice />
           {allowed ? <div><ConnectButton onError={setBanner} /></div> : (

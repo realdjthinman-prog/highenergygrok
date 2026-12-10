@@ -20,6 +20,7 @@ import MemorialView from './pages/MemorialView'
 import EventCalendar from './pages/EventCalendar'
 import MyCalendar from './pages/MyCalendar'
 import ImportFlyers from './pages/ImportFlyers'
+import ShareHistory from './pages/ShareHistory'
 import Reserve from './pages/Reserve'
 import Ticket from './pages/Ticket'
 import TicketView from './pages/tix/TicketView'
@@ -50,6 +51,7 @@ export default function App() {
         <Route path="/admin/flags" element={<RequireAuth title="Sign in" blurb=""><AdminFlags /></RequireAuth>} />
         <Route path="/admin/ideas" element={<RequireAuth title="Sign in" blurb=""><AdminIdeas /></RequireAuth>} />
         <Route path="/import" element={<RequireAuth title="Sign in to import your flyers" blurb="Connect your Instagram or Facebook and turn flyers into events."><ImportFlyers /></RequireAuth>} />
+        <Route path="/shares" element={<RequireAuth title="Sign in to see your shares" blurb="Posts you shared to Instagram and Facebook show up here."><ShareHistory /></RequireAuth>} />
         <Route path="/signin" element={<SignIn />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/me/events" element={<RequireAuth title="Sign in to see your events" blurb=""><MyEvents /></RequireAuth>} />

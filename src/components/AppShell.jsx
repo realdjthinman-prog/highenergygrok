@@ -11,6 +11,8 @@ import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
 import Toaster from './Toaster'
 import RolesMockBar from './RolesMockBar'
+import ShareOutSheet from './share/ShareSheet'
+import ShareHost from './share/ShareHost'
 import { SearchButton, SearchField } from './HeaderSearch'
 import { useEventSearch } from '../lib/eventSearch'
 import { PageTopControls } from './EventsTopControls'
@@ -174,6 +176,8 @@ export default function AppShell({ children }) {
       <UpdateToast />
       <Toaster />
       <RolesMockBar />
+      <ShareHost />
+      <ShareOutSheet />
       {!bare && <TabBar />}
     </div>
   )

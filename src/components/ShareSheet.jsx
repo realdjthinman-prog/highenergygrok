@@ -1,5 +1,5 @@
 import FloatSheet from './FloatSheet'
-import { WhatsAppIcon } from './Icons'
+import { InstagramIcon, WhatsAppIcon } from './Icons'
 
 const svg = (d) => (p) => (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" width="26" height="26" aria-hidden="true" {...p}>{d}</svg>)
 const SendIcon = svg(<><path d="M21 3 10.5 13.5" /><path d="M21 3l-6.5 18-4-7.5L3 9.5 21 3Z" /></>)
@@ -9,11 +9,13 @@ const LinkIcon = svg(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 
 // The ways to send an event out, in a sheet that floats over the screen: Send (native share), Save to Photos (when there is
 // a flyer), Copy link, WhatsApp (name, date, venue and link; the picture card comes from /e/<id>). Icons with one short word.
 // Replaces the arc of bubbles that grew out of the Share pill. Each target runs, then the sheet floats away.
-export default function ShareSheet({ hasFlyer, onFriend, onSave, onCopy, onWhatsApp, onClose, returnFocusRef }) {
+export default function ShareSheet({ hasFlyer, onFriend, onSave, onCopy, onSocial, onWhatsApp, onClose, returnFocusRef }) {
   const items = [
     { key: 'friend', label: 'Send', aria: 'Send to a friend', Icon: SendIcon, run: onFriend },
     hasFlyer && { key: 'save', label: 'Save', aria: 'Save to Photos', Icon: DownloadIcon, run: onSave },
     { key: 'copy', label: 'Copy', aria: 'Copy link', Icon: LinkIcon, run: onCopy },
+    // owners / admins with sharing switched on: post this event to their own Instagram / Facebook (opens the Share-out sheet)
+    onSocial && { key: 'social', label: 'Post', aria: 'Post to Instagram and Facebook', Icon: (p) => <InstagramIcon width="26" height="26" {...p} />, run: onSocial },
     onWhatsApp && { key: 'whatsapp', label: 'WhatsApp', aria: 'Share on WhatsApp', Icon: (p) => <WhatsAppIcon width="26" height="26" {...p} />, run: onWhatsApp },
   ].filter(Boolean)
   return (

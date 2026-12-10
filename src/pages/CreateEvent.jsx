@@ -251,6 +251,7 @@ export default function CreateEvent() {
   const [flagSheet, setFlagSheet] = useState(null)
   const shaRef = useRef(null) // { file, sha } browser SHA-256 of the picked file (warning only)
   const [partial, setPartial] = useState(false)
+  const [reusedRead, setReusedRead] = useState(false) // the analysis came from an earlier read of the same file (no new AI read)
   const [dateMeta, setDateMeta] = useState(null)
   // flyer analysis metadata (per-field confidence, year_inferred, needs_review, warnings) -> p_extracted.ai_meta on post
   const aiMetaRef = useRef(null)
@@ -421,6 +422,7 @@ export default function CreateEvent() {
       warnings: Array.isArray(data.warnings) ? data.warnings : []
     })
     setPartial(!!data._partial)
+    setReusedRead(data.cached === true)
     await applyMatches(data, nextForm)
     if (stale()) return // cancelled while matching: stay where the user is
     // A promo clip with no readable event details: low confidence, so the user fills the form in by hand.
@@ -1002,6 +1004,7 @@ export default function CreateEvent() {
         <div className="space-y-5">
           {noEventInfo && <p className="text-amber-400 text-sm" data-testid="no-event-info">We could not find event details in this clip (it looks like a promo). Fill in the details below and publish; the video is kept as the event&apos;s flyer.</p>}
           {partial && !noEventInfo && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
+          {reusedRead && <p className="text-gray-400 text-xs" data-testid="reused-read">Reused the earlier read of this flyer, so there was no new AI read.</p>}
           {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-80 object-contain rounded-control bg-surface" />}
 
           {Object.keys(missing).length > 0 && <p className="text-sm text-red-400" role="alert" data-testid="missing-required">{missingSummary(missing)}</p>}

@@ -493,3 +493,227 @@ Deno.test("moderation: ANALYSE_GATE=off never records (no verified user)", async
   assertEquals(out.moderation.read_id, null);
   assert(!calls.some((c) => c.url.includes("he_record_flyer_read")));
 });
+
+// ---- flyer-read cache (same bytes = no second Grok call) ----
+import { MODERATION_CATEGORIES } from "../_shared/moderation.ts";
+import { promptVersion, requestFingerprint, sha256Hex } from "../_shared/flyerCache.ts";
+
+const modNone = Object.fromEntries(MODERATION_CATEGORIES.map((c) => [c, { severity: "none", reason: "" }]));
+const fullFlyer = { ...flyer, moderation: modNone };
+const modHigh = { ...modNone, [MODERATION_CATEGORIES[0]]: { severity: "high", reason: "test" } };
+const b64 = (s: string) => btoa(s);
+
+/** Handler wired to a fake Grok + an in-memory he_flyer_cache_get/put (same contract as the SQL functions). */
+function cacheDeps(opts: { grok?: () => unknown; cacheDown?: boolean; extraEnv?: Record<string, string> } = {}) {
+  const store = new Map<string, { analysis: unknown; prompt_version: string; created_at: string; hits: number }>();
+  const log = { grok: 0, get: [] as any[], put: [] as any[] };
+  const d = deps({
+    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://proj.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "srk", ANALYSE_GATE: "off", ...opts.extraEnv } as Record<string, string>)[n],
+    fetch: ((url: string, init: RequestInit) => {
+      const u = String(url);
+      if (u.includes("api.x.ai")) {
+        log.grok++;
+        return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(opts.grok ? opts.grok() : fullFlyer) } }] })));
+      }
+      if (u.includes("/rest/v1/rpc/he_flyer_cache_")) {
+        if (opts.cacheDown) return Promise.reject(new Error("cache offline"));
+        const a = JSON.parse(String(init.body));
+        if (u.endsWith("he_flyer_cache_get")) {
+          log.get.push(a);
+          const r = store.get(a.p_sha256);
+          if (!r || r.prompt_version !== a.p_prompt_version) return Promise.resolve(new Response("null"));
+          r.hits++;
+          return Promise.resolve(new Response(JSON.stringify({ analysis: r.analysis, created_at: r.created_at, hits: r.hits })));
+        }
+        log.put.push(a);
+        store.set(a.p_sha256, { analysis: a.p_analysis, prompt_version: a.p_prompt_version, created_at: "2026-12-02T12:00:00Z", hits: 0 });
+        return Promise.resolve(new Response("true"));
+      }
+      if (u.includes("/rest/v1/rpc/match_entities")) return Promise.resolve(new Response(JSON.stringify(MATCH)));
+      return Promise.resolve(new Response(JSON.stringify([{ lat: "30.2672", lon: "-97.7431" }])));
+    }) as unknown as typeof fetch,
+  });
+  return { d, store, log };
+}
+
+Deno.test("analyse-flyer cache: miss reads Grok and stores the raw answer; the same bytes then hit without calling Grok", async () => {
+  clearRosterCache();
+  const { d, store, log } = cacheDeps();
+  const h = createHandler(d);
+  const first = await (await h(post({ imageBase64: b64("flyer-bytes-1"), mimeType: "image/png" }))).json();
+  assertEquals(first.cached, false);
+  assertEquals(log.grok, 1);
+  assertEquals(log.put.length, 1);
+  // key == sha256 of the decoded bytes (the same value events.flyer_hash holds for that file)
+  assertEquals(log.put[0].p_sha256, await sha256Hex(new TextEncoder().encode("flyer-bytes-1")));
+  assertEquals(log.put[0].p_ttl_days, 30);
+  assertEquals(log.put[0].p_prompt_version, await promptVersion("grok-4.3"));
+  assertEquals(store.size, 1);
+  // raw model output is what is stored (not the processed response)
+  assertEquals(log.put[0].p_analysis.title, "Neon Nights");
+  assert(!("occurrences" in log.put[0].p_analysis));
+
+  // same file, even as a data: URL, even from the "second try after a failed save"
+  const again = await (await h(post({ imageBase64: `data:image/jpeg;base64,${b64("flyer-bytes-1")}` }))).json();
+  assertEquals(log.grok, 1, "no second Grok call");
+  assertEquals(again.cached, true);
+  assertEquals(again.cached_at, "2026-12-02T12:00:00Z");
+  assertEquals(log.put.length, 1, "a hit does not rewrite");
+  // post-processing still ran on the stored answer: same result as the paid read
+  const { cached: _c, cached_at: _a, ...a } = again;
+  const { cached: _c2, ...f } = first;
+  assertEquals(a, f);
+  assertEquals(again.event_date, "2026-12-11");
+  assertEquals(again.tz, "America/Chicago");
+  assertEquals(again.matches, MATCH);
+});
+
+Deno.test("analyse-flyer cache: a different file is a miss", async () => {
+  clearRosterCache();
+  const { d, log } = cacheDeps();
+  const h = createHandler(d);
+  await h(post({ imageBase64: b64("one") }));
+  const out = await (await h(post({ imageBase64: b64("two") }))).json();
+  assertEquals(out.cached, false);
+  assertEquals(log.grok, 2);
+});
+
+Deno.test("analyse-flyer cache: multi-frame requests are keyed by all frames in order", async () => {
+  clearRosterCache();
+  const { d, log } = cacheDeps();
+  const h = createHandler(d);
+  const clip = (...f: string[]) => post({ images: f.map((x) => ({ imageBase64: b64(x), mimeType: "image/jpeg" })), mediaKind: "video" });
+  await h(clip("f1", "f2", "f3"));
+  assertEquals((await (await h(clip("f1", "f2", "f3"))).json()).cached, true);
+  assertEquals(log.grok, 1);
+  assertEquals((await (await h(clip("f3", "f2", "f1"))).json()).cached, false, "order matters");
+  assertEquals((await (await h(clip("f1", "f2"))).json()).cached, false);
+  assertEquals(log.grok, 3);
+  // a clip never collides with a single image of its first frame
+  assertEquals((await (await h(post({ imageBase64: b64("f1") }))).json()).cached, false);
+});
+
+Deno.test("analyse-flyer cache: a prompt / model change invalidates old entries", async () => {
+  clearRosterCache();
+  const { d, store, log } = cacheDeps();
+  await createHandler(d)(post({ imageBase64: b64("x") }));
+  assertEquals(log.grok, 1);
+  // same store, other model => different prompt_version => miss, and the row is replaced (not duplicated)
+  const other = cacheDeps({ extraEnv: { GROK_MODEL: "grok-next" } });
+  for (const [k, v] of store) other.store.set(k, v);
+  const out = await (await createHandler(other.d)(post({ imageBase64: b64("x") }))).json();
+  assertEquals(out.cached, false);
+  assertEquals(other.log.grok, 1);
+  assertEquals(other.log.put.length, 1);
+  assertEquals(other.store.size, 1);
+  assert((await promptVersion("grok-next")) !== (await promptVersion("grok-4.3")));
+  // and the prompt text itself is part of the version
+  const before = await promptVersion("grok-4.3");
+  assertEquals(before.length, 16);
+});
+
+Deno.test("analyse-flyer cache: invalid or blocked answers are never stored", async () => {
+  clearRosterCache();
+  // missing required keys
+  const bad = cacheDeps({ grok: () => ({ title: "x" }) });
+  await createHandler(bad.d)(post({ imageBase64: b64("bad") }));
+  assertEquals(bad.log.put.length, 0);
+  // no moderation block
+  const noMod = cacheDeps({ grok: () => flyer });
+  await createHandler(noMod.d)(post({ imageBase64: b64("nomod") }));
+  assertEquals(noMod.log.put.length, 0);
+  // moderation high: blocked answer, not stored, so the next upload is read (and judged) again
+  const high = cacheDeps({ grok: () => ({ ...fullFlyer, moderation: modHigh }) });
+  const out = await (await createHandler(high.d)(post({ imageBase64: b64("hi") }))).json();
+  assertEquals(out.blocked, true);
+  assertEquals(out.cached, false);
+  assertEquals(high.log.put.length, 0);
+  // Grok HTTP error: nothing stored
+  const err = cacheDeps();
+  const failing = { ...err.d, fetch: ((u: string, i: RequestInit) => String(u).includes("api.x.ai") ? Promise.resolve(new Response("boom", { status: 500 })) : err.d.fetch(u, i)) as typeof fetch };
+  assertEquals((await createHandler(failing)(post({ imageBase64: b64("e") }))).status, 502);
+  assertEquals(err.log.put.length, 0);
+});
+
+Deno.test("analyse-flyer cache: a stored row that no longer validates is a miss", async () => {
+  clearRosterCache();
+  const { d, store, log } = cacheDeps();
+  const h = createHandler(d);
+  await h(post({ imageBase64: b64("old") }));
+  const [row] = [...store.values()];
+  row.analysis = { title: "stale shape" };
+  const out = await (await h(post({ imageBase64: b64("old") }))).json();
+  assertEquals(out.cached, false);
+  assertEquals(log.grok, 2);
+});
+
+Deno.test("analyse-flyer cache: cache errors never fail the read; FLYER_CACHE=off and force_refresh skip the lookup", async () => {
+  clearRosterCache();
+  const down = cacheDeps({ cacheDown: true });
+  const res = await createHandler(down.d)(post({ imageBase64: b64("d") }));
+  assertEquals(res.status, 200);
+  const out = await res.json();
+  assertEquals(out.cached, false);
+  assertEquals(out.title, "Neon Nights");
+
+  const off = cacheDeps({ extraEnv: { FLYER_CACHE: "off" } });
+  await createHandler(off.d)(post({ imageBase64: b64("o") }));
+  await createHandler(off.d)(post({ imageBase64: b64("o") }));
+  assertEquals(off.log.grok, 2);
+  assertEquals(off.log.get.length + off.log.put.length, 0);
+
+  const { d, log } = cacheDeps({ extraEnv: { FLYER_CACHE_TTL_DAYS: "7" } });
+  const h = createHandler(d);
+  await h(post({ imageBase64: b64("r") }));
+  assertEquals(log.put[0].p_ttl_days, 7);
+  assertEquals((await (await h(post({ imageBase64: b64("r") }))).json()).cached, true);
+  assertEquals(log.get[0].p_ttl_days, 7);
+  const forced = await (await h(post({ imageBase64: b64("r"), force_refresh: true }))).json();
+  assertEquals(forced.cached, false);
+  assertEquals(log.grok, 2);
+  assertEquals(log.put.length, 2, "the fresh answer replaces the stored one");
+});
+
+Deno.test("analyse-flyer cache: without the service role there is no cache and the answer says cached:false", async () => {
+  clearRosterCache();
+  const d = deps();
+  const out = await (await createHandler(d)(post({ imageBase64: "AAAA" }))).json();
+  assertEquals(out.cached, false);
+});
+
+Deno.test("flyerCache: requestFingerprint is the file sha256 for one image and always 64 hex", async () => {
+  const bytes = new TextEncoder().encode("abc");
+  assertEquals(await requestFingerprint([`data:image/png;base64,${btoa("abc")}`], "image"), await sha256Hex(bytes));
+  assertEquals(await sha256Hex(bytes), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  assert(/^[0-9a-f]{64}$/.test(await requestFingerprint(["data:image/png;base64,QQ==", "data:image/png;base64,Qg=="], "gif")));
+  // not base64 data (should not happen after parseAnalyseRequest): still a stable key
+  assert(/^[0-9a-f]{64}$/.test(await requestFingerprint(["data:text/plain,hi"], "image")));
+});
+
+Deno.test("analyse-flyer cache: a hit is still gated and still recorded as a read for the caller (moderation is enforced on reused answers)", async () => {
+  clearRosterCache();
+  const lowFlyer = { ...fullFlyer, moderation: { ...modNone, [MODERATION_CATEGORIES[0]]: { severity: "low", reason: "edgy" } } };
+  const calls: { url: string; body?: any }[] = [];
+  const d = deps({
+    env: (n) => ({ XAI_API_KEY: "k", SUPABASE_URL: "https://p.supabase.co", SUPABASE_ANON_KEY: "anon", SUPABASE_SERVICE_ROLE_KEY: "svc" } as Record<string, string>)[n],
+    fetch: ((url: string, init: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (u.includes("/rpc/he_may_analyse")) return Promise.resolve(new Response("true"));
+      if (u.includes("/rpc/he_flyer_cache_get")) return Promise.resolve(new Response(JSON.stringify({ analysis: lowFlyer, created_at: "2026-12-01T00:00:00Z", hits: 3 })));
+      if (u.includes("/rpc/he_record_flyer_read")) return Promise.resolve(new Response(JSON.stringify({ read_id: "11111111-0000-4000-8000-000000000002", level: "low", strikes: 0, suspended: false })));
+      if (u.includes("api.x.ai")) return Promise.reject(new Error("Grok must not be called on a hit"));
+      return Promise.resolve(new Response("[]"));
+    }) as unknown as typeof fetch,
+  });
+  const out = await (await createHandler(d)(authed({ imageBase64: b64("cached-one") }, userJwt))).json();
+  assertEquals(out.cached, true);
+  assertEquals(out.moderation.level, "low");
+  assertEquals(out.moderation.read_id, "11111111-0000-4000-8000-000000000002");
+  const rec = calls.find((c) => c.url.includes("he_record_flyer_read"))!;
+  assertEquals(rec.body.p_user, SUB);
+  assertEquals(rec.body.p_moderation.level, "low");
+  // access check ran first
+  assert(calls.findIndex((c) => c.url.includes("he_may_analyse")) < calls.findIndex((c) => c.url.includes("he_flyer_cache_get")));
+  assert(!calls.some((c) => c.url.includes("api.x.ai")));
+});
