@@ -7,6 +7,8 @@
 // Same set as the pages the middleware lets Google index (isIndexableEvent in src/lib/eventSeo.js): not removed, not hidden,
 // not discontinued, main page approved, moderation approved, not a memorial part. Past events are included.
 // Reads the public Supabase REST API with the public anon key (row-level security applies). Read-only.
+import { loadLandingData } from '../src/lib/seoData.js'
+import { landingPaths } from '../src/lib/landing.js'
 import { indexableEventsQuery, SITE_ORIGIN, SITEMAP_PARTS, sitemapIndexXml, urlsetXml, eventUrls, orderForSitemap } from '../src/lib/eventSeo.js'
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://amcigukirevotwxzjlxq.supabase.co'
@@ -39,7 +41,9 @@ export async function loadIndexableEvents(fetchImpl = fetch) {
 
 // The non-event pages in the sitemap (the landing pages are added by the caller that knows them).
 export async function pageUrls(base = SITE_ORIGIN, deps = {}) {
-  const extra = typeof deps.landingPaths === 'function' ? await deps.landingPaths() : []
+  const lp = typeof deps.landingPaths === 'function' ? deps.landingPaths : async () => { const d = await loadLandingData(); return landingPaths(d.events, d.peopleRows) }
+  let extra = []
+  try { extra = await lp() } catch { extra = [] }
   return [{ loc: `${base}/`, lastmod: '' }, ...extra.map(p => ({ loc: base + p, lastmod: '' }))]
 }
 

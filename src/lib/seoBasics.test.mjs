@@ -69,7 +69,7 @@ assert.ok(sitemapIndexXml().includes('<loc>https://highenergy.app/sitemap-upcomi
 // ---- routes ----
 assert.deepEqual(legacyRoute('/events/22nd-annual-african-cultural-picnic-2023-07-04'), { kind: 'event-slug', slug: '22nd-annual-african-cultural-picnic-2023-07-04' })
 assert.deepEqual(legacyRoute('/about'), { kind: 'redirect', to: '/' })
-assert.deepEqual(legacyRoute('/rentals/'), { kind: 'redirect', to: '/' })
+assert.deepEqual(legacyRoute('/rentals/'), { kind: 'redirect', to: '/dj/high-energy-sound' })
 assert.deepEqual(legacyRoute('/users/92644b95-d57b-4de1-9dc1-6828ba5a5c58'), { kind: 'gone' })
 assert.equal(legacyRoute('/events/abc/recap'), null, 'the app route /events/<id>/recap is not old-site')
 assert.equal(legacyRoute('/'), null)

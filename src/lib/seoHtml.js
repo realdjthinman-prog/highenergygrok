@@ -36,7 +36,7 @@ main{max-width:40rem;margin:0 auto;padding:1rem}a{color:${GOLD}}h1{font-size:1.5
 ul{padding-left:1.1rem}li{margin:.35rem 0}.muted{color:#aaa}nav a{margin-right:.75rem}`
 
 // A whole crawler page. `redirect` (a same-site path) sends people who land here in an in-app browser on to the app.
-export function pageHtml({ title, description, path = '/', image = '', imageAlt = '', jsonLd = [], body = '', redirect = '', ogType = 'website', extraHead = '' }) {
+export function pageHtml({ title, description, path = '/', image = '', imageAlt = '', jsonLd = [], body = '', redirect = '', ogType = 'website', extraHead = '', robots = '' }) {
   const url = canonicalUrl(path)
   const img = image || `${SITE_ORIGIN}/og-default.png`
   const ld = (Array.isArray(jsonLd) ? jsonLd : [jsonLd]).filter(Boolean).map(o => `<script type="application/ld+json">${safeJsonLd(o)}</script>`).join('\n')
@@ -61,7 +61,7 @@ export function pageHtml({ title, description, path = '/', image = '', imageAlt 
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(img)}">
-${extraHead}${ld ? ld + '\n' : ''}<style>${STYLE}</style>
+${robots ? `<meta name="robots" content="${esc(robots)}">\n` : ''}${extraHead}${ld ? ld + '\n' : ''}<style>${STYLE}</style>
 </head>
 <body>
 <main>
@@ -115,7 +115,8 @@ export function legacyRoute(path) {
     try { slug = decodeURIComponent(m[1]) } catch { return { kind: 'gone' } }
     return /^[A-Za-z0-9_-]{1,200}$/.test(slug) ? { kind: 'event-slug', slug } : { kind: 'gone' }
   }
-  if (/^\/(about|help|rentals|events)\/?$/i.test(p)) return { kind: 'redirect', to: '/' }
+  if (/^\/rentals\/?$/i.test(p)) return { kind: 'redirect', to: '/dj/high-energy-sound' }
+  if (/^\/(about|help|events)\/?$/i.test(p)) return { kind: 'redirect', to: '/' }
   if (/^\/users(\/.*)?$/i.test(p)) return { kind: 'gone' }
   return null
 }
