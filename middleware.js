@@ -1,28 +1,28 @@
-// Per-event link previews (Open Graph / Twitter cards).
+// Crawler HTML (search engines + link previews) and old-site redirects.
 //
-// The app is a client-rendered SPA, so a shared link would show the generic site card in iMessage, WhatsApp,
-// Slack, etc. This Vercel Routing Middleware runs only for share URLs (/e/<id>) and,
-// when the requester is a link-preview crawler, answers with a tiny HTML page whose <meta> tags describe that
-// event. Everyone else (real browsers, unknown user agents) gets the normal SPA, untouched and instant.
+// The app is a client-rendered SPA, so crawlers would see an empty page. This Vercel Routing Middleware answers crawlers with
+// small server-rendered HTML pages: the home page (upcoming events + links), each public event (/e/<id>, with schema.org
+// Event JSON-LD) and a real 404 for unknown paths. Old-site addresses (/events/<slug>, /about, /help, /rentals, /users/*)
+// redirect or 404/410 for everyone. Everyone else (real browsers, unknown user agents) gets the normal SPA, untouched.
 //
 // Data comes from the public Supabase REST API with the same public anon key the frontend ships (row-level
 // security applies). No service key is used or needed.
 import { next } from '@vercel/functions'
-import { formatDateRange, formatDay, formatTimeRange } from './src/lib/eventTime.js'
+import { formatDateRange, formatTimeRange, todayKey, addDays } from './src/lib/eventTime.js'
 import { eventTitle } from './src/lib/text.js'
 import { entertainersOf } from './src/lib/entertainers.js'
 import { flyerAbsolute, flyerOgImage, ogImageSize } from './src/lib/flyer.js'
 import { ogVideoUrl } from './src/lib/flyerMedia.js'
 import { withPrimaryMedia } from './src/lib/primaryMedia.js'
-import { absoluteHttps, eventJsonLd, isIndexableEvent, safeJsonLd } from './src/lib/eventSeo.js'
+import { SITE_ORIGIN, absoluteHttps, eventJsonLd, isIndexableEvent, isPastEvent, safeJsonLd, seoDescription, seoTitle, EVENT_PUBLIC_COLUMNS } from './src/lib/eventSeo.js'
+import { EVENT_SELECT, SUPABASE_URL, SUPABASE_ANON_KEY, anonHeaders, restGet, loadLineups, attachLineups, loadPublicEvents } from './src/lib/seoData.js'
+import { canonicalUrl, homeHtml, notFoundHtml, isAppRoute, legacyRoute } from './src/lib/seoHtml.js'
 
-// Path-only matcher (Vercel matchers don't take query conditions). Scoped to /e/* so normal page loads never
-// invoke it.
-export const config = { matcher: ['/e/:id'], runtime: 'nodejs' }
+// Every page path except API routes, built assets and files (anything with a dot: /sitemap.xml, /robots.txt, images).
+// People are passed straight through to the app (next()) except on old-site addresses, which redirect for everyone.
+export const config = { matcher: ['/((?!api/|assets/|_vercel|.*\\..*).*)'], runtime: 'nodejs' }
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://amcigukirevotwxzjlxq.supabase.co'
-// Public anon key (same value as src/lib/supabase.js; it is meant to be public and is protected by RLS).
-const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
+const CANONICAL_HOST = new URL(SITE_ORIGIN).hostname
 
 // A merged duplicate's old link -> the event it was merged into (public.resolve_event_id; same id when not merged).
 // Fails open: any error or a non-uuid id means "no redirect".
@@ -33,7 +33,7 @@ export async function resolveMergedId(id, fetchImpl = fetch) {
   try {
     const res = await fetchImpl(`${SUPABASE_URL}/rest/v1/rpc/resolve_event_id`, {
       method: 'POST', signal: ctl.signal,
-      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: anonHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ p_id: id }),
     })
     if (!res.ok) return id
@@ -42,29 +42,43 @@ export async function resolveMergedId(id, fetchImpl = fetch) {
   } catch { return id } finally { clearTimeout(timer) }
 }
 
-// Link-preview fetchers. iMessage identifies as Applebot / facebookexternalhit / Twitterbot depending on iOS version.
-const CRAWLER = /facebookexternalhit|facebot|twitterbot|applebot|slackbot|slack-imgproxy|discordbot|whatsapp|telegrambot|linkedinbot|skypeuripreview|pinterest|redditbot|embedly|vkshare|mastodon|signal|googlebot|google-inspectiontool|bingbot|bingpreview|iframely|quora link preview|outbrain|snapchat|line-poker|kakaotalk|viber|flipboard|tumblr|nuzzel|xing-contenttabreceiver|w3c_validator/i
+// Link-preview fetchers and search engines. iMessage identifies as Applebot / facebookexternalhit / Twitterbot depending on iOS version.
+const CRAWLER = /facebookexternalhit|facebot|twitterbot|applebot|slackbot|slack-imgproxy|discordbot|whatsapp|telegrambot|linkedinbot|skypeuripreview|pinterest|redditbot|embedly|vkshare|mastodon|signal|googlebot|google-inspectiontool|storebot-google|googleother|bingbot|bingpreview|duckduckbot|yandex|baiduspider|slurp|iframely|quora link preview|outbrain|snapchat|line-poker|kakaotalk|viber|flipboard|tumblr|nuzzel|xing-contenttabreceiver|w3c_validator/i
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const THEME = '#080808'
 const SITE = 'High Energy Events'
-const TAGLINE = 'Swipe through Detroit nightlife: past, happening now and upcoming events.'
+const TAGLINE = 'Detroit African & Caribbean events: afrobeats, dancehall, soca and reggae, every flyer in date order.'
 
 export const isCrawler = (ua) => CRAWLER.test(ua || '')
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
+// One event with its venue row (explicit public columns; never select=*). If the venue embed is refused, the bare columns.
 export async function fetchEvent(id, fetchImpl = fetch) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), 3000)
   try {
-    const url = `${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(id)}&select=*&limit=1`
-    const res = await fetchImpl(url, { signal: ctl.signal, headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, Accept: 'application/json' } })
-    if (!res.ok) return null
-    const rows = await res.json()
-    const ev = Array.isArray(rows) && rows[0] ? rows[0] : null
+    let ev = null
+    for (const select of [EVENT_SELECT, EVENT_PUBLIC_COLUMNS]) {
+      const url = `${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(id)}&select=${select}&limit=1`
+      const res = await fetchImpl(url, { signal: ctl.signal, headers: anonHeaders() })
+      if (!res.ok) continue
+      const rows = await res.json()
+      ev = Array.isArray(rows) && rows[0] ? rows[0] : null
+      break
+    }
     // a removed or admin-hidden event shares like a missing one (generic card + noindex). An archived one still previews: its link works.
     return ev && (ev.status === 'removed' || ev.removed_at || ev.is_hidden === true) ? null : ev
   } catch { return null } finally { clearTimeout(timer) }
+}
+
+// The event's confirmed lineup and promoters from event_people (falls back to the text columns when there are none).
+export async function applyLineup(ev, fetchImpl = fetch) {
+  if (!ev?.id || !UUID.test(ev.id)) return ev
+  try {
+    const { map } = await loadLineups([ev.id], { fetchImpl })
+    return attachLineups([ev], map)[0]
+  } catch { return ev }
 }
 
 // The owner-chosen cover (events.primary_media_id) is what the preview should show instead of the main flyer. One public RPC
@@ -76,7 +90,7 @@ export async function applyCover(ev, fetchImpl = fetch) {
   try {
     const res = await fetchImpl(`${SUPABASE_URL}/rest/v1/rpc/event_primary_media`, {
       method: 'POST', signal: ctl.signal,
-      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: anonHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ p_event_ids: [ev.id] }),
     })
     if (!res.ok) return ev
@@ -85,23 +99,19 @@ export async function applyCover(ev, fetchImpl = fetch) {
   } catch { return ev } finally { clearTimeout(timer) }
 }
 
-// og:description -> "Sat, Dec 12 at 9 PM – 2 AM · Club Caribbean, Detroit · With DJ A, DJ B and 2 more"
-export function describeEvent(ev, now = new Date()) {
-  const when = [formatDay(ev.event_date, now), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' at ')
-  const where = [ev.venue, ev.city].filter(Boolean).join(', ')
-  const names = entertainersOf(ev).map(e => e.name)
-  const who = names.length ? `With ${names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ')}` : ''
-  return [when, where, who].filter(Boolean).join(' · ')
-}
+// meta / og:description -> "Sat, Dec 12 at 9 PM – 2 AM · Club Caribbean, Detroit · Dancehall · With DJ A, DJ B" (src/lib/eventSeo.js)
+export const describeEvent = (ev, now = new Date()) => seoDescription(ev, now)
 
 // Search-engine crawlers (not link-preview fetchers). Applebot is left out on purpose: iMessage previews use it.
-const SEARCH_ENGINE = /googlebot|google-inspectiontool|storebot-google|bingbot|bingpreview|duckduckbot|yandex|baiduspider|slurp/i
+const SEARCH_ENGINE = /googlebot|google-inspectiontool|storebot-google|googleother|bingbot|bingpreview|duckduckbot|yandex|baiduspider|slurp/i
 export const isSearchEngine = (ua) => SEARCH_ENGINE.test(ua || '')
 
-export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect = true }) {
+export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect = true, links = null }) {
   const found = !!ev
   const title = found ? eventTitle(ev) || SITE : SITE
   const description = found ? describeEvent(ev, now) || TAGLINE : TAGLINE
+  // <title> for search results: "Event · Genre · Venue, City" (og:title stays the plain event name for link previews)
+  const docTitle = found ? seoTitle(ev, title) || title : SITE
   // Legacy rows hold a site-relative path that lives on highenergy.app; flyerAbsolute makes it absolute.
   const flyer = found ? flyerAbsolute(ev.flyer_url) : ''
   // og:image is our compressed copy of the flyer (JPEG, long edge <= 800 px, < 250 KB): WhatsApp drops or shrinks thumbnails over
@@ -114,12 +124,13 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect =
   const imgSize = isOurs ? ogImageSize(ev.flyer_width, ev.flyer_height) : (proxied ? null : { width: 1200, height: 630 })
   const imgType = isOurs ? 'image/jpeg' : (proxied ? '' : 'image/png')
   const video = found ? ogVideoUrl(ev) : ''
-  const url = found ? `${origin}/e/${encodeURIComponent(id)}` : origin + '/'
+  // canonical / og:url always name the production site, whichever host (www, *.vercel.app) answered
+  const url = found ? canonicalUrl(`/e/${encodeURIComponent(id)}`) : SITE_ORIGIN + '/'
   const imageAlt = flyer ? `Flyer for ${title}` : SITE
   const open = found ? `/?focus=${encodeURIComponent(id)}&app=1` : '/?app=1'
-  const t = esc(found ? `${title} · ${SITE}` : SITE)
+  const t = esc(found ? `${docTitle} · ${SITE}` : SITE)
   // structured data only names a picture when the event has a flyer (never the branded fallback card)
-  const seo = { ...seoParts({ ev, title, origin, url, image: proxied ? image : '', now }), script: redirect ? `\n<script>location.replace(${JSON.stringify(open)})</script>` : '' }
+  const seo = { ...seoParts({ ev, title, url, image: proxied ? image : '', now, links }), script: redirect ? `\n<script>location.replace(${JSON.stringify(open)})</script>` : '' }
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -151,35 +162,42 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect =
 <meta name="twitter:image:alt" content="${esc(imageAlt)}">
 ${seo.head}</head>
 <body style="background:${THEME};color:#fff;font-family:system-ui,sans-serif">
-${seo.body}<p><a href="${esc(open)}" style="color:#e6a817">Open in ${SITE}</a></p>${seo.script}
+${seo.body}<p><a href="${esc(open)}" style="color:#e6a817">Open in ${SITE}</a> · <a href="/" style="color:#e6a817">More Detroit African &amp; Caribbean events</a></p>${seo.script}
 </body>
 </html>`
 }
 
 // Search engines (Googlebot, Bingbot) get this same page, so a public event carries schema.org Event JSON-LD and its
-// readable details (flyer, when, where, the description).
+// readable details (flyer, when, where, the lineup, the description).
 //
 // The automatic script redirect to the app (location.replace('/?focus=<id>&app=1')) stays for link-preview fetchers, because
 // some people open shared links in an in-app browser whose user agent carries a bot token and land on this page. It is left
 // out for search engines: Google renders JavaScript and would follow the redirect to /?focus=<id>, away from /e/<id>.
 // Events that aren't public (hidden, discontinued, not approved, memorial parts) get no structured data.
-function seoParts({ ev, title, origin, url, image, now }) {
+// `links` (optional): { venue: {path,label}, genres: [{path,label}], people: [{path,label}], performerUrl(name), venueUrl }
+function seoParts({ ev, title, url, image, now, links }) {
   if (!ev) return { head: '', body: `<h1>${esc(title)}</h1>\n<p>${esc(TAGLINE)}</p>\n` }
   const indexable = isIndexableEvent(ev)
-  const ld = indexable ? eventJsonLd(ev, { pageUrl: url, image, title }) : null
+  const ld = indexable ? eventJsonLd(ev, { pageUrl: url, image, title, now, venueUrl: links?.venueUrl || '', performerUrl: links?.performerUrl || null }) : null
   const head = ld ? `<script type="application/ld+json">${safeJsonLd(ld)}</script>\n` : ''
   const status = ev.status === 'cancelled' ? 'Cancelled' : ev.status === 'postponed' ? 'Postponed' : ''
+  const past = isPastEvent(ev, now)
   const when = [formatDateRange(ev, now), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' at ')
-  const where = [ev.venue, ev.venue_address].map(x => String(x || '').trim()).filter(Boolean).join(', ')
+  const city = ev.venue_info?.city || ''
+  const addr = String(ev.venue_info?.address || ev.venue_address || '').trim()
+  const where = [ev.venue, addr, city && !addr.toLowerCase().includes(city.toLowerCase()) ? city : ''].map(x => String(x || '').trim()).filter(Boolean).join(', ')
   const names = entertainersOf(ev).map(e => e.name)
   const desc = String(ev.description || '').replace(/\s+/g, ' ').trim()
-  const flyer = ev.flyer_url && flyerOgImage(ev.flyer_url, origin) ? image : ''
+  const flyer = ev.flyer_url && image ? image : ''
+  const linkList = (arr) => arr.map(l => `<a href="${esc(l.path)}" style="color:#e6a817">${esc(l.label)}</a>`).join(', ')
   const body = [
     `<h1>${esc(status ? `[${status.toUpperCase()}] ${title}` : title)}</h1>`,
+    past ? `<p><strong>Past event.</strong> This event has already happened.</p>` : '',
     flyer ? `<img src="${esc(flyer)}" alt="${esc(`Flyer for ${title}`)}" style="max-width:100%;height:auto">` : '',
     when ? `<p>${esc(when)}</p>` : '',
-    where ? `<p>${esc(where)}</p>` : '',
-    names.length ? `<p>With ${esc(names.join(', '))}</p>` : '',
+    where ? `<p>${links?.venue ? `<a href="${esc(links.venue.path)}" style="color:#e6a817">${esc(ev.venue || links.venue.label)}</a>${esc(where.slice(String(ev.venue || '').trim().length))}` : esc(where)}</p>` : '',
+    names.length ? `<p>With ${links?.people?.length ? linkList(links.people) : esc(names.join(', '))}</p>` : '',
+    links?.genres?.length ? `<p>More: ${linkList(links.genres)}</p>` : '',
     desc ? `<p>${esc(desc)}</p>` : '',
   ].filter(Boolean).join('\n') + '\n'
   return { head, body }
@@ -188,30 +206,88 @@ function seoParts({ ev, title, origin, url, image, now }) {
 // Only a public, found event may be indexed. Missing events (the branded card) and non-public events keep noindex.
 export const robotsTag = (ev) => (isIndexableEvent(ev) ? '' : 'noindex')
 
+const html = (body, status = 200, extra = {}) => new Response(body, {
+  status,
+  headers: { 'content-type': 'text/html; charset=utf-8', vary: 'user-agent', ...extra },
+})
+
+// People get the app. On any host other than highenergy.app (www, *.vercel.app) the response names the canonical address.
+function passThrough(url) {
+  if (url.hostname === CANONICAL_HOST) return next()
+  return next({ headers: { link: `<${canonicalUrl(url.pathname)}>; rel="canonical"` } })
+}
+
+// Old-site /events/<slug> -> the event's id: by slug, then (uuid-shaped) by id. Fails soft (null).
+export async function findEventIdBySlug(slug, fetchImpl = fetch) {
+  const bySlug = await restGet(`events?slug=eq.${encodeURIComponent(slug)}&select=id&limit=1`, { fetchImpl, timeout: 2500 })
+  if (Array.isArray(bySlug) && bySlug[0]?.id) return bySlug[0].id
+  if (UUID.test(slug)) {
+    const byId = await restGet(`events?id=eq.${slug}&select=id&limit=1`, { fetchImpl, timeout: 2500 })
+    if (Array.isArray(byId) && byId[0]?.id) return byId[0].id
+    // old-site uuid; legacy_id may not be readable with the public key (then this simply finds nothing)
+    const byLegacy = await restGet(`events?legacy_id=eq.${slug}&select=id&limit=1`, { fetchImpl, timeout: 2500 })
+    if (Array.isArray(byLegacy) && byLegacy[0]?.id) return byLegacy[0].id
+  }
+  return null
+}
+
+const redirect = (to, status = 301) => new Response(null, { status, headers: { location: to, 'cache-control': 'public, max-age=0, s-maxage=3600' } })
+
+async function handleLegacy(route, url) {
+  if (route.kind === 'redirect') return redirect(`${url.origin}${route.to}`)
+  if (route.kind === 'event-slug') {
+    const id = await findEventIdBySlug(route.slug)
+    if (id) return redirect(`${url.origin}/e/${encodeURIComponent(await resolveMergedId(id))}`)
+    return html(notFoundHtml(), 404, { 'cache-control': 'public, max-age=0, s-maxage=600', 'x-robots-tag': 'noindex' })
+  }
+  return html(notFoundHtml({ gone: true }), 410, { 'cache-control': 'public, max-age=0, s-maxage=3600', 'x-robots-tag': 'noindex' })
+}
+
+// Upcoming public events for the home page (from yesterday on, in date order).
+export async function loadUpcoming(now = new Date(), limit = 40) {
+  const from = addDays(todayKey('America/Detroit', now), -1)
+  const rows = await loadPublicEvents({ extra: `event_date=gte.${from}`, limit: 1000 })
+  return rows.filter(ev => !isPastEvent(ev, now)).slice(0, limit)
+}
+
 export default async function middleware(request) {
   const url = new URL(request.url)
-  // Not a preview crawler (or the explicit "open the app" hop): let the SPA load normally.
-  if (url.searchParams.has('app') || !isCrawler(request.headers.get('user-agent'))) return next()
+  const path = url.pathname
+  // www -> the bare domain, for everyone (vercel.json does the same; this covers any path it misses)
+  if (url.hostname === 'www.' + CANONICAL_HOST) return redirect(`${SITE_ORIGIN}${path}${url.search}`, 308)
+  if (isAppRoute(path)) return passThrough(url)
+  const legacy = legacyRoute(path)
+  if (legacy) return handleLegacy(legacy, url)
 
-  const m = url.pathname.match(/^\/e\/([^/]+)\/?$/)
-  let id = ''
-  try { id = m ? decodeURIComponent(m[1]) : '' } catch { /* malformed escape -> generic card */ }
+  const ua = request.headers.get('user-agent')
+  // Not a crawler (or the explicit "open the app" hop): the app, untouched.
+  if (url.searchParams.has('app') || !isCrawler(ua)) return passThrough(url)
+  const searchEngine = isSearchEngine(ua)
   const origin = url.origin
-  // Crawlers follow a permanent redirect from a merged duplicate's old link to the kept event (browsers are redirected by the app).
-  if (ID.test(id)) {
-    const to = await resolveMergedId(id)
-    if (to !== id) return new Response(null, { status: 301, headers: { location: `${origin}/e/${encodeURIComponent(to)}`, 'cache-control': 'public, max-age=0, s-maxage=3600' } })
+
+  if (path === '/' || path === '') {
+    const upcoming = await loadUpcoming()
+    return html(homeHtml({ upcoming, redirect: searchEngine ? '' : '/?app=1' }), 200, { 'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' })
   }
-  const ev = ID.test(id) ? await applyCover(await fetchEvent(id)) : null
-  const html = renderPreviewHtml({ ev, id, origin, redirect: !isSearchEngine(request.headers.get('user-agent')) })
-  return new Response(html, {
-    status: 200,
-    headers: {
-      'content-type': 'text/html; charset=utf-8',
+
+  const m = path.match(/^\/e\/([^/]+)\/?$/)
+  if (m) {
+    let id = ''
+    try { id = decodeURIComponent(m[1]) } catch { /* malformed escape -> generic card */ }
+    // Crawlers follow a permanent redirect from a merged duplicate's old link to the kept event (browsers are redirected by the app).
+    if (ID.test(id)) {
+      const to = await resolveMergedId(id)
+      if (to !== id) return new Response(null, { status: 301, headers: { location: `${origin}/e/${encodeURIComponent(to)}`, 'cache-control': 'public, max-age=0, s-maxage=3600' } })
+    }
+    const ev = ID.test(id) ? await applyLineup(await applyCover(await fetchEvent(id))) : null
+    const page = renderPreviewHtml({ ev, id, origin, redirect: !searchEngine })
+    return html(page, 200, {
       // Edge-cache briefly (events rarely change; a fix to the flyer shows up within minutes).
       'cache-control': ev ? 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' : 'public, max-age=0, s-maxage=60',
       ...(robotsTag(ev) ? { 'x-robots-tag': robotsTag(ev) } : {}),
-      vary: 'user-agent',
-    },
-  })
+    })
+  }
+
+  // Anything else is not a page: a real 404 for crawlers (people still get the app, which shows its own screens).
+  return html(notFoundHtml(), 404, { 'cache-control': 'public, max-age=0, s-maxage=600', 'x-robots-tag': 'noindex' })
 }

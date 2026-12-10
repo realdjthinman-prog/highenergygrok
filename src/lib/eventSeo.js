@@ -3,14 +3,28 @@
 //
 // Only what the event row itself says goes into the structured data: no invented venue, city, price, organizer or midnight
 // start. A date with no printed start time stays a plain date ("2026-12-12").
-import { addDays, dateParts, firstDay, hm, lastDay } from './eventTime.js'
+import { addDays, dateParts, firstDay, formatDateRange, formatTimeRange, hm, lastDay, todayKey } from './eventTime.js'
 import { entertainersOf } from './entertainers.js'
+import { primaryGenre, genresOf } from './genres.js'
 import { priceOf } from './tiers.js'
 import { classifyTicketHref } from './ticketLink.js'
 
 export const SITE_ORIGIN = 'https://highenergy.app'
 const DEFAULT_TZ = 'America/Detroit'
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+export const SITE_NAME = 'High Energy Events'
+
+// Columns the crawler pages read with the public key. An explicit list (never select=*): owner / creator / legacy / payout
+// columns are not public and may be closed to the anon role at any time, and select=* would then fail as a whole.
+export const EVENT_PUBLIC_COLUMNS = [
+  'id', 'title', 'description', 'flyer_url', 'venue', 'venue_address', 'event_date', 'start_time', 'end_time', 'ticket_price',
+  'ticket_url', 'category', 'promoter', 'performers', 'special_details', 'slug', 'status', 'updated_at', 'event_tz', 'starts_at',
+  'ends_at', 'is_hidden', 'is_discontinued', 'removed_at', 'main_page_status', 'moderation_status', 'memorial_group_id', 'venue_id',
+  'flyer_width', 'flyer_height', 'flyer_media_type', 'flyer_media_url', 'video_url', 'primary_media_id', 'end_date', 'event_dates',
+  'ticket_pricing_tiers', 'ticket_price_raw', 'recurring_group_id', 'status_changed_at',
+].join(',')
+// The venue row, embedded through events.venue_id (no phone: not public).
+export const VENUE_EMBED = 'venue_info:venues(id,name,address,city,state,zip,lat,lng)'
 
 // ---- which events Google may index ----
 // The public feed's rules (src/lib/feed.js visibilityFilters): not hidden, not discontinued, main page approved, and the
@@ -31,7 +45,7 @@ export function isIndexableEvent(ev) {
 // PostgREST query for the same set (the sitemap). moderation_status is added by the caller when the column exists.
 export function indexableEventsQuery({ withModeration = true } = {}) {
   const f = [
-    'select=id,updated_at,main_page_status',
+    'select=id,updated_at,main_page_status,event_date,end_date,event_dates,event_tz',
     'or=(is_hidden.is.null,is_hidden.eq.false)',
     'or=(is_discontinued.is.null,is_discontinued.eq.false)',
     'or=(status.is.null,status.neq.removed)',
@@ -117,7 +131,20 @@ export function eventDatesIso(ev) {
     const overnight = hm(st) !== null && hm(et) <= hm(st)
     endDate = zonedIso(overnight ? addDays(first, 1) : first, et, tz)
   }
-  return { startDate, endDate }
+  // No printed time: the stored instant (starts_at / ends_at, already in UTC) in the event's own zone, when there is one.
+  const fromInstant = (v) => { const ms = Date.parse(v || ''); return Number.isFinite(ms) ? instantIso(ms, tz) : '' }
+  const s2 = DAY_RE.test(startDate) && ev?.starts_at ? fromInstant(ev.starts_at) : ''
+  const e2 = (!endDate || DAY_RE.test(endDate)) && ev?.ends_at ? fromInstant(ev.ends_at) : ''
+  return { startDate: s2 && s2.slice(0, 10) === first ? s2 : startDate, endDate: e2 && e2 >= (s2 || startDate) ? e2 : endDate }
+}
+
+// A UTC instant -> "2026-12-12T22:00:00-05:00" in `tz`.
+export function instantIso(ms, tz = DEFAULT_TZ) {
+  const zone = validTz(tz)
+  const off = offsetMinutes(ms, zone)
+  const local = new Date(ms + off * 60000)
+  const sign = off < 0 ? '-' : '+'
+  return `${local.toISOString().slice(0, 19)}${sign}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`
 }
 
 // ---- JSON-LD ----
@@ -154,7 +181,70 @@ function printedPrices(ev) {
   return [Number(raw)]
 }
 
-export function eventJsonLd(ev, { pageUrl, image, title }) {
+// ---- venue / place ----
+const CA_REGIONS = /^(on|ontario|qc|quebec|bc|ab|mb|sk|ns|nb|nl|pe)$/i
+// The joined venue row (events.venue_id -> venues), when the event has one.
+export const venueOf = (ev) => (ev?.venue_info && typeof ev.venue_info === 'object' && !Array.isArray(ev.venue_info) ? ev.venue_info : null)
+export function cityOf(ev) {
+  return String(venueOf(ev)?.city || ev?.city || '').trim()
+}
+
+// schema.org Place: the venue name, a PostalAddress (street, city, state, zip, country) and geo when the venue row has them.
+// Without a venue row: the printed venue name and address line only (nothing invented).
+export function placeLd(ev, { venueUrl = '' } = {}) {
+  const v = venueOf(ev)
+  const name = String(ev?.venue || v?.name || '').trim()
+  const street = String(v?.address || ev?.venue_address || '').trim()
+  const city = String(v?.city || '').trim()
+  const region = String(v?.state || '').trim()
+  const zip = String(v?.zip || '').trim()
+  if (!name && !street && !city) return null
+  const place = { '@type': 'Place' }
+  if (name) place.name = name
+  const addr = { '@type': 'PostalAddress' }
+  if (street) addr.streetAddress = street
+  if (city) addr.addressLocality = city
+  if (region) addr.addressRegion = region
+  if (zip) addr.postalCode = zip
+  if (city || region) addr.addressCountry = CA_REGIONS.test(region) ? 'CA' : 'US'
+  if (Object.keys(addr).length > 1) place.address = addr
+  const lat = Number(v?.lat), lng = Number(v?.lng)
+  if (v && v.lat != null && v.lng != null && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat || lng)) {
+    place.geo = { '@type': 'GeoCoordinates', latitude: lat, longitude: lng }
+  }
+  if (venueUrl) place.url = venueUrl
+  return place
+}
+
+// ---- past / upcoming ----
+// An event is past once its last day is before today in its own zone (the feed's rule: the whole day still counts).
+export function isPastEvent(ev, now = new Date()) {
+  const last = lastDay(ev)
+  if (!last) return false
+  return last < todayKey(validTz(ev?.event_tz), now)
+}
+
+// ---- titles and descriptions for search results ----
+// "Black & White I Love My Life · Dancehall · Club Caribbean, Detroit" (parts that aren't known are left out).
+export function seoTitle(ev, title = '') {
+  const name = String(title || ev?.title || '').trim()
+  const genre = primaryGenre(ev)?.name || ''
+  const where = [String(ev?.venue || venueOf(ev)?.name || '').trim(), cityOf(ev)].filter(Boolean).join(', ')
+  return [name, genre, where].filter(Boolean).join(' · ')
+}
+
+// "Past event · Sat, Nov 16, 2019 at 9 PM · Club Caribbean, Detroit · Dancehall & Reggae · With DJ A, DJ B and 2 more"
+export function seoDescription(ev, now = new Date()) {
+  const when = [formatDateRange(ev, now), formatTimeRange(ev?.start_time, ev?.end_time)].filter(Boolean).join(' at ')
+  const where = [String(ev?.venue || venueOf(ev)?.name || '').trim(), cityOf(ev)].filter(Boolean).join(', ')
+  const genres = genresOf(ev).map(g => g.name)
+  const names = entertainersOf(ev).map(e => e.name)
+  const who = names.length ? `With ${names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ')}` : ''
+  const status = ev?.status === 'cancelled' ? 'Cancelled' : ev?.status === 'postponed' ? 'Postponed' : isPastEvent(ev, now) ? 'Past event' : ''
+  return [status, when, where, genres.length ? genres.join(' & ') : '', who].filter(Boolean).join(' · ')
+}
+
+export function eventJsonLd(ev, { pageUrl, image, title, now = new Date(), venueUrl = '', performerUrl = null }) {
   const name = title || String(ev?.title || '').trim()
   const { startDate, endDate } = eventDatesIso(ev)
   const ld = { '@context': 'https://schema.org', '@type': 'Event', name }
@@ -162,24 +252,25 @@ export function eventJsonLd(ev, { pageUrl, image, title }) {
   if (endDate) ld.endDate = endDate
   ld.eventStatus = STATUS[ev?.status] || 'https://schema.org/EventScheduled'
   ld.eventAttendanceMode = 'https://schema.org/OfflineEventAttendanceMode'
-  const venue = String(ev?.venue || '').trim()
-  const address = String(ev?.venue_address || '').trim()
-  if (venue || address) {
-    ld.location = { '@type': 'Place', ...(venue ? { name: venue } : {}), ...(address ? { address } : {}) }
-  }
+  const place = placeLd(ev, { venueUrl })
+  if (place) ld.location = place
   const img = absoluteHttps(image)
   if (img) ld.image = [img]
   const desc = String(ev?.description || '').replace(/\s+/g, ' ').trim()
   if (desc) ld.description = desc
   const performers = entertainersOf(ev).map(e => e.name).filter(Boolean)
-  if (performers.length) ld.performer = performers.map(n => ({ '@type': 'PerformingGroup', name: n }))
+  if (performers.length) ld.performer = performers.map(n => { const u = performerUrl ? performerUrl(n) : ''; return { '@type': 'PerformingGroup', name: n, ...(u ? { url: u } : {}) } })
   const orgs = promoterNames(ev)
   if (orgs.length) ld.organizer = orgs.map(n => ({ '@type': 'Organization', name: n }))
   const ticket = ticketHref(ev)
   const prices = printedPrices(ev)
+  const past = isPastEvent(ev, now)
   if (ticket || prices.length) {
     const offer = { '@type': 'Offer', url: ticket || pageUrl }
     if (prices.length) { offer.price = Math.min(...prices); offer.priceCurrency = 'USD' }
+    // Availability only where it is known: a cancelled event sells nothing; an upcoming one with a ticket link is on sale.
+    if (ev?.status === 'cancelled') offer.availability = 'https://schema.org/Discontinued'
+    else if (!past && ticket) offer.availability = 'https://schema.org/InStock'
     ld.offers = offer
   }
   if (pageUrl) ld.url = pageUrl
@@ -189,17 +280,45 @@ export function eventJsonLd(ev, { pageUrl, image, title }) {
 // ---- sitemap ----
 const xmlEsc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]))
 
-export function sitemapXml(events, origin = SITE_ORIGIN) {
+// Upcoming events first (soonest first), then the archive (most recent first).
+export function orderForSitemap(events, now = new Date()) {
+  const list = (events || []).filter(ev => ev?.id)
+  const up = list.filter(ev => !isPastEvent(ev, now)).sort((a, b) => String(firstDay(a)).localeCompare(String(firstDay(b))))
+  const past = list.filter(ev => isPastEvent(ev, now)).sort((a, b) => String(lastDay(b)).localeCompare(String(lastDay(a))))
+  return { upcoming: up, archive: past }
+}
+
+const lastmodOf = (v) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString().slice(0, 10) : '')
+
+export function eventUrls(events, origin = SITE_ORIGIN) {
   const base = String(origin || SITE_ORIGIN).replace(/\/+$/, '')
-  const seen = new Set()
-  const urls = [{ loc: `${base}/`, lastmod: '' }]
+  const seen = new Set(), out = []
   for (const ev of events || []) {
     if (!ev?.id || seen.has(ev.id)) continue
     seen.add(ev.id)
-    const lm = ev.updated_at && !Number.isNaN(Date.parse(ev.updated_at)) ? new Date(ev.updated_at).toISOString().slice(0, 10) : ''
-    urls.push({ loc: `${base}/e/${encodeURIComponent(ev.id)}`, lastmod: lm })
+    out.push({ loc: `${base}/e/${encodeURIComponent(ev.id)}`, lastmod: lastmodOf(ev.updated_at) })
   }
+  return out
+}
+
+export function urlsetXml(urls) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-    urls.map(u => `  <url>\n    <loc>${xmlEsc(u.loc)}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n  </url>`).join('\n') +
+    (urls || []).map(u => `  <url>\n    <loc>${xmlEsc(u.loc)}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n  </url>`).join('\n') +
     `\n</urlset>\n`
+}
+
+// /sitemap.xml is an index of the parts, so Search Console reports each part on its own.
+export const SITEMAP_PARTS = ['pages', 'upcoming', 'archive']
+export function sitemapIndexXml(origin = SITE_ORIGIN, parts = SITEMAP_PARTS) {
+  const base = String(origin || SITE_ORIGIN).replace(/\/+$/, '')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    parts.map(p => `  <sitemap>\n    <loc>${xmlEsc(`${base}/sitemap-${p}.xml`)}</loc>\n  </sitemap>`).join('\n') +
+    `\n</sitemapindex>\n`
+}
+
+// One flat sitemap (home + every public event, upcoming first). Kept for callers that want a single file.
+export function sitemapXml(events, origin = SITE_ORIGIN, now = new Date()) {
+  const base = String(origin || SITE_ORIGIN).replace(/\/+$/, '')
+  const { upcoming, archive } = orderForSitemap(events, now)
+  return urlsetXml([{ loc: `${base}/`, lastmod: '' }, ...eventUrls([...upcoming, ...archive], base)])
 }
