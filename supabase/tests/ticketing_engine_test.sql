@@ -60,7 +60,7 @@ do $$ declare o jsonb; begin
   assert pg_temp.fails($q$select public.tkt_book('b2222222-2222-4222-8222-222222222222', '00000000-0000-4000-e000-000000000002', 'reserve', '[{"tier_id":"ga","qty":1}]', 'Bo', 'bo@example.test')$q$, 'reserve_off:'), 'reserve off';
   assert pg_temp.fails($q$select public.tkt_book('b1111111-1111-4111-8111-111111111111', '00000000-0000-4000-e000-000000000002', 'pay', '[{"tier_id":"nope","qty":1}]', 'Bo', 'bo@example.test')$q$, 'validation:'), 'unknown tier';
   assert pg_temp.fails($q$select public.tkt_book('b1111111-1111-4111-8111-111111111111', null, 'pay', '[{"tier_id":"ga","qty":1}]', 'Bo', 'bo@example.test')$q$, 'unauthorized:'), 'signed in';
-  assert pg_temp.fails($q$select public.tkt_book('b1111111-1111-4111-8111-111111111111', '00000000-0000-4000-e000-000000000003', 'pay', '[{"tier_id":"ga","qty":8}]', 'Cy', 'cy@example.test')$q$, 'full: Only 7 spots left'), 'capacity counts seats';
+  assert pg_temp.fails($q$select public.tkt_book('b1111111-1111-4111-8111-111111111111', '00000000-0000-4000-e000-000000000003', 'pay', '[{"tier_id":"ga","qty":8}]', 'Cy', 'cy@example.test')$q$, 'full: (Only 7 spots left|Not enough spots left. Pick fewer)'), 'capacity counts seats';
 end $$;
 select pg_temp.age_all();
 

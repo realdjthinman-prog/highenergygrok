@@ -17,11 +17,11 @@ assert.ok(grant, 'events column grant found')
 const granted = grant[1].split(',').map(s => s.trim()).filter(Boolean)
 assert.deepEqual([...granted].sort(), [...EVENT_COLUMNS].sort(), 'SQL grant and src/lib/eventColumns.js differ')
 
-// my_events() strips every private column except owner_id (it is the caller's own row)
+// my_events() strips every private column except owner_id and ticket_tier_quantities (the caller's own row; 12_tier_quantity_private.sql)
 const p1 = readFileSync(new URL('../../supabase/migrations/20261231000000_data_lockdown.sql', import.meta.url), 'utf8')
 const stripped = (p1.match(/to_jsonb\(m\) - array\[([^\]]+)\]/) || [])[1]
 assert.ok(stripped, 'my_events strip list found')
-assert.deepEqual(stripped.split(',').map(s => s.trim().replace(/'/g, '')).sort(), EVENT_PRIVATE_COLUMNS.filter(c => c !== 'owner_id').sort(), 'my_events() must strip the private columns')
+assert.deepEqual(stripped.split(',').map(s => s.trim().replace(/'/g, '')).sort(), EVENT_PRIVATE_COLUMNS.filter(c => c !== 'owner_id' && c !== 'ticket_tier_quantities').sort(), 'my_events() must strip the private columns')
 
 // no call site reads events with * or names a private column
 const root = new URL('../../', import.meta.url).pathname
