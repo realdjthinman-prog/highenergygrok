@@ -8,14 +8,16 @@
 // Both are set only by admins, through admin_set_event_visibility() (admin_event_tools migration), which checks
 // he_require_admin() in the database and writes admin_audit_log. The buttons below only decide what to SHOW.
 
+import { isOwnEvent } from './eventPerms.js'
+
 export const isHidden = (ev) => ev?.is_hidden === true && !ev?.removed_at
 export const isArchived = (ev) => ev?.is_discontinued === true
 
 // Badges on the event card. `viewer` = { userId, isAdmin }.
 //   Hidden:   only the owner and the admins (the public cannot load a hidden event at all).
 //   Archived: anyone who opens the link, so visitors who kept the link know it is no longer listed.
-export function visibilityBadgesFor(ev, { userId = null, isAdmin = false } = {}) {
-  const owner = !!userId && !!ev?.owner_id && ev.owner_id === userId
+export function visibilityBadgesFor(ev, { userId = null, isAdmin = false, owned = null } = {}) {
+  const owner = isOwnEvent(ev, userId, owned)
   const insider = isAdmin || owner
   const out = []
   if (insider && isHidden(ev)) out.push({ key: 'hidden', label: 'Hidden', note: 'Hidden by an admin. Only the owner and the admins can see this event.' })

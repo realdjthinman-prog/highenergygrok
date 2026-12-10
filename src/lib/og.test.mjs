@@ -31,16 +31,18 @@ for (const ua of ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleW
 // description / html
 const ev = { id: 'abc-1', title: 'AFRO PLUS DANCEHALL "BASH" <3', event_date: '2026-12-12T00:00:00+00:00', start_time: '21:00', end_time: '02:00', venue: 'The Office Ultra Lounge', city: 'Detroit', flyer_url: '/storage/flyers/img_2838.jpeg', performers: ['DJ A', { name: 'B Sound' }, 'C', 'D', 'E'] }
 const now = new Date('2026-12-03T17:00:00Z')
-assert.equal(describeEvent(ev, now), 'Sat, Dec 12 at 9 PM – 2 AM · The Office Ultra Lounge, Detroit · With DJ A, B Sound, C and 2 more')
+assert.equal(describeEvent(ev, now), 'Sat, Dec 12 at 9 PM – 2 AM · The Office Ultra Lounge, Detroit · Dancehall · With DJ A, B Sound, C, D and 1 more')
 assert.equal(describeEvent({ event_date: '2026-12-12', venue: 'V' }, now), 'Sat, Dec 12 · V')
 const html = renderPreviewHtml({ ev, id: 'abc-1', origin: 'https://hes.example', now })
 for (const needle of [
   '<meta property="og:title" content="Afro Plus Dancehall &quot;Bash&quot; &lt;3">',
-  '<meta property="og:description" content="Sat, Dec 12 at 9 PM – 2 AM · The Office Ultra Lounge, Detroit · With DJ A, B Sound, C and 2 more">',
+  '<meta property="og:description" content="Sat, Dec 12 at 9 PM – 2 AM · The Office Ultra Lounge, Detroit · Dancehall · With DJ A, B Sound, C, D and 1 more">',
+  '<title>Afro Plus Dancehall &quot;Bash&quot; &lt;3 · Dancehall · The Office Ultra Lounge, Detroit · High Energy Events</title>',
   '<meta property="og:image" content="https://hes.example/api/flyer?u=%2Fstorage%2Fflyers%2Fimg_2838.jpeg&amp;og=1">',
   '<meta property="og:image:secure_url" content="https://hes.example/api/flyer?u=%2Fstorage%2Fflyers%2Fimg_2838.jpeg&amp;og=1">',
   '<meta property="og:image:type" content="image/jpeg">',
-  '<meta property="og:url" content="https://hes.example/e/abc-1">',
+  '<meta property="og:url" content="https://highenergy.app/e/abc-1">',
+  '<link rel="canonical" href="https://highenergy.app/e/abc-1">',
   '<meta name="twitter:card" content="summary_large_image">',
   '<meta name="theme-color" content="#080808">',
 ]) assert.ok(html.includes(needle), 'missing ' + needle)
@@ -70,7 +72,7 @@ const req = (path, ua) => new Request('https://hes.example' + path, { headers: u
 const FB = 'facebookexternalhit/1.1'
 let r = await middleware(req('/e/abc-1', FB))
 assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/html/); assert.match(r.headers.get('cache-control'), /s-maxage=300/)
-assert.ok((await r.text()).includes('og:url" content="https://hes.example/e/abc-1"'))
+assert.ok((await r.text()).includes('og:url" content="https://highenergy.app/e/abc-1"'), 'canonical names the production site on any host')
 assert.ok(calls[0].url.includes('/rest/v1/events?id=eq.abc-1'), 'queries the public REST API')
 assert.ok(calls[0].init.headers.apikey.includes('"anon"') === false && JSON.parse(Buffer.from(calls[0].init.headers.apikey.split('.')[1], 'base64url')).role === 'anon', 'only the anon key is ever sent')
 r = await middleware(req('/e/abc-1/', 'Twitterbot/1.0'))
@@ -117,7 +119,12 @@ assert.equal((await fetchEvent('x1', fakeRows({ id: 'x1', title: 'Archived', is_
 }
 globalThis.fetch = real
 
-assert.deepEqual(config.matcher, ['/e/:id'])
+assert.equal(config.matcher.length, 1)
+{
+  const rx = new RegExp('^' + config.matcher[0] + '$')
+  for (const p of ['/', '/e/abc', '/events/x', '/about', '/genre/dancehall', '/nope']) assert.ok(rx.test(p), 'matches ' + p)
+  for (const p of ['/api/sitemap', '/assets/index.js', '/sitemap.xml', '/robots.txt', '/og-default.png']) assert.ok(!rx.test(p), 'skips ' + p)
+}
 console.log('og tests OK')
 
 // viewer + download helpers

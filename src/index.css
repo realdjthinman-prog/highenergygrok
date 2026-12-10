@@ -396,6 +396,7 @@
   align-items: center;
   justify-content: space-between;
 }
+.page-top-controls { position: fixed; top: env(safe-area-inset-top); }
 .glass-btn {
   display: flex;
   align-items: center;
@@ -587,3 +588,12 @@
 @media (prefers-reduced-motion: reduce) {
   .ptr-ind.is-refreshing .ptr-ico { animation: none; opacity: 0.6; }
 }
+/* Search sheet from other pages. It hugs its content up to a cap, so the empty state is just the field. */
+.search-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: min(560px, calc(100dvh - 24px - env(safe-area-inset-top)));
+  bottom: calc(10px + env(safe-area-inset-bottom) + var(--kb, 0px));
+}
+.search-sheet-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.top-drop-row.is-current { background: hsl(var(--brand) / 0.12); color: hsl(var(--brand)); }

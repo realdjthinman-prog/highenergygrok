@@ -20,12 +20,13 @@ const SECRET_HEX = 'ab'.repeat(32)
 const NOW = Date.UTC(2026, 11, 13, 3, 0, 10)
 const real = new Stripe('sk_test_fake')
 
-function world(rpcs = {}, { managers = [ADMIN] } = {}) {
+function world(rpcs = {}, { managers = [ADMIN], events = null } = {}) {
   const calls = []
   const fetch = async (url, init = {}) => {
     const u = new URL(url)
     const auth = (init.headers?.Authorization || '').replace(/^Bearer /, '')
     if (u.pathname === '/auth/v1/user') return ID[auth] ? Response.json({ id: ID[auth] }) : new Response('{}', { status: 401 })
+    if (events && u.pathname === '/rest/v1/events') return Response.json(events)
     if (u.pathname.startsWith('/rest/v1/rpc/')) {
       const fn = u.pathname.split('/').pop(); const body = JSON.parse(init.body || '{}')
       calls.push({ fn, body, auth })
@@ -122,6 +123,52 @@ for (const [code, status] of [['reserve_off', 409], ['full', 409], ['closed', 40
 }
 w = world({ tkt_book: () => Response.json({ message: 'This account has been banned', details: 'he_banned' }, { status: 400 }) })
 r = await call(w, 'POST', 'book', { token: MEMBER, body: { ...good, mode: 'reserve' } }); assert.equal(r.statusCode, 403); assert.equal(r.json().error, 'banned')
+
+// --- book: per-person caps (free 2, paid 10, reserve-only 2, the tier's own number) ---
+{
+  const doorQuote = { sell_tickets: false, reserve_pay_later: true, tiers: [{ id: 'ga', due_cents: 2000 }] }
+  const paidQuote = { sell_tickets: true, reserve_pay_later: true, tiers: [{ id: 'ga', due_cents: 2000 }] }
+  const mineSeats = (n, tier = 'ga') => ({ seats: Array.from({ length: n }, () => ({ kind: 'event', event: { id: EV }, status: 'reserved', list_state: 'held', tier: { id: tier } })) })
+  const base = { tkt_book: (b) => bookAns(b.p_mode), tkt_book_answer: () => bookAns('reserve') }
+  const body = (qty) => ({ ...good, mode: 'reserve', items: [{ tier_id: 'ga', qty }] })
+  w = world({ ...base, tkt_quote: () => doorQuote, tkt_mine: () => mineSeats(0) })
+  r = await call(w, 'POST', 'book', { token: MEMBER, body: body(3) }); assert.equal(r.statusCode, 409, 'reserve-only: 3 is over the cap of 2'); assert.equal(r.json().error, 'over_limit'); assert.match(r.json().message || r.json().detail || '', /2 per person/)
+  assert.equal(w.did('tkt_book').length, 0, 'nothing booked')
+  r = await call(w, 'POST', 'book', { token: MEMBER, body: body(2) }); assert.equal(r.statusCode, 200, 'reserve-only: 2 is fine')
+  w = world({ ...base, tkt_quote: () => doorQuote, tkt_mine: () => mineSeats(1) })
+  r = await call(w, 'POST', 'book', { token: MEMBER, body: body(2) }); assert.equal(r.statusCode, 409, 'one already held + 2 > 2')
+  w = world({ ...base, tkt_quote: () => paidQuote, tkt_mine: () => mineSeats(0) })
+  r = await call(w, 'POST', 'book', { token: MEMBER, body: { ...body(10), mode: 'reserve' } }); assert.equal(r.statusCode, 200, 'paid: 10 is fine')
+  w = world({ ...base, tkt_quote: () => doorQuote, tkt_mine: () => mineSeats(0) }, { events: [{ ticket_pricing_tiers: [{ id: 'ga', name: 'ADM', price: 20, max_per_person: 5 }] }] })
+  r = await call(w, 'POST', 'book', { token: MEMBER, body: body(5) }); assert.equal(r.statusCode, 200, 'the tier sets Per person 5')
+  r = await call(w, 'POST', 'book', { token: MEMBER, body: body(6) }); assert.equal(r.statusCode, 409)
+  // quote unreadable: the database limit alone applies (nothing blocks here)
+  w = world({ ...base })
+  r = await call(w, 'POST', 'book', { token: MEMBER, body: body(3) }); assert.equal(r.statusCode, 200, 'fail open')
+}
+
+// --- party requests (5+ guests) ---
+{
+  const pr = { event_id: EV, guests: 8, note: 'step-free entry', name: 'Ada', email: 'ada@example.com' }
+  w = world({ tkt_party_request: (b) => ({ id: ORDER, status: 'new', guests: b.p_guests }), tkt_party_requests: () => [{ id: ORDER, status: 'new', guests: 8, email: 'ada@example.com' }], tkt_party_request_set: (b) => ({ id: b.p_id, status: b.p_status, admin_note: b.p_admin_note }) })
+  r = await call(w, 'POST', 'party-request', { body: pr }); assert.equal(r.statusCode, 401, 'sign in first')
+  for (const [b2, why] of [[{ ...pr, guests: 4 }, 'under 5'], [{ ...pr, guests: 501 }, 'over 500'], [{ ...pr, guests: 'x' }, 'nan'], [{ ...pr, event_id: 'x' }, 'event'], [{ ...pr, website: 'spam' }, 'honeypot']]) {
+    r = await call(w, 'POST', 'party-request', { token: MEMBER, body: b2 }); assert.equal(r.statusCode, 400, why)
+  }
+  assert.equal(w.did('tkt_party_request').length, 0, 'invalid requests never reach the database')
+  r = await call(w, 'POST', 'party-request', { token: MEMBER, body: pr }); assert.equal(r.statusCode, 200); assert.equal(r.json().guests, 8)
+  const sent = w.did('tkt_party_request')[0].body
+  assert.deepEqual([sent.p_user_id, sent.p_guests, sent.p_note], [ID[MEMBER], 8, 'step-free entry'], 'the user comes from the token, not the body')
+  r = await call(w, 'GET', 'party-requests', { token: MEMBER }); assert.equal(r.statusCode, 403, 'admins only')
+  r = await call(w, 'GET', 'party-requests', { token: ADMIN, query: '?status=new' }); assert.equal(r.statusCode, 200); assert.equal(r.json().requests.length, 1)
+  assert.equal(w.did('tkt_party_requests')[0].body.p_status, 'new')
+  r = await call(w, 'POST', 'party-request-set', { token: MEMBER, body: { id: ORDER, status: 'quoted' } }); assert.equal(r.statusCode, 403)
+  r = await call(w, 'POST', 'party-request-set', { token: ADMIN, body: { id: ORDER, status: 'nope' } }); assert.equal(r.statusCode, 400)
+  r = await call(w, 'POST', 'party-request-set', { token: ADMIN, body: { id: ORDER, status: 'quoted', admin_note: '$480 for 8' } }); assert.equal(r.statusCode, 200); assert.equal(r.json().status, 'quoted')
+  // the SQL not run yet: a plain "not ready", not a crash
+  w = world({})
+  r = await call(w, 'POST', 'party-request', { token: MEMBER, body: pr }); assert.equal(r.statusCode, 503); assert.equal(r.json().error, 'not_ready')
+}
 
 // --- pay later ---
 const mineSeat = { seat_id: S1, holder_id: ID[MEMBER], kind: 'event', status: 'reserved', raw_status: 'reserved', session_id: null }

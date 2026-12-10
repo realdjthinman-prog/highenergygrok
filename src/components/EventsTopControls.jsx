@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import SearchSheet from './SearchSheet'
 import DateChips from './DateChips'
 import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventSearch'
-import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon } from './Icons'
+import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon, UsersIcon, CalendarCheckIcon } from './Icons'
 import { useAuth } from '../lib/auth'
 import { engineOn } from '../lib/ticketApi'
 import { useExit } from './FloatSheet'
@@ -17,19 +18,22 @@ export const MENU_ITEMS = [
   { to: '/', label: 'Events', Icon: EventsIcon, id: 'events' },
   { to: '/calendar', label: 'Calendar', Icon: CalendarIcon, id: 'calendar' },
   { to: '/tickets', label: 'My Tickets', Icon: TicketIcon, id: 'tickets' },
+  { to: '/me/calendar', label: 'My calendar', Icon: CalendarCheckIcon, id: 'my-calendar' },
   { to: '/profile', label: 'Profile', Icon: UserIcon, id: 'profile' },
   { to: '/create', label: 'Create', Icon: PlusIcon, id: 'create', accent: true },
 ]
 // Admins only (user, 2026-12-09): an Admin group with Pay links. Everyone else never sees it. Shown once the ticket engine is on.
 export const ADMIN_MENU_ITEMS = [
   { to: '/admin/pay-links', label: 'Pay links', Icon: CoinIcon, id: 'pay-links' },
+  { to: '/admin/party-requests', label: 'Party requests', Icon: UsersIcon, id: 'party-requests' },
 ]
 
-function MenuPanel({ onClosed, buttonRef }) {
+export function MenuPanel({ onClosed, buttonRef }) {
   const [closing, close] = useExit(onClosed, 150)
   const panel = useRef(null)
   const { isAdmin } = useAuth()
   const admin = isAdmin && engineOn()
+  const { pathname } = useLocation()
   useEffect(() => {
     const id = requestAnimationFrame(() => panel.current?.querySelector('a')?.focus({ preventScroll: true }))
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close() } }
@@ -43,7 +47,7 @@ function MenuPanel({ onClosed, buttonRef }) {
       <nav ref={panel} aria-label="Menu" id="events-menu" data-testid="menu-panel" className={`top-drop top-drop-right ${closing ? 'is-closing' : ''}`}>
         {MENU_ITEMS.map((it, i) => (
           <Link key={it.id} to={it.to} onClick={close} data-testid={`menu-${it.id}`} style={{ '--i': i }}
-            className={`top-drop-row ${it.accent ? 'is-accent' : ''}`}>
+            aria-current={pathname === it.to ? 'page' : undefined} className={`top-drop-row ${it.accent ? 'is-accent' : ''} ${pathname === it.to ? 'is-current' : ''}`}>
             <span className="top-drop-ico"><it.Icon width="20" height="20" /></span>
             <span className="text-[15px] font-semibold">{it.label}</span>
           </Link>
@@ -52,7 +56,7 @@ function MenuPanel({ onClosed, buttonRef }) {
           <>
             <div className="mx-3 mt-1.5 flex items-center gap-1.5 border-t border-white/10 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-wide text-white/40" data-testid="menu-admin"><ShieldIcon width="13" height="13" />Admin</div>
             {ADMIN_MENU_ITEMS.map((it, i) => (
-              <Link key={it.id} to={it.to} onClick={close} data-testid={`menu-${it.id}`} style={{ '--i': MENU_ITEMS.length + i }} className="top-drop-row">
+              <Link key={it.id} to={it.to} onClick={close} data-testid={`menu-${it.id}`} style={{ '--i': MENU_ITEMS.length + i }} aria-current={pathname === it.to ? 'page' : undefined} className={`top-drop-row ${pathname === it.to ? 'is-current' : ''}`}>
                 <span className="top-drop-ico"><it.Icon width="20" height="20" /></span>
                 <span className="text-[15px] font-semibold">{it.label}</span>
               </Link>
@@ -113,6 +117,28 @@ export default function EventsTopControls() {
         </button>
         {menuOpen && <div className="pointer-events-auto"><MenuPanel buttonRef={menuBtn} onClosed={() => setMenuOpen(false)} /></div>}
       </div>
+    </div>
+  )
+}
+
+// Every other phone page: the same two glass buttons, fixed over the page's top corners. Search opens the search sheet
+// (SearchSheet); the events screen keeps its own drop-down search.
+export function PageTopControls() {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const menuBtn = useRef(null)
+  return (
+    <div className={`events-top-controls page-top-controls pointer-events-none md:hidden ${menuOpen ? 'is-open' : ''}`} data-testid="page-top-controls">
+      <button type="button" onClick={() => { setMenuOpen(false); setSearchOpen(true) }} aria-label="Search events, venues, performers" data-testid="search-open" className="glass-btn pointer-events-auto">
+        <span className="glass-round"><SearchIcon width="18" height="18" /></span>
+      </button>
+      <div className="relative">
+        <button ref={menuBtn} type="button" onClick={() => setMenuOpen(o => !o)} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'events-menu' : undefined} aria-label="Menu" data-testid="menu-open" className="glass-btn pointer-events-auto">
+          <span className="glass-round"><MenuIcon width="18" height="18" /></span>
+        </button>
+        {menuOpen && <div className="pointer-events-auto"><MenuPanel buttonRef={menuBtn} onClosed={() => setMenuOpen(false)} /></div>}
+      </div>
+      {searchOpen && <div className="pointer-events-auto"><SearchSheet onClose={() => setSearchOpen(false)} /></div>}
     </div>
   )
 }

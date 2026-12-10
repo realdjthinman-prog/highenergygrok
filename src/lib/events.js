@@ -6,6 +6,8 @@ import { calmTitle } from './text'
 import { buildLineupMap, withLineup } from './lineup'
 import { splitMemorial, currentMemorials, sortParts, memorialPath } from './memorial'
 import { applyPrimaryMedia } from './primaryMedia'
+import { EVENT_SELECT } from './eventColumns'
+import { refreshOwnedIds } from './ownedEvents'
 
 // People on each event, from event_people (confirmed), joined to people.name, best-billed first. ONE small query for the
 // whole feed covers both roles:
@@ -43,8 +45,9 @@ export async function loadEvents({ focusId: askedId } = {}) {
   const focusId = askedId ? await resolveEventId(askedId, (fn, args) => supabase.rpc(fn, args)) : askedId
   const f = visibilityFilters()
   const orgs = peopleMap()
+  refreshOwnedIds() // which of these are mine (owner_id is private); the cards re-render when it lands
   const feedQuery = (withModeration) => {
-    let q = supabase.from('events').select('*').or(f.hidden).or(f.discontinued).or(f.status).or(f.mainPage)
+    let q = supabase.from('events').select(EVENT_SELECT).or(f.hidden).or(f.discontinued).or(f.status).or(f.mainPage)
     if (withModeration) q = q.or(f.moderation)
     return q.order('event_date', { ascending: true }).limit(FEED_LIMIT)
   }
@@ -65,7 +68,7 @@ export async function loadEvents({ focusId: askedId } = {}) {
   // A shared link always lands on its event, even if that row was collapsed away or archived. An admin-hidden event is the exception:
   // it stays hidden for the public (the database does not return it to them); its owner and the admins still get it.
   if (focusId && !rows.some(e => e.id === focusId)) {
-    const { data: one } = await supabase.from('events').select('*').eq('id', focusId).maybeSingle()
+    const { data: one } = await supabase.from('events').select(EVENT_SELECT).eq('id', focusId).maybeSingle()
     if (one?.memorial_group_id) return { events: sortChronological(rows, new Date()), memorials, error: '', redirect: memorialPath(one.memorial_group_id) }
     if (one && one.status !== 'removed' && !one.removed_at && (one.is_hidden !== true || await canSeeHidden(supabase, one))) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
   }
@@ -77,10 +80,9 @@ export async function loadEvents({ focusId: askedId } = {}) {
 async function canSeeHidden(supabase, ev) {
   try {
     const { data: { session } } = await supabase.auth.getSession()
-    const uid = session?.user?.id
-    if (!uid) return false
-    if (ev.owner_id && ev.owner_id === uid) return true
-    const { data, error } = await supabase.rpc('he_is_admin')
+    if (!session?.user?.id) return false
+    // he_can_manage = the event's owner or an admin (events.owner_id itself is private)
+    const { data, error } = await supabase.rpc('he_can_manage', { p_event_id: ev.id })
     return !error && data === true
   } catch { return false }
 }
@@ -99,7 +101,7 @@ async function loadMemorialGroups(memorial) {
 export async function loadMemorial(id) {
   const [{ data: group, error }, { data: parts }] = await Promise.all([
     supabase.from('memorial_groups').select('*').eq('id', id).maybeSingle(),
-    supabase.from('events').select('*').eq('memorial_group_id', id).order('event_date', { ascending: true }),
+    supabase.from('events').select(EVENT_SELECT).eq('memorial_group_id', id).order('event_date', { ascending: true }),
   ])
   if (error || !group) return { group: null, parts: [], error: error ? (error.message || 'Could not load') : 'Not found' }
   const live = (parts || []).filter(e => e.status !== 'removed' && !e.removed_at && !e.is_hidden)
@@ -115,8 +117,9 @@ export function loadCalendarEvents({ fresh = false } = {}) {
   calendarCache = (async () => {
     const f = visibilityFilters()
     const orgs = peopleMap()
+    refreshOwnedIds()
     const { data, error } = await supabase
-      .from('events').select('*')
+      .from('events').select(EVENT_SELECT)
       .or(f.hidden).or(f.discontinued).or(f.status).or(f.mainPage)
       .order('event_date', { ascending: true })
       .limit(FEED_LIMIT)
@@ -132,6 +135,6 @@ export function loadCalendarEvents({ fresh = false } = {}) {
 export async function loadEventsByIds(ids) {
   const list = [...new Set(ids || [])].filter(Boolean)
   if (!list.length) return []
-  const { data } = await supabase.from('events').select('*').in('id', list)
+  const { data } = await supabase.from('events').select(EVENT_SELECT).in('id', list)
   return (data || []).filter(e => e.status !== 'removed' && !e.removed_at)
 }

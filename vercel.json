@@ -54,52 +54,24 @@
       ],
       "destination": "https://highenergy.app/:path*",
       "permanent": true
-    },
-    {
-      "source": "/rentals",
-      "destination": "/",
-      "statusCode": 301
-    },
-    {
-      "source": "/rentals/",
-      "destination": "/",
-      "statusCode": 301
-    },
-    {
-      "source": "/about",
-      "destination": "/",
-      "statusCode": 301
-    },
-    {
-      "source": "/about/",
-      "destination": "/",
-      "statusCode": 301
-    },
-    {
-      "source": "/help",
-      "destination": "/",
-      "statusCode": 301
-    },
-    {
-      "source": "/help/",
-      "destination": "/",
-      "statusCode": 301
-    },
-    {
-      "source": "/events/:slug",
-      "destination": "/",
-      "statusCode": 301
-    },
-    {
-      "source": "/users/:id",
-      "destination": "/",
-      "statusCode": 301
     }
   ],
   "rewrites": [
     {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
+    },
+    {
+      "source": "/sitemap-pages.xml",
+      "destination": "/api/sitemap?part=pages"
+    },
+    {
+      "source": "/sitemap-upcoming.xml",
+      "destination": "/api/sitemap?part=upcoming"
+    },
+    {
+      "source": "/sitemap-archive.xml",
+      "destination": "/api/sitemap?part=archive"
     },
     {
       "source": "/privacy",

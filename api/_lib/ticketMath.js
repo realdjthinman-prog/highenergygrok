@@ -47,3 +47,75 @@ export function transferBlock(seat, { viewerIsHolder = true } = {}) {
   if (seat.event?.ended) return 'event_ended'
   return null
 }
+
+// ── per-person caps (user, 2026-12-10) ──
+// Free tickets: 2 per person. Paid tickets: 10. Reserve-only events (card sales off, reserve pay-later on, e.g. JEANS & BLAZERS): 2.
+// A creator can set "Per person" on a tier (tier.max_per_person, 1 to 10), which wins over all of these. The database still stops
+// at 10 per account per event (tkt_book); the 2-caps and the overrides are enforced in the `book` action and shown in the picker.
+export const FREE_CAP = 2
+export const DOOR_CAP = 2
+export const PAID_CAP = 10
+export const ACCOUNT_LIMIT = 10
+
+// The creator's own per-person number for a tier, or null (auto).
+export function tierOverride(tier) {
+  const v = tier?.max_per_person
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null
+  const n = Number(v)
+  return Number.isInteger(n) && n >= 1 && n <= ACCOUNT_LIMIT ? n : null
+}
+
+// dueCents: what one ticket costs after its discount (0 = free). sellTickets / reservePayLater: the event's flags.
+export function perPersonCap({ tier = null, dueCents = 0, sellTickets = false, reservePayLater = false } = {}) {
+  const own = tierOverride(tier)
+  if (own !== null) return own
+  if (!(Number(dueCents) > 0)) return FREE_CAP
+  if (sellTickets !== true && reservePayLater === true) return DOOR_CAP
+  return PAID_CAP
+}
+
+// The `book` action's check. quote = tkt_quote's answer ({ sell_tickets, reserve_pay_later, tiers:[{id,due_cents}] }), rawTiers = the event's
+// ticket_pricing_tiers (for max_per_person), heldByTier = { [tier_id | 'plain']: n } the account already holds, items = [{ tier_id, qty }].
+// -> null, or { cap, held, qty } for the first tier over its cap.
+export function capProblem({ quote, rawTiers, heldByTier = {}, items }) {
+  const raw = Array.isArray(rawTiers) ? rawTiers : []
+  const byId = new Map()
+  raw.forEach((t, i) => { if (t && typeof t === 'object') byId.set(String(t.id || '').trim() || `i${i + 1}`, t) })
+  const due = new Map((quote?.tiers || []).map((t) => [t.id, t.due_cents]))
+  for (const it of items || []) {
+    if (!(it.qty > 0)) continue
+    const key = it.tier_id || 'plain'
+    const cap = perPersonCap({ tier: it.tier_id ? byId.get(it.tier_id) : null, dueCents: it.tier_id ? due.get(it.tier_id) : 0, sellTickets: quote?.sell_tickets === true, reservePayLater: quote?.reserve_pay_later === true })
+    const held = Number(heldByTier[key]) || 0
+    if (held + it.qty > cap) return { cap, held, qty: it.qty }
+  }
+  return null
+}
+
+// Seats that count as held, same as the engine's per-account cap (tkt_live): reserved, paid, free, comp, live pending.
+const HELD_STATUS = new Set(['reserved', 'paid', 'free', 'comp', 'pending'])
+
+// mine: the /api/rsvp/mine answer. With the engine it carries `seats` (one per guest, holder view, list_state held|sent_out).
+// -> { total, byTier: { [tier_id]: n }, plain } for this event (plain = seats with no tier). Without `seats` (engine SQL not deployed) falls back to the legacy
+// reservations (one row per booking, party_size guests).
+export function heldCounts(mine, eventId) {
+  const byTier = {}
+  let total = 0
+  let plain = 0
+  const add = (tierId, n) => { if (n > 0) { total += n; if (tierId) byTier[tierId] = (byTier[tierId] || 0) + n; else plain += n } }
+  if (Array.isArray(mine?.seats)) {
+    for (const s of mine.seats) {
+      if (s?.kind === 'link' || s?.event?.id !== eventId) continue
+      if (s.list_state === 'sent_out' || !HELD_STATUS.has(s.status)) continue
+      add(s.tier?.id || null, 1)
+    }
+  } else if (Array.isArray(mine?.reservations)) {
+    for (const r of mine.reservations) {
+      if (r?.event?.id !== eventId) continue
+      if (!(r.pay_status == null || r.pay_status === 'paid')) continue
+      add(r.tier_id || null, Math.max(1, Math.floor(Number(r.party_size) || 1)))
+    }
+  }
+  return { total, byTier, plain }
+}
+
