@@ -1,3 +1,4 @@
+import { fullErrorText } from './tierStock.js'
 import { classifyTicketHref } from './ticketLink.js'
 import { priceOf, TIER_NOTES_MAX } from './tiers.js'
 
@@ -58,7 +59,9 @@ export const capacityLine = (cap, guests) => (cap ? `${guests} of ${cap} spots t
 // Error -> text for the guest. The API's own message is already plain; the rest are network / server problems.
 export function reserveErrorText(code, message) {
   if (code === 'tier_sold_out') return 'That ticket just sold out. Pick another.'
-  if (['validation', 'conflict', 'closed', 'full', 'not_found', 'unauthorized', 'rate_limited', 'payments_off', 'stripe_error'].includes(code) && message) return message
+  // the server's "Only N spots left" / "This event is full": buyers never see a spots count (user, 2026-12-10)
+  if (code === 'full') return fullErrorText(message)
+  if (['validation', 'conflict', 'closed', 'not_found', 'unauthorized', 'rate_limited', 'payments_off', 'stripe_error'].includes(code) && message) return message
   return 'Could not reserve right now. Please try again.'
 }
 
@@ -91,7 +94,7 @@ export function rsvpTiers(ev) {
     if (!name && price === null) return
     const id = typeof t.id === 'string' && t.id.trim() ? t.id.trim() : ''
     const notes = String(t.notes ?? t.fine_print ?? '').trim().slice(0, TIER_NOTES_MAX)
-    out.push({ key: id || `i${i + 1}`, name, price, notes, ...(t.sold_out === true ? { sold_out: true } : {}) })
+    out.push({ key: id || `i${i + 1}`, name, price, notes })
   })
   return out
 }
@@ -120,8 +123,8 @@ export function tierChip(t) {
 // The tier to preselect: the only one, else the one picked before (if it still exists), else none.
 export function initialTier(tiers, prev = '') {
   const list = Array.isArray(tiers) ? tiers : []
-  if (list.length === 1) return list[0].sold_out ? '' : list[0].key
-  return list.some(t => t.key === prev && !t.sold_out) ? prev : ''
+  if (list.length === 1) return list[0].key
+  return list.some(t => t.key === prev) ? prev : ''
 }
 // How many of my reservations are for this event (My Tickets list from /api/rsvp/mine). Only tickets that get in: free or paid (not a
 // checkout still on the Stripe page, an expired one or a refunded one).

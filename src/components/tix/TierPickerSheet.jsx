@@ -9,7 +9,6 @@ import { book, getQuote, getMine, ticketErrorText } from '../../lib/ticketApi'
 import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap } from '../../lib/pickerQty'
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
 import { accountPrefill } from '../../lib/rsvp'
-import { canManageEvent } from '../../lib/eventPerms'
 import { tierSoldOut, tierStepperMax } from '../../lib/tierStock'
 import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
@@ -29,7 +28,7 @@ function HeldBadge({ n, className = '' }) {
 // the server recomputes every amount on `book`.
 export default function TierPickerSheet({ ev, onClose }) {
   const nav = useNavigate()
-  const { user, isAdmin } = useAuth()
+  const { user } = useAuth()
   const [q, setQ] = useState(null)
   const [error, setError] = useState('')
   const [qty, setQty] = useState({})
@@ -48,10 +47,8 @@ export default function TierPickerSheet({ ev, onClose }) {
   const flags = { sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }
   const tiers = useMemo(() => (q?.tiers || []).map(t => ({ key: t.id, id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100,
     cap: perPersonCap({ tier: raw.get(t.id), dueCents: t.due_cents ?? (t.price_cents - (t.discount_cents || 0)), sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }),
-    // stock: the quote's own tier first, else the event's saved tier (works when the server sends neither)
-    stock: { sold_out: t.sold_out ?? raw.get(t.id)?.sold_out, remaining: t.remaining ?? raw.get(t.id)?.remaining, quantity_left: t.quantity_left ?? raw.get(t.id)?.quantity_left } })), [q, raw])
-  // hosts / admins may have the stepper capped by a remaining count the server sends them; buyers never use or see counts
-  const host = canManageEvent(ev, { userId: user?.id || null, isAdmin: isAdmin === true })
+    // stock comes from the quote only (sold_out for everyone; remaining only when the server sends it to the owner / an admin)
+    stock: { sold_out: t.sold_out === true, remaining: t.remaining } })), [q, raw])
   const plain = q && !tiers.length   // no tiers: one plain reservation with a guest count
   const cart = cartTotal(tiers, qty)
   const count = plain ? (qty.plain || 0) : cart.count
@@ -112,7 +109,7 @@ export default function TierPickerSheet({ ev, onClose }) {
             const n = qty[t.key] || 0
             const has = t.price !== null && Number.isFinite(t.price)
             const soldOut = tierSoldOut(t.stock)
-            const limit = soldOut ? 0 : tierStepperMax({ base: Math.max(n, Math.min(n + max - count, capLeft(t))), tier: t.stock, host })   // the + stops at the tier's per-person cap, the account limit or the spots left (hosts: also a remaining count, if sent)
+            const limit = soldOut ? 0 : tierStepperMax({ base: Math.max(n, Math.min(n + max - count, capLeft(t))), tier: t.stock })   // the + stops at the tier's per-person cap, the account limit or the spots left (hosts: also a remaining count, if sent)
             return (
               <div key={t.key} aria-disabled={soldOut || undefined} className={`flex items-center gap-2 rounded-2xl px-4 py-3 ring-1 ${soldOut ? 'bg-white/[0.03] ring-white/10 opacity-60' : n ? 'bg-brand/[0.07] ring-brand/45' : 'bg-white/[0.05] ring-white/10'}`} data-testid="picker-tier" data-sold-out={soldOut || undefined}>
                 <span className="min-w-0 flex-1">

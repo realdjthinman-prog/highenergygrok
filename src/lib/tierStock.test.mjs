@@ -13,9 +13,23 @@ assert.equal(tierStepperMax({ base: 2, tier: { quantity: 1 }, host: true }), 2)
 assert.equal(tierSoldOut({ sold_out: true }), true)
 assert.equal(tierSoldOut({ sold_out: false }), false)
 assert.equal(tierStepperMax({ base: 10, tier: { sold_out: true }, host: true }), 0)
-// remaining: buyers never get it as a cap, hosts do
-assert.equal(tierStepperMax({ base: 10, tier: { remaining: 3 }, host: false }), 10)
-assert.equal(tierStepperMax({ base: 10, tier: { remaining: 3 }, host: true }), 3)
-assert.equal(tierStepperMax({ base: 2, tier: { quantity_left: 5 }, host: true }), 2)
+// remaining: only in the quote for the owner / admin, so its presence caps the stepper
+assert.equal(tierStepperMax({ base: 10, tier: { remaining: 3 } }), 3)
+assert.equal(tierStepperMax({ base: 2, tier: { remaining: 5 } }), 2)
+assert.equal(tierStepperMax({ base: 2, tier: {} }), 2)
 assert.equal(tierSoldOut({ remaining: 0 }), true)
 console.log('tierStock ok')
+
+// v1.5 shape: remaining only (quantity_left is never sent)
+import { privateTierQuantities, tiersWithQuantities, tiersForSave } from './tiers.js'
+assert.equal(tierRemaining({ quantity_left: 4 }), null)
+assert.equal(tierStepperMax({ base: 10, tier: { remaining: 3 } }), 3)
+assert.equal(tierStepperMax({ base: 2, tier: { remaining: null } }), 2)
+console.log('tierStock v1.5 ok')
+
+// "Only N spots left" hidden from buyers (user, 2026-12-10)
+import { fullErrorText } from './tierStock.js'
+assert.equal(fullErrorText('Only 3 spots left'), 'Not enough spots left')
+assert.equal(fullErrorText('This event is full'), 'This event is full')
+assert.equal(fullErrorText('Only 1 spot left'), 'Not enough spots left')
+console.log('spots text ok')

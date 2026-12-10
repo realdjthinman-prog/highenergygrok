@@ -1,3 +1,4 @@
+import { fullErrorText } from './tierStock.js'
 // The ONE module the ticket screens talk to: the browser side of the ticketing engine in api/rsvp/[action].js.
 // Contract: docs/ticketing/API_CONTRACT.md on feat/ticketing-engine (Code Guardian, v1 @ 34d7ed8). Every action name, body and response
 // shape below is taken from it; if the contract changes, change it HERE only.
@@ -111,4 +112,8 @@ const TEXT = {
   sold_out: 'Sold out', tier_sold_out: 'That ticket just sold out. Pick another.', not_ready: 'Party requests aren’t on yet. Try again soon.', closed: 'This link is closed', over_limit: 'That’s more than the limit for one payer', over_cap: 'That’s over the $500 limit per payer',
   payments_off: 'Card payments aren’t on yet', reserve_off: 'Reserve isn’t on for this event', full: 'Not enough spots left', rate_limited: 'Too many tries. Wait a minute.',
 }
-export const ticketErrorText = (e) => (e?.message && e.code !== 'network' && e.code !== 'error' ? e.message : TEXT[e?.code] || 'Something went wrong. Try again.')
+export const ticketErrorText = (e) => {
+  // buyers never see a spots count: the server's "Only N spots left" becomes "Not enough spots left" (user, 2026-12-10)
+  if (e?.code === 'full') return fullErrorText(e.message)
+  return e?.message && e.code !== 'network' && e.code !== 'error' ? e.message : TEXT[e?.code] || 'Something went wrong. Try again.'
+}

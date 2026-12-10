@@ -10,7 +10,7 @@ import { ticketLinkWithCode } from './ticketLinkCode.js'
 // 0 or 1 tier just shows the cheapest printed price and goes to the link, if any.
 export function ticketAction(ev, siteOrigin = '') {
   const label = ticketPillLabel(ev)
-  const tiers = withSoldOut(cleanTiers(ev?.ticket_pricing_tiers), ev?.ticket_pricing_tiers)
+  const tiers = cleanTiers(ev?.ticket_pricing_tiers)
   // High Energy code (creator-entered): Eventbrite links get discount=CODE; other outside links stay as typed and the code becomes a chip.
   const coded = ticketLinkWithCode(classifyTicketHref(ev?.ticket_url, siteOrigin), ev?.ticket_link_code, ev?.ticket_url)
   const link = coded.link
@@ -35,13 +35,3 @@ export function ticketAction(ev, siteOrigin = '') {
   return { show, label, mode, codeChip, tiers, link, rsvp, rsvpPath: rsvp ? reservePath(ev.id) : '', pillText, priceFace: faces.price, dealFace: faces.deal, canFlip: faces.canFlip }
 }
 
-// Carry the server's per-tier `sold_out` flag (when present) onto the cleaned tiers, matched by id or position. Display only; never saved.
-function withSoldOut(clean, raw) {
-  let list = raw
-  if (typeof list === 'string') { try { list = JSON.parse(list) } catch { list = [] } }
-  if (!Array.isArray(list)) return clean
-  const flags = new Map()
-  list.forEach((t, i) => { if (t && typeof t === 'object' && t.sold_out === true) flags.set(String(t.id || '').trim() || `i${i + 1}`, true) })
-  if (!flags.size) return clean
-  return clean.map((t, i) => (flags.has(String(t.id || '').trim() || `i${i + 1}`) ? { ...t, sold_out: true } : t))
-}
