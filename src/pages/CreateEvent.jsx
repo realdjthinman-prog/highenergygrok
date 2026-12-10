@@ -25,7 +25,9 @@ import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha
 import { friendlyCreateError, missingRequired, missingSummary } from '../lib/createErrors'
 import { callAnalyseFlyer } from '../lib/analyseFlyerApi'
 import { aiMetaFromAnalysis, withAiMeta } from '../lib/aiMeta'
-import { CloseIcon, RefreshIcon, PencilIcon } from '../components/Icons'
+import { BackIcon, CalendarIcon, CloseIcon, FilterIcon, MapPinIcon, MusicIcon, RefreshIcon, PencilIcon, TicketIcon } from '../components/Icons'
+import FloatingActions from '../components/FloatingActions'
+import { FlyerSays, TableReservations } from '../components/TicketsNotes'
 import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
 import FormSection from '../components/FormSection'
 import CreateTickets from '../components/CreateTickets'
@@ -1012,7 +1014,7 @@ export default function CreateEvent() {
       )}
 
       {step === 3 && (
-        <div className="space-y-5">
+        <div className="space-y-5 pb-24">
           {noEventInfo && <p className="text-amber-400 text-sm" data-testid="no-event-info">We could not find event details in this clip (it looks like a promo). Fill in the details below and publish; the video is kept as the event&apos;s flyer.</p>}
           {partial && !noEventInfo && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
           {reusedRead && <p className="text-gray-400 text-xs" data-testid="reused-read">Reused the earlier read of this flyer, so there was no new AI read.</p>}
@@ -1021,13 +1023,13 @@ export default function CreateEvent() {
           {Object.keys(missing).length > 0 && <p className="text-sm text-red-400" role="alert" data-testid="missing-required">{missingSummary(missing)}</p>}
           <ReviewFlagsBanner />
 
-          <FormSection id="title" title="Title" summary={titleSummary(form)} problem={bad.has('title')} check={checks.has('title')}>
+          <FormSection id="title" icon={PencilIcon} title="Title" summary={titleSummary(form)} problem={bad.has('title')} check={checks.has('title')}>
             <Field id="title" label="Event title *">
               <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" aria-invalid={missing.title ? 'true' : undefined} className={`${inputClass} ${missing.title ? 'ring-2 ring-red-400' : hl(lowConf('title'))}`} />
               {missing.title && <p className="mt-1 text-xs text-red-400">{missing.title}</p>}
             </Field>
           </FormSection>
-          <FormSection id="when" title="Date & time" summary={whenSummary(form)} problem={bad.has('when')} check={checks.has('when')}>
+          <FormSection id="when" icon={CalendarIcon} title="Date & time" summary={whenSummary(form)} problem={bad.has('when')} check={checks.has('when')}>
             {form.dates.length >= 2 ? (
               <DateRowsEditor rows={form.dates} flag={dateNeedsCheck} error={missing.event_date}
                 onChange={(i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))}
@@ -1064,7 +1066,7 @@ export default function CreateEvent() {
               </div>
             )}
           </FormSection>
-          <FormSection id="venue" title="Venue" summary={venueSummary(form)} problem={bad.has('venue')} check={checks.has('venue')}>
+          <FormSection id="venue" icon={MapPinIcon} title="Venue" summary={venueSummary(form)} problem={bad.has('venue')} check={checks.has('venue')}>
             <Field id="venue" label="Venue *">
               <input id="venue" value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue name" aria-invalid={missing.venue ? 'true' : undefined} className={`${inputClass} ${missing.venue ? 'ring-2 ring-red-400' : hl(lowConf('venue'))}`} />
               {missing.venue && <p className="mt-1 text-xs text-red-400">{missing.venue}</p>}
@@ -1081,27 +1083,20 @@ export default function CreateEvent() {
               </Field>
             </div>
           </FormSection>
-          <FormSection id="lineup" defaultOpen={sectionStartsOpen('lineup')} title="Lineup & matches" summary={lineupSummary({ entertainers, promoters: promoters.length ? promoters : [form.promoter] })} problem={bad.has('lineup')}>
+          <FormSection id="lineup" icon={MusicIcon} defaultOpen={sectionStartsOpen('lineup')} title="Lineup" summary={lineupSummary({ entertainers, promoters: promoters.length ? promoters : [form.promoter] })} problem={bad.has('lineup')}>
             <Field id="promoter" label="Main promoter">
               <input id="promoter" value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className={inputClass} />
             </Field>
             {peopleLines}
           </FormSection>
-          <FormSection id="tickets" defaultOpen={sectionStartsOpen('tickets')} title="Tickets" summary={[ticketsSummary({ ticket_url: form.ticket_url, tiers }), ticketsReviewLine({ ticket_url: form.ticket_url, tix })].filter(x => x && x !== 'None listed').join(' · ') || 'None listed'} problem={bad.has('tickets') || Object.keys(ticketProblems({ ticket_url: form.ticket_url, tiers, tix })).length > 0} check={checks.has('tickets')}>
-            {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
+          <FormSection id="tickets" icon={TicketIcon} defaultOpen={sectionStartsOpen('tickets')} title="Tickets" summary={[ticketsSummary({ ticket_url: form.ticket_url, tiers }), ticketsReviewLine({ ticket_url: form.ticket_url, tix })].filter(x => x && x !== 'None listed').join(' · ') || 'None listed'} problem={bad.has('tickets') || Object.keys(ticketProblems({ ticket_url: form.ticket_url, tiers, tix })).length > 0} check={checks.has('tickets')}>
+            <FlyerSays value={dateMeta?.ticket_price_raw} />
             <CreateTickets ticketUrl={form.ticket_url} setTicketUrl={v => updateField('ticket_url', v)} tiers={tiers} setTiers={setTiers} tix={tix} setTix={setTix}
               errors={ticketProblems({ ticket_url: form.ticket_url, tiers, tix })} marks={{ link: lowConf('ticket_url'), tiers: lowConf('ticket_pricing_tiers') }}
               readLink={!!original?.ticket_url} readTiers={tiers.length > 0 && tiers.every(t => !t.id)} />
-            {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
-              <div className="border border-white/10 rounded-card p-4 text-sm">
-                <p className="font-medium mb-1">Table reservations</p>
-                {dateMeta.table_reservation_info.text && <p className="text-gray-300">{dateMeta.table_reservation_info.text}</p>}
-                {dateMeta.table_reservation_info.contact && <p className="text-gray-400">Contact: {dateMeta.table_reservation_info.contact}</p>}
-                {dateMeta.table_reservation_info.url && <p className="text-gray-400">{dateMeta.table_reservation_info.url}</p>}
-              </div>
-            )}
+            <TableReservations info={dateMeta?.table_reservation_info} />
           </FormSection>
-          <FormSection id="details" title="Details" summary={detailsSummary(form)} problem={bad.has('details')}>
+          <FormSection id="details" icon={FilterIcon} title="Details" summary={detailsSummary(form)} problem={bad.has('details')}>
             <Field id="description" label="Description">
               <textarea id="description" value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className={inputClass} />
             </Field>
@@ -1118,19 +1113,13 @@ export default function CreateEvent() {
             </Field>
           </FormSection>
 
-          <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
-            <button type="button" onClick={() => (file ? goToReview() : setStep(1))} className="px-6 py-3 bg-raised rounded-control">
-              {file ? 'Back to review' : 'Back'}
-            </button>
-            <button type="button" onClick={goToReview} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold">
-              Review &amp; Confirm
-            </button>
-          </div>
+          <FloatingActions aboveTabbar label="Review & Confirm" onClick={goToReview} testid="create-review"
+            back={{ label: file ? 'Back to review' : 'Back', icon: BackIcon, onClick: () => (file ? goToReview() : setStep(1)), testid: 'create-back' }} />
         </div>
       )}
 
       {step === 4 && (
-        <div className="space-y-6">
+        <div className="space-y-6 pb-24">
           {importCtx && <ImportSourceBanner source={importCtx.source} />}
           {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-64 object-contain rounded-control" />}
           <div className="bg-surface rounded-card p-5 space-y-2 text-sm">
@@ -1170,12 +1159,8 @@ export default function CreateEvent() {
               <button type="button" onClick={() => setError('')} aria-label="Dismiss" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#f6ecd0]/80"><CloseIcon width="16" height="16" /></button>
             </div>
           )}
-          <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
-            <button type="button" onClick={() => setStep(3)} className="px-6 py-3 bg-raised rounded-control">Edit</button>
-            <button type="button" onClick={publish} disabled={loading} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold disabled:opacity-60">
-              {loading ? 'Publishing…' : 'Confirm & Publish'}
-            </button>
-          </div>
+          <FloatingActions aboveTabbar label={loading ? 'Publishing…' : 'Confirm & Publish'} onClick={publish} busy={loading} testid="create-publish"
+            back={{ label: 'Edit', icon: PencilIcon, onClick: () => setStep(3), testid: 'create-edit' }} />
         </div>
       )}
       <ContentFlagSheet sheet={flagSheet} onClose={closeFlagSheet} onAccept={async () => { await acceptRules(); setFlagSheet(null) }} />
