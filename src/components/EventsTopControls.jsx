@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import SearchSheet from './SearchSheet'
 import DateChips from './DateChips'
 import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventSearch'
-import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon, CalendarCheckIcon } from './Icons'
+import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon, UsersIcon, CalendarCheckIcon } from './Icons'
 import { useAuth } from '../lib/auth'
 import { engineOn } from '../lib/ticketApi'
 import { useExit } from './FloatSheet'
@@ -25,6 +25,7 @@ export const MENU_ITEMS = [
 // Admins only (user, 2026-12-09): an Admin group with Pay links. Everyone else never sees it. Shown once the ticket engine is on.
 export const ADMIN_MENU_ITEMS = [
   { to: '/admin/pay-links', label: 'Pay links', Icon: CoinIcon, id: 'pay-links' },
+  { to: '/admin/party-requests', label: 'Party requests', Icon: UsersIcon, id: 'party-requests' },
 ]
 
 export function MenuPanel({ onClosed, buttonRef }) {

@@ -155,7 +155,7 @@ export function tiersOf(ev) {
   return cleanTiers(t)
 }
 // One editable tier row. id / currency ride along unchanged so an untouched list saves as it was; notes = the "fine print".
-const tierRow = (t) => ({ ...(t.id ? { id: t.id } : {}), name: t.name || '', price: t.price ?? '', ...(t.currency ? { currency: t.currency } : {}), notes: t.notes || '', quantity: t.quantity ?? '', ...(t.discount != null && t.discount !== '' ? { discount: t.discount } : {}) })
+const tierRow = (t) => ({ ...(t.id ? { id: t.id } : {}), name: t.name || '', price: t.price ?? '', ...(t.currency ? { currency: t.currency } : {}), notes: t.notes || '', quantity: t.quantity ?? '', ...(t.discount != null && t.discount !== '' ? { discount: t.discount } : {}), ...(t.max_per_person != null && t.max_per_person !== '' ? { max_per_person: t.max_per_person } : {}) })
 // A new row from "+ Tier" (the owner names it; a flyer-read tier may have only a price).
 export const newTierRow = () => ({ name: '', price: '', notes: '', quantity: '', discount: '', _new: true })
 export function moveTier(tiers, i, by) {
