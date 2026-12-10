@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { MinusIcon, PlusIcon, UsersIcon, SendIcon, BackIcon } from '../Icons'
 import { partyRequest, ticketErrorText } from '../../lib/ticketApi'
-import { accountPrefill } from '../../lib/rsvp'
+import { accountBookingName, accountPrefill } from '../../lib/rsvp'
 import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
 
@@ -21,7 +21,7 @@ export default function PartyRequest({ ev, onBack, onDone }) {
     setBusy(true); setError('')
     const who = accountPrefill(user)
     try {
-      await partyRequest({ eventId: ev.id, guests: clamp(guests), note: note.trim(), name: who.name || undefined, email: who.email || undefined })
+      await partyRequest({ eventId: ev.id, guests: clamp(guests), note: note.trim(), name: accountBookingName(user) || undefined, email: who.email || undefined })
       showToast({ text: 'Request sent · we’ll send you a quote', ms: 4000 })
       onDone()
     } catch (e) { setError(ticketErrorText(e)) }

@@ -8,7 +8,7 @@ import SoldOutChip from '../SoldOutChip'
 import { book, getQuote, getMine, ticketErrorText } from '../../lib/ticketApi'
 import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap } from '../../lib/pickerQty'
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
-import { accountPrefill } from '../../lib/rsvp'
+import { accountBookingName, accountPrefill } from '../../lib/rsvp'
 import { tierSoldOut, tierStepperMax } from '../../lib/tierStock'
 import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
@@ -130,7 +130,7 @@ export default function TierPickerSheet({ ev, onClose }) {
     const who = accountPrefill(user)
     try {
       const items = plain ? [{ tier_id: null, qty: qty.plain || 1 }] : cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
-      const out = await book({ eventId: ev.id, mode, items, name: who.name || undefined, email: who.email || undefined })
+      const out = await book({ eventId: ev.id, mode, items, name: accountBookingName(user) || undefined, email: who.email || undefined })
       if (out.checkout_url) { window.location.assign(out.checkout_url); return }
       if (mode === 'reserve') {
         // Reserve: the confirmation shows in this sheet, over the event (like the earlier reserve sheet); closing it leaves the guest on the event.

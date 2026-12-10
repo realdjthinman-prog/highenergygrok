@@ -223,7 +223,11 @@ export function validateEventForm(rawForm) {
   if (tierRows.length > TIER_MAX) e.tiers = `Up to ${TIER_MAX} tiers`
   for (const t of e.tiers ? [] : tierRows) {
     const named = String(t?.name ?? '').trim() !== ''
-    if (!named && (t?._new || String(t?.notes ?? '').trim()) && (String(t?.price ?? '').trim() !== '' || String(t?.notes ?? '').trim())) { e.tiers = 'Give each tier a name'; break }
+    // A tier with a price and no name is a door price the flyer printed (e.g. "$5 AT THE DOOR"): it is valid, whether or not it has fine print.
+    // Only a tier the owner added in this session ("+ Tier") and left without a name, or fine print with neither name nor price, asks for a name.
+    const hasPrice = String(t?.price ?? '').trim() !== ''
+    if (!named && !hasPrice && (t?._new || String(t?.notes ?? '').trim())) { e.tiers = 'Give each tier a name'; break }
+    if (!named && hasPrice && t?._new) { e.tiers = 'Give each tier a name'; break }
     if (String(t?.name ?? '').trim().length > 200) { e.tiers = 'A tier name can be up to 200 characters'; break }
     if (String(t?.notes ?? '').trim().length > TIER_NOTES_MAX) { e.tiers = `Fine print can be up to ${TIER_NOTES_MAX} characters`; break }
     const p = t?.price
