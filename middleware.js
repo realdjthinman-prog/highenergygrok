@@ -184,7 +184,8 @@ function seoParts({ ev, title, url, image, now, links }) {
   const past = isPastEvent(ev, now)
   const when = [formatDateRange(ev, now), formatTimeRange(ev.start_time, ev.end_time)].filter(Boolean).join(' at ')
   const city = ev.venue_info?.city || ''
-  const where = [ev.venue, ev.venue_info?.address || ev.venue_address, city].map(x => String(x || '').trim()).filter(Boolean).join(', ')
+  const addr = String(ev.venue_info?.address || ev.venue_address || '').trim()
+  const where = [ev.venue, addr, city && !addr.toLowerCase().includes(city.toLowerCase()) ? city : ''].map(x => String(x || '').trim()).filter(Boolean).join(', ')
   const names = entertainersOf(ev).map(e => e.name)
   const desc = String(ev.description || '').replace(/\s+/g, ' ').trim()
   const flyer = ev.flyer_url && image ? image : ''
