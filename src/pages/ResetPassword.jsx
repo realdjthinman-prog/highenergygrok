@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import { MIN_PASSWORD_LENGTH, passwordFieldProps, recoveryReady, safeNext } from '../lib/authCore'
+import { passwordFieldProps, recoveryReady, safeNext } from '../lib/authCore'
+import PasswordChecklist from '../components/PasswordChecklist'
+import { PASSWORD_HINT, passwordMeetsRules, passwordProblem } from '../lib/passwordPolicy'
 
 const fieldClass = 'w-full min-h-[48px] rounded-control bg-raised px-3 text-base'
 const btnClass = 'w-full min-h-[48px] rounded-control bg-brand font-bold text-brand-fg disabled:opacity-60'
@@ -36,6 +38,7 @@ export default function ResetPassword() {
 
   async function onSubmit(e) {
     e.preventDefault()
+    if (!passwordMeetsRules(password)) return setError(passwordProblem(password) || PASSWORD_HINT)
     setBusy(true); setError('')
     try {
       await auth.updatePassword(password)
@@ -53,7 +56,7 @@ export default function ResetPassword() {
       <section className="card p-5 space-y-4" aria-label="Set a new password" data-testid="reset-password">
         <div>
           <h2 className="font-display text-xl font-bold">Set a new password</h2>
-          <p className="mt-1 text-sm text-gray-400">Use at least {MIN_PASSWORD_LENGTH} characters. Your browser can save it.</p>
+          <p className="mt-1 text-sm text-gray-400">{PASSWORD_HINT} Your browser can save it.</p>
         </div>
         {state === 'waiting' && <p className="text-sm text-gray-400" role="status">Opening your reset link…</p>}
         {state === 'error' && !done && (
@@ -66,9 +69,10 @@ export default function ResetPassword() {
             <div className="space-y-1">
               <label className="block text-sm text-gray-300" htmlFor="password">New password</label>
               <input {...passwordFieldProps('new')} required value={password} onChange={e => setPassword(e.target.value)}
-                className={fieldClass} />
+                className={fieldClass} aria-describedby="reset-password-rules" />
+              <PasswordChecklist password={password} id="reset-password-rules" />
             </div>
-            <button type="submit" disabled={busy} className={btnClass}>{busy ? 'Saving…' : 'Save password and sign in'}</button>
+            <button type="submit" disabled={busy || !passwordMeetsRules(password)} className={btnClass}>{busy ? 'Saving…' : 'Save password and sign in'}</button>
           </form>
         )}
         {done && <p className="text-sm text-brand" role="status">Password saved. Taking you back…</p>}

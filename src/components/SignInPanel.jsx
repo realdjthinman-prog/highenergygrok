@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import {
-  AUTH_OAUTH_ENABLED, AUTH_PROVIDERS, MIN_PASSWORD_LENGTH,
+  AUTH_OAUTH_ENABLED, AUTH_PROVIDERS,
   emailFieldProps, passwordFieldProps, isEmail,
   captchaEnabled, CAPTCHA_WAIT, CAPTCHA_LOAD_FAILED,
 } from '../lib/authCore'
 import Captcha, { TURNSTILE_SITE_KEY } from './Captcha'
+import PasswordChecklist from './PasswordChecklist'
+import { PASSWORD_HINT, passwordMeetsRules, passwordProblem } from '../lib/passwordPolicy'
 
 const fieldClass = 'w-full min-h-[48px] rounded-control bg-raised px-3 text-base'
 const btnClass = 'w-full min-h-[48px] rounded-control bg-brand font-bold text-brand-fg disabled:opacity-60'
@@ -37,6 +39,7 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
   async function onSubmit(e) {
     e.preventDefault()
     if (!isEmail(email)) return setError('Enter your email address.')
+    if (mode === 'signup' && !passwordMeetsRules(password)) return setError(passwordProblem(password) || PASSWORD_HINT)
     if (captchaOn && !captchaToken) return setError(CAPTCHA_WAIT)
     setBusy(true); setError('')
     try {
@@ -74,7 +77,7 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
       <div>
         <h2 className="font-display text-xl font-bold">{heading}</h2>
         {mode === 'signin' && blurb && <p className="mt-1 text-sm text-gray-400">{blurb}</p>}
-        {mode === 'signup' && <p className="mt-1 text-sm text-gray-400">Use a password of at least {MIN_PASSWORD_LENGTH} characters. Your browser can save it.</p>}
+        {mode === 'signup' && <p className="mt-1 text-sm text-gray-400">{PASSWORD_HINT} Your browser can save it.</p>}
         {mode === 'forgot' && <p className="mt-1 text-sm text-gray-400">We’ll email you a link to choose a new password.</p>}
       </div>
 
@@ -91,11 +94,12 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
             <div className="space-y-1">
               <label className="block text-sm text-gray-300" htmlFor="password">Password</label>
               <input {...passwordFieldProps(passwordKind)} required value={password} onChange={e => setPassword(e.target.value)}
-                className={fieldClass} />
+                className={fieldClass} aria-describedby={mode === 'signup' ? 'signup-password-rules' : undefined} />
+              {mode === 'signup' && <PasswordChecklist password={password} id="signup-password-rules" />}
             </div>
           )}
           {captchaOn && <Captcha key={mode} ref={captchaRef} siteKey={TURNSTILE_SITE_KEY} onToken={setCaptchaToken} onError={() => setError(CAPTCHA_LOAD_FAILED)} />}
-          <button type="submit" disabled={busy} className={btnClass}>
+          <button type="submit" disabled={busy || (mode === 'signup' && !passwordMeetsRules(password))} className={btnClass}>
             {busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}
           </button>
         </form>

@@ -82,7 +82,7 @@ function needStripe(ctx) {
   return ctx.stripe()
 }
 // Where Stripe sends the buyer back: this deployment (production or a vercel.app preview, localhost in dev), else the site.
-const SITE = 'https://highenergygrok.vercel.app'
+const SITE = 'https://highenergy.app'
 export function siteOrigin(req, env = {}) {
   const host = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim().toLowerCase()
   const site = String(env.SITE_URL || SITE).replace(/\/+$/, '')

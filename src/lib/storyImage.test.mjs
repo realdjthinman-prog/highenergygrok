@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict'
 const { storyLayout, wrapLines, drawStory, storyInfo, STORY_W, STORY_H } = await import('./storyImage.js')
 
-// a 1200x1500 flyer is scaled down to fit the 920x1180 box, centred horizontally, whole (nothing cropped)
+// a 1200x1500 flyer is scaled down to fit the 920x830 box, centred horizontally, whole (nothing cropped)
 const a = storyLayout(1200, 1500)
-assert.equal(a.w, 920); assert.equal(a.h, 1150)
+assert.equal(a.h, 830); assert.equal(a.w, Math.round(1200 * 830 / 1500))
+assert.ok(a.y >= 250 && a.y + a.h <= 1670) // inside the Story safe area
 assert.ok(a.w <= 920 && a.h <= 1180); assert.ok(Math.abs(a.w / a.h - 0.8) < 0.01)
 assert.equal(a.x, Math.round(80 + (920 - a.w) / 2))
 // a very tall 9:16 flyer: height-bound; a small flyer is NOT enlarged
-const t = storyLayout(1080, 1920); assert.equal(t.h, 1180); assert.ok(t.w < 700)
+const t = storyLayout(1080, 1920); assert.equal(t.h, 830); assert.ok(t.w < 700)
 const small = storyLayout(400, 500); assert.deepEqual([small.w, small.h, small.scale], [400, 500, 1])
 // a wide flyer is width-bound
 const wide = storyLayout(1600, 900); assert.equal(wide.w, 920); assert.equal(wide.h, Math.round(900 * 920 / 1600))

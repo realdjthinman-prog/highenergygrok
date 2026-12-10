@@ -37,4 +37,9 @@ assert.equal(applyVisibility(ev, null), ev)
 
 assert.equal(statusSummaryWithVisibility('On', ev), 'On')
 assert.equal(statusSummaryWithVisibility('Cancelled', { ...ev, is_hidden: true, is_discontinued: true }), 'Cancelled · Hidden · Archived')
+{ // owner known only through my_event_ids (the feed row has no owner_id)
+  const hidden = { id: 'h1', is_hidden: true }
+  assert.deepEqual(visibilityBadgesFor(hidden, { userId: 'u1', owned: new Set(['h1']) }).map(b => b.key), ['hidden'], 'owner sees Hidden via owned ids')
+  assert.deepEqual(visibilityBadgesFor(hidden, { userId: 'u1', owned: new Set() }).map(b => b.key), [], 'not mine: no Hidden badge')
+}
 console.log('eventVisibility tests passed')
