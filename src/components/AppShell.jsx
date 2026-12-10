@@ -1,7 +1,7 @@
 import { NavLink, Link, useLocation } from 'react-router-dom'
 import { useEffect, useRef } from 'react'
 import { clearTicketKeys } from '../lib/ticketKeys'
-import { EventsIcon, PlusIcon, TicketIcon, UserIcon, CalendarIcon, CalendarCheckIcon } from './Icons'
+import { PlusIcon, UserIcon, CalendarCheckIcon } from './Icons'
 import { supabase } from '../lib/supabase'
 import { savedStore } from '../lib/savedStore'
 import { followStore } from '../lib/follow'
@@ -22,10 +22,10 @@ import { PageTopControls } from './EventsTopControls'
 // for regular users. Admins and approved promoters / venues (my_access().can_create) get a small + in the top bar,
 // Create Event on desktop and on Profile; /create shows everyone else the request-access screen.
 const TABS = [
-  { to: '/', label: 'Events', Icon: EventsIcon, end: true },
-  { to: '/calendar', label: 'Calendar', Icon: CalendarIcon },
-  { to: '/tickets', label: 'My Tickets', Icon: TicketIcon },
-  { to: '/profile', label: 'Profile', Icon: UserIcon },
+  { to: '/', label: 'Events', end: true },
+  { to: '/calendar', label: 'Calendar' },
+  { to: '/tickets', label: 'My Tickets' },
+  { to: '/profile', label: 'Profile' },
 ]
 
 // Personal, top-right: My calendar (saved events) for everyone, no count badge (undecided); + Create for people who can post (phones; desktop has the
@@ -52,7 +52,7 @@ function TopBar() {
   const { canCreate } = useAuth()
   const { open: searching } = useEventSearch()
   const onEvents = pathname === '/'
-  // Phones: the main events screen has no top bar (search and + float over the flyer, see EventsTopControls).
+  // Phones: no top bar on any page (the floating search + ☰ buttons replace it, see EventsTopControls / PageTopControls).
   // Desktop keeps it (it holds the desktop nav).
   const phoneEvents = 'max-md:hidden'
   if (onEvents && searching) {
@@ -95,33 +95,6 @@ function TopBar() {
   )
 }
 
-// Phones: the main events screen has no bottom tab bar (the ☰ menu at the top right of the flyer has Events, Calendar, My
-// Tickets, Profile and Create). Every other page keeps it. Desktop never had it.
-function TabBar() {
-  const { pathname } = useLocation()
-  if (true) return null
-  return (
-    <nav
-      className="md:hidden fixed inset-x-0 bottom-0 z-40 glass border-t border-white/10 pb-[env(safe-area-inset-bottom)]"
-      aria-label="Main"
-    >
-      <ul className="mx-auto grid h-14 max-w-md grid-cols-4 items-stretch">
-        {TABS.map(({ to, label, Icon, end }) => (
-          <li key={to} className="flex">
-            <NavLink to={to} end={end} className="flex flex-1 flex-col items-center justify-center gap-0.5 min-h-[44px] press" aria-label={label}>
-              {({ isActive }) => (
-                <>
-                  <Icon className={isActive ? 'text-brand' : 'text-gray-400'} />
-                  <span className={`text-[10px] font-semibold ${isActive ? 'text-brand' : 'text-gray-400'}`}>{label}</span>
-                </>
-              )}
-            </NavLink>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  )
-}
 
 // Keeps the saved-events store on the right account: device saves when signed out, the account's rows once signed in
 // (device saves are pushed up on sign-in).
@@ -160,7 +133,7 @@ export default function AppShell({ children }) {
     const root = document.documentElement
     root.setAttribute('data-no-tabbar', '')
     return () => root.removeAttribute('data-no-tabbar')
-  }, [pathname])
+  }, [])
   return (
     <div className={pathname === '/' ? '' : 'min-h-[100dvh]'}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>
@@ -178,7 +151,6 @@ export default function AppShell({ children }) {
       <RolesMockBar />
       <ShareHost />
       <ShareOutSheet />
-      {!bare && <TabBar />}
     </div>
   )
 }

@@ -10,7 +10,7 @@ import { cardDateLine, eventStatus } from '../lib/eventTime'
 import { openSearch, setQuery as setStoreQuery } from '../lib/eventSearch'
 import FlyerImage from './FlyerImage'
 
-// Mockup: search from any page but the events screen. A bottom sheet with a search field (focused at once) and result rows
+// Search from any page but the events screen. A bottom sheet with a search field (focused at once) and result rows
 // (flyer thumbnail, title, date). A row opens that event on the events screen; "See all" opens the events screen filtered
 // by the same query (the events page's own search store).
 const MAX_ROWS = 6

@@ -120,8 +120,8 @@ export default function EventsTopControls() {
   )
 }
 
-// Every other phone page (mockup): the same two glass buttons, fixed over the page's top corners. Search sends you to the
-// events screen with search open; ?hdr=menu hides it for the menu-only variant.
+// Every other phone page: the same two glass buttons, fixed over the page's top corners. Search opens the search sheet
+// (SearchSheet); the events screen keeps its own drop-down search.
 export function PageTopControls() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
