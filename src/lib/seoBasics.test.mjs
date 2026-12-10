@@ -83,6 +83,8 @@ assert.ok(home.includes('<link rel="canonical" href="https://highenergy.app/">')
 assert.ok(home.includes(`<a href="/e/${ev.id}"`), 'links to upcoming events')
 assert.ok(home.includes('"@type":"Organization"') && home.includes('"@type":"WebSite"'))
 assert.equal(siteJsonLd().length, 2)
+assert.ok(siteJsonLd()[0].sameAs.includes('https://share.google/wr5EERAQiTl9ye3AZ'))
+assert.ok(siteJsonLd()[0].sameAs.some(u => /instagram\.com\/highenergysound/.test(u)))
 assert.ok(notFoundHtml().includes('Page not found'))
 
 // ---- middleware routing ----

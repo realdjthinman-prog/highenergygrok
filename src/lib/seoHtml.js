@@ -15,9 +15,18 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp
 // Always the production address, whatever host served the request (www, *.vercel.app previews).
 export const canonicalUrl = (path = '/') => SITE_ORIGIN + (String(path || '/').startsWith('/') ? path : '/' + path)
 
+// Official profiles of the site's owner, for Organization sameAs. The Google Business Profile share link
+// (share.google) resolves in a browser to a Google Search knowledge panel for "High Energy Entertainment";
+// no stable Maps cid URL could be read from it, so the share link is used as-is.
+export const ORG_SAME_AS = [
+  'https://share.google/wr5EERAQiTl9ye3AZ',
+  'https://www.instagram.com/highenergysound/',
+  'https://www.facebook.com/932000630007914/',
+]
+
 export function siteJsonLd(origin = SITE_ORIGIN) {
   return [
-    { '@context': 'https://schema.org', '@type': 'Organization', '@id': `${SITE_ORIGIN}/#org`, name: SITE_NAME, url: `${SITE_ORIGIN}/`, logo: `${SITE_ORIGIN}/icon-512.png` },
+    { '@context': 'https://schema.org', '@type': 'Organization', '@id': `${SITE_ORIGIN}/#org`, name: SITE_NAME, url: `${SITE_ORIGIN}/`, logo: `${SITE_ORIGIN}/icon-512.png`, sameAs: ORG_SAME_AS },
     { '@context': 'https://schema.org', '@type': 'WebSite', '@id': `${SITE_ORIGIN}/#website`, name: SITE_NAME, alternateName: 'High Energy', url: `${SITE_ORIGIN}/`, publisher: { '@id': `${SITE_ORIGIN}/#org` }, inLanguage: 'en-US' },
   ]
 }
