@@ -1472,6 +1472,96 @@ function peopleFromFlyer(flyer, roster, min = DEFAULT_AUTOFILL_MIN) {
   return res;
 }
 
+// supabase/functions/_shared/flyerCache.ts
+var DEFAULT_TTL_DAYS = 30;
+var hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+async function sha256Hex(data) {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+  return hex(await crypto.subtle.digest("SHA-256", bytes));
+}
+function dataUrlBytes(url) {
+  const m = /^data:[^,]*;base64,(.*)$/s.exec(url);
+  if (!m) return null;
+  try {
+    const bin = atob(m[1]);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+async function requestFingerprint(imageUrls, mediaKind) {
+  const each = await Promise.all(imageUrls.map((u) => sha256Hex(dataUrlBytes(u) ?? u)));
+  if (each.length === 1) return each[0];
+  return sha256Hex(`frames:v1:${mediaKind}:${each.join(",")}`);
+}
+var versions = /* @__PURE__ */ new Map();
+async function promptVersion(model) {
+  let v = versions.get(model);
+  if (!v) {
+    const one = buildGrokRequestBody({ imageUrls: ["x"], model });
+    const many = buildGrokRequestBody({ imageUrls: ["x", "x"], model });
+    v = (await sha256Hex(JSON.stringify([one, many]))).slice(0, 16);
+    versions.set(model, v);
+  }
+  return v;
+}
+function isCacheableAnalysis(flyer, moderationLevel) {
+  if (!flyer || typeof flyer !== "object" || Array.isArray(flyer)) return false;
+  if (moderationLevel === "high") return false;
+  const f = flyer;
+  for (const k of ANALYSE_FLYER_JSON_SCHEMA.required) if (!(k in f)) return false;
+  return !!f.moderation && typeof f.moderation === "object" && !!f.date_info && typeof f.date_info === "object";
+}
+function cacheTtlDays(env) {
+  const n = Number(env("FLYER_CACHE_TTL_DAYS"));
+  return Number.isFinite(n) && n >= 1 && n <= 365 ? Math.floor(n) : DEFAULT_TTL_DAYS;
+}
+function cacheEnabled(env) {
+  if ((env("FLYER_CACHE") ?? "").toLowerCase() === "off") return false;
+  return !!(env("SUPABASE_URL") && env("SUPABASE_SERVICE_ROLE_KEY"));
+}
+async function rpc(deps, fn, args, ms) {
+  const url = (deps.env("SUPABASE_URL") ?? "").replace(/\/+$/, "");
+  const key = deps.env("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const res = await deps.fetch(`${url}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify(args),
+    signal: AbortSignal.timeout(ms)
+  });
+  if (!res.ok) throw new Error(`rpc_${res.status}`);
+  return await res.json();
+}
+async function cacheGet(deps, a) {
+  try {
+    const out = await rpc(deps, "he_flyer_cache_get", { p_sha256: a.sha256, p_prompt_version: a.promptVersion, p_ttl_days: cacheTtlDays(deps.env) }, 4e3);
+    if (!out || typeof out !== "object" || !out.analysis) return null;
+    if (!isCacheableAnalysis(out.analysis, "none")) return null;
+    return { analysis: out.analysis, cached_at: typeof out.created_at === "string" ? out.created_at : null, hits: Number(out.hits) || 0 };
+  } catch (e) {
+    console.warn("flyer cache get failed:", e.message);
+    return null;
+  }
+}
+async function cachePut(deps, a) {
+  try {
+    await rpc(deps, "he_flyer_cache_put", {
+      p_sha256: a.sha256,
+      p_analysis: a.analysis,
+      p_prompt_version: a.promptVersion,
+      p_model: a.model,
+      p_user: a.userId,
+      p_ttl_days: cacheTtlDays(deps.env)
+    }, 5e3);
+    return true;
+  } catch (e) {
+    console.warn("flyer cache put failed:", e.message);
+    return false;
+  }
+}
+
 // supabase/functions/analyse-flyer/handler.ts
 var CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -1514,28 +1604,48 @@ function createHandler(deps) {
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
     const { imageUrls, mediaKind } = parsed.value;
     const roster = await cachedRoster(deps);
+    const model = deps.env("GROK_MODEL") ?? "grok-4.3";
+    const useCache = cacheEnabled(deps.env);
+    const sha256 = useCache ? await requestFingerprint(imageUrls, mediaKind) : "";
+    const version = useCache ? await promptVersion(model) : "";
     let flyer;
-    try {
-      const res = await deps.fetch("https://api.x.ai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify(buildGrokRequestBody({ imageUrls, model: deps.env("GROK_MODEL") ?? "grok-4.3", hints: { knownNames: roster?.list } })),
-        signal: AbortSignal.timeout(imageUrls.length > 1 ? 12e4 : 9e4)
-      });
-      const text = await res.text();
-      if (!res.ok) return json({ error: `Grok API error ${res.status}: ${text.slice(0, 500)}` }, 502);
-      const content = JSON.parse(text)?.choices?.[0]?.message?.content;
-      if (typeof content !== "string") return json({ error: "Grok returned no content" }, 502);
-      flyer = JSON.parse(content);
-    } catch (e) {
-      return json({ error: `Flyer analysis failed: ${e.message}` }, 502);
+    let cached = null;
+    if (useCache && body?.force_refresh !== true) {
+      const hit = await cacheGet(deps, { sha256, promptVersion: version });
+      if (hit) {
+        flyer = hit.analysis;
+        cached = { at: hit.cached_at };
+      }
+    }
+    let cachePutDone = Promise.resolve();
+    if (!cached) {
+      try {
+        const res = await deps.fetch("https://api.x.ai/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify(buildGrokRequestBody({ imageUrls, model, hints: { knownNames: roster?.list } })),
+          signal: AbortSignal.timeout(imageUrls.length > 1 ? 12e4 : 9e4)
+        });
+        const text = await res.text();
+        if (!res.ok) return json({ error: `Grok API error ${res.status}: ${text.slice(0, 500)}` }, 502);
+        const content = JSON.parse(text)?.choices?.[0]?.message?.content;
+        if (typeof content !== "string") return json({ error: "Grok returned no content" }, 502);
+        flyer = JSON.parse(content);
+      } catch (e) {
+        return json({ error: `Flyer analysis failed: ${e.message}` }, 502);
+      }
+      if (useCache && isCacheableAnalysis(flyer, normalizeModeration(flyer?.moderation).level)) {
+        cachePutDone = cachePut(deps, { sha256, analysis: flyer, promptVersion: version, model, userId: jwtSub(bearerToken(req)) });
+      }
     }
     const mod = normalizeModeration(flyer?.moderation);
     const gateOff = (deps.env("ANALYSE_GATE") ?? "").toLowerCase() === "off";
     const eventId = typeof body?.event_id === "string" && /^[0-9a-f-]{36}$/i.test(body.event_id) ? body.event_id : null;
     const rec = gateOff ? { read_id: null, strikes: null, suspended: false, record_error: "gate_off" } : await recordFlyerRead(deps, { userId: jwtSub(bearerToken(req)), moderation: mod, frames: imageUrls.length, mediaKind, eventId });
+    await cachePutDone;
+    const cacheInfo = { cached: !!cached, ...cached?.at ? { cached_at: cached.at } : {} };
     const moderation = { ...mod, read_id: rec.read_id, strikes: rec.strikes, suspended: rec.suspended, ...rec.record_error ? { record_error: rec.record_error } : {} };
-    if (mod.level === "high") return json({ blocked: true, moderation, frames_analysed: imageUrls.length, media_kind: mediaKind });
+    if (mod.level === "high") return json({ blocked: true, moderation, frames_analysed: imageUrls.length, media_kind: mediaKind, ...cacheInfo });
     const people = peopleFromFlyer(flyer, roster, autofillMin(deps.env));
     const flyerForMatch = { ...flyer, promoters: people.promoters, entertainers: people.entertainers, hosts: people.hosts, sponsors: people.sponsors };
     const [dates, match] = await Promise.all([
@@ -1547,7 +1657,7 @@ function createHandler(deps) {
       }),
       matchEntities(flyerForMatch, deps)
     ]);
-    return json({ ...buildAnalyseResponse(flyer, dates, people, { frames: imageUrls.length, mediaKind }), matches: match.matches, match_error: match.match_error, moderation });
+    return json({ ...buildAnalyseResponse(flyer, dates, people, { frames: imageUrls.length, mediaKind }), matches: match.matches, match_error: match.match_error, moderation, ...cacheInfo });
   };
 }
 
