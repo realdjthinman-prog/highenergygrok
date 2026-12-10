@@ -6,7 +6,8 @@ import { SearchIcon, CloseIcon, ChevronRightIcon } from './Icons'
 import { loadEvents } from '../lib/events'
 import { matches } from '../lib/searchMatch'
 import { eventTitle } from '../lib/text'
-import { cardDateLine, eventStatus } from '../lib/eventTime'
+import { cardDateLine } from '../lib/eventTime'
+import { sortSearchResults } from '../lib/searchSheetSort'
 import { openSearch, setQuery as setStoreQuery } from '../lib/eventSearch'
 import FlyerImage from './FlyerImage'
 
@@ -39,10 +40,7 @@ export default function SearchSheet({ onClose }) {
   const needle = q.trim().toLowerCase()
   const hits = useMemo(() => {
     if (!needle) return []
-    const now = new Date()
-    const list = events.filter(e => matches(e, needle))
-    const rank = (e) => (eventStatus(e, now) === 'past' ? 1 : 0)
-    return list.sort((a, b) => rank(a) - rank(b))
+    return sortSearchResults(events.filter(e => matches(e, needle)))
   }, [events, needle])
   const shown = hits.slice(0, MAX_ROWS)
 
