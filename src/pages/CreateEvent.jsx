@@ -28,6 +28,9 @@ import { aiMetaFromAnalysis, withAiMeta } from '../lib/aiMeta'
 import { CloseIcon, RefreshIcon, PencilIcon } from '../components/Icons'
 import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
 import FormSection from '../components/FormSection'
+import CreateTickets from '../components/CreateTickets'
+import { BLANK_TIX, applyTicketsPlan, planIsEmpty, ticketProblems, ticketsPlan, ticketsReviewLine } from '../lib/createTickets'
+import { setSellTickets } from '../lib/rsvpApi'
 import { sectionStartsOpen, checkTags, detailsSummary, lineupSummary, sectionsWithProblems, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
 
 const GOLD_GLASS_INLINE = { ...GOLD_GLASS, boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 0.14)' }
@@ -233,6 +236,8 @@ export default function CreateEvent() {
   // Only tiers the flyer prints (or the user types). No default tier: a made-up "General Admission, free, 100" is exactly the kind of
   // thing the event must never contain.
   const [tiers, setTiers] = useState([])
+  // Booking choices from the Tickets section (Reserve, limit, High Energy code, Sell tickets). All off by default; applied after posting.
+  const [tix, setTix] = useState(BLANK_TIX)
   const [entertainers, setEntertainers] = useState([])
   const [promoters, setPromoters] = useState([])
   const [hosts, setHosts] = useState([])
@@ -398,6 +403,7 @@ export default function CreateEvent() {
     setOriginal(nextForm)
 
     setTiers(cleanTiers(data.ticket_pricing_tiers)) // none printed -> none (also clears the tiers of an earlier flyer)
+    setTix(BLANK_TIX) // a new read starts the Tickets choices over
     if (Array.isArray(data.entertainers)) setEntertainers(data.entertainers)
     if (Array.isArray(data.promoters)) setPromoters(data.promoters)
     if (Array.isArray(data.hosts)) setHosts(data.hosts)
@@ -605,13 +611,6 @@ export default function CreateEvent() {
 
   function updateField(key, value) { setForm(prev => ({ ...prev, [key]: value })) }
 
-  function updateTier(i, field, value) {
-    const next = [...tiers]
-    // a cleared box means "not printed" (null), never 0 / Free
-    next[i] = { ...next[i], [field]: field === 'name' ? value : (value === '' ? null : Number(value)) }
-    setTiers(next)
-  }
-
   async function publish() {
     if (!file && !importCtx) return setError('Add a flyer first.')
     // Client-side check: title, date and venue must be filled. Opens the form with the empty ones highlighted.
@@ -621,6 +620,8 @@ export default function CreateEvent() {
     if (matchStatus === 'loading') return setError('Still checking saved venues and people. Try again in a moment.')
     const pending = unresolved(selections)
     if (pending.length) return setError(`Pick a match (or "New") for: ${pending.join(', ')}`)
+    const tixProblem = Object.values(ticketProblems({ ticket_url: form.ticket_url, tiers, tix }))[0]
+    if (tixProblem) { setError(tixProblem); setStep(3); return }
     setLoading(true)
     setError('')
     try {
@@ -676,7 +677,7 @@ export default function CreateEvent() {
         needs_review: !!dateMeta?.needs_review,
         ticket_url: form.ticket_url || null,
         ticket_pricing_tiers: printedTiers.length ? printedTiers : null, // only what the flyer prints; none -> null
-        ticketing_mode: 'display', // tickets are sold elsewhere (the flyer's link); the app does not sell them
+        ticketing_mode: 'display', // unchanged: publish_event only takes 'display' | 'in_app' and nothing reads it; booking / Sell are applied after posting (tickets plan)
         status: 'active',
         promoter: form.promoter || (promoters[0] || null),
         performers: entertainers.length ? entertainers : null,
@@ -710,6 +711,7 @@ export default function CreateEvent() {
         media,
         importItemId: importCtx?.itemId || null,
         fpUnchecked: !!importCtx && !serverFp,
+        tickets: ticketsPlan({ ticket_url: form.ticket_url, tix }),
         series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
         args: { ...args, p_fp: importCtx && !serverFp ? null : fpForSubmit(media, serverFp, browserSha),
                 p_extracted: withAiMeta({ event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null }, aiMetaRef.current) },
@@ -751,6 +753,11 @@ export default function CreateEvent() {
     if (d.navigate) {
       submitRef.current = null
       setResult(null)
+      // Tickets chosen in Create (Reserve / limit / code / Sell): applied now that the event exists. Empty plan (the default) = no call.
+      if (res?.action === 'created' && res.event_id && !planIsEmpty(cur.tickets) && !(IMPORT_MOCK && cur.importItemId)) {
+        const { failed } = await applyTicketsPlan({ rpc: (n, a) => supabase.rpc(n, a), setSell: setSellTickets }, res.event_id, cur.tickets)
+        if (failed.length) showToast({ text: 'Posted, but the ticket choices did not save. Set them in Edit.', ms: 7000 })
+      }
       // content flags: published hidden for review -> the sheet, then My events (it isn't in the feed yet)
       if (res?.review) {
         if (LINK_IMPORT_ACTIONS.has(res.action) && res.event_id && cur.importItemId) await linkItemEvent(cur.importItemId, res.event_id).catch(() => null)
@@ -1076,36 +1083,11 @@ export default function CreateEvent() {
             </Field>
             {peopleLines}
           </FormSection>
-          <FormSection id="tickets" defaultOpen={sectionStartsOpen('tickets')} title="Tickets" summary={ticketsSummary({ ticket_url: form.ticket_url, tiers })} problem={bad.has('tickets')} check={checks.has('tickets')}>
-            <Field id="ticket_url" label="Ticket URL">
-              <input id="ticket_url" value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="https://" className={`${inputClass} ${hl(lowConf('ticket_url'))}`} />
-            </Field>
-            <div className="border border-white/10 rounded-card p-4">
-              <div className="flex justify-between mb-3">
-                <span className="font-medium">Ticket Tiers</span>
-                <button type="button" onClick={() => setTiers([...tiers, { name: '', price: null, quantity: null }])} className="touch -my-2 -mr-2 px-3 text-sm font-semibold text-brand">+ Add</button>
-              </div>
-              {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
-              <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs text-gray-400 px-1">
-                <span className="col-span-5">Label</span>
-                <span className="col-span-3">Price</span>
-                <span className="col-span-3">Quantity</span>
-              </div>
-              {tiers.map((t, i) => (
-                <div key={i} className="grid grid-cols-2 sm:grid-cols-12 gap-2 mb-2 text-sm">
-                  <input
-                    aria-label={`Tier ${i + 1} label`}
-                    value={t.name ?? ''}
-                    onChange={e => updateTier(i, 'name', e.target.value)}
-                    placeholder="Tier label (exact, from flyer)"
-                    className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${lowConf('ticket_pricing_tiers') ? 'ring-2 ring-amber-400' : ''}`}
-                  />
-                  <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price ?? ''} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price (blank = not printed)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
-                  <input aria-label={`Tier ${i + 1} quantity`} type="number" min="1" value={t.quantity ?? ''} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
-                  <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="touch text-red-400 sm:col-span-1 justify-self-start sm:justify-self-center" aria-label={`Remove tier ${i + 1}`}>✕</button>
-                </div>
-              ))}
-            </div>
+          <FormSection id="tickets" defaultOpen={sectionStartsOpen('tickets')} title="Tickets" summary={[ticketsSummary({ ticket_url: form.ticket_url, tiers }), ticketsReviewLine({ ticket_url: form.ticket_url, tix })].filter(x => x && x !== 'None listed').join(' · ') || 'None listed'} problem={bad.has('tickets') || Object.keys(ticketProblems({ ticket_url: form.ticket_url, tiers, tix })).length > 0} check={checks.has('tickets')}>
+            {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
+            <CreateTickets ticketUrl={form.ticket_url} setTicketUrl={v => updateField('ticket_url', v)} tiers={tiers} setTiers={setTiers} tix={tix} setTix={setTix}
+              errors={ticketProblems({ ticket_url: form.ticket_url, tiers, tix })} marks={{ link: lowConf('ticket_url'), tiers: lowConf('ticket_pricing_tiers') }}
+              readLink={!!original?.ticket_url} readTiers={tiers.length > 0 && tiers.every(t => !t.id)} />
             {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
               <div className="border border-white/10 rounded-card p-4 text-sm">
                 <p className="font-medium mb-1">Table reservations</p>
@@ -1173,6 +1155,7 @@ export default function CreateEvent() {
             {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}
             <p><span className="text-gray-400">Tiers:</span> {cleanTiers(tiers).map(formatTier).join(', ') || 'none printed'}</p>
             {form.ticket_url && <p><span className="text-gray-400">Tickets:</span> {form.ticket_url}</p>}
+            {ticketsReviewLine({ ticket_url: form.ticket_url, tix }) && <p><span className="text-gray-400">Booking:</span> {ticketsReviewLine({ ticket_url: form.ticket_url, tix })}</p>}
             {peopleLines}
           </div>
           {importCtx && <ImportSourcePanel source={importCtx.source} />}
