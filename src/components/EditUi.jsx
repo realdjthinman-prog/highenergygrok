@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { createContext, useContext, useId } from 'react'
 import { ChevronDownIcon, ChevronRightIcon, CloseIcon, MinusIcon, PlusIcon } from './Icons'
 
 // Small building blocks of the app-like Edit screen (iOS-settings style). Dark, glass, gold accent: the same tokens as the card.
@@ -43,8 +43,10 @@ export function Switch({ checked, onChange, disabled = false, label, testid }) {
 }
 
 // A sheet's title line: the row's icon and label.
+// Inside a section (typed straight into the field) the section header already says it, so the sheet's own title line is left out.
+export const InlineContext = createContext(false)
 export const SheetHead = ({ icon: Icon, children }) => (
-  <div className="mb-3 flex items-center gap-2.5 px-0.5 text-white">
+  useContext(InlineContext) ? null : <div className="mb-3 flex items-center gap-2.5 px-0.5 text-white">
     <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-brand"><Icon width="19" height="19" /></span>
     <h2 className="m-0 font-display text-lg font-semibold">{children}</h2>
   </div>
