@@ -597,3 +597,15 @@
 }
 .search-sheet-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .top-drop-row.is-current { background: hsl(var(--brand) / 0.12); color: hsl(var(--brand)); }
+
+/* iOS Safari zooms the whole page in when a text field smaller than 16px gets focus, and the zoom stays after the Edit
+   screen closes or the page changes. The rule in @layer base above loses to Tailwind's text-xs / text-sm / text-[12.5px]
+   on some fields, so this one is unlayered (unlayered CSS beats every @layer). Phones and tablets only; desktop unchanged.
+   No maximum-scale on the viewport: that would stop pinch-zoom on Android. */
+@media (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+  select,
+  textarea {
+    font-size: 16px !important; /* beats a Tailwind text-xs / text-sm class on the field (0,1,0) */
+  }
+}
