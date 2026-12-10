@@ -30,6 +30,7 @@ import Claim from './pages/tix/Claim'
 import PayPage from './pages/tix/PayPage'
 import Door from './pages/tix/Door'
 import { PayLinkList, PayLinkNew, PayLinkDetail } from './pages/tix/PayLinks'
+import PartyRequests from './pages/tix/PartyRequests'
 
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
@@ -90,6 +91,7 @@ export default function App() {
         <Route path="/pay/:slug" element={<PayPage />} />
         <Route path="/door/:id" element={<RequireAuth title="Sign in" blurb=""><Door /></RequireAuth>} />
         <Route path="/door/link/:linkId" element={<RequireAuth title="Sign in" blurb=""><Door /></RequireAuth>} />
+        <Route path="/admin/party-requests" element={<RequireAuth title="Sign in" blurb=""><PartyRequests /></RequireAuth>} />
         <Route path="/admin/pay-links" element={<RequireAuth title="Sign in" blurb=""><PayLinkList /></RequireAuth>} />
         <Route path="/admin/pay-links/new" element={<RequireAuth title="Sign in" blurb=""><PayLinkNew /></RequireAuth>} />
         <Route path="/admin/pay-links/:id" element={<RequireAuth title="Sign in" blurb=""><PayLinkDetail /></RequireAuth>} />
