@@ -43,6 +43,48 @@
       "schedule": "30 13 * * *"
     }
   ],
+  "redirects": [
+    {
+      "source": "/rentals",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/rentals/",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/about",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/about/",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/help",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/help/",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/events/:slug",
+      "destination": "/",
+      "statusCode": 301
+    },
+    {
+      "source": "/users/:id",
+      "destination": "/",
+      "statusCode": 301
+    }
+  ],
   "rewrites": [
     {
       "source": "/sitemap.xml",

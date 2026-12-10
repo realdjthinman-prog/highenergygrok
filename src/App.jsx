@@ -17,6 +17,7 @@ import MyEvents from './pages/MyEvents'
 import RequireAuth from './components/RequireAuth'
 import EventRecap from './pages/EventRecap'
 import MemorialView from './pages/MemorialView'
+import NotFound from './pages/NotFound'
 import EventCalendar from './pages/EventCalendar'
 import MyCalendar from './pages/MyCalendar'
 import ImportFlyers from './pages/ImportFlyers'
@@ -72,6 +73,7 @@ export default function App() {
         <Route path="/profile" element={<Profile />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />
         <Route path="/memorial/:id" element={<MemorialView />} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </AppShell>
   )
