@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import FloatSheet from '../FloatSheet'
 import { Stepper, GoldButton, GhostButton, evWhen } from './TixUi'
-import { TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon } from '../Icons'
+import { TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon } from '../Icons'
+import PartyRequest from './PartyRequest'
 import { book, getQuote, getMine, ticketErrorText } from '../../lib/ticketApi'
-import { heldCounts, pickerMax, initialPickerQty } from '../../lib/pickerQty'
+import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap } from '../../lib/pickerQty'
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
 import { accountPrefill } from '../../lib/rsvp'
 import { useAuth } from '../../lib/auth'
@@ -30,6 +31,7 @@ export default function TierPickerSheet({ ev, onClose }) {
   const [error, setError] = useState('')
   const [qty, setQty] = useState({})
   const [busy, setBusy] = useState('')
+  const [party, setParty] = useState(false)   // the party request (5+ guests) replaces the picker inside the same sheet
   const [held, setHeld] = useState(null)   // { total, byTier }: tickets the account already holds for this event; null while loading
   useEffect(() => {
     let live = true
@@ -38,7 +40,11 @@ export default function TierPickerSheet({ ev, onClose }) {
     else setHeld({ total: 0, byTier: {} })
     return () => { live = false }
   }, [ev.id, user])
-  const tiers = useMemo(() => (q?.tiers || []).map(t => ({ key: t.id, id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100 })), [q])
+  // cap per person: free 2, paid 10, reserve-only 2, or the creator's own "Per person" on the tier (read from the event's tiers)
+  const raw = useMemo(() => rawTierMap(ev.ticket_pricing_tiers), [ev.ticket_pricing_tiers])
+  const flags = { sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }
+  const tiers = useMemo(() => (q?.tiers || []).map(t => ({ key: t.id, id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100,
+    cap: perPersonCap({ tier: raw.get(t.id), dueCents: t.due_cents ?? (t.price_cents - (t.discount_cents || 0)), sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }) })), [q, raw])
   const plain = q && !tiers.length   // no tiers: one plain reservation with a guest count
   const cart = cartTotal(tiers, qty)
   const count = plain ? (qty.plain || 0) : cart.count
@@ -48,13 +54,16 @@ export default function TierPickerSheet({ ev, onClose }) {
   const door = payAtDoorQuote(q) && !canPay   // reserve-only: card checkout is off, guests pay at the door
   const heldTotal = held?.total || 0
   const max = pickerMax({ spotsLeft: q?.spots_left ?? null, heldTotal })   // more this account can add (10 per account, minus held; spots left)
+  const plainCap = perPersonCap({ dueCents: 0, ...flags })
+  const capLeft = (t) => Math.max(0, t.cap - (held?.byTier?.[t.key] || 0))   // more of this tier within its per-person cap, minus what they hold
+  const plainLeft = Math.max(0, plainCap - heldTotal)
   // Starting quantity, set once the quote and the held count are both in: no tiers / one tier -> 1, 2+ tiers -> all 0.
   const [started, setStarted] = useState(false)
   useEffect(() => {
     if (started || !q || !held) return
-    setQty(initialPickerQty(plain ? ['plain'] : tiers.map(t => t.key), max))
+    setQty(initialPickerQty(plain ? ['plain'] : tiers.map(t => t.key), plain ? Math.min(max, plainLeft) : tiers.length === 1 ? Math.min(max, capLeft(tiers[0])) : max))
     setStarted(true)
-  }, [started, q, held, plain, tiers, max])
+  }, [started, q, held, plain, tiers, max, plainLeft]) // eslint-disable-line react-hooks/exhaustive-deps
   const setOne = (k, n) => setQty(x => ({ ...x, [k]: n }))
   const go = async (mode) => {
     setBusy(mode); setError('')
@@ -70,23 +79,28 @@ export default function TierPickerSheet({ ev, onClose }) {
     setBusy('')
   }
   return (
-    <FloatSheet label="Tickets" onClose={onClose} testid="tier-picker">
-      <div className="pb-1">
+    <FloatSheet label={party ? 'Party request' : 'Tickets'} onClose={onClose} testid="tier-picker">
+      {party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
         <div className="mb-3 flex items-center gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><TicketIcon width="22" height="22" /></span>
-          <span className="min-w-0"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
+          <span className="min-w-0 flex-1"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
+          {q && user && <button type="button" onClick={() => setParty(true)} aria-label="Party of 5 or more" data-testid="picker-party" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-brand"><UsersIcon width="22" height="22" /></button>}
         </div>
         {(!q || !started) && !error && <div className="space-y-2" aria-busy="true"><div className="skeleton h-16" /><div className="skeleton h-16" /></div>}
         {started && plain && (
           <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
             <span className="flex flex-1 items-center gap-2 text-[17px] font-semibold">Guests<HeldBadge n={heldTotal} /></span>
-            <Stepper value={qty.plain || 0} onChange={n => setOne('plain', n)} max={max} label="guests" />
+            <span className="flex flex-col items-end">
+              <Stepper value={qty.plain || 0} onChange={n => setOne('plain', n)} max={Math.min(max, plainLeft)} label="guests" />
+              {(qty.plain || 0) >= Math.min(max, plainLeft) && plainLeft <= max && <span className="mt-0.5 pr-1 text-[11.5px] text-white/45" data-testid="picker-max">Max {plainCap}</span>}
+            </span>
           </div>
         )}
         <div className="space-y-2">
           {started && tiers.map(t => {
             const n = qty[t.key] || 0
             const has = t.price !== null && Number.isFinite(t.price)
+            const limit = Math.max(n, Math.min(n + max - count, capLeft(t)))   // the + stops at the tier's per-person cap, the account limit or the spots left
             return (
               <div key={t.key} className={`flex items-center gap-2 rounded-2xl px-4 py-3 ring-1 ${n ? 'bg-brand/[0.07] ring-brand/45' : 'bg-white/[0.05] ring-white/10'}`} data-testid="picker-tier">
                 <span className="min-w-0 flex-1">
@@ -99,7 +113,10 @@ export default function TierPickerSheet({ ev, onClose }) {
                     {t.discount > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(t.price * 100)}</s> · {usd(t.discount * 100)} off</span>}
                   </span>
                 )}
-                <Stepper value={n} onChange={v => setOne(t.key, Math.min(v, n + (max - count)))} max={Math.max(n, n + max - count)} label={t.name || 'tickets'} />
+                <span className="flex flex-col items-end">
+                  <Stepper value={n} onChange={v => setOne(t.key, Math.min(v, limit))} max={limit} label={t.name || 'tickets'} />
+                  {n >= limit && capLeft(t) <= n + max - count && <span className="mt-0.5 pr-1 text-[11.5px] text-white/45" data-testid="picker-max">Max {t.cap}</span>}
+                </span>
               </div>
             )
           })}
@@ -121,7 +138,7 @@ export default function TierPickerSheet({ ev, onClose }) {
         )}
         {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />Payment required at the door.</p>}
         {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
-      </div>
+      </div>}
     </FloatSheet>
   )
 }

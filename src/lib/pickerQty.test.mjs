@@ -31,13 +31,36 @@ const mine = { seats: [
   seat({ event: { id: 'other' } }),
   seat({ kind: 'link', event: null }),
 ] }
-assert.deepEqual(heldCounts(mine, E), { total: 3, byTier: { tga: 2, tvip: 1 } })
-assert.deepEqual(heldCounts({ seats: [] }, E), { total: 0, byTier: {} })
+assert.deepEqual(heldCounts(mine, E), { total: 3, byTier: { tga: 2, tvip: 1 }, plain: 0 })
+assert.deepEqual(heldCounts({ seats: [] }, E), { total: 0, byTier: {}, plain: 0 })
 // legacy fallback (no seats)
 assert.deepEqual(heldCounts({ reservations: [
   { event: { id: E }, party_size: 2, tier_id: 'tga', pay_status: null },
   { event: { id: E }, party_size: 1, tier_id: null, pay_status: 'paid' },
   { event: { id: E }, party_size: 3, pay_status: 'refunded' },
-] }, E), { total: 3, byTier: { tga: 2 } })
-assert.deepEqual(heldCounts(null, E), { total: 0, byTier: {} })
+] }, E), { total: 3, byTier: { tga: 2 }, plain: 1 })
+assert.deepEqual(heldCounts(null, E), { total: 0, byTier: {}, plain: 0 })
 console.log('pickerQty ok')
+
+// per-person caps (shared with the server: api/_lib/ticketMath.js, tested in api/_lib/ticketCaps.test.mjs)
+import { perPersonCap, rawTierMap } from './pickerQty.js'
+import { cleanTiers } from './tiers.js'
+assert.equal(perPersonCap({ dueCents: 0 }), 2)
+assert.equal(perPersonCap({ dueCents: 2000, sellTickets: true }), 10)
+assert.equal(perPersonCap({ dueCents: 2000, sellTickets: false, reservePayLater: true }), 2)
+assert.equal(perPersonCap({ tier: { max_per_person: 4 }, dueCents: 0 }), 4)
+// the tiers' own number comes from the event's raw tiers, by id (or i1, i2... when a tier has no id), as JSON text too
+const raw = [{ id: 'adm', max_per_person: 6 }, { name: 'GA' }]
+assert.equal(rawTierMap(raw).get('adm').max_per_person, 6)
+assert.equal(rawTierMap(raw).get('i2').name, 'GA')
+assert.equal(rawTierMap(JSON.stringify(raw)).get('adm').max_per_person, 6)
+assert.equal(rawTierMap('not json').size, 0)
+assert.equal(rawTierMap(null).size, 0)
+// the "Per person" number survives cleaning; nonsense does not
+assert.equal(cleanTiers([{ name: 'ADM', price: 20, max_per_person: '6' }])[0].max_per_person, 6)
+assert.equal('max_per_person' in cleanTiers([{ name: 'ADM', price: 20, max_per_person: 0 }])[0], false)
+assert.equal('max_per_person' in cleanTiers([{ name: 'ADM', price: 20 }])[0], false)
+// the stepper keeps one limit: the smallest of the account room, the cap room and the spots
+assert.equal(Math.min(pickerMax({ heldTotal: 1 }), Math.max(0, perPersonCap({ dueCents: 0 }) - 1)), 1, 'free: 2 cap, 1 held -> 1 more')
+assert.equal(Math.min(pickerMax({ heldTotal: 2 }), Math.max(0, perPersonCap({ dueCents: 0 }) - 2)), 0, 'free: at the cap')
+console.log('pickerQty caps ok')
