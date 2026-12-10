@@ -50,13 +50,13 @@ export function graphClient({ host = 'https://graph.facebook.com', version, toke
 
 // ── dry run fakes ──
 const fakeId = (s, n = 15) => String(BigInt('0x' + createHash('sha1').update(String(s)).digest('hex').slice(0, 12)) % (10n ** BigInt(n))).padStart(n, '9')
-export function dryGraph(seed) {
+export function dryGraph(seed, { posting = false } = {}) {
   return (method, path) => {
     const page = fakeId(`page:${seed}`), ig = fakeId(`ig:${seed}`, 17)
     if (path === 'oauth/access_token' || path === 'access_token' || path === 'refresh_access_token') return { access_token: `DRYTOKEN${fakeId(seed)}`, expires_in: 5184000 }
     if (path === 'me') return { id: fakeId(`me:${seed}`), name: 'Dry Run', user_id: ig, username: 'dry_run_ig' }
     if (path === 'debug_token') return { data: { data_access_expires_at: Math.floor(Date.now() / 1000) + 90 * 86400 } }
-    if (path === 'me/permissions') return { data: ['pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'instagram_basic'].map(p => ({ permission: p, status: 'granted' })) }
+    if (path === 'me/permissions') return { data: ['pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'instagram_basic', ...(posting ? ['pages_manage_posts', 'instagram_content_publish'] : [])].map(p => ({ permission: p, status: 'granted' })) }
     if (path === 'me/accounts') return { data: [{ id: page, name: 'Dry Run Page', access_token: `DRYPAGE${page}`, tasks: ['CREATE_CONTENT'], instagram_business_account: { id: ig, username: 'dry_run_ig', name: 'Dry Run IG' } }] }
     if (path.endsWith('/subscribed_apps')) return { success: true }
     const day = new Date(Date.now() - DAY_MS).toISOString()
@@ -123,8 +123,8 @@ async function listEdge(user, path, params, maxPages, note, where) {
 
 // ── OAuth exchanges ──
 // Facebook Login for Business -> { metaUserId, userToken, expiresAt, dataAccessExpiresAt, scopes, accounts: [{platform, account_id, ...token}] }
-export async function exchangeFacebook(code, cfg, { fetch: fetchImpl = fetch, dryRun = false, seed = 'x', now = () => Date.now() } = {}) {
-  const dry = dryRun ? dryGraph(seed) : undefined
+export async function exchangeFacebook(code, cfg, { fetch: fetchImpl = fetch, dryRun = false, seed = 'x', now = () => Date.now(), posting = false } = {}) {
+  const dry = dryRun ? dryGraph(seed, { posting }) : undefined
   const app = graphClient({ version: cfg.version, fetch: fetchImpl, dryRun, dry })
   const short = await app('GET', 'oauth/access_token', { client_id: cfg.appId, client_secret: cfg.appSecret, redirect_uri: cfg.redirectUri, code })
   if (!short?.access_token) throw new GraphError('meta_error', 'no access token from Facebook')

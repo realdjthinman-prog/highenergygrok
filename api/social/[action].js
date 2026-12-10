@@ -1,6 +1,6 @@
 // Admin social posting: one Vercel function for every /api/social/* action (Hobby allows 12 functions in total, so the
 // actions share one file; the URLs are the ones in docs/admin-social/API.md).
-//   GET  /api/social/meta-status          admin   Meta env + read-only Graph check (never returns the token)
+//   GET  /api/social/meta-status          admin   Meta env + read-only Graph check + posting targets (never returns a token)
 //   POST /api/social/caption              admin   { event_ids, include_hashtags } -> { caption } (flyer fields only)
 //   POST /api/social/preview              admin   { event_ids, sizes } -> slide URLs in R2 (composed when missing)
 //   GET  /api/social/slide?event_id=&size= admin  302 to the slide in R2
@@ -9,7 +9,9 @@
 //   GET  /api/social/tick                 cron    Authorization: Bearer CRON_SECRET (vercel.json, daily 14:00 UTC = 9 AM Detroit; Hobby plan allows daily crons only)
 // Admin = a signed-in Supabase user for whom he_is_admin() is true (app_admins). Every RPC re-checks that in the DB.
 // The service role key is used only for the service RPCs (post_begin / claim / finish / roundup / stuck).
-// Env (server only): SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET, META_* (see api/_lib/meta.js), R2_* (api/_lib/r2.js),
+// Where posts go: the accounts admins picked at /admin/social (connected through the site's Facebook login; Page tokens sealed
+// with META_IMPORT_TOKEN_KEY, see api/_lib/socialTargets.js), else the legacy env ids below.
+// Env (server only): SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET, META_IMPORT_TOKEN_KEY, META_* (see api/_lib/meta.js), R2_* (api/_lib/r2.js),
 // PUBLIC_SITE_ORIGIN (caption links), META_DRY_RUN=1 (log Graph calls; nothing is posted). No secret is logged.
 import { timingSafeEqual } from 'node:crypto'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
@@ -17,6 +19,8 @@ import { r2Config, makeR2 } from '../_lib/r2.js'
 import { createGraph, metaEnv, metaStatus, redact } from '../_lib/meta.js'
 import { ensureSlide, SIZES } from '../_lib/socialImage.js'
 import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from '../../src/lib/socialCaption.js'
+import { importEnv, openToken } from '../_lib/socialImport.js'
+import { resolveTargets, tokenFor, summarize } from '../_lib/socialTargets.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PLATFORMS = ['facebook', 'instagram']
@@ -42,7 +46,7 @@ function makeRpc(key, fetchImpl, asUser = false) {
     })
     const text = await r.text()
     let json = null; try { json = text ? JSON.parse(text) : null } catch { /* not json */ }
-    if (!r.ok) throw rpcError(fn, r.status, json)
+    if (!r.ok) { const e = rpcError(fn, r.status, json); e.upstreamStatus = r.status; throw e }
     return json
   }
 }
@@ -72,7 +76,7 @@ function ctxFor(deps) {
   const meta = metaEnv(env)
   const origin = String(env.PUBLIC_SITE_ORIGIN || DEFAULT_SITE_ORIGIN).replace(/\/+$/, '')
   const now = deps.now || (() => Date.now())
-  return { env, fetch: fetchImpl, log, r2, meta, origin, now, sleep: deps.sleep, graphFactory: deps.graph || createGraph,
+  return { env, fetch: fetchImpl, log, r2, meta, origin, now, sleep: deps.sleep, graphFactory: deps.graph || createGraph, tokenKey: importEnv(env).tokenKey,
            svc: env.SUPABASE_SERVICE_ROLE_KEY ? makeRpc(env.SUPABASE_SERVICE_ROLE_KEY, fetchImpl) : null }
 }
 
@@ -101,6 +105,9 @@ async function slidesFor(cards, ctx, size = 'feed') {
 
 // Publish one claimed social_posts row and ALWAYS record the outcome with social_post_finish. If finish itself fails the
 // row stays "posting" and social_posts_mark_stuck later fails it: a claimed row is never re-posted automatically.
+// Where it goes (api/_lib/socialTargets.js resolveTargets): the posting targets an admin picked at /admin/social (Pages / IG
+// accounts connected through the site's Facebook login, each posted with its own stored Page token), else the env config
+// (META_PAGE_ID / META_IG_BUSINESS_ID + META_SYSTEM_USER_TOKEN), else META_DRY_RUN placeholders.
 export async function publishOne({ post, set, events }, ctx, { fromTick = false, deadline = ctx.now() + BUDGET_MS } = {}) {
   const svc = needSvc(ctx)
   const calls = []
@@ -115,15 +122,21 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
     caption = captionForSet(set, events, { origin: ctx.origin })
     const problem = captionProblem(caption, post.platform)
     if (problem) throw new ApiError(400, 'validation', problem.replace(/^validation: /, ''))
-    if (!ctx.meta.configured && !ctx.meta.dryRun) throw new ApiError(503, 'meta_not_configured', `Meta is not set up (missing ${ctx.meta.missing.join(', ')})`)
+    const plan = resolveTargets(post.platform, await loadTargetRows(ctx, post.platform), ctx.meta, { now: ctx.now() })
+    if (plan.error) {
+      const envHint = ctx.meta.missing.length ? ` Or set ${ctx.meta.missing.join(', ')} in Vercel.` : ''
+      throw new ApiError(503, plan.error.code, `${plan.error.message}${envHint}`)
+    }
+    if (plan.source === 'connections') return await publishToTargets({ post, events, caption, plan, fromTick, deadline, finish, calls }, ctx)
+    const target = plan.targets[0]
     const imageUrls = await slidesFor(events, ctx, 'feed')
     const graph = ctx.graphFactory({ version: ctx.meta.version, token: ctx.meta.token, fetch: ctx.fetch, dryRun: ctx.meta.dryRun, sleep: ctx.sleep, now: ctx.now,
       log: (l) => { calls.push(l); if (ctx.meta.dryRun) ctx.log({ dry_run_call: l, post_id: post.id }) } })
     const left = deadline - ctx.now()
     if (left < 8000) { await finish(false, { error: 'deferred: out of time in this run', requeue: fromTick }); return { id: post.id, platform: post.platform, status: fromTick ? 'scheduled' : 'failed', error: 'deferred' } }
     const r = post.platform === 'facebook'
-      ? await graph.postFacebook({ pageId: ctx.meta.pageId || 'DRY_PAGE', imageUrls, caption })
-      : await graph.postInstagram({ igId: ctx.meta.igId || 'DRY_IG', imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+      ? await graph.postFacebook({ pageId: target.account_id, imageUrls, caption })
+      : await graph.postInstagram({ igId: target.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
     if (ctx.meta.dryRun) {
       const fin = await finish(false, { error: 'dry_run: META_DRY_RUN=1, nothing was posted' })
       return { id: post.id, platform: post.platform, status: 'failed', error: 'dry_run', dry_run: true, calls, set_status: fin?.set_status }
@@ -146,12 +159,95 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
   }
 }
 
+// Enabled posting targets for a platform (sealed tokens included; service role). null = the RPC is not deployed yet
+// (migration 20261231200000 not applied): posting then behaves exactly as before (env config).
+async function loadTargetRows(ctx, platform) {
+  if (!ctx.svc) return null
+  try { return await ctx.svc('social_post_targets_for', { p_platform: platform }) } catch (e) {
+    if (e?.upstreamStatus === 404) return null
+    throw e
+  }
+}
+
+// One Graph post per picked account, each with that account's own Page token. Every account is booked in
+// social_post_deliveries first, so a set is never posted twice to the same account (a retry only does the ones that failed).
+async function publishToTargets({ post, events, caption, plan, fromTick, deadline, finish, calls }, ctx) {
+  const svc = needSvc(ctx)
+  const dry = ctx.meta.dryRun
+  const imageUrls = await slidesFor(events, ctx, 'feed')
+  const results = []
+  for (const t of plan.targets) {
+    const base = { label: t.label, connection_id: t.connection_id, account_id: t.account_id }
+    if (t.problem) { results.push({ ...base, status: 'failed', code: t.problem.code, error: t.problem.message }); continue }
+    const left = deadline - ctx.now()
+    if (left < 8000) { results.push({ ...base, status: 'failed', code: 'deferred', error: 'out of time in this run; post again to finish this account' }); continue }
+    let delivery = null
+    if (!dry) {
+      delivery = await svc('social_post_delivery_begin', { p_post_id: post.id, p_connection_id: t.connection_id, p_account_id: t.account_id, p_label: t.label })
+      if (delivery?.skip) {
+        results.push(delivery.status === 'posted'
+          ? { ...base, status: 'skipped', external_id: delivery.external_id ?? null, permalink: delivery.permalink ?? null }
+          : { ...base, status: 'failed', code: 'in_progress', error: 'an earlier attempt for this account did not finish; check the Page before posting again' })
+        continue
+      }
+    }
+    let token = ''
+    const done = async (ok, extra) => {
+      if (!delivery?.id) return
+      const args = { p_id: delivery.id, p_ok: ok, p_external_id: extra.external_id ?? null, p_permalink: extra.permalink ?? null, p_error: extra.error ?? null }
+      try { await svc('social_post_delivery_finish', args) } catch { try { await svc('social_post_delivery_finish', args) } catch (f) { ctx.log({ delivery_finish_failed: delivery.id, error: redact(String(f?.message || f), token).slice(0, 200) }) } }
+    }
+    try {
+      token = tokenFor(t, { meta: ctx.meta, tokenKey: ctx.tokenKey, openToken })
+      const graph = ctx.graphFactory({ version: ctx.meta.version, token, fetch: ctx.fetch, dryRun: dry, sleep: ctx.sleep, now: ctx.now,
+        log: (l) => { calls.push({ target: t.label, ...l }); if (dry) ctx.log({ dry_run_call: l, post_id: post.id, target: t.label }) } })
+      const r = post.platform === 'facebook'
+        ? await graph.postFacebook({ pageId: t.account_id, imageUrls, caption })
+        : await graph.postInstagram({ igId: t.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+      if (dry) { results.push({ ...base, status: 'dry_run' }); continue }
+      await done(true, r)
+      results.push({ ...base, status: 'posted', external_id: r.external_id, permalink: r.permalink })
+    } catch (e) {
+      let code = e?.code || 'error'
+      let msg = redact(String(e?.message || e), token).replace(/^[a-z_]+:\s*/, '').slice(0, 300)
+      if (code === 'meta_invalid') { code = 'reconnect_for_posting'; msg = `Meta refused this account's token (${msg}). Reconnect with posting permission under Admin → Posting accounts.` }
+      await done(false, { error: `${code}: ${msg}` })
+      results.push({ ...base, status: 'failed', code, error: msg })
+    }
+  }
+  const pub = results.map(({ connection_id, account_id, label, status, external_id, permalink, code, error }) => ({ connection_id, account_id, label, status,
+    ...(external_id ? { external_id } : {}), ...(permalink ? { permalink } : {}), ...(code ? { code } : {}), ...(error ? { error } : {}) }))
+  if (dry) {
+    const fin = await finish(false, { error: 'dry_run: META_DRY_RUN=1, nothing was posted' })
+    return { id: post.id, platform: post.platform, status: 'failed', error: 'dry_run', dry_run: true, calls, targets: pub, set_status: fin?.set_status }
+  }
+  const sum = summarize(results)
+  if (sum.ok) {
+    let fin = null
+    try { fin = await finish(true, sum) } catch { try { fin = await finish(true, sum) } catch (f) { ctx.log({ finish_failed: post.id, error: redact(String(f?.message || f)).slice(0, 200) }) } }
+    return { id: post.id, platform: post.platform, status: 'posted', external_id: sum.external_id, permalink: sum.permalink, targets: pub, set_status: fin?.set_status,
+             ...(fin ? {} : { warning: 'posted, but the result could not be saved' }) }
+  }
+  // Some or all accounts failed. Accounts that did post are booked, so the row can fail safely: posting again only retries the rest.
+  const requeue = fromTick && sum.rateLimitedOnly
+  ctx.log({ post_failed: post.id, platform: post.platform, error: sum.error })
+  let fin = null
+  try { fin = await finish(false, { error: sum.error, requeue }) } catch (f) { ctx.log({ finish_failed: post.id, error: redact(String(f?.message || f)).slice(0, 200) }) }
+  return { id: post.id, platform: post.platform, status: requeue ? 'scheduled' : 'failed', error: sum.error, targets: pub, set_status: fin?.set_status }
+}
+
 const actions = {
   async 'meta-status'(req, ctx) {
     if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
-    await requireAdmin(req, ctx)
+    const { rpc } = await requireAdmin(req, ctx)
     const s = await metaStatus(ctx.env, { fetch: ctx.fetch })
-    return { ...s, r2: { configured: !!ctx.r2 } }
+    // Posting targets picked at /admin/social (no tokens). null = migration 20261231200000 not applied yet.
+    const targets = await rpc('social_post_target_list').catch(() => null)
+    const picked = Array.isArray(targets) ? targets.filter(t => t.enabled) : []
+    return { ...s, r2: { configured: !!ctx.r2 },
+             posting: { source: picked.length ? 'connections' : s.configured ? 'env' : s.dry_run ? 'dry' : 'none',
+                        targets: Array.isArray(targets) ? targets : null, ready: picked.filter(t => t.can_post).length,
+                        needs_reconnect: picked.filter(t => !t.can_post).length } }
   },
 
   async caption(req, ctx) {
