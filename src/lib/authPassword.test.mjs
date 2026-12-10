@@ -15,17 +15,17 @@ const signInSrc = readFileSync(join(root, 'src/components/SignInPanel.jsx'), 'ut
 const resetSrc = readFileSync(join(root, 'src/pages/ResetPassword.jsx'), 'utf8')
 const supabaseSrc = readFileSync(join(root, 'src/lib/supabase.js'), 'utf8')
 
-assert.equal(MIN_PASSWORD_LENGTH, 6)
+assert.equal(MIN_PASSWORD_LENGTH, 8) // matches Supabase Auth: min 8, lower + upper + digit
 assert.equal(AUTH_OAUTH_ENABLED, false)
 
 assert.deepEqual(emailFieldProps, {
   id: 'email', name: 'email', type: 'email', autoComplete: 'username', inputMode: 'email',
 })
 assert.deepEqual(passwordFieldProps('current'), {
-  id: 'password', name: 'password', type: 'password', autoComplete: 'current-password', minLength: 6,
+  id: 'password', name: 'password', type: 'password', autoComplete: 'current-password',
 })
 assert.deepEqual(passwordFieldProps('new'), {
-  id: 'password', name: 'password', type: 'password', autoComplete: 'new-password', minLength: 6,
+  id: 'password', name: 'password', type: 'password', autoComplete: 'new-password', minLength: 8,
 })
 
 // Sign-in form uses the password-manager attributes and signInWithPassword.
@@ -55,7 +55,7 @@ assert.match(supabaseSrc, /detectSessionInUrl:\s*true/)
 assert.equal(friendlyAuthError({ message: 'Invalid login credentials' }), 'Wrong email or password.')
 assert.match(friendlyAuthError({ message: 'Email not confirmed' }), /confirm/i)
 assert.match(friendlyAuthError({ message: 'User already registered' }), /already exists/i)
-assert.match(friendlyAuthError({ message: 'Password should be at least 6 characters' }), /at least 6/)
+assert.match(friendlyAuthError({ message: 'Password should be at least 6 characters' }), /doesn’t meet the requirements/)
 assert.equal(authRedirectUrl('https://example.com', '/profile'), 'https://example.com/signin?next=%2Fprofile')
 
 assert.equal(recoveryReady({ hashError: 'expired' }), 'error')
@@ -92,15 +92,15 @@ await assert.rejects(
   const client = mockClient({
     signUp: async (args) => { called = args; return { data: { user: { identities: [{}] }, session: null } } },
   })
-  const result = await signUpWithPassword(client, 'new@example.com', 'secret1', 'https://preview.example/')
+  const result = await signUpWithPassword(client, 'new@example.com', 'Secret12', 'https://preview.example/')
   assert.equal(result.needsEmailConfirm, true)
   assert.equal(called.email, 'new@example.com')
-  assert.equal(called.password, 'secret1')
+  assert.equal(called.password, 'Secret12')
   assert.equal(called.options.emailRedirectTo, 'https://preview.example/signin')
 }
-await assert.rejects(() => signUpWithPassword(mockClient(), 'a@b.co', '123'), /at least 6/)
+await assert.rejects(() => signUpWithPassword(mockClient(), 'a@b.co', '123'), /needs at least 8 characters, a lowercase letter and an uppercase letter/)
 await assert.rejects(
-  () => signUpWithPassword(mockClient({ signUp: async () => ({ data: { user: { identities: [] }, session: null } }) }), 'a@b.co', 'secret1', 'https://x'),
+  () => signUpWithPassword(mockClient({ signUp: async () => ({ data: { user: { identities: [] }, session: null } }) }), 'a@b.co', 'Secret12', 'https://x'),
   /already exists/,
 )
 
@@ -118,9 +118,9 @@ await assert.rejects(
 
 {
   let called
-  await updatePassword(mockClient({ updateUser: async (args) => { called = args; return {} } }), 'new-secret')
-  assert.deepEqual(called, { password: 'new-secret' })
+  await updatePassword(mockClient({ updateUser: async (args) => { called = args; return {} } }), 'NewSecret1')
+  assert.deepEqual(called, { password: 'NewSecret1' })
 }
-await assert.rejects(() => updatePassword(mockClient(), 'short'), /at least 6/)
+await assert.rejects(() => updatePassword(mockClient(), 'short'), /needs at least 8 characters, an uppercase letter and a number/)
 
 console.log('authPassword.test.mjs ok')

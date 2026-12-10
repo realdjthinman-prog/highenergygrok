@@ -32,7 +32,7 @@ const client = (calls) => ({ auth: {
   const c = {}
   await signInWithPassword(client(c), 'a@b.co', 'secret1', 'T1')
   assert.deepEqual(c.in, { email: 'a@b.co', password: 'secret1', options: { captchaToken: 'T1' } })
-  await signUpWithPassword(client(c), 'a@b.co', 'secret1', 'https://x.app', undefined, 'T2')
+  await signUpWithPassword(client(c), 'a@b.co', 'Secret12', 'https://x.app', undefined, 'T2')
   assert.equal(c.up.options.captchaToken, 'T2'); assert.equal(c.up.options.emailRedirectTo, 'https://x.app/signin')
   await requestPasswordReset(client(c), 'a@b.co', 'https://x.app', 'T3')
   assert.deepEqual(c.reset, { e: 'a@b.co', o: { redirectTo: 'https://x.app/reset-password', captchaToken: 'T3' } })
@@ -42,7 +42,7 @@ const client = (calls) => ({ auth: {
   const c = {}
   await signInWithPassword(client(c), 'a@b.co', 'secret1')
   assert.deepEqual(c.in, { email: 'a@b.co', password: 'secret1' })
-  await signUpWithPassword(client(c), 'a@b.co', 'secret1', 'https://x.app')
+  await signUpWithPassword(client(c), 'a@b.co', 'Secret12', 'https://x.app')
   assert.equal('captchaToken' in c.up.options, false)
   await requestPasswordReset(client(c), 'a@b.co', 'https://x.app')
   assert.deepEqual(c.reset.o, { redirectTo: 'https://x.app/reset-password' })
