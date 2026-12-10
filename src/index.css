@@ -609,3 +609,8 @@
     font-size: 16px !important; /* beats a Tailwind text-xs / text-sm class on the field (0,1,0) */
   }
 }
+
+/* Phone events screen: no rubber-band bounce of the card scroller when a scroll reaches its top or bottom. On iPhone the
+   bounce carried the flyer past the top and sprang it back, which read as a jump ("when I scroll all the way up, the
+   flyer jumps"). Pull-to-refresh is our own touch handler (it calls preventDefault), so it still works. */
+.card-scroll { overscroll-behavior: none; }
