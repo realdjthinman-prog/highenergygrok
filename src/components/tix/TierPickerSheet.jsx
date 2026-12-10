@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import FloatSheet from '../FloatSheet'
 import { Stepper, GoldButton, GhostButton, evWhen } from './TixUi'
-import { TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon } from '../Icons'
+import { TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon } from '../Icons'
 import PartyRequest from './PartyRequest'
 import SoldOutChip from '../SoldOutChip'
 import { book, getQuote, getMine, ticketErrorText } from '../../lib/ticketApi'
@@ -22,6 +22,31 @@ function HeldBadge({ n, className = '' }) {
   )
 }
 
+// After a successful Reserve: the confirmation, in the reserve sheet's earlier confirmed look (gold check, event name in display type, chips).
+// OK, a tap outside or waiting a few seconds closes the sheet and leaves the guest on the event they came from.
+export const CONFIRM_AUTO_CLOSE_MS = 5000
+function ReservedConfirmation({ ev, guests, doorNote, onOk }) {
+  const ok = useRef(onOk)
+  ok.current = onOk
+  useEffect(() => {
+    const t = setTimeout(() => ok.current?.(), CONFIRM_AUTO_CLOSE_MS)
+    return () => clearTimeout(t)
+  }, [])
+  const chip = 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-semibold'
+  return (
+    <div className="flex flex-col items-center pb-1 pt-2 text-center" role="status" data-testid="reserved-confirmation">
+      <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-primary text-[#17120a]" aria-hidden="true"><CheckIcon width="26" height="26" /></span>
+      <h2 className="font-display text-[24px] font-bold uppercase tracking-wide text-white" data-testid="reserved-title">Reserved</h2>
+      <p className="mt-1 max-w-full break-words font-display text-[17px] font-semibold uppercase leading-tight text-primary" data-testid="reserved-event">{ev.title}</p>
+      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+        <span className={`${chip} border-white/15 bg-white/5 text-white/90`} aria-label={guests === 1 ? '1 guest' : `${guests} guests`} data-testid="reserved-guests"><UserIcon width="16" height="16" />{guests === 1 ? '1 guest' : `${guests} guests`}</span>
+        {doorNote && <span className={`${chip} border-primary/40 bg-primary/15 text-primary`} data-testid="reserved-door"><ClockIcon width="15" height="15" />{doorNote}</span>}
+      </div>
+      <div className="mt-5 w-full"><GoldButton onClick={onOk} data-testid="reserved-ok" className="!text-[16px]">OK</GoldButton></div>
+    </div>
+  )
+}
+
 // The guest's picker (tix-02): pick tiers and quantities, then Pay now or Reserve. The per-tier discount applies to both (user,
 // 2026-12-09), so each tier shows ONE price, with the printed price crossed out beside it. Reserve = pay later, any time before or at the
 // door (no pay-by date). Only real tier data: a tier the server quotes without a price isn't sold here. Prices come from `quote`;
@@ -35,6 +60,7 @@ export default function TierPickerSheet({ ev, onClose }) {
   const [busy, setBusy] = useState('')
   const [party, setParty] = useState(false)   // the party request (5+ guests) replaces the picker inside the same sheet
   const [held, setHeld] = useState(null)   // { total, byTier }: tickets the account already holds for this event; null while loading
+  const [confirmed, setConfirmed] = useState(null)   // { guests, doorNote } after a successful Reserve: the confirmation replaces the picker in the same sheet
   useEffect(() => {
     let live = true
     getQuote(ev.id).then(r => { if (live) setQ(r) }, e => { if (live) setError(ticketErrorText(e)) })
@@ -77,7 +103,14 @@ export default function TierPickerSheet({ ev, onClose }) {
       const items = plain ? [{ tier_id: null, qty: qty.plain || 1 }] : cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
       const out = await book({ eventId: ev.id, mode, items, name: who.name || undefined, email: who.email || undefined })
       if (out.checkout_url) { window.location.assign(out.checkout_url); return }
-      showToast({ text: mode === 'reserve' ? (door ? `Reserved · pay ${usd(cart.net)} at the door` : 'Reserved · pay any time before or at the door') : 'You’re in', ms: 3500 })
+      if (mode === 'reserve') {
+        // Reserve: the confirmation shows in this sheet, over the event (like the earlier reserve sheet); closing it leaves the guest on the event.
+        // The reservation stays in My Tickets.
+        setConfirmed({ guests: count, doorNote: door && cart.net > 0 ? `${usd(cart.net)} at the door` : '' })
+        setBusy('')
+        return
+      }
+      showToast({ text: 'You’re in', ms: 3500 })
       onClose()
       nav(out.ticket_path || '/tickets')
     } catch (e) {
@@ -87,8 +120,8 @@ export default function TierPickerSheet({ ev, onClose }) {
     setBusy('')
   }
   return (
-    <FloatSheet label={party ? 'Party request' : 'Tickets'} onClose={onClose} testid="tier-picker">
-      {party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
+    <FloatSheet label={confirmed ? 'Reserved' : party ? 'Party request' : 'Tickets'} onClose={onClose} testid={confirmed ? 'reserve-confirmed' : 'tier-picker'}>
+      {(close) => (confirmed ? <ReservedConfirmation ev={ev} guests={confirmed.guests} doorNote={confirmed.doorNote} onOk={close} /> : party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
         <div className="mb-3 flex items-center gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><TicketIcon width="22" height="22" /></span>
           <span className="min-w-0 flex-1"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
@@ -143,14 +176,14 @@ export default function TierPickerSheet({ ev, onClose }) {
           <div className="mt-3 flex gap-2.5">
             {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
             {canReserve && (door
-              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">RSVP</GoldButton>
-              : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'RSVP'}</GhostButton>)}
+              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
+              : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
           </div>
         )}
         {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />{usd(cart.net)} at the door</p>}
-        {door && canReserve && <p className="mt-3 text-center text-[11px] leading-snug text-white/35" data-testid="picker-fine">No obligation to buy. People who RSVP may get door deals.</p>}
+        {door && canReserve && <p className="mt-3 text-center text-[11px] leading-snug text-white/35" data-testid="picker-fine">No obligation to buy. Reserving may get you door deals.</p>}
         {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
-      </div>}
+      </div>)}
     </FloatSheet>
   )
 }
