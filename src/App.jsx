@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Routes, Route, Navigate, useParams } from 'react-router-dom'
+import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom'
+import { focusTarget } from './lib/shareSource'
 import { supabase } from './lib/supabase'
 import { resolveEventId } from './lib/eventMerge'
 import { useCanonical } from './lib/canonical'
@@ -36,11 +37,13 @@ import PartyRequests from './pages/tix/PartyRequests'
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
   const { id } = useParams()
+  const location = useLocation()
   const [to, setTo] = useState(null)
   // a merged duplicate's old link goes to the event it was merged into
   useEffect(() => { let live = true; resolveEventId(id, (fn, args) => supabase.rpc(fn, args)).then(r => { if (live) setTo(r) }); return () => { live = false } }, [id])
   if (to === null) return null
-  return <Navigate to={`/?focus=${encodeURIComponent(to)}`} replace />
+  // ?src=story / ?src=qr (Story cards, QR codes) rides along so the source can be counted later
+  return <Navigate to={focusTarget(to, location.search)} replace />
 }
 
 // Old-site event address /events/<slug> (the server redirects it; this covers an installed app that answers offline-first).
