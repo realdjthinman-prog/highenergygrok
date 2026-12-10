@@ -33,6 +33,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // follow-alert pushes: the push / notificationclick handlers (public/push-sw.js)
+        importScripts: ['/push-sw.js'],
         // App shell only. Fonts: precache the latin subset (the other unicode-range subsets load online if ever needed).
         globPatterns: ['**/*.{js,css,html,png,svg}', '**/*latin-wght-normal*.woff2'],
         globIgnores: ['**/icon-maskable-512.png', '**/og-default.png'],
