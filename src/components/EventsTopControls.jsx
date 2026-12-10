@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import SearchSheet from './SearchSheet'
 import DateChips from './DateChips'
 import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventSearch'
 import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon, CalendarCheckIcon } from './Icons'
@@ -31,6 +32,7 @@ export function MenuPanel({ onClosed, buttonRef }) {
   const panel = useRef(null)
   const { isAdmin } = useAuth()
   const admin = isAdmin && engineOn()
+  const { pathname } = useLocation()
   useEffect(() => {
     const id = requestAnimationFrame(() => panel.current?.querySelector('a')?.focus({ preventScroll: true }))
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close() } }
@@ -44,7 +46,7 @@ export function MenuPanel({ onClosed, buttonRef }) {
       <nav ref={panel} aria-label="Menu" id="events-menu" data-testid="menu-panel" className={`top-drop top-drop-right ${closing ? 'is-closing' : ''}`}>
         {MENU_ITEMS.map((it, i) => (
           <Link key={it.id} to={it.to} onClick={close} data-testid={`menu-${it.id}`} style={{ '--i': i }}
-            className={`top-drop-row ${it.accent ? 'is-accent' : ''}`}>
+            aria-current={pathname === it.to ? 'page' : undefined} className={`top-drop-row ${it.accent ? 'is-accent' : ''} ${pathname === it.to ? 'is-current' : ''}`}>
             <span className="top-drop-ico"><it.Icon width="20" height="20" /></span>
             <span className="text-[15px] font-semibold">{it.label}</span>
           </Link>
@@ -53,7 +55,7 @@ export function MenuPanel({ onClosed, buttonRef }) {
           <>
             <div className="mx-3 mt-1.5 flex items-center gap-1.5 border-t border-white/10 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-wide text-white/40" data-testid="menu-admin"><ShieldIcon width="13" height="13" />Admin</div>
             {ADMIN_MENU_ITEMS.map((it, i) => (
-              <Link key={it.id} to={it.to} onClick={close} data-testid={`menu-${it.id}`} style={{ '--i': MENU_ITEMS.length + i }} className="top-drop-row">
+              <Link key={it.id} to={it.to} onClick={close} data-testid={`menu-${it.id}`} style={{ '--i': MENU_ITEMS.length + i }} aria-current={pathname === it.to ? 'page' : undefined} className={`top-drop-row ${pathname === it.to ? 'is-current' : ''}`}>
                 <span className="top-drop-ico"><it.Icon width="20" height="20" /></span>
                 <span className="text-[15px] font-semibold">{it.label}</span>
               </Link>
@@ -122,22 +124,20 @@ export default function EventsTopControls() {
 // events screen with search open; ?hdr=menu hides it for the menu-only variant.
 export function PageTopControls() {
   const [menuOpen, setMenuOpen] = useState(false)
-  const nav = useNavigate()
+  const [searchOpen, setSearchOpen] = useState(false)
   const menuBtn = useRef(null)
-  const menuOnly = /[?&]hdr=menu\b/.test(window.location.search)
   return (
-    <div className={`events-top-controls page-top-controls pointer-events-none md:hidden ${menuOpen ? 'is-open' : ''} ${menuOnly ? 'justify-end' : ''}`} data-testid="page-top-controls">
-      {!menuOnly && (
-        <button type="button" onClick={() => { openSearch(); nav('/') }} aria-label="Search events, venues, performers" data-testid="search-open" className="glass-btn pointer-events-auto">
-          <span className="glass-round"><SearchIcon width="18" height="18" /></span>
-        </button>
-      )}
+    <div className={`events-top-controls page-top-controls pointer-events-none md:hidden ${menuOpen ? 'is-open' : ''}`} data-testid="page-top-controls">
+      <button type="button" onClick={() => { setMenuOpen(false); setSearchOpen(true) }} aria-label="Search events, venues, performers" data-testid="search-open" className="glass-btn pointer-events-auto">
+        <span className="glass-round"><SearchIcon width="18" height="18" /></span>
+      </button>
       <div className="relative">
         <button ref={menuBtn} type="button" onClick={() => setMenuOpen(o => !o)} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'events-menu' : undefined} aria-label="Menu" data-testid="menu-open" className="glass-btn pointer-events-auto">
           <span className="glass-round"><MenuIcon width="18" height="18" /></span>
         </button>
         {menuOpen && <div className="pointer-events-auto"><MenuPanel buttonRef={menuBtn} onClosed={() => setMenuOpen(false)} /></div>}
       </div>
+      {searchOpen && <div className="pointer-events-auto"><SearchSheet onClose={() => setSearchOpen(false)} /></div>}
     </div>
   )
 }
