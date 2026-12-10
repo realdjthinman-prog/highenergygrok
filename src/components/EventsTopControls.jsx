@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import DateChips from './DateChips'
 import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventSearch'
-import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon } from './Icons'
+import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon, CalendarCheckIcon } from './Icons'
 import { useAuth } from '../lib/auth'
 import { engineOn } from '../lib/ticketApi'
 import { useExit } from './FloatSheet'
@@ -17,6 +17,7 @@ export const MENU_ITEMS = [
   { to: '/', label: 'Events', Icon: EventsIcon, id: 'events' },
   { to: '/calendar', label: 'Calendar', Icon: CalendarIcon, id: 'calendar' },
   { to: '/tickets', label: 'My Tickets', Icon: TicketIcon, id: 'tickets' },
+  { to: '/me/calendar', label: 'My calendar', Icon: CalendarCheckIcon, id: 'my-calendar' },
   { to: '/profile', label: 'Profile', Icon: UserIcon, id: 'profile' },
   { to: '/create', label: 'Create', Icon: PlusIcon, id: 'create', accent: true },
 ]
@@ -25,7 +26,7 @@ export const ADMIN_MENU_ITEMS = [
   { to: '/admin/pay-links', label: 'Pay links', Icon: CoinIcon, id: 'pay-links' },
 ]
 
-function MenuPanel({ onClosed, buttonRef }) {
+export function MenuPanel({ onClosed, buttonRef }) {
   const [closing, close] = useExit(onClosed, 150)
   const panel = useRef(null)
   const { isAdmin } = useAuth()
@@ -109,6 +110,30 @@ export default function EventsTopControls() {
       <div className="relative">
         <button ref={menuBtn} type="button" onClick={toggleMenu} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'events-menu' : undefined} aria-label="Menu" data-testid="menu-open"
           className="glass-btn pointer-events-auto">
+          <span className="glass-round"><MenuIcon width="18" height="18" /></span>
+        </button>
+        {menuOpen && <div className="pointer-events-auto"><MenuPanel buttonRef={menuBtn} onClosed={() => setMenuOpen(false)} /></div>}
+      </div>
+    </div>
+  )
+}
+
+// Every other phone page (mockup): the same two glass buttons, fixed over the page's top corners. Search sends you to the
+// events screen with search open; ?hdr=menu hides it for the menu-only variant.
+export function PageTopControls() {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const nav = useNavigate()
+  const menuBtn = useRef(null)
+  const menuOnly = /[?&]hdr=menu\b/.test(window.location.search)
+  return (
+    <div className={`events-top-controls page-top-controls pointer-events-none md:hidden ${menuOpen ? 'is-open' : ''} ${menuOnly ? 'justify-end' : ''}`} data-testid="page-top-controls">
+      {!menuOnly && (
+        <button type="button" onClick={() => { openSearch(); nav('/') }} aria-label="Search events, venues, performers" data-testid="search-open" className="glass-btn pointer-events-auto">
+          <span className="glass-round"><SearchIcon width="18" height="18" /></span>
+        </button>
+      )}
+      <div className="relative">
+        <button ref={menuBtn} type="button" onClick={() => setMenuOpen(o => !o)} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'events-menu' : undefined} aria-label="Menu" data-testid="menu-open" className="glass-btn pointer-events-auto">
           <span className="glass-round"><MenuIcon width="18" height="18" /></span>
         </button>
         {menuOpen && <div className="pointer-events-auto"><MenuPanel buttonRef={menuBtn} onClosed={() => setMenuOpen(false)} /></div>}

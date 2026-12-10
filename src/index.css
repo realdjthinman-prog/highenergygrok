@@ -396,6 +396,7 @@
   align-items: center;
   justify-content: space-between;
 }
+.page-top-controls { position: fixed; top: env(safe-area-inset-top); }
 .glass-btn {
   display: flex;
   align-items: center;

@@ -13,6 +13,7 @@ import Toaster from './Toaster'
 import RolesMockBar from './RolesMockBar'
 import { SearchButton, SearchField } from './HeaderSearch'
 import { useEventSearch } from '../lib/eventSearch'
+import { PageTopControls } from './EventsTopControls'
 
 // Menu rule: the bottom bar is the app (universal features), the top bar is personal.
 // Bottom: Events, the Event calendar (every event, public), My Tickets, Profile. Create Event is not in the main menu
@@ -51,7 +52,7 @@ function TopBar() {
   const onEvents = pathname === '/'
   // Phones: the main events screen has no top bar (search and + float over the flyer, see EventsTopControls).
   // Desktop keeps it (it holds the desktop nav).
-  const phoneEvents = onEvents ? 'max-md:hidden' : ''
+  const phoneEvents = 'max-md:hidden'
   if (onEvents && searching) {
     return (
       <header className={`sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)] ${phoneEvents}`}>
@@ -96,7 +97,7 @@ function TopBar() {
 // Tickets, Profile and Create). Every other page keeps it. Desktop never had it.
 function TabBar() {
   const { pathname } = useLocation()
-  if (pathname === '/') return null
+  if (true) return null
   return (
     <nav
       className="md:hidden fixed inset-x-0 bottom-0 z-40 glass border-t border-white/10 pb-[env(safe-area-inset-bottom)]"
@@ -155,8 +156,7 @@ export default function AppShell({ children }) {
   const bare = BARE.test(pathname)
   useEffect(() => {
     const root = document.documentElement
-    if (pathname === '/') root.setAttribute('data-no-tabbar', '')
-    else root.removeAttribute('data-no-tabbar')
+    root.setAttribute('data-no-tabbar', '')
     return () => root.removeAttribute('data-no-tabbar')
   }, [pathname])
   return (
@@ -165,8 +165,9 @@ export default function AppShell({ children }) {
       <SavedSync />
       <TicketKeysSync />
       {!bare && <TopBar />}
+      {!bare && pathname !== '/' && <PageTopControls />}
       {/* key restarts the fade/slide-in on every route change; reduced-motion users get none (see index.css). */}
-      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : bare ? 'animate-page-in max-w-5xl px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)]' : 'animate-page-in max-w-5xl px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6'}`}>
+      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : bare ? 'animate-page-in max-w-5xl px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)]' : 'animate-page-in max-w-5xl px-4 pt-[calc(env(safe-area-inset-top)+3.5rem)] pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 md:pt-6'}`}>
         {children}
       </main>
       <InstallPrompt />
