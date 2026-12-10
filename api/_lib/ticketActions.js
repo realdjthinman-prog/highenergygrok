@@ -49,6 +49,14 @@ export function makeTicketActions(h) {
     return Array.isArray(t) ? t : null
   }
 
+  // A quote tier as guests see it: only these fields (no quantity, count or number left, whatever the database sends).
+  const guestTier = (t) => ({ id: t?.id ?? null, name: t?.name ?? null, notes: t?.notes ?? null, price_cents: t?.price_cents ?? null,
+    discount_cents: t?.discount_cents ?? null, due_cents: t?.due_cents ?? null, sold_out: t?.sold_out === true })
+  // The signed-in caller manages this event (its owner) or is an admin. Never throws.
+  async function canManage(req, ctx, eventId) {
+    try { await requireManager(req, ctx, eventId); return true } catch { return false }
+  }
+
   // Who may run the door / see a list for a context: an event's manager, a pay link's admin.
   async function requireDoor(req, ctx, kind, id) {
     try {
@@ -211,12 +219,32 @@ export function makeTicketActions(h) {
       try { return { ok: true, ...(await needSvc(ctx)('tkt_party_request_set', { p_id: b.id, p_status: b.status, p_admin_note: text(b.admin_note, 2000) || null })) } } catch (e) { throw notReady(e) }
     },
 
+    // Guests get each tier's sold_out (true / false) and never a count. The event's manager (owner) or an admin, signed in, also gets
+    // quantity and remaining per tier (null = no limit), from tkt_tier_stock (11_tier_quantity.sql).
     async quote(req, ctx) {
       get(req)
       const id = q(req).get('event_id') || ''
       if (!UUID.test(id)) throw new ApiError(400, 'validation', 'event_id required')
-      const out = await needSvc(ctx)('tkt_quote', { p_event_id: id })
-      return { ...out, payments: paymentsOn(ctx.env) }
+      const svc = needSvc(ctx)
+      const out = await svc('tkt_quote', { p_event_id: id })
+      const tiers = Array.isArray(out?.tiers) ? out.tiers.map(guestTier) : out?.tiers
+      const stock = req.headers?.authorization && (await canManage(req, ctx, id)) ? await maybe(svc('tkt_tier_stock', { p_event_id: id })) : null
+      if (Array.isArray(stock) && Array.isArray(tiers)) {
+        const by = new Map(stock.map((x) => [x.id, x]))
+        return { ...out, tiers: tiers.map((t) => { const x = by.get(t.id); return x ? { ...t, quantity: x.quantity ?? null, remaining: x.left ?? null } : t }), payments: paymentsOn(ctx.env) }
+      }
+      return { ...out, ...(tiers ? { tiers } : {}), payments: paymentsOn(ctx.env) }
+    },
+
+    // Hosts: every tier with its quantity and what is taken (manager / admin). -> { tiers: [{ id, name, quantity, taken, remaining, sold_out }] }
+    async 'tier-stock'(req, ctx) {
+      get(req)
+      const id = q(req).get('event_id') || ''
+      if (!UUID.test(id)) throw new ApiError(400, 'validation', 'event_id required')
+      await requireManager(req, ctx, id)
+      let rows
+      try { rows = await needSvc(ctx)('tkt_tier_stock', { p_event_id: id }) } catch (e) { throw isDbMissing(e) ? new ApiError(503, 'not_ready', 'Ticket quantities are not switched on yet') : e }
+      return { tiers: (rows || []).map((x) => ({ id: x.id, name: x.name, quantity: x.quantity ?? null, taken: x.taken ?? 0, remaining: x.left ?? null, sold_out: x.sold_out === true })) }
     },
 
     async book(req, ctx) {
