@@ -171,7 +171,32 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     const toTop = () => { if (scrollRef.current) scrollRef.current.scrollTop = 0 } // the new card starts at its top, now, not at the end
     const onSelect = () => { dir = 0; movingRef.current = true; applyHeight(); if (!engine.dragHandler.pointerDown()) { pending = true; toTop() } }
     let tail = 0
-    const onDown = () => { clearTimeout(tail); dir = 0; fromRef.current = embla.selectedScrollSnap(); movingRef.current = true; applyHeight() }
+    // A vertical scroll of the card also lands on the carousel, and Embla reports it as pointerDown. Growing the viewport
+    // there made the scroll range longer while the finger was down; when it shrank again after the finger lifted, a card
+    // scrolled to its end had its scrollTop clamped and the flyer jumped. So only grow once the finger is clearly moving
+    // sideways (a swipe), never for an up/down scroll or a tap.
+    const vpNode = viewportRef.current
+    let touch = null
+    const onTouchStart = (e) => { const t = e.touches?.[0]; touch = t ? { x: t.clientX, y: t.clientY } : null }
+    const onTouchMove = (e) => {
+      if (!touch || movingRef.current) return
+      const t = e.touches?.[0]
+      if (!t) return
+      const dx = Math.abs(t.clientX - touch.x), dy = Math.abs(t.clientY - touch.y)
+      if (dx >= 6 && dx > dy) { movingRef.current = true; applyHeight() }
+    }
+    // Mouse drags on desktop: same rule, only a sideways drag grows the viewport.
+    const onPointerDown = (e) => { if (e.pointerType !== 'touch') touch = { x: e.clientX, y: e.clientY } }
+    const onPointerMove = (e) => {
+      if (e.pointerType === 'touch' || !touch || movingRef.current || !(e.buttons & 1)) return
+      const dx = Math.abs(e.clientX - touch.x), dy = Math.abs(e.clientY - touch.y)
+      if (dx >= 6 && dx > dy) { movingRef.current = true; applyHeight() }
+    }
+    vpNode?.addEventListener('touchstart', onTouchStart, { passive: true })
+    vpNode?.addEventListener('touchmove', onTouchMove, { passive: true })
+    vpNode?.addEventListener('pointerdown', onPointerDown, { passive: true })
+    vpNode?.addEventListener('pointermove', onPointerMove, { passive: true })
+    const onDown = () => { clearTimeout(tail); dir = 0; fromRef.current = embla.selectedScrollSnap() }
     const onSettle = () => { clearTimeout(tail); dir = 0; movingRef.current = false; fromRef.current = embla.selectedScrollSnap(); applySelect(); applyHeight() }
     // Land exactly: finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets), and
     // if the spring ever crosses the snap (release speed, or a frame-drop catch-up) put it on the snap instead of bouncing back.
@@ -202,6 +227,10 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       embla.off('settle', onSettle)
       embla.off('scroll', onScroll)
       embla.off('pointerUp', onRelease)
+      vpNode?.removeEventListener('touchstart', onTouchStart)
+      vpNode?.removeEventListener('touchmove', onTouchMove)
+      vpNode?.removeEventListener('pointerdown', onPointerDown)
+      vpNode?.removeEventListener('pointermove', onPointerMove)
     }
   }, [embla, reduced, applyHeight])
 
@@ -415,7 +444,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
         onNext={(t) => embla?.scrollTo(t.first)}
       />
       </div>
-      <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
+      <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">
           <div className="mx-auto w-full max-w-xl px-0 sm:px-4">
