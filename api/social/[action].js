@@ -7,11 +7,14 @@
 //   POST /api/social/post                 admin   { set_id, platforms? } post now (idempotent; never posts a set twice)
 //   GET  /api/social/status?set_id=|post_id=  admin
 //   GET  /api/social/tick                 cron    Authorization: Bearer CRON_SECRET (vercel.json, daily 14:00 UTC = 9 AM Detroit; Hobby plan allows daily crons only)
+//   GET|POST /api/social/notify           db      sends the admin e-mail alerts the database queued for newly scheduled posts (Resend).
+//                                                 Takes no input and trusts none: it only sends rows the social_sets trigger queued, to the
+//                                                 admins (or ADMIN_NOTIFY_EMAILS). Poked by the trigger through pg_net; the tick also drains it.
 // Admin = a signed-in Supabase user for whom he_is_admin() is true (app_admins). Every RPC re-checks that in the DB.
 // The service role key is used only for the service RPCs (post_begin / claim / finish / roundup / stuck).
 // Where posts go: the accounts admins picked at /admin/social (connected through the site's Facebook login; Page tokens sealed
 // with META_IMPORT_TOKEN_KEY, see api/_lib/socialTargets.js), else the legacy env ids below.
-// Env (server only): SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET, META_IMPORT_TOKEN_KEY, META_* (see api/_lib/meta.js), R2_* (api/_lib/r2.js),
+// Env (server only): SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET, RESEND_API_KEY / RESEND_FROM / ADMIN_NOTIFY_EMAILS (api/_lib/email.js), META_IMPORT_TOKEN_KEY, META_* (see api/_lib/meta.js), R2_* (api/_lib/r2.js),
 // PUBLIC_SITE_ORIGIN (caption links), META_DRY_RUN=1 (log Graph calls; nothing is posted). No secret is logged.
 import { timingSafeEqual } from 'node:crypto'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
@@ -21,6 +24,7 @@ import { ensureSlide, SIZES } from '../_lib/socialImage.js'
 import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from '../../src/lib/socialCaption.js'
 import { importEnv, openToken } from '../_lib/socialImport.js'
 import { resolveTargets, tokenFor, summarize } from '../_lib/socialTargets.js'
+import { drainSocialNotify } from '../_lib/socialNotify.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PLATFORMS = ['facebook', 'instagram']
@@ -318,6 +322,14 @@ const actions = {
     return rpc('social_post_status', { p_set_id: setId && UUID.test(setId) ? setId : null, p_post_id: postId && UUID.test(postId) ? postId : null })
   },
 
+  // Admin e-mail alerts for scheduled posts. See supabase/deploy/resend-admin-notify/README.md. Safe to call by anyone: no input, no
+  // choice of content or recipient, and a row is sent once.
+  async notify(req, ctx) {
+    if (req.method !== 'GET' && req.method !== 'POST') throw new ApiError(405, 'method', 'GET or POST only')
+    const out = await drainSocialNotify({ svc: ctx.svc, env: ctx.env, fetch: ctx.fetch, origin: ctx.origin, log: ctx.log })
+    return out
+  },
+
   async tick(req, ctx) {
     const secret = ctx.env.CRON_SECRET
     const auth = req.headers?.authorization || ''
@@ -329,7 +341,11 @@ const actions = {
     const claimed = await svc('social_posts_claim_due', { p_limit: 2 })
     const results = []
     for (const c of claimed || []) results.push(await publishOne(c, ctx, { fromTick: true, deadline }))
+    // Backstop for the admin e-mail alerts (a poke from the database can be lost). Never affects the tick's own result.
+    const notify = ctx.now() > deadline - 15000 ? { skipped: 'out_of_time' }
+      : await drainSocialNotify({ svc, env: ctx.env, fetch: ctx.fetch, origin: ctx.origin, log: ctx.log, limit: 2 }).catch(() => ({ skipped: 'error' }))
     return {
+      ...(notify.skipped === 'no_resend_key' || notify.skipped === 'rpc_unavailable' ? {} : { notify }),
       roundup: roundup?.roundup ?? null, stuck, claimed: (claimed || []).length,
       posted: results.filter(r => r.status === 'posted').length, failed: results.filter(r => r.status === 'failed').length,
       requeued: results.filter(r => r.status === 'scheduled').length, ...(ctx.meta.dryRun ? { dry_run: true } : {}),
