@@ -19,6 +19,7 @@ import MyEvents from './pages/MyEvents'
 import RequireAuth from './components/RequireAuth'
 import EventRecap from './pages/EventRecap'
 import MemorialView from './pages/MemorialView'
+import NotFound from './pages/NotFound'
 import EventCalendar from './pages/EventCalendar'
 import MyCalendar from './pages/MyCalendar'
 import ImportFlyers from './pages/ImportFlyers'
@@ -105,6 +106,7 @@ export default function App() {
         <Route path="/this-weekend" element={<Landing />} />
         <Route path="/:kindSeg/:slug" element={<LandingKind />} />
         {['/about', '/help', '/users/*', '/events'].map(p => <Route key={p} path={p} element={<Navigate to="/" replace />} />)}
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </AppShell>
   )
