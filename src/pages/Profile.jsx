@@ -179,6 +179,12 @@ export default function Profile() {
         )}
         {auth.isAdmin && (
         <Row>
+          <p className="font-medium">Share flyers</p>
+          <Link to="/admin/share" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-share-link">Open</Link>
+        </Row>
+        )}
+        {auth.isAdmin && (
+        <Row>
           <p className="font-medium">Event ideas</p>
           <Link to="/admin/ideas" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-ideas-link">Open</Link>
         </Row>
