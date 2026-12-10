@@ -2,31 +2,38 @@
 // to 10, reorder, preview, caption, then post or schedule to the brand Facebook Page and Instagram, or download.
 // "Weekly roundup" shows the Tuesday-built weekend draft for approval. Backend: Code Guardian's social_* contract,
 // reached only through lib/adminShareApi.js (which falls back to a mock until the backend is deployed).
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import * as api from '../lib/adminShareApi'
-import { EMPTY_FILTER, MAX_SET, selectAll, toggleSelected, nextBatch, validateFilter, normalizeFilter } from '../lib/adminShareFilters'
+import { MAX_SET, presetFilter, selectAll, toggleSelected, nextBatch, validateFilter, normalizeFilter } from '../lib/adminShareFilters'
 import { todayKey, formatDay } from '../lib/eventTime'
 import FilterBar from '../components/adminShare/FilterBar'
 import ResultsGrid from '../components/adminShare/ResultsGrid'
 import PostComposer from '../components/adminShare/PostComposer'
 import { Section, Notice, detroitTime } from '../components/adminShare/bits'
+import { postingState } from '../lib/adminSharePosting'
 
 const SETUP_URL = 'https://github.com/realdjthinman-prog/highenergygrok/blob/main/docs/admin-social/META_SETUP.md'
 
 function MetaBanner({ meta, error }) {
-  if (error) return <Notice tone="error">Couldn’t check the Meta connection: {error}</Notice>
-  if (!meta) return <Notice>Checking the Meta connection…</Notice>
+  if (error) return <Notice tone="error">Couldn’t check the posting accounts: {error}</Notice>
+  if (!meta) return <Notice>Checking the posting accounts…</Notice>
+  const st = postingState(meta)
+  const manage = <Link to="/admin/social" className="text-xs font-semibold underline">Posting accounts</Link>
   if (meta.mock) return <Notice tone="warn" action={<a href={SETUP_URL} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold underline">Setup steps</a>}><b>Preview mode.</b> This screen is running on sample data; nothing is sent to Facebook or Instagram.</Notice>
-  if (!meta.configured) return <Notice tone="warn" action={<a href={SETUP_URL} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold underline">Setup steps</a>}><b>Meta isn’t set up.</b> Add the META_* settings in Vercel to turn on posting.</Notice>
-  if (!meta.token?.valid) return <Notice tone="error" action={<a href={SETUP_URL} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold underline">Fix</a>}><b>Meta token rejected.</b> Generate a new system user token and update META_SYSTEM_USER_TOKEN.</Notice>
-  return <Notice tone="ok"><b>Connected</b> · {[meta.page?.name, meta.instagram?.username && `@${meta.instagram.username}`].filter(Boolean).join(' · ')}</Notice>
+  if (st.text === 'dry') return <Notice tone="warn"><b>Dry run.</b> Posts are logged but nothing is sent to Facebook or Instagram.</Notice>
+  if (st.text === 'reconnect') return <Notice tone="error" action={manage}><b>Reconnect to post.</b> {st.needsReconnect ? 'A picked account needs posting permission.' : 'No Facebook Page or Instagram account is turned on for posting.'} You can still download the images and caption.</Notice>
+  if (!st.ok) return <Notice tone={st.tone} action={manage}><b>{st.text === 'rejected' ? 'Meta token rejected.' : 'No posting account yet.'}</b> Connect Facebook and turn on the Page and Instagram account under Posting accounts.</Notice>
+  return <Notice tone={st.tone} action={st.needsReconnect ? manage : null}><b>Connected</b> · {[st.fbName, st.igName].filter(Boolean).join(' · ')}{st.needsReconnect ? ` · ${st.needsReconnect} account needs reconnecting` : ''}</Notice>
 }
 
 function Builder({ meta }) {
   const today = todayKey('America/Detroit')
-  const [filter, setFilter] = useState({ ...EMPTY_FILTER })
+  // Opens on "This weekend" (the roundup's Thu–Sun window) with its flyers already picked.
+  const [mode, setMode] = useState('weekend')
+  const [filter, setFilter] = useState(() => presetFilter(today, 'weekend'))
+  const autoPick = useRef(true) // pick the first 10 results when the next search lands
   const [options, setOptions] = useState(null)
   const [cards, setCards] = useState(null)
   const [error, setError] = useState('')
@@ -46,6 +53,7 @@ function Builder({ meta }) {
     Promise.all([api.filterOptions(f), api.searchEvents(f)]).then(([o, c]) => {
       if (!live) return
       setOptions(o); setCards(c || [])
+      if (autoPick.current) { autoPick.current = false; pickFirst((c || []).map(x => x.id)) }
       setKnown(m => { const n = new Map(m); (c || []).forEach(x => n.set(x.id, x)); return n })
       setNames(m => { const n = new Map(m); for (const k of ['venues', 'promoters', 'djs']) (o?.[k] || []).forEach(x => n.set(x.id, x.name)); return n })
     }, e => { if (live) { setError(e.code === 'not_admin' ? 'Admins only.' : e.message); setCards([]) } })
@@ -56,6 +64,21 @@ function Builder({ meta }) {
   const resultIds = (cards || []).map(c => c.id)
   const allOn = resultIds.length > 0 && resultIds.slice(0, MAX_SET).every(id => selected.includes(id))
 
+  function pickFirst(ids) {
+    const r = selectAll([], ids)
+    setSelected(r.selected); setRest(r.rest)
+    setCapNote(r.rest.length ? `${r.rest.length} more matched. A post holds ${MAX_SET}, so the first ${MAX_SET} are picked.` : '')
+  }
+  // A preset sets the date window (clearing venue / promoter / DJ) and picks its flyers; Custom keeps what is on screen.
+  function onPreset(key) {
+    setMode(key)
+    if (key === 'custom') return
+    const next = presetFilter(today, key)
+    if (JSON.stringify(next) === JSON.stringify(filter) && cards) { pickFirst(cards.map(c => c.id)); return }
+    autoPick.current = true
+    setSelected([]); setRest([]); setCapNote('')
+    setFilter(next)
+  }
   function toggle(id) {
     const r = toggleSelected(selected, id)
     setCapNote(r.blocked ? `A post holds up to ${MAX_SET} flyers. Remove one from the order to add another.` : '')
@@ -83,7 +106,7 @@ function Builder({ meta }) {
   return (
     <div className="space-y-3">
       <Section title="Find flyers">
-        <FilterBar filter={filter} onChange={setFilter} options={options} today={today} nameMap={names} dateError={dateError} />
+        <FilterBar filter={filter} onChange={setFilter} options={options} today={today} nameMap={names} dateError={dateError} mode={mode} onPreset={onPreset} />
       </Section>
 
       <Section title={cards === null ? 'Flyers' : `${cards.length} flyer${cards.length === 1 ? '' : 's'}`}
@@ -143,7 +166,8 @@ function Roundup({ meta }) {
 
 export default function AdminShare() {
   const { ready, isAdmin } = useAuth()
-  const [tab, setTab] = useState('build')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState(params.get('tab') === 'roundup' ? 'roundup' : 'build') // /admin/share?tab=roundup
   const [meta, setMeta] = useState(null)
   const [metaError, setMetaError] = useState('')
   useEffect(() => {
@@ -162,7 +186,7 @@ export default function AdminShare() {
   return (
     <div className="mx-auto max-w-5xl space-y-3 pb-24" data-testid="admin-share">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="font-display text-2xl font-bold tracking-tight">Share flyers</h1>
+        <h1 className="font-display text-2xl font-bold tracking-tight">Create IG &amp; Facebook post</h1>
         <Link to="/profile" className="touch rounded-control px-2 text-sm text-gray-400" aria-label="Back to profile">Profile</Link>
       </div>
       <MetaBanner meta={meta} error={metaError} />

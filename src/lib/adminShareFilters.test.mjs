@@ -1,6 +1,7 @@
 import assert from 'node:assert'
+import { addDays } from './eventTime.js'
 import { applyFilter, facetOptions, matchesFilter, weekendRange, activeChips, removeChip, toggleId, validateFilter,
-  toggleSelected, selectAll, roundupWeekend, nextBatch, moveItem, postKind, platformProblem, MAX_SET } from './adminShareFilters.js'
+  presetRange, presetFilter, PRESETS, toggleSelected, selectAll, roundupWeekend, nextBatch, moveItem, postKind, platformProblem, MAX_SET } from './adminShareFilters.js'
 import { buildCaption, printedTicketLine } from './adminShareCaption.js'
 import { zipStore, crc32 } from './zip.js'
 import { slideLayout } from './adminShareSlides.js'
@@ -52,6 +53,22 @@ assert.deepEqual(weekendRange('2026-12-04', 'this'), { date_from: '2026-12-04', 
 assert.deepEqual(weekendRange('2026-12-02', 'this'), { date_from: '2026-12-03', date_to: '2026-12-06' }) // Wed
 assert.deepEqual(weekendRange('2026-12-06', 'this'), { date_from: '2026-12-06', date_to: '2026-12-06' }) // Sun
 assert.deepEqual(weekendRange('2026-12-06', 'next'), { date_from: '2026-12-10', date_to: '2026-12-13' })
+
+// Presets (Detroit dates): Today, This weekend (Thu–Sun, same window as the Tuesday roundup), Next month (next 30 days).
+assert.deepEqual(PRESETS.map(p => p.key), ['today', 'weekend', 'month', 'custom'])
+assert.deepEqual(presetRange('2026-12-10', 'today'), { date_from: '2026-12-10', date_to: '2026-12-10' })
+assert.deepEqual(presetRange('2026-12-10', 'weekend'), { date_from: '2026-12-10', date_to: '2026-12-13' }) // Thu
+assert.deepEqual(presetRange('2026-12-12', 'weekend'), { date_from: '2026-12-12', date_to: '2026-12-13' }) // Sat: the rest of it
+assert.deepEqual(presetRange('2026-12-08', 'weekend'), { date_from: '2026-12-10', date_to: '2026-12-13' }) // Tue
+for (const t of ['2026-12-08', '2026-12-09', '2026-12-10']) { // Tue..Thu: same window as the roundup
+  const w = roundupWeekend(t), r = presetRange(t, 'weekend')
+  assert.equal(r.date_from, w.weekend_start); assert.equal(r.date_to, addDays(w.weekend_start, 3))
+}
+assert.deepEqual(presetRange('2026-12-10', 'month'), { date_from: '2026-12-10', date_to: '2027-01-09' })
+assert.deepEqual(presetRange('2026-12-31', 'month'), { date_from: '2026-12-31', date_to: '2027-01-30' }) // across the year
+assert.deepEqual(presetRange('2026-12-10', 'custom'), { date_from: '', date_to: '' })
+assert.deepEqual(presetFilter('2026-12-10', 'month'), { venue_ids: [], promoter_ids: [], dj_ids: [], date_from: '2026-12-10', date_to: '2027-01-09' })
+assert.equal(validateFilter(presetFilter('2026-12-10', 'month')), '')
 
 // Chips: removable, one per id, dates as one chip with the quick label.
 let f = toggleId(toggleId({}, 'venue_ids', 'v-Leland'), 'dj_ids', 'd-Chike')

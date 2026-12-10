@@ -1,8 +1,9 @@
 // Multi-select, combinable filters: venues, promoters, DJs (OR within one, AND across), a date range and quick
 // weekend chips. Active filters show as removable chips. Options and counts come from social_filter_options.
 import { useMemo, useState } from 'react'
-import { DIMENSIONS, activeChips, removeChip, toggleId, weekendRange, quickChipActive, normalizeFilter, EMPTY_FILTER } from '../../lib/adminShareFilters'
+import { DIMENSIONS, PRESETS, activeChips, removeChip, toggleId, weekendRange, quickChipActive, normalizeFilter, EMPTY_FILTER } from '../../lib/adminShareFilters'
 import { Pill } from './bits'
+import { formatDay } from '../../lib/eventTime'
 
 function Chevron({ open }) {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" className={`transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
@@ -40,7 +41,7 @@ function OptionList({ dim, options, selected, onToggle }) {
   )
 }
 
-export default function FilterBar({ filter, onChange, options, today, nameMap, dateError }) {
+export default function FilterBar({ filter, onChange, options, today, nameMap, dateError, mode = 'custom', onPreset }) {
   const [open, setOpen] = useState('')
   const f = normalizeFilter(filter)
   const chips = activeChips(f, nameMap, { today })
@@ -50,6 +51,18 @@ export default function FilterBar({ filter, onChange, options, today, nameMap, d
   }
   return (
     <div className="space-y-2" data-testid="as-filter-bar">
+      <div className="grid grid-cols-4 gap-1 rounded-control bg-white/[0.04] p-1 ring-1 ring-white/10" role="group" aria-label="Quick filters" data-testid="as-presets">
+        {PRESETS.map(p => (
+          <button key={p.key} type="button" aria-pressed={mode === p.key} onClick={() => onPreset?.(p.key)} data-testid={`as-preset-${p.key}`}
+            className={`press touch rounded-[0.7rem] px-1 text-[13px] sm:text-sm ${mode === p.key ? 'bg-brand font-bold text-brand-fg' : 'text-gray-300'}`}>{p.label}</button>
+        ))}
+      </div>
+      {mode !== 'custom' && (
+        <p className="px-1 text-xs text-gray-400" data-testid="as-preset-range">
+          {f.date_from === f.date_to ? formatDay(f.date_from) : `${formatDay(f.date_from)} – ${formatDay(f.date_to)}`}{mode === 'month' ? ' (the next 30 days)' : ''}. Pick Custom to filter by venue, promoter, DJ or your own dates.
+        </p>
+      )}
+      {mode === 'custom' && <>
       <div className="flex flex-wrap gap-1.5" role="toolbar" aria-label="Filters">
         <Pill active={quickChipActive(f, today, 'this')} onClick={() => quick('this')}>This weekend</Pill>
         <Pill active={quickChipActive(f, today, 'next')} onClick={() => quick('next')}>Next weekend</Pill>
@@ -95,6 +108,7 @@ export default function FilterBar({ filter, onChange, options, today, nameMap, d
           <button type="button" onClick={() => onChange({ ...EMPTY_FILTER })} className="min-h-[36px] px-2 text-xs text-gray-400 underline-offset-2 hover:underline">Clear all</button>
         </div>
       )}
+      </>}
     </div>
   )
 }

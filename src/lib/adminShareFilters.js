@@ -89,6 +89,27 @@ export function weekendRange(today, which = 'this') {
   return { date_from: from, date_to: addDays(thu, 3) }
 }
 
+// Preset buttons at the top of the builder. All dates are Detroit calendar keys (pass todayKey('America/Detroit')).
+//   today   -> just today
+//   weekend -> the roundup's weekend: Thu-Sun (from today once it has started), same as weekendRange('this')
+//   month   -> "Next month" = the next 30 days, today through today + 30 (no existing site convention, so a rolling window)
+export const PRESETS = [
+  { key: 'today', label: 'Today' },
+  { key: 'weekend', label: 'This weekend' },
+  { key: 'month', label: 'Next month' },
+  { key: 'custom', label: 'Custom' },
+]
+export function presetRange(today, which) {
+  if (which === 'today') return { date_from: today, date_to: today }
+  if (which === 'weekend') return weekendRange(today, 'this')
+  if (which === 'month') return { date_from: today, date_to: addDays(today, 30) }
+  return { date_from: '', date_to: '' }
+}
+// A preset filter: that date window, no venue / promoter / DJ narrowing.
+export function presetFilter(today, which) {
+  return { ...EMPTY_FILTER, ...presetRange(today, which) }
+}
+
 export function quickChipActive(filter, today, which) {
   const r = weekendRange(today, which)
   return filter.date_from === r.date_from && filter.date_to === r.date_to

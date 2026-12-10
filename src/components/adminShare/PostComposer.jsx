@@ -1,6 +1,7 @@
 // Target picker + live preview + caption + Post now / Schedule / Download, and the post results.
 // Shared by "Build a post" (manual sets) and "Weekly roundup" (the Tuesday draft). All calls go through adminShareApi.
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { postingState } from '../../lib/adminSharePosting'
 import * as api from '../../lib/adminShareApi'
 import { publicSlideUrl, explainError } from '../../lib/adminShareErrors'
 import { platformProblem, postKind, MAX_SET } from '../../lib/adminShareFilters'
@@ -78,11 +79,12 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
   }, [ids.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = cards.map(c => ({ event: c, slideUrl: slides[c.id]?.feed || null, storyUrl: slides[c.id]?.story || null }))
-  const metaOk = meta?.mock || (meta?.configured && meta?.token?.valid)
+  const posting = postingState(meta)
+  const metaOk = posting.ok
   const problem = platformProblem(platforms, ids.length, MAX_SET)
   const locked = ['posting', 'posted', 'scheduled'].includes(setStatus)
-  const igName = meta?.instagram?.username ? `@${meta.instagram.username}` : ''
-  const fbName = meta?.page?.name || ''
+  const igName = posting.igName
+  const fbName = posting.fbName
 
   function togglePlatform(p) { setPlatforms(ps => (ps.includes(p) ? ps.filter(x => x !== p) : [...ps, p])) }
 
@@ -182,7 +184,7 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
         </div>
 
         <Section title="Send it" data-testid="as-actions">
-          {!metaOk && <div className="mb-2"><Notice tone="warn">Posting is off until Meta is connected. You can still download the images and caption.</Notice></div>}
+          {!metaOk && <div className="mb-2"><Notice tone="warn">Posting is off until a Facebook or Instagram account is connected and turned on under Profile → Posting accounts. You can still download the images and caption.</Notice></div>}
           {meta?.mock && <div className="mb-2"><Notice tone="info">Preview mode: Post and Schedule are simulated and nothing reaches Facebook or Instagram.</Notice></div>}
           <div className="grid grid-cols-3 gap-2">
             <button type="button" disabled={!!problem || !metaOk || busy || locked} onClick={() => setConfirm('now')} className="press touch rounded-control bg-brand px-2 text-sm font-bold text-brand-fg disabled:opacity-40">{kind === 'roundup' ? 'Approve & post' : 'Post now'}</button>
