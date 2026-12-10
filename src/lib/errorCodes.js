@@ -16,16 +16,44 @@ export const SHARED_ERROR_COPY = {
 }
 
 const CODE = /^[a-z][a-z_]+$/
+const str = (v) => (typeof v === 'string' ? v.trim() : '')
+const codeOf = (v) => (CODE.test(str(v)) ? str(v) : '')
 
-/** -> the stable code, or '' when none can be found. */
+/** -> the stable code, or '' when none can be found.
+ *  RPCs (supabase-js): the code is a STRING in error.details. /api responses: {error: <code>, message, details?: {...}} or
+ *  {code}. Share-out's /api bodies carry an OBJECT in details ({event_id} / {flyer_key}, the offending item), so an object
+ *  details never counts as a code: it's skipped and the string fields are read (string `details`, then `code`, then `error`, same order as before).
+ *  A string `details` only wins if it looks like a code, so a JSON-encoded object in details falls through too. */
 export function parseErrorCode(err) {
   if (!err) return ''
   if (typeof err === 'string') return err
-  const d = typeof err.details === 'string' ? err.details.trim() : ''
-  if (d && /^[a-z_]+$/.test(d)) return d
-  if (typeof err.code === 'string' && CODE.test(err.code)) return err.code
-  if (typeof err.error === 'string' && CODE.test(err.error)) return err.error
+  const d = typeof err.details === 'string' ? codeOf(err.details) : ''
+  if (d) return d
+  const c = codeOf(err.code)
+  if (c) return c
+  const e = codeOf(err.error)
+  if (e) return e
   const m = String(err.message || '')
   if (/failed to fetch|networkerror|load failed/i.test(m)) return 'network'
   return ''
+}
+
+/** Share-out "offending item": the first picked item that caused the error, from an /api body
+ *  { error: 'not_shareable', details: { event_id } | { flyer_key } }, from a supabase-js RPC error's hint (JSON), or from a
+ *  thrown ShareError carrying { event_id } / { flyer_key }. -> { event_id } | { flyer_key } | null. */
+export function parseOffendingItem(err) {
+  if (!err || typeof err !== 'object') return null
+  const fromObj = (o) => {
+    if (!o || typeof o !== 'object') return null
+    if (typeof o.event_id === 'string' && o.event_id) return { event_id: o.event_id }
+    if (typeof o.flyer_key === 'string' && o.flyer_key) return { flyer_key: o.flyer_key }
+    return null
+  }
+  let d = err.details
+  if (typeof d === 'string' && d.trim().startsWith('{')) { try { d = JSON.parse(d) } catch { d = null } }
+  const fromDetails = fromObj(d)
+  if (fromDetails) return fromDetails
+  let h = err.hint
+  if (typeof h === 'string' && h.startsWith('{')) { try { h = JSON.parse(h) } catch { h = null } }
+  return fromObj(h) || fromObj(err)
 }

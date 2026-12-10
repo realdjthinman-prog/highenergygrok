@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
@@ -17,6 +17,10 @@ import AdminEventsPanel, { OwnerPicker, VisibilityControls } from '../components
 import FlagSheet, { HourglassIcon, ShieldAlertIcon, PauseCircleIcon } from '../components/FlagSheet'
 import { reviewState, sheetCopy, standingBadge, STRIKE_LIMIT } from '../lib/contentFlags'
 import { myStanding } from '../lib/contentFlagsApi'
+import { SelectGrid, SelectBar } from '../components/share/ShareSelect'
+import { shareSelection, useShareSelection, useShareStatus, toShareItem } from '../lib/shareStore'
+import { SHARE_MOCK, mockEventsFor } from '../lib/socialShareApi'
+import { shareBlock } from '../lib/socialShare'
 
 // Content flags: strikes / paused posting, as one small badge next to the title (tap = what it means).
 function StandingBadge() {
@@ -45,8 +49,9 @@ function StandingBadge() {
 const BADGE = { removed: 'bg-red-500/15 text-red-300', cancelled: 'bg-amber-500/15 text-amber-300', postponed: 'bg-amber-500/15 text-amber-300', live: 'bg-brand/15 text-brand' }
 const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Postponed', live: 'Live' }
 
-function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
+function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress = null }) {
   const { user } = useAuth()
+  const press = useRef(0)
   const [editing, setEditing] = useState(false)
   // admins: the admin badges (incl. "No owner"); owners: only their own Hidden / Archived badges
   const vBadges = admin ? visibilityBadges(ev) : visibilityBadgesFor(ev, { userId: user?.id, isAdmin: false }).map(b => b.label)
@@ -68,7 +73,8 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
   return (
     <li className="card overflow-hidden" data-testid="my-event">
       <div className="flex gap-3 p-3">
-        {ev.flyer_url && <img src={flyerSrc(ev.flyer_url, { w: 320 })} alt="" className="h-20 w-16 shrink-0 rounded-md object-cover" loading="lazy" />}
+        {ev.flyer_url && <img src={SHARE_MOCK ? ev.flyer_url : flyerSrc(ev.flyer_url, { w: 320 })} alt="" className="h-20 w-16 shrink-0 select-none rounded-md object-cover [-webkit-touch-callout:none]" loading="lazy" draggable="false"
+          {...(onLongPress ? { onPointerDown: () => { clearTimeout(press.current); press.current = setTimeout(() => { onLongPress(ev); try { navigator.vibrate?.(12) } catch { /* no haptics */ } }, 450) }, onPointerUp: () => clearTimeout(press.current), onPointerLeave: () => clearTimeout(press.current), onPointerCancel: () => clearTimeout(press.current), onContextMenu: (e) => e.preventDefault() } : {})} />}
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{eventTitle(ev)}</p>
           <p className="truncate text-sm text-gray-400">{[formatDateRange(ev), ev.venue].filter(Boolean).join(' · ')}</p>
@@ -110,16 +116,21 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false }) {
 
 // /me/events : the signed-in user's own events (admins can switch to every event, including legacy ones with no owner).
 export default function MyEvents() {
-  const { user, isAdmin } = useAuth()
+  const { user, isAdmin, canCreate } = useAuth()
   const [params] = useSearchParams()
   const reread = params.get('reread')
   const [scope, setScope] = useState(params.get('tab') === 'pending' ? 'pending' : 'mine')
   const { unread, markRead, reload: reloadNotes } = useNotifications(user.id)
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
+  // Share to Instagram / Facebook: shown only when the backend says sharing is on AND the user may create events.
+  const shareStatus = useShareStatus(true)
+  const canShare = !!shareStatus?.enabled && canCreate
+  const sel = useShareSelection()
   const load = useCallback(async () => {
     setError('')
     if (scope !== 'mine') return
+    if (SHARE_MOCK) { setRows(mockEventsFor()); return }
     const { data, error: err } = await supabase.from('events').select('*').eq('owner_id', user.id).order('event_date', { ascending: false }).limit(200)
     if (err) { setError(err.message); setRows([]) } else setRows(await applyPrimaryMedia(supabase, data || []))
   }, [scope, user.id])
@@ -130,9 +141,20 @@ export default function MyEvents() {
   return (
     <div className="mx-auto max-w-xl space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">My events <StandingBadge /></h1>
-        <Link to="/create" className="touch rounded-control bg-brand px-4 text-sm font-bold text-brand-fg">Post an event</Link>
+        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">{sel.selecting ? 'Select events' : <>My events <StandingBadge /></>}</h1>
+        {sel.selecting ? (
+          <button type="button" onClick={() => shareSelection.stop()} className="touch rounded-control px-4 text-sm font-semibold text-primary ring-1 ring-primary/40" data-testid="select-done">Done</button>
+        ) : (
+          <div className="flex items-center gap-2">
+            {canShare && scope === 'mine' && <button type="button" onClick={() => shareSelection.start()} className="touch gap-1.5 rounded-control bg-raised px-3.5 text-sm font-semibold" data-testid="select-start"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-brand" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="m8 12.5 3 3 5-6" /></svg> Select</button>}
+            <Link to="/create" className="touch rounded-control bg-brand px-4 text-sm font-bold text-brand-fg">Post an event</Link>
+          </div>
+        )}
       </div>
+      {sel.selecting && <p className="-mt-2 px-0.5 text-sm text-gray-400" data-testid="select-hint">Tap flyers to share them to Instagram and Facebook. The order you pick is the order they post.</p>}
+      {!sel.selecting && shareStatus?.enabled && !canCreate && (
+        <p className="rounded-control border border-primary/30 bg-primary/10 p-3 text-[13px] leading-snug text-gray-200" data-testid="share-needs-access"><span className="font-semibold text-primary">Sharing needs posting access.</span> You can still edit your events. Ask for access from your profile to share them to Instagram and Facebook. <Link to="/create" className="font-semibold text-primary underline">Request access</Link></p>
+      )}
       <div className="flex flex-wrap gap-2 text-sm" role="tablist" aria-label="Which events">
         {tabs.map(([v, l]) => (
           <button key={v} type="button" role="tab" aria-selected={scope === v} onClick={() => setScope(v)}
@@ -145,7 +167,9 @@ export default function MyEvents() {
         : scope === 'all' && isAdmin ? <AdminEventsPanel renderRow={(ev, reload) => <EventRow key={ev.id} ev={ev} onChange={reload} admin rereadOpen={ev.id === reread} />} />
         : rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
         : rows.length === 0 ? <div className="card p-5 text-sm text-gray-400">Nothing posted yet. Events you post show up here so you can edit or remove them.</div>
-        : <ul className="space-y-3">{rows.map(ev => <EventRow key={ev.id} ev={ev} onChange={load} rereadOpen={ev.id === reread} />)}</ul>}
+        : sel.selecting ? <SelectGrid events={rows.filter(e => e.status !== 'removed' && !e.removed_at)} />
+        : <ul className="space-y-3">{rows.map(ev => <EventRow key={ev.id} ev={ev} onChange={load} rereadOpen={ev.id === reread} onLongPress={canShare && scope === 'mine' && !shareBlock(ev) ? (e) => shareSelection.start(toShareItem(e)) : null} />)}</ul>}
+      <SelectBar />
     </div>
   )
 }

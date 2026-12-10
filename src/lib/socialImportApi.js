@@ -180,9 +180,11 @@ export async function linkItemEvent(itemId, eventId) {
 
 // ---- HTTP actions -------------------------------------------------------------------------------------------
 /** POST /connect, then go to Meta. Same-origin fetch first so the CSRF cookie is stored (contract). */
-export async function startConnect(provider = 'facebook') {
+// returnTo (optional): where Meta's callback sends the user back, e.g. '/me/events?share=1' (share-out contract, return_to).
+// The backend allow-lists it; without it the callback goes to the default /import.
+export async function startConnect(provider = 'facebook', { returnTo = null } = {}) {
   if (IMPORT_MOCK) { await delay(null, 900); return { url: null, mock: true } }
-  const r = await http('connect', { body: { provider } })
+  const r = await http('connect', { body: { provider, ...(returnTo ? { return_to: returnTo } : {}) } })
   if (r?.url) window.location.assign(r.url)
   return r
 }

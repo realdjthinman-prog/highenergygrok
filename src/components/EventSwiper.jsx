@@ -19,6 +19,9 @@ import { savedStore, useSaved } from '../lib/savedStore'
 import { showToast } from '../lib/toast'
 import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
 import ShareSheet from './ShareSheet'
+import { canManageEvent } from '../lib/eventPerms'
+import { shareSelection, useShareStatus, toShareItem } from '../lib/shareStore'
+import { shareBlock } from '../lib/socialShare'
 import TicketSheet from './TicketSheet'
 import TicketCodeChip from './TicketCodeChip'
 import ReserveSheet from './ReserveSheet'
@@ -82,8 +85,9 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // Verified promoters / venues on this page of cards: ONE batched lookup per events list, never per card.
   const [verified, setVerified] = useState(NO_VERIFIED)
   useEffect(() => { let live = true; verifiedForCards(events).then(v => { if (live) setVerified(v) }, () => {}); return () => { live = false } }, [events])
-  const { user, isAdmin } = useAuth()
+  const { user, isAdmin, canCreate } = useAuth()
   const uid = user?.id || null
+  const shareStatus = useShareStatus(!!uid && canCreate)
   // My reservations (signed in): an event I hold tickets for shows the booked pill instead of the gold deal pill.
   const myTickets = useMyTickets(uid)
   // Owner / admin: the Edit sheet for one event (see EventEditSheet). The database re-checks every save.
@@ -540,6 +544,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           onFriend={() => share(actEv)}
           onSave={() => saveImage(actEv)}
           onCopy={() => copyLink(actEv)}
+          onSocial={shareStatus?.enabled && canCreate && canManageEvent(actEv, { userId: uid, isAdmin }) && !shareBlock(actEv) ? () => shareSelection.open([toShareItem(actEv)]) : null}
           onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
           onClose={closeShare}
           returnFocusRef={shareBtnRef}
