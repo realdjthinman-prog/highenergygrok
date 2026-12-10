@@ -19,6 +19,8 @@
  *                                   known-names roster (people table) given to the model as a spelling/identity aid
  *   SUPABASE_ANON_KEY               set automatically by Supabase; used for the posting-access check (he_may_analyse)
  *   ANALYSE_GATE                    optional; "off" skips the posting-access check (emergency / local tests only)
+ *   FLYER_CACHE                     optional; "off" turns the flyer-read cache off (default on when the service role is configured)
+ *   FLYER_CACHE_TTL_DAYS            optional, default 30 (1..365); how long a stored read can be reused
  *
  * Access (role-gated create, _shared/creatorGate.ts): admins and approved promoters / venues only, or the manager of
  * `event_id` when re-reading that event's flyer. 401 {code: sign_in} / 403 {code: he_cannot_create} / 503 {code: gate_unavailable},
@@ -32,6 +34,12 @@
  *   moderation: {level: none|low|high, flagged: [{category, severity, reason}], read_id, strikes, suspended}
  * The app sends read_id back to submit_flyer, which refuses high and publishes low hidden for review.
  * A high read answers {blocked: true, moderation} only: no event details, no geocoding or matching.
+ *
+ * Read cache (_shared/flyerCache.ts, migration 20261230000000_flyer_analysis_cache.sql): the raw model answer is stored by the sha256
+ * of the exact image bytes + a prompt/model version. The same file again = no Grok call: the stored answer goes through the SAME
+ * post-processing (moderation record, roster canonicalisation, dates / timezone, matching) and the response adds
+ *   cached: true|false, cached_at (hits only)
+ * Body `force_refresh: true` skips the lookup (the new answer replaces the stored one). Cache failures are always a miss.
  */
 import { buildGrokRequestBody } from "../_shared/analyse-flyer-prompt.ts";
 import { type Geocoder, googleGeocoder, nominatimGeocoder, processDateInfo, type TzCache } from "../_shared/dateTz.ts";
@@ -41,6 +49,7 @@ import { parseAnalyseRequest } from "../_shared/analyseRequest.ts";
 import { bearerToken, checkCreator } from "../_shared/creatorGate.ts";
 import { jwtSub, normalizeModeration, recordFlyerRead } from "../_shared/moderation.ts";
 import { autofillMin, loadRoster, peopleFromFlyer, type Roster } from "../_shared/organizerMarks.ts";
+import { cacheEnabled, cacheGet, cachePut, isCacheableAnalysis, promptVersion, requestFingerprint } from "../_shared/flyerCache.ts";
 
 export const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -106,22 +115,40 @@ export function createHandler(deps: Deps) {
 
     const roster = await cachedRoster(deps);
 
-    // ---- single Grok vision call ----
+    // ---- read cache: same bytes + same prompt/model version = reuse the stored raw answer, no Grok call ----
+    const model = deps.env("GROK_MODEL") ?? "grok-4.3";
+    const useCache = cacheEnabled(deps.env);
+    const sha256 = useCache ? await requestFingerprint(imageUrls, mediaKind) : "";
+    const version = useCache ? await promptVersion(model) : "";
     let flyer;
-    try {
-      const res = await deps.fetch("https://api.x.ai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify(buildGrokRequestBody({ imageUrls, model: deps.env("GROK_MODEL") ?? "grok-4.3", hints: { knownNames: roster?.list } })),
-        signal: AbortSignal.timeout(imageUrls.length > 1 ? 120_000 : 90_000),
-      });
-      const text = await res.text();
-      if (!res.ok) return json({ error: `Grok API error ${res.status}: ${text.slice(0, 500)}` }, 502);
-      const content = JSON.parse(text)?.choices?.[0]?.message?.content;
-      if (typeof content !== "string") return json({ error: "Grok returned no content" }, 502);
-      flyer = JSON.parse(content);
-    } catch (e) {
-      return json({ error: `Flyer analysis failed: ${(e as Error).message}` }, 502);
+    let cached: { at: string | null } | null = null;
+    if (useCache && body?.force_refresh !== true) {
+      const hit = await cacheGet(deps, { sha256, promptVersion: version });
+      if (hit) { flyer = hit.analysis; cached = { at: hit.cached_at }; }
+    }
+
+    // ---- single Grok vision call (a miss) ----
+    let cachePutDone: Promise<unknown> = Promise.resolve();
+    if (!cached) {
+      try {
+        const res = await deps.fetch("https://api.x.ai/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify(buildGrokRequestBody({ imageUrls, model, hints: { knownNames: roster?.list } })),
+          signal: AbortSignal.timeout(imageUrls.length > 1 ? 120_000 : 90_000),
+        });
+        const text = await res.text();
+        if (!res.ok) return json({ error: `Grok API error ${res.status}: ${text.slice(0, 500)}` }, 502);
+        const content = JSON.parse(text)?.choices?.[0]?.message?.content;
+        if (typeof content !== "string") return json({ error: "Grok returned no content" }, 502);
+        flyer = JSON.parse(content);
+      } catch (e) {
+        return json({ error: `Flyer analysis failed: ${(e as Error).message}` }, 502);
+      }
+      // Store the paid answer right away (before any later step can fail), in parallel with the moderation record below.
+      if (useCache && isCacheableAnalysis(flyer, normalizeModeration(flyer?.moderation).level)) {
+        cachePutDone = cachePut(deps, { sha256, analysis: flyer, promptVersion: version, model, userId: jwtSub(bearerToken(req)) });
+      }
     }
 
     // ---- content check (same call): record it for the caller, so submit_flyer can enforce it ----
@@ -130,9 +157,11 @@ export function createHandler(deps: Deps) {
     const eventId = typeof body?.event_id === "string" && /^[0-9a-f-]{36}$/i.test(body.event_id) ? body.event_id : null;
     const rec = gateOff
       ? { read_id: null, strikes: null, suspended: false, record_error: "gate_off" }
-      : await recordFlyerRead(deps, { userId: jwtSub(bearerToken(req)), moderation: mod, frames: imageUrls.length, mediaKind, eventId });
+      : await recordFlyerRead(deps, { userId: jwtSub(bearerToken(req)), moderation: mod, frames: imageUrls.length, mediaKind, eventId }); // every read, cached or not, is recorded for this user
+    await cachePutDone;
+    const cacheInfo = { cached: !!cached, ...(cached?.at ? { cached_at: cached.at } : {}) };
     const moderation = { ...mod, read_id: rec.read_id, strikes: rec.strikes, suspended: rec.suspended, ...(rec.record_error ? { record_error: rec.record_error } : {}) };
-    if (mod.level === "high") return json({ blocked: true, moderation, frames_analysed: imageUrls.length, media_kind: mediaKind });
+    if (mod.level === "high") return json({ blocked: true, moderation, frames_analysed: imageUrls.length, media_kind: mediaKind, ...cacheInfo });
 
     // ---- organizers / entertainers from text AND logos: confidence gate + roster canonicalization ----
     const people = peopleFromFlyer(flyer, roster, autofillMin(deps.env));
@@ -149,6 +178,6 @@ export function createHandler(deps: Deps) {
       matchEntities(flyerForMatch, deps),
     ]);
 
-    return json({ ...buildAnalyseResponse(flyer, dates, people, { frames: imageUrls.length, mediaKind }), matches: match.matches, match_error: match.match_error, moderation });
+    return json({ ...buildAnalyseResponse(flyer, dates, people, { frames: imageUrls.length, mediaKind }), matches: match.matches, match_error: match.match_error, moderation, ...cacheInfo });
   };
 }
