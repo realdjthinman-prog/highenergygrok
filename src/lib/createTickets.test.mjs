@@ -40,3 +40,13 @@ assert.equal(none.length, 0)
 const bad = await applyTicketsPlan({ rpc: async () => ({ error: { message: 'nope' } }), setSell: async () => { throw new Error('x') } }, 'ev1', ticketsPlan({ ticket_url: '', tix: { ...door, sell: true } }))
 assert.deepEqual(bad.failed, ['booking', 'sell'])
 console.log('createTickets ok')
+
+// per-tier quantity (user, 2026-12-10): optional; published inside ticket_pricing_tiers[i].quantity, the field the old Create saved and Edit keeps.
+import { cleanTiers as ct } from './tiers.js'
+assert.deepEqual(ct([{ name: 'ADM', price: 20, quantity: '150' }]), [{ name: 'ADM', price: 20, quantity: 150 }], 'typed quantity is published')
+assert.deepEqual(ct([{ name: 'ADM', price: 20, quantity: '' }]), [{ name: 'ADM', price: 20 }], 'empty quantity: nothing added (publishes as today)')
+assert.deepEqual(ticketProblems({ tiers: [{ name: 'ADM', price: 20, quantity: '0' }] }), { tiers: 'A ticket quantity must be a whole number above 0' })
+assert.deepEqual(ticketProblems({ tiers: [{ name: 'ADM', price: 20, quantity: '2.5' }] }), { tiers: 'A ticket quantity must be a whole number above 0' })
+assert.deepEqual(ticketProblems({ tiers: [{ name: 'ADM', price: 20, quantity: '150' }] }), {})
+assert.deepEqual(ticketProblems({ tiers: [{ name: 'ADM', price: 20 }] }), {})
+console.log('createTickets quantity ok')

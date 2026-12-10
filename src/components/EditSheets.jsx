@@ -171,7 +171,10 @@ export function TiersSheet({ form, setForm, setTier, errors }) {
               <NoteIcon width="16" height="16" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-white/35" />
               <input aria-label={`Tier ${i + 1} fine print`} value={t.notes || ''} onChange={e => setTier(i, 'notes', e.target.value)} maxLength={TIER_NOTES_MAX} placeholder="Fine print" className="h-11 w-full rounded-full bg-white/[0.06] pl-10 pr-3 text-sm text-white/85 outline-none placeholder:text-white/30 focus:ring-1 focus:ring-brand/60" data-testid="tier-notes" />
             </span>
-            <div className="mt-2 flex items-center justify-end gap-2">
+            <div className="mt-2 flex items-center gap-2">
+              <input aria-label={`Tier ${i + 1} quantity available (optional)`} type="number" inputMode="numeric" min="1" step="1" value={t.quantity ?? ''} onChange={e => setTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)"
+                className="h-11 w-[128px] shrink-0 rounded-full bg-white/[0.06] px-4 text-sm tabular-nums text-white/85 outline-none placeholder:text-white/30 focus:ring-1 focus:ring-brand/60" data-testid="tier-sheet-quantity" />
+              <span className="flex-1" />
               <button type="button" aria-label={`Move tier ${i + 1} up`} disabled={i === 0} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, -1) }))} className="flex h-11 w-14 items-center justify-center rounded-full bg-white/10 text-white disabled:opacity-25"><ChevronUpIcon width="20" height="20" /></button>
               <button type="button" aria-label={`Move tier ${i + 1} down`} disabled={i === n - 1} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, 1) }))} className="flex h-11 w-14 items-center justify-center rounded-full bg-white/10 text-white disabled:opacity-25"><ChevronDownIcon width="20" height="20" /></button>
               <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="flex h-11 w-14 items-center justify-center rounded-full bg-red-400/15 text-red-300"><TrashIcon width="20" height="20" /></button>

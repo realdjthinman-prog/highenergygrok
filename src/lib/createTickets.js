@@ -35,6 +35,11 @@ export const planIsEmpty = (plan) => !plan || (!Object.keys(plan.patch || {}).le
 export function ticketProblems({ ticket_url, tiers, tix } = {}) {
   const t = { ...BLANK_TIX, ...(tix || {}) }
   const e = {}
+  // per-tier quantity (ticket_pricing_tiers[i].quantity): optional; when typed it must be a whole number above 0 (same rule as Edit)
+  for (const x of Array.isArray(tiers) ? tiers : []) {
+    const q = x?.quantity
+    if (q !== '' && q !== null && q !== undefined && !(Number.isInteger(Number(q)) && Number(q) > 0)) { e.tiers = 'A ticket quantity must be a whole number above 0'; break }
+  }
   if (hasUrl(ticket_url)) {
     const c = ticketLinkCodeProblem(t.ticket_link_code)
     if (c) e.ticket_link_code = c

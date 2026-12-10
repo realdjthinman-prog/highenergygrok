@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CardIcon, ClipboardIcon, CloseIcon, HandIcon, LinkIcon, MinusIcon, MoreIcon, PencilIcon, PercentIcon, PlusIcon, SparkleIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
+import { CardIcon, ClipboardIcon, CloseIcon, HandIcon, LinkIcon, MinusIcon, MoreIcon, PencilIcon, PercentIcon, PlusIcon, SparkleIcon, TagIcon, TicketIcon, UsersIcon, LayersIcon } from './Icons'
 import { CheckMark, Chip, ErrorText, ModeTabs, Row, Stepper, Switch, bad, fieldCls } from './EditUi'
 import { Hint } from './EditSheets'
 import { useAuth } from '../lib/auth'
@@ -59,7 +59,7 @@ function TierCards({ tiers, onOpen }) {
 function TierEditRow({ t, i, onSet, onRemove, error }) {
   const [showOff, setShowOff] = useState(() => toCents(t.discount) > 0)
   const own = tierOverride(t)
-  const [showPer, setShowPer] = useState(() => own !== null)   // the ⋯ sub-menu: Per person
+  const [showPer, setShowPer] = useState(() => own !== null || (t.quantity !== '' && t.quantity !== null && t.quantity !== undefined))   // the ⋯ sub-menu: Per person + Quantity
   const deal = tierDeal(t)
   const offErr = validateDiscount(t.price, t.discount)
   return (
@@ -109,6 +109,12 @@ function TierEditRow({ t, i, onSet, onRemove, error }) {
             {own !== null && <button type="button" onClick={() => onSet(i, 'max_per_person', '')} aria-label="Back to automatic" className="ml-auto h-9 rounded-full px-3 text-[13px] font-semibold text-brand ring-1 ring-brand/45">Auto</button>}
           </div>
           <p className="mt-2 text-[12.5px] leading-snug text-white/45">{own === null ? 'Auto: 2 for free and reserve-only tickets, 10 for paid ones.' : `Each person can hold up to ${own} of this ticket.`}</p>
+          <div className="mt-3 border-t border-white/10 pt-2.5">
+            <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-white/45"><LayersIcon width="15" height="15" className="text-brand" />Quantity</div>
+            <input type="number" inputMode="numeric" min="1" step="1" value={t.quantity ?? ''} onChange={e => onSet(i, 'quantity', e.target.value)} placeholder="No limit"
+              aria-label={`Quantity available for ${t.name || 'this tier'} (optional)`} data-testid="tier-quantity"
+              className="h-10 w-[120px] rounded-full bg-white/10 px-3.5 text-[16px] font-semibold tabular-nums text-white outline-none ring-1 ring-white/10 placeholder:font-medium placeholder:text-white/30 focus:ring-brand/60" />
+          </div>
         </div>
       )}
       {offErr && <p className="mt-1 text-xs text-red-400" role="alert">{offErr}</p>}
