@@ -99,17 +99,24 @@ export function createStub() {
   const admitKeys = new Map()
   const h = {
     config: () => ({ payments: true, mode: 'test' }),
-    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: !jeans, payments: true, capacity: jeans ? null : 100, spots_left: jeans ? null : 37, tiers: TIERS }),
+    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: !jeans, payments: true, capacity: jeans ? null : 100, spots_left: jeans ? null : 37, tiers: q().get('tixSoldOut') ? TIERS.map((t, i) => (i === TIERS.length - 1 ? { ...t, sold_out: true } : t)) : TIERS }),
     book: ({ body }) => {
       const items = (body.items || []).filter(i => i.qty > 0)
       if (jeans && body.mode === 'pay') err(409, 'closed', 'Ticket sales are off for this event')   // what the engine does today when sell_tickets is off
       if (!items.length) err(400, 'validation', 'Pick at least one ticket')
+      if (q().get('tixSoldOut') === 'book') err(409, 'tier_sold_out', 'That ticket is sold out')
       const total = items.reduce((n, i) => n + (TIERS.find(t => t.id === i.tier_id)?.due_cents || 0) * i.qty, 0)
       return { ok: true, order_id: 'order-2', mode: body.mode, seats: [seats[seats.length - 1]], total_due_cents: total, checkout_url: null, ticket_path: seats[seats.length - 1].view_path }
     },
     pay: ({ body }) => jeans ? err(409, 'not_payable', 'Pay at the door') : ({ ok: true, checkout_url: null, amount_cents: 1500, seats: (body.seat_ids || []).map(find).filter(Boolean) }),
     cancel: () => ({ ok: true }),
-    mine: () => ({ seats: seats.map(variant).map(s => (offers[s.seat_id] ? { ...s, transfer: offers[s.seat_id], actions: { ...s.actions, send: false, revoke: true, show_qr: false } } : s)), orders: [{ order_id: 'order-1', kind: 'event', status: 'mixed', created_at: '2026-12-09T19:10:00Z', seat_ids: seats.map(s => s.seat_id) }] }),
+    'party-request': ({ body }) => { if (!(body.guests >= 5)) err(400, 'validation', 'A party request is for 5 to 500 guests'); return { ok: true, id: 'party-1', status: 'new', guests: body.guests } },
+    'party-requests': () => ({ requests: [
+      { id: 'p1', status: 'new', guests: 8, note: 'Step-free entry for one guest', name: 'Jordan D.', email: 'jordan@example.com', created_at: '2026-12-10T05:10:00Z', event: { id: EV.id, title: EV.title, event_date: EV.event_date, start_time: EV.start_time } },
+      { id: 'p2', status: 'new', guests: 12, note: 'Birthday, a cake at 11', name: 'Kim M.', email: 'kim@example.com', created_at: '2026-12-10T04:30:00Z', event: { id: EV.id, title: EV.title, event_date: EV.event_date, start_time: EV.start_time } },
+      { id: 'p3', status: 'quoted', guests: 6, note: '', name: 'Tre R.', email: 'tre@example.com', admin_note: '$420 for 6', created_at: '2026-12-09T22:00:00Z', event: { id: EV.id, title: EV.title, event_date: EV.event_date, start_time: EV.start_time } }] }),
+    'party-request-set': ({ body }) => ({ ok: true, id: body.id, status: body.status, admin_note: body.admin_note || null }),
+    mine: () => q().get('tixHeld') === 'none' ? { seats: [], orders: [] } : ({ seats: seats.map(variant).map(s => (offers[s.seat_id] ? { ...s, transfer: offers[s.seat_id], actions: { ...s.actions, send: false, revoke: true, show_qr: false } } : s)), orders: [{ order_id: 'order-1', kind: 'event', status: 'mixed', created_at: '2026-12-09T19:10:00Z', seat_ids: seats.map(s => s.seat_id) }] }),
     view: ({ query }) => {
       const s = find(query.view_id)
       if (!s) err(404, 'not_found', 'Ticket not found')

@@ -36,7 +36,9 @@ const STATUS_FOR = { unauthorized: 401, validation: 400, not_found: 404, conflic
   forbidden: 403, hidden: 404, reserve_off: 409, already_paid: 409, not_payable: 409, not_admissible: 409, nothing_to_undo: 409,
   already_sent: 409, already_entered: 409, event_ended: 409, not_transferable: 409, already_claimed: 409, own_ticket: 409, expired: 410, revoked: 410,
   sold_out: 409, over_limit: 409, over_cap: 409, slug_taken: 409, has_payments: 409, not_paid: 409, not_stripe: 409, not_cancelable: 409,
-  void: 409, already_used: 409 }
+  void: 409, already_used: 409,
+  // per-tier quantity (11_tier_quantity.sql)
+  tier_sold_out: 409 }
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code } }
@@ -82,7 +84,7 @@ function needStripe(ctx) {
   return ctx.stripe()
 }
 // Where Stripe sends the buyer back: this deployment (production or a vercel.app preview, localhost in dev), else the site.
-const SITE = 'https://highenergygrok.vercel.app'
+const SITE = 'https://highenergy.app'
 export function siteOrigin(req, env = {}) {
   const host = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim().toLowerCase()
   const site = String(env.SITE_URL || SITE).replace(/\/+$/, '')

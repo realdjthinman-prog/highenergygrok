@@ -30,6 +30,13 @@ export function precheckMessage(hits, eventDate) {
   return { level: 'info', eventId: h.event_id, text: `Same file as ${what}. A different date makes a new event.` }
 }
 
+// sha256 (64 hex) of a string or bytes; null when WebCrypto is missing. Same digest code as sha256OfBlob.
+export async function sha256Hex(data, subtle = globalThis.crypto?.subtle) {
+  if (data == null || !subtle) return null
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
+  return Array.from(new Uint8Array(await subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('')
+}
+
 // POST /api/fingerprint for an uploaded flyer. -> fingerprint object, or null if the function is unavailable.
 export async function serverFingerprint({ url, posterUrl, token }, fetchImpl = fetch) {
   if (!url || !token) return null

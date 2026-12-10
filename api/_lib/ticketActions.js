@@ -6,7 +6,8 @@
 // manager / admin lists (guests, link-payments), which show emails to the event's manager / an admin only.
 import { verifyCode, parseQr, newAccessKey, accessHash, VIEW_ID } from './ticketCode.js'
 import { presentScan, scanRefusal, day } from './ticketScan.js'
-import { splitRefund } from './ticketMath.js'
+import { splitRefund, capProblem, heldCounts } from './ticketMath.js'
+import { SUPABASE_URL } from './supabaseAdmin.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -34,6 +35,27 @@ export function makeTicketActions(h) {
   // best effort: an optional extra for an old answer (the engine SQL may not be deployed yet)
   const maybe = async (p) => { try { return await p } catch { return undefined } }
   const isDbMissing = (e) => e instanceof ApiError && e.code === 'db_error'
+  // the party-request functions are missing until 10_party_requests.sql is run: say so instead of a bare 502
+  const notReady = (e) => (e instanceof ApiError && e.code === 'db_error' ? new ApiError(503, 'not_ready', 'Party requests are not switched on yet') : e)
+  // The event's raw ticket_pricing_tiers (the tiers' own "Per person" lives there; tkt_quote does not carry it). Service-role read, never sent out.
+  async function eventTiers(ctx, eventId) {
+    const key = ctx.env?.SUPABASE_SERVICE_ROLE_KEY
+    if (!key || !UUID.test(String(eventId))) return null
+    const r = await ctx.fetch(`${SUPABASE_URL}/rest/v1/events?id=eq.${eventId}&select=ticket_pricing_tiers`, { headers: { apikey: key, Authorization: `Bearer ${key}` } })
+    if (!r.ok) return null
+    const rows = await r.json()
+    let t = rows?.[0]?.ticket_pricing_tiers
+    if (typeof t === 'string') { try { t = JSON.parse(t) } catch { t = null } }
+    return Array.isArray(t) ? t : null
+  }
+
+  // A quote tier as guests see it: only these fields (no quantity, count or number left, whatever the database sends).
+  const guestTier = (t) => ({ id: t?.id ?? null, name: t?.name ?? null, notes: t?.notes ?? null, price_cents: t?.price_cents ?? null,
+    discount_cents: t?.discount_cents ?? null, due_cents: t?.due_cents ?? null, sold_out: t?.sold_out === true })
+  // The signed-in caller manages this event (its owner) or is an admin. Never throws.
+  async function canManage(req, ctx, eventId) {
+    try { await requireManager(req, ctx, eventId); return true } catch { return false }
+  }
 
   // Who may run the door / see a list for a context: an event's manager, a pay link's admin.
   async function requireDoor(req, ctx, kind, id) {
@@ -166,12 +188,63 @@ export function makeTicketActions(h) {
   }
 
   return {
+    // ── party requests (5+ guests): the guest sends a count and a note; admins see the list and send a custom quote by hand ──
+    // The SQL is supabase/deploy/ticketing-engine/10_party_requests.sql; until it is run these answer 503 "not_ready".
+    async 'party-request'(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      if (text(b.website, 200)) throw new ApiError(400, 'validation', 'Could not send')
+      if (!UUID.test(String(b.event_id || ''))) throw new ApiError(400, 'validation', 'Unknown event')
+      const guests = Number(b.guests)
+      if (!Number.isInteger(guests) || guests < 5 || guests > 500) throw new ApiError(400, 'validation', 'A party request is for 5 to 500 guests')
+      const note = text(b.note, 1000)
+      try {
+        const out = await needSvc(ctx)('tkt_party_request', { p_event_id: b.event_id, p_user_id: user.id, p_name: text(b.name, 120), p_email: text(b.email, 254), p_guests: guests, p_note: note || null })
+        return { ok: true, ...out }
+      } catch (e) { throw notReady(e) }
+    },
+    async 'party-requests'(req, ctx) {
+      get(req)
+      await requireAdmin(req, ctx)
+      const st = q(req).get('status')
+      try { return { requests: (await needSvc(ctx)('tkt_party_requests', { p_status: st === 'new' || st === 'quoted' || st === 'closed' ? st : null })) || [] } } catch (e) { throw notReady(e) }
+    },
+    async 'party-request-set'(req, ctx) {
+      post(req)
+      await requireAdmin(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.id || ''))) throw new ApiError(400, 'validation', 'Unknown request')
+      if (!['new', 'quoted', 'closed'].includes(b.status)) throw new ApiError(400, 'validation', 'Pick a status')
+      try { return { ok: true, ...(await needSvc(ctx)('tkt_party_request_set', { p_id: b.id, p_status: b.status, p_admin_note: text(b.admin_note, 2000) || null })) } } catch (e) { throw notReady(e) }
+    },
+
+    // Guests get each tier's sold_out (true / false) and never a count. The event's manager (owner) or an admin, signed in, also gets
+    // quantity and remaining per tier (null = no limit), from tkt_tier_stock (11_tier_quantity.sql).
     async quote(req, ctx) {
       get(req)
       const id = q(req).get('event_id') || ''
       if (!UUID.test(id)) throw new ApiError(400, 'validation', 'event_id required')
-      const out = await needSvc(ctx)('tkt_quote', { p_event_id: id })
-      return { ...out, payments: paymentsOn(ctx.env) }
+      const svc = needSvc(ctx)
+      const out = await svc('tkt_quote', { p_event_id: id })
+      const tiers = Array.isArray(out?.tiers) ? out.tiers.map(guestTier) : out?.tiers
+      const stock = req.headers?.authorization && (await canManage(req, ctx, id)) ? await maybe(svc('tkt_tier_stock', { p_event_id: id })) : null
+      if (Array.isArray(stock) && Array.isArray(tiers)) {
+        const by = new Map(stock.map((x) => [x.id, x]))
+        return { ...out, tiers: tiers.map((t) => { const x = by.get(t.id); return x ? { ...t, quantity: x.quantity ?? null, remaining: x.left ?? null } : t }), payments: paymentsOn(ctx.env) }
+      }
+      return { ...out, ...(tiers ? { tiers } : {}), payments: paymentsOn(ctx.env) }
+    },
+
+    // Hosts: every tier with its quantity and what is taken (manager / admin). -> { tiers: [{ id, name, quantity, taken, remaining, sold_out }] }
+    async 'tier-stock'(req, ctx) {
+      get(req)
+      const id = q(req).get('event_id') || ''
+      if (!UUID.test(id)) throw new ApiError(400, 'validation', 'event_id required')
+      await requireManager(req, ctx, id)
+      let rows
+      try { rows = await needSvc(ctx)('tkt_tier_stock', { p_event_id: id }) } catch (e) { throw isDbMissing(e) ? new ApiError(503, 'not_ready', 'Ticket quantities are not switched on yet') : e }
+      return { tiers: (rows || []).map((x) => ({ id: x.id, name: x.name, quantity: x.quantity ?? null, taken: x.taken ?? 0, remaining: x.left ?? null, sold_out: x.sold_out === true })) }
     },
 
     async book(req, ctx) {
@@ -195,6 +268,14 @@ export function makeTicketActions(h) {
       const key = idem(b)
       if (b.mode === 'pay') needStripe(ctx)   // 503 before anything is booked
       const svc = needSvc(ctx)
+      // per-person caps (free 2, paid 10, reserve-only 2, or the tier's own "Per person"): the database only stops at 10 per account.
+      // Best effort: when the quote, the account's tickets or the event row can't be read, the database's own limit still applies.
+      const [quote, mineAns, rawTiers] = await Promise.all([maybe(svc('tkt_quote', { p_event_id: b.event_id })), maybe(svc('tkt_mine', { p_user_id: user.id, p_when: null })), maybe(eventTiers(ctx, b.event_id))])
+      if (quote) {
+        const held = heldCounts(mineAns, b.event_id)
+        const over = capProblem({ quote, rawTiers, heldByTier: { ...held.byTier, plain: held.plain }, items })
+        if (over) throw new ApiError(409, 'over_limit', over.held ? `Up to ${over.cap} per person (you already have ${over.held})` : `Up to ${over.cap} per person`)
+      }
       const ans = await svc('tkt_book', { p_event_id: b.event_id, p_user_id: user.id, p_mode: b.mode, p_items: items,
         p_name: text(b.name, 200), p_email: text(b.email, 300), p_idem: key, p_legacy: false })
       const ids = ans.pending_seat_ids || []

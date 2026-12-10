@@ -1,13 +1,66 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import FloatSheet from '../FloatSheet'
 import { Stepper, GoldButton, GhostButton, evWhen } from './TixUi'
-import { TicketIcon, CardIcon, HandIcon, ClockIcon } from '../Icons'
-import { book, getQuote, ticketErrorText } from '../../lib/ticketApi'
+import { TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon } from '../Icons'
+import PartyRequest from './PartyRequest'
+import SoldOutChip from '../SoldOutChip'
+import { book, getQuote, getMine, ticketErrorText } from '../../lib/ticketApi'
+import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap } from '../../lib/pickerQty'
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
 import { accountPrefill } from '../../lib/rsvp'
+import { tierSoldOut, tierStepperMax } from '../../lib/tierStock'
 import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
+import LiveQr from './LiveQr'
+import QrCode from '../QrCode'
+
+// "Already have n" for a tier: the booked mint (same as the card's booked pill and the old reserve sheet's ✓ chip), check + count.
+function HeldBadge({ n, className = '' }) {
+  if (!n) return null
+  return (
+    <span className={`booked-chip inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[13px] font-semibold tabular-nums ${className}`}
+      aria-label={n === 1 ? 'You already have 1' : `You already have ${n}`} data-testid="picker-held"><CheckIcon width="13" height="13" />{n}</span>
+  )
+}
+
+// After a successful Reserve: the confirmation, in the reserve sheet's earlier confirmed look (gold check, event name in display type, chips).
+// OK, a tap outside or waiting a few seconds closes the sheet and leaves the guest on the event they came from.
+export const CONFIRM_AUTO_CLOSE_MS = 5000
+export const CONFIRM_QR_AUTO_CLOSE_MS = 12000   // with the ticket QR on the confirmation, a little longer so the guest can show it at the door
+// The ticket QR, as on the earlier reserve sheet's confirmation: the engine's live ticket QR for the booked seat (the same one My Tickets
+// shows), else the plain ticket link the booking returned.
+function ConfirmationQr({ seat, path }) {
+  if (seat?.seat_id && seat?.view_id) return <div data-testid="reserved-qr"><LiveQr seat={seat} size="h-[150px] w-[150px]" /></div>
+  if (!path) return null
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const url = /^https?:/.test(path) ? path : `${origin}${path}`
+  return <div className="rounded-2xl bg-white p-2.5" data-testid="reserved-qr"><QrCode text={url} label="Ticket QR code" className="h-[150px] w-[150px] !rounded-none" /></div>
+}
+
+function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk }) {
+  const ok = useRef(onOk)
+  ok.current = onOk
+  const hasQr = !!((seat?.seat_id && seat?.view_id) || path)
+  useEffect(() => {
+    const t = setTimeout(() => ok.current?.(), hasQr ? CONFIRM_QR_AUTO_CLOSE_MS : CONFIRM_AUTO_CLOSE_MS)
+    return () => clearTimeout(t)
+  }, [hasQr])
+  const chip = 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-semibold'
+  return (
+    <div className="flex flex-col items-center pb-1 pt-2 text-center" role="status" data-testid="reserved-confirmation">
+      <span className={`flex items-center justify-center rounded-full bg-primary text-[#17120a] ${hasQr ? 'mb-2 h-9 w-9' : 'mb-3 h-12 w-12'}`} aria-hidden="true"><CheckIcon width={hasQr ? 20 : 26} height={hasQr ? 20 : 26} /></span>
+      {hasQr && <div className="mb-5 mt-1"><ConfirmationQr seat={seat} path={path} /></div>}
+      <h2 className={`font-display font-bold uppercase tracking-wide text-white ${hasQr ? 'text-[22px]' : 'text-[24px]'}`} data-testid="reserved-title">Reserved</h2>
+      <p className="mt-1 max-w-full break-words font-display text-[17px] font-semibold uppercase leading-tight text-primary" data-testid="reserved-event">{ev.title}</p>
+      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+        <span className={`${chip} border-white/15 bg-white/5 text-white/90`} aria-label={guests === 1 ? '1 guest' : `${guests} guests`} data-testid="reserved-guests"><UserIcon width="16" height="16" />{guests === 1 ? '1 guest' : `${guests} guests`}</span>
+        {doorNote && <span className={`${chip} border-primary/40 bg-primary/15 text-primary`} data-testid="reserved-door"><ClockIcon width="15" height="15" />{doorNote}</span>}
+      </div>
+      <div className={`w-full ${hasQr ? 'mt-4' : 'mt-5'}`}><GoldButton onClick={onOk} data-testid="reserved-ok" className="!text-[16px]">OK</GoldButton></div>
+    </div>
+  )
+}
 
 // The guest's picker (tix-02): pick tiers and quantities, then Pay now or Reserve. The per-tier discount applies to both (user,
 // 2026-12-09), so each tier shows ONE price, with the printed price crossed out beside it. Reserve = pay later, any time before or at the
@@ -20,16 +73,23 @@ export default function TierPickerSheet({ ev, onClose }) {
   const [error, setError] = useState('')
   const [qty, setQty] = useState({})
   const [busy, setBusy] = useState('')
+  const [party, setParty] = useState(false)   // the party request (5+ guests) replaces the picker inside the same sheet
+  const [held, setHeld] = useState(null)   // { total, byTier }: tickets the account already holds for this event; null while loading
+  const [confirmed, setConfirmed] = useState(null)   // { guests, doorNote } after a successful Reserve: the confirmation replaces the picker in the same sheet
   useEffect(() => {
     let live = true
-    getQuote(ev.id).then(r => {
-      if (!live) return
-      setQ(r)
-      if (r.tiers?.length) setQty({ [r.tiers[0].id]: 1 })
-    }, e => { if (live) setError(ticketErrorText(e)) })
+    getQuote(ev.id).then(r => { if (live) setQ(r) }, e => { if (live) setError(ticketErrorText(e)) })
+    if (user) getMine().then(m => { if (live) setHeld(heldCounts(m, ev.id)) }, () => { if (live) setHeld({ total: 0, byTier: {} }) })
+    else setHeld({ total: 0, byTier: {} })
     return () => { live = false }
-  }, [ev.id])
-  const tiers = useMemo(() => (q?.tiers || []).map(t => ({ key: t.id, id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100 })), [q])
+  }, [ev.id, user])
+  // cap per person: free 2, paid 10, reserve-only 2, or the creator's own "Per person" on the tier (read from the event's tiers)
+  const raw = useMemo(() => rawTierMap(ev.ticket_pricing_tiers), [ev.ticket_pricing_tiers])
+  const flags = { sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }
+  const tiers = useMemo(() => (q?.tiers || []).map(t => ({ key: t.id, id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100,
+    cap: perPersonCap({ tier: raw.get(t.id), dueCents: t.due_cents ?? (t.price_cents - (t.discount_cents || 0)), sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }),
+    // stock comes from the quote only (sold_out for everyone; remaining only when the server sends it to the owner / an admin)
+    stock: { sold_out: t.sold_out === true, remaining: t.remaining } })), [q, raw])
   const plain = q && !tiers.length   // no tiers: one plain reservation with a guest count
   const cart = cartTotal(tiers, qty)
   const count = plain ? (qty.plain || 0) : cart.count
@@ -37,7 +97,19 @@ export default function TierPickerSheet({ ev, onClose }) {
   const canPay = !!q?.sell_tickets && !!q?.payments && cart.net > 0
   const canReserve = !!q && (plain || q.reserve_pay_later || allFree)
   const door = payAtDoorQuote(q) && !canPay   // reserve-only: card checkout is off, guests pay at the door
-  const max = Math.min(10, q?.spots_left ?? 10)
+  const heldTotal = held?.total || 0
+  const max = pickerMax({ spotsLeft: q?.spots_left ?? null, heldTotal })   // more this account can add (10 per account, minus held; spots left)
+  const plainCap = perPersonCap({ dueCents: 0, ...flags })
+  const capLeft = (t) => Math.max(0, t.cap - (held?.byTier?.[t.key] || 0))   // more of this tier within its per-person cap, minus what they hold
+  const plainLeft = Math.max(0, plainCap - heldTotal)
+  // Starting quantity, set once the quote and the held count are both in: no tiers / one tier -> 1, 2+ tiers -> all 0.
+  const [started, setStarted] = useState(false)
+  useEffect(() => {
+    if (started || !q || !held) return
+    const only = tiers.length === 1 && !tierSoldOut(tiers[0].stock) ? Math.min(max, capLeft(tiers[0])) : 0
+    setQty(initialPickerQty(plain ? ['plain'] : tiers.map(t => t.key), plain ? Math.min(max, plainLeft) : only))
+    setStarted(true)
+  }, [started, q, held, plain, tiers, max, plainLeft]) // eslint-disable-line react-hooks/exhaustive-deps
   const setOne = (k, n) => setQty(x => ({ ...x, [k]: n }))
   const go = async (mode) => {
     setBusy(mode); setError('')
@@ -46,35 +118,53 @@ export default function TierPickerSheet({ ev, onClose }) {
       const items = plain ? [{ tier_id: null, qty: qty.plain || 1 }] : cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
       const out = await book({ eventId: ev.id, mode, items, name: who.name || undefined, email: who.email || undefined })
       if (out.checkout_url) { window.location.assign(out.checkout_url); return }
-      showToast({ text: mode === 'reserve' ? (door ? `Reserved · pay ${usd(cart.net)} at the door` : 'Reserved · pay any time before or at the door') : 'You’re in', ms: 3500 })
+      if (mode === 'reserve') {
+        // Reserve: the confirmation shows in this sheet, over the event (like the earlier reserve sheet); closing it leaves the guest on the event.
+        // The reservation stays in My Tickets.
+        setConfirmed({ guests: count, doorNote: door && cart.net > 0 ? `${usd(cart.net)} at the door` : '', seat: out.seats?.[0] || null, path: out.ticket_path || '' })
+        setBusy('')
+        return
+      }
+      showToast({ text: 'You’re in', ms: 3500 })
       onClose()
       nav(out.ticket_path || '/tickets')
-    } catch (e) { setError(ticketErrorText(e)) }
+    } catch (e) {
+      if (e?.code === 'tier_sold_out') { showToast({ text: 'That ticket just sold out. Pick another.', ms: 3500 }); getQuote(ev.id).then(setQ, () => {}) }
+      else setError(ticketErrorText(e))
+    }
     setBusy('')
   }
   return (
-    <FloatSheet label="Tickets" onClose={onClose} testid="tier-picker">
-      <div className="pb-1">
+    <FloatSheet label={confirmed ? 'Reserved' : party ? 'Party request' : 'Tickets'} onClose={onClose} testid={confirmed ? 'reserve-confirmed' : 'tier-picker'}>
+      {(close) => (confirmed ? <ReservedConfirmation ev={ev} guests={confirmed.guests} doorNote={confirmed.doorNote} seat={confirmed.seat} path={confirmed.path} onOk={close} /> : party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
         <div className="mb-3 flex items-center gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><TicketIcon width="22" height="22" /></span>
-          <span className="min-w-0"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
+          <span className="min-w-0 flex-1"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
+          {q && user && <button type="button" onClick={() => setParty(true)} aria-label="Party of 5 or more" data-testid="picker-party" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-brand"><UsersIcon width="22" height="22" /></button>}
         </div>
-        {!q && !error && <div className="space-y-2" aria-busy="true"><div className="skeleton h-16" /><div className="skeleton h-16" /></div>}
-        {plain && (
+        {(!q || !started) && !error && <div className="space-y-2" aria-busy="true"><div className="skeleton h-16" /><div className="skeleton h-16" /></div>}
+        {started && plain && (
           <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
-            <span className="flex-1 text-[17px] font-semibold">Guests</span>
-            <Stepper value={qty.plain || 0} onChange={n => setOne('plain', n)} max={max} label="guests" />
+            <span className="flex flex-1 items-center gap-2 text-[17px] font-semibold">Guests<HeldBadge n={heldTotal} /></span>
+            <span className="flex flex-col items-end">
+              <Stepper value={qty.plain || 0} onChange={n => setOne('plain', n)} max={Math.min(max, plainLeft)} label="guests" />
+              {(qty.plain || 0) >= Math.min(max, plainLeft) && plainLeft <= max && <span className="mt-0.5 pr-1 text-[11.5px] text-white/45" data-testid="picker-max">Max {plainCap}</span>}
+            </span>
           </div>
         )}
         <div className="space-y-2">
-          {tiers.map(t => {
+          {started && tiers.map(t => {
             const n = qty[t.key] || 0
             const has = t.price !== null && Number.isFinite(t.price)
+            const soldOut = tierSoldOut(t.stock)
+            const limit = soldOut ? 0 : tierStepperMax({ base: Math.max(n, Math.min(n + max - count, capLeft(t))), tier: t.stock })   // the + stops at the tier's per-person cap, the account limit or the spots left (hosts: also a remaining count, if sent)
             return (
-              <div key={t.key} className={`flex items-center gap-2 rounded-2xl px-4 py-3 ring-1 ${n ? 'bg-brand/[0.07] ring-brand/45' : 'bg-white/[0.05] ring-white/10'}`} data-testid="picker-tier">
+              <div key={t.key} aria-disabled={soldOut || undefined} className={`flex items-center gap-2 rounded-2xl px-4 py-3 ring-1 ${soldOut ? 'bg-white/[0.03] ring-white/10 opacity-60' : n ? 'bg-brand/[0.07] ring-brand/45' : 'bg-white/[0.05] ring-white/10'}`} data-testid="picker-tier" data-sold-out={soldOut || undefined}>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[17px] font-semibold leading-tight">{t.name || usd(t.price * 100)}</span>
-                  {t.notes && <span className="block truncate text-[12.5px] text-white/45">{t.notes}</span>}
+                  <span className="flex items-center gap-1.5"><span className="truncate text-[17px] font-semibold leading-tight">{t.name || t.notes || usd(t.price * 100)}</span><HeldBadge n={held?.byTier?.[t.key] || 0} />
+                    </span>
+                  {t.name && t.notes && <span className="block truncate text-[12.5px] text-white/45">{t.notes}</span>}
+                  {soldOut && <SoldOutChip className="mt-1 inline-block" />}
                 </span>
                 {has && (
                   <span className="text-right leading-tight">
@@ -82,7 +172,10 @@ export default function TierPickerSheet({ ev, onClose }) {
                     {t.discount > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(t.price * 100)}</s> · {usd(t.discount * 100)} off</span>}
                   </span>
                 )}
-                <Stepper value={n} onChange={v => setOne(t.key, Math.min(v, n + (max - count)))} max={Math.max(n, n + max - count)} label={t.name || 'tickets'} />
+                <span className="flex flex-col items-end">
+                  <Stepper value={soldOut ? 0 : n} onChange={v => setOne(t.key, Math.min(v, limit))} max={limit} label={t.name || 'tickets'} />
+                  {n >= limit && capLeft(t) <= n + max - count && <span className="mt-0.5 pr-1 text-[11.5px] text-white/45" data-testid="picker-max">Max {t.cap}</span>}
+                </span>
               </div>
             )
           })}
@@ -98,13 +191,14 @@ export default function TierPickerSheet({ ev, onClose }) {
           <div className="mt-3 flex gap-2.5">
             {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
             {canReserve && (door
-              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve Only</GoldButton>
+              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
               : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
           </div>
         )}
-        {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />Payment required at the door.</p>}
+        {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />{usd(cart.net)} at the door</p>}
+        {door && canReserve && <p className="mt-3 text-center text-[11px] leading-snug text-white/35" data-testid="picker-fine">No obligation to buy. Reserving may get you door deals.</p>}
         {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
-      </div>
+      </div>)}
     </FloatSheet>
   )
 }

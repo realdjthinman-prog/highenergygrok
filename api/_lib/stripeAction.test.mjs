@@ -71,7 +71,10 @@ assert.equal(paymentsOn({}), false)
 assert.equal(siteOrigin({ headers: { host: 'highenergygrok.vercel.app' } }), 'https://highenergygrok.vercel.app')
 assert.equal(siteOrigin({ headers: { 'x-forwarded-host': 'highenergygrok-git-feat-x-energy-b257.vercel.app' } }), 'https://highenergygrok-git-feat-x-energy-b257.vercel.app')
 assert.equal(siteOrigin({ headers: { host: 'localhost:5173' } }), 'http://localhost:5173')
-assert.equal(siteOrigin({ headers: { host: 'evil.example.com' } }), 'https://highenergygrok.vercel.app', 'a foreign host falls back to the site')
+assert.equal(siteOrigin({ headers: { host: 'evil.example.com' } }), 'https://highenergy.app', 'a foreign host falls back to the site')
+assert.equal(siteOrigin({ headers: { host: 'highenergy.app' } }), 'https://highenergy.app')
+assert.equal(siteOrigin({ headers: { host: 'www.highenergy.app' } }), 'https://highenergy.app', 'www is not the site host, so it falls back to the apex')
+assert.equal(siteOrigin({ headers: { host: 'www.highenergy.app' } }, { SITE_URL: 'https://highenergy.app' }), 'https://highenergy.app')
 
 // --- checkout ---
 w = world({ rsvp_checkout_start: (b) => ({ ...startOut, party_size: b.p_party_size }), rsvp_checkout_attach: () => true, rsvp_checkout_release: () => true })

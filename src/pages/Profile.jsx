@@ -14,6 +14,7 @@ import { listRoleRequests } from '../lib/rolesApi'
 import { adminModerationCounts } from '../lib/moderationApi'
 import { blockedNotice } from '../lib/moderation'
 import ConnectedAccounts from '../components/ConnectedAccounts'
+import NotificationSettings from '../components/NotificationSettings'
 
 function Row({ children, ...p }) {
   return <div className="flex items-center justify-between gap-3 border-t border-white/10 first:border-t-0 px-4 py-3 min-h-[56px]" {...p}>{children}</div>
@@ -125,6 +126,8 @@ export default function Profile() {
 
       <Entertainers />
 
+      {auth.user && <NotificationSettings />}
+
       <ConnectedAccounts />
 
       <section className="card overflow-hidden" aria-label="App">
@@ -187,6 +190,12 @@ export default function Profile() {
         <Row>
           <p className="font-medium">Event ideas</p>
           <Link to="/admin/ideas" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-ideas-link">Open</Link>
+        </Row>
+        )}
+        {auth.isAdmin && (
+        <Row>
+          <p className="font-medium">Posting accounts</p>
+          <Link to="/admin/social" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-posting-link">Manage</Link>
         </Row>
         )}
       </section>

@@ -396,6 +396,7 @@
   align-items: center;
   justify-content: space-between;
 }
+.page-top-controls { position: fixed; top: env(safe-area-inset-top); }
 .glass-btn {
   display: flex;
   align-items: center;
@@ -587,3 +588,29 @@
 @media (prefers-reduced-motion: reduce) {
   .ptr-ind.is-refreshing .ptr-ico { animation: none; opacity: 0.6; }
 }
+/* Search sheet from other pages. It hugs its content up to a cap, so the empty state is just the field. */
+.search-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: min(560px, calc(100dvh - 24px - env(safe-area-inset-top)));
+  bottom: calc(10px + env(safe-area-inset-bottom) + var(--kb, 0px));
+}
+.search-sheet-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.top-drop-row.is-current { background: hsl(var(--brand) / 0.12); color: hsl(var(--brand)); }
+
+/* iOS Safari zooms the whole page in when a text field smaller than 16px gets focus, and the zoom stays after the Edit
+   screen closes or the page changes. The rule in @layer base above loses to Tailwind's text-xs / text-sm / text-[12.5px]
+   on some fields, so this one is unlayered (unlayered CSS beats every @layer). Phones and tablets only; desktop unchanged.
+   No maximum-scale on the viewport: that would stop pinch-zoom on Android. */
+@media (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+  select,
+  textarea {
+    font-size: 16px !important; /* beats a Tailwind text-xs / text-sm class on the field (0,1,0) */
+  }
+}
+
+/* Phone events screen: no rubber-band bounce of the card scroller when a scroll reaches its top or bottom. On iPhone the
+   bounce carried the flyer past the top and sprang it back, which read as a jump ("when I scroll all the way up, the
+   flyer jumps"). Pull-to-refresh is our own touch handler (it calls preventDefault), so it still works. */
+.card-scroll { overscroll-behavior: none; }

@@ -14,7 +14,7 @@ export default defineConfig({
       manifest: {
         name: 'High Energy Events',
         short_name: 'High Energy',
-        description: 'Swipe through Detroit nightlife: past, happening now and upcoming events. Upload a flyer and post in seconds.',
+        description: 'Detroit African & Caribbean events: afrobeats, dancehall, soca and reggae, every flyer in date order. Upload a flyer and post in seconds.',
         start_url: '/',
         scope: '/',
         display: 'standalone',
@@ -33,6 +33,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // follow-alert pushes: the push / notificationclick handlers (public/push-sw.js)
+        importScripts: ['/push-sw.js'],
         // App shell only. Fonts: precache the latin subset (the other unicode-range subsets load online if ever needed).
         globPatterns: ['**/*.{js,css,html,png,svg}', '**/*latin-wght-normal*.woff2'],
         globIgnores: ['**/icon-maskable-512.png', '**/og-default.png'],
@@ -40,7 +42,8 @@ export default defineConfig({
         // Share links (/e/<id>) are plain navigations the app redirects client-side; never let the worker
         // treat the Vercel middleware / preview assets as app shell.
         // Legal pages are standalone static HTML: let the browser fetch them from the network instead of the app shell.
-        navigateFallbackDenylist: [/^\/api\//, /^\/og-default\.png$/, /^\/(privacy|privacy-policy|terms|terms-of-service)\/?(\?|$)/],
+        // Old-site addresses go to the network so the server can redirect them (src/lib/seoHtml.js legacyRoute).
+        navigateFallbackDenylist: [/^\/api\//, /^\/events\/[^/]+\/?(\?|$)/, /^\/(about|help|rentals|users)(\/|\?|$)/, /^\/sitemap/, /^\/og-default\.png$/, /^\/(privacy|privacy-policy|terms|terms-of-service)\/?(\?|$)/],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
