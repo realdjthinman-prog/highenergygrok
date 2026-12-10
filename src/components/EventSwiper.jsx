@@ -4,13 +4,13 @@ import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
-import { initialIndex, eventStatus } from '../lib/eventTime'
+import { initialIndex, eventStatus, cardDateLine } from '../lib/eventTime'
 import { useFollows } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
 import { copyText } from '../lib/clipboard'
 import { saveFlyer } from '../lib/shareFlyer'
-import { eventTitle } from '../lib/text'
+import { eventTitle, calmTitle } from '../lib/text'
 import { ticketAction } from '../lib/ticketAction'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
@@ -19,6 +19,10 @@ import { savedStore, useSaved } from '../lib/savedStore'
 import { showToast } from '../lib/toast'
 import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
 import ShareSheet from './ShareSheet'
+import StoryShareSheet from './StoryShareSheet'
+import QrCodeSheet from './QrCodeSheet'
+import { canGetEventQr, eventLink } from '../lib/shareSource'
+import { slugTitle } from '../lib/shareFlyer'
 import { canManageEvent } from '../lib/eventPerms'
 import { useOwnedIds } from '../lib/ownedEvents'
 import { shareSelection, useShareStatus, toShareItem } from '../lib/shareStore'
@@ -86,7 +90,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // Verified promoters / venues on this page of cards: ONE batched lookup per events list, never per card.
   const [verified, setVerified] = useState(NO_VERIFIED)
   useEffect(() => { let live = true; verifiedForCards(events).then(v => { if (live) setVerified(v) }, () => {}); return () => { live = false } }, [events])
-  const { user, isAdmin, canCreate } = useAuth()
+  const { user, isAdmin, canCreate, roles } = useAuth()
   const uid = user?.id || null
   const owned = useOwnedIds()
   const shareStatus = useShareStatus(!!uid && canCreate)
@@ -100,6 +104,8 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // The occurrence on screen (a series card can step to another date); the floating actions act on it.
   const [activeEv, setActiveEv] = useState(null)
   const [shareOpen, setShareOpen] = useState(false)
+  const [storyOpen, setStoryOpen] = useState(false)
+  const [qrOpen, setQrOpen] = useState(false)
   const [ticketOpen, setTicketOpen] = useState(false)
   // The compact reserve sheet (RSVP pill). ?reserve=1 (the old /reserve/:id link, e.g. after signing in) opens it too.
   const [reserveOpen, setReserveOpen] = useState(false)
@@ -548,11 +554,23 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           onCopy={() => copyLink(actEv)}
           onSocial={shareStatus?.enabled && canCreate && canManageEvent(actEv, { userId: uid, isAdmin, owned }) && !shareBlock(actEv) ? () => shareSelection.open([toShareItem(actEv)]) : null}
           onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
+          onStory={actEv?.id ? () => setStoryOpen(true) : null}
+          onQr={actEv?.id && canGetEventQr(actEv, { userId: uid, isAdmin, roles, owned }) ? () => setQrOpen(true) : null}
           onClose={closeShare}
           returnFocusRef={shareBtnRef}
         />
       )}
       {/* the ticket engine's picker (Pay now / Reserve) once it is live; the legacy reserve sheet until then */}
+      {storyOpen && actEv && <StoryShareSheet ev={actEv} onClose={() => setStoryOpen(false)} />}
+      {qrOpen && actEv && (
+        <QrCodeSheet
+          url={eventLink(actEv.id, 'qr')}
+          title={eventTitle(actEv)}
+          subtitle={[cardDateLine(actEv, now), actEv.venue ? calmTitle(actEv.venue) : ''].filter(Boolean).join(' · ')}
+          filename={`${slugTitle(actEv)}-qr`}
+          onClose={() => setQrOpen(false)}
+        />
+      )}
       {reserveOpen && actEv && user && (engineOn() ? <TierPickerSheet ev={actEv} onClose={closeReserve} /> : <ReserveSheet ev={actEv} onClose={closeReserve} />)}
       {signInOpen && !user && <SignInSheet onClose={closeSignIn} />}
     </section>
