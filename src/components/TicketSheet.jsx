@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useSheetPresence } from '../lib/sheetPresence'
 import { tierPriceText } from '../lib/tiers'
+import SoldOutChip from './SoldOutChip'
 import { CloseIcon, CheckIcon } from './Icons'
 import TicketCodeChip from './TicketCodeChip'
 
@@ -59,9 +60,9 @@ export default function TicketSheet({ tiers, link, rsvpPath = '', onReserve = nu
               const on = picked === i
               return (
                 <li key={i}>
-                  <button type="button" role="radio" aria-checked={on} onClick={() => setPicked(i)} data-testid="ticket-tier"
-                    className={`flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border px-4 text-left transition-colors ${on ? 'border-primary bg-primary/15' : 'border-white/12 bg-white/5'}`}>
-                    {label ? <span className="min-w-0 break-words text-[15px] font-semibold text-white">{label}</span> : <span className="min-w-0" />}
+                  <button type="button" role="radio" aria-checked={on} disabled={t.sold_out === true} onClick={() => setPicked(i)} data-testid="ticket-tier"
+                    className={`flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border px-4 text-left transition-colors disabled:opacity-55 ${on ? 'border-primary bg-primary/15' : 'border-white/12 bg-white/5'}`}>
+                    {label ? <span className="flex min-w-0 items-center gap-2"><span className="break-words text-[15px] font-semibold text-white">{label}</span>{t.sold_out === true && <SoldOutChip />}</span> : <span className="min-w-0" />}
                     <span className="flex shrink-0 items-center gap-2">
                       {price && <span className="text-[15px] font-bold tabular-nums tracking-tight text-primary">{price}</span>}
                       <span className={`flex h-5 w-5 items-center justify-center rounded-full border ${on ? 'border-primary bg-primary text-[#17120a]' : 'border-white/30'}`} aria-hidden="true">{on && <CheckIcon width="13" height="13" />}</span>
