@@ -113,9 +113,9 @@ export default function TierPickerSheet({ ev, onClose }) {
             return (
               <div key={t.key} aria-disabled={soldOut || undefined} className={`flex items-center gap-2 rounded-2xl px-4 py-3 ring-1 ${soldOut ? 'bg-white/[0.03] ring-white/10 opacity-60' : n ? 'bg-brand/[0.07] ring-brand/45' : 'bg-white/[0.05] ring-white/10'}`} data-testid="picker-tier" data-sold-out={soldOut || undefined}>
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5"><span className="truncate text-[17px] font-semibold leading-tight">{t.name || usd(t.price * 100)}</span><HeldBadge n={held?.byTier?.[t.key] || 0} />
+                  <span className="flex items-center gap-1.5"><span className="truncate text-[17px] font-semibold leading-tight">{t.name || t.notes || usd(t.price * 100)}</span><HeldBadge n={held?.byTier?.[t.key] || 0} />
                     </span>
-                  {t.notes && <span className="block truncate text-[12.5px] text-white/45">{t.notes}</span>}
+                  {t.name && t.notes && <span className="block truncate text-[12.5px] text-white/45">{t.notes}</span>}
                   {soldOut && <SoldOutChip className="mt-1 inline-block" />}
                 </span>
                 {has && (
@@ -143,11 +143,12 @@ export default function TierPickerSheet({ ev, onClose }) {
           <div className="mt-3 flex gap-2.5">
             {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
             {canReserve && (door
-              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve Only</GoldButton>
-              : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
+              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">RSVP</GoldButton>
+              : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'RSVP'}</GhostButton>)}
           </div>
         )}
-        {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />Payment required at the door.</p>}
+        {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />{usd(cart.net)} at the door</p>}
+        {door && canReserve && <p className="mt-3 text-center text-[11px] leading-snug text-white/35" data-testid="picker-fine">No obligation to buy. People who RSVP may get door deals.</p>}
         {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
       </div>}
     </FloatSheet>
