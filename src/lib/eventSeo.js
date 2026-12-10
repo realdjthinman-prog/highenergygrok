@@ -24,7 +24,7 @@ export const EVENT_PUBLIC_COLUMNS = [
   'ticket_pricing_tiers', 'ticket_price_raw', 'recurring_group_id', 'status_changed_at',
 ].join(',')
 // The venue row, embedded through events.venue_id (no phone: not public).
-export const VENUE_EMBED = 'venue_info:venues(id,name,address,city,state,zip,lat,lng)'
+export const VENUE_EMBED = 'venue_info:venues(id,name,address,city,state,zip,lat,lng,logo_url,website,socials)'
 
 // ---- which events Google may index ----
 // The public feed's rules (src/lib/feed.js visibilityFilters): not hidden, not discontinued, main page approved, and the

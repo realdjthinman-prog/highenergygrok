@@ -33,8 +33,12 @@ export async function loadLineups(eventIds, { fetchImpl = fetch } = {}) {
   const rows = []
   for (let i = 0; i < ids.length; i += 120) {
     const chunk = ids.slice(i, i + 120)
-    const q = `event_people?select=event_id,role,person_id,billing_order,raw_name,people(name,primary_type)&role=in.(promoter,entertainer)&status=eq.confirmed&event_id=in.(${chunk.join(',')})&order=billing_order.asc.nullslast,id.asc`
-    const page = await restGet(q, { fetchImpl, timeout: 4000 })
+    let page = null
+    for (const people of ['people(name,primary_type,ig_handle,socials)', 'people(name,primary_type)']) {
+      const q = `event_people?select=event_id,role,person_id,billing_order,raw_name,${people}&role=in.(promoter,entertainer)&status=eq.confirmed&event_id=in.(${chunk.join(',')})&order=billing_order.asc.nullslast,id.asc`
+      page = await restGet(q, { fetchImpl, timeout: 4000 })
+      if (Array.isArray(page)) break
+    }
     if (Array.isArray(page)) rows.push(...page)
   }
   return { map: buildLineupMap(rows, calmTitle), rows }
@@ -58,4 +62,19 @@ export async function loadPublicEvents({ fetchImpl = fetch, extra = '', limit = 
     if (!failed) return out
   }
   return []
+}
+
+// Everything the landing pages need: every public event (with venue) and their lineups / promoters. Cached for a few minutes
+// per instance (middleware) or per session (app).
+let landingCache = null
+export function loadLandingData({ fetchImpl = fetch, maxAgeMs = 5 * 60 * 1000, fresh = false } = {}) {
+  if (!fresh && landingCache && Date.now() - landingCache.at < maxAgeMs) return landingCache.promise
+  const promise = (async () => {
+    const events = await loadPublicEvents({ fetchImpl })
+    const { map, rows } = await loadLineups(events.map(e => e.id), { fetchImpl })
+    return { events: attachLineups(events, map), peopleRows: rows }
+  })()
+  landingCache = { at: Date.now(), promise }
+  promise.then(d => { if (!d.events.length) landingCache = null }, () => { landingCache = null })
+  return promise
 }

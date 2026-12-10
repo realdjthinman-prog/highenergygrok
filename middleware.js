@@ -17,6 +17,10 @@ import { withPrimaryMedia } from './src/lib/primaryMedia.js'
 import { SITE_ORIGIN, absoluteHttps, eventJsonLd, isIndexableEvent, isPastEvent, safeJsonLd, seoDescription, seoTitle, EVENT_PUBLIC_COLUMNS } from './src/lib/eventSeo.js'
 import { EVENT_SELECT, SUPABASE_URL, SUPABASE_ANON_KEY, anonHeaders, restGet, loadLineups, attachLineups, loadPublicEvents } from './src/lib/seoData.js'
 import { canonicalUrl, homeHtml, notFoundHtml, isAppRoute, legacyRoute } from './src/lib/seoHtml.js'
+import { loadLandingData } from './src/lib/seoData.js'
+import { buildEntities, findEntity, genrePages, personKey, venueKey } from './src/lib/landing.js'
+import { genreBySlug, genresOf } from './src/lib/genres.js'
+import { entityPageHtml, genrePageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
 
 // Every page path except API routes, built assets and files (anything with a dot: /sitemap.xml, /robots.txt, images).
 // People are passed straight through to the app (next()) except on old-site addresses, which redirect for everyone.
@@ -250,6 +254,66 @@ export async function loadUpcoming(now = new Date(), limit = 40) {
   return rows.filter(ev => !isPastEvent(ev, now)).slice(0, limit)
 }
 
+// Links from an event page to its venue, DJ / promoter and genre pages (only pages that exist).
+export async function eventLinks(ev) {
+  try {
+    const data = await loadLandingData()
+    const ents = buildEntities(data.events, data.peopleRows)
+    const venueName = String(ev.venue_info?.name || ev.venue || '').trim()
+    const v = venueName ? ents.venues.get(venueKey(venueName)) : null
+    const people = []
+    const seen = new Set()
+    const djUrlOf = (name) => { const e = ents.djs.get(personKey(name)); return e ? canonicalUrl(`/dj/${e.slug}`) : '' }
+    for (const p of [...(Array.isArray(ev.performers) ? ev.performers : []), ...(Array.isArray(ev.organizers) ? ev.organizers : [])]) {
+      const name = typeof p === 'string' ? p : p?.name
+      if (!name) continue
+      const e = ents.djs.get(personKey(name)) || ents.promoters.get(personKey(name))
+      if (!e || seen.has(e.kind + e.key)) continue
+      seen.add(e.kind + e.key)
+      people.push({ path: `/${e.kind === 'dj' ? 'dj' : 'p'}/${e.slug}`, label: name })
+    }
+    const pages = new Set(genrePages(data.events).map(g => g.slug))
+    const genres = genresOf(ev).filter(g => pages.has(g.slug)).map(g => ({ path: `/genre/${g.slug}`, label: `${g.name} in Detroit` }))
+    return {
+      venue: v ? { path: `/venue/${v.slug}`, label: v.name } : null,
+      venueUrl: v ? canonicalUrl(`/venue/${v.slug}`) : '',
+      people, genres: [...genres, { path: '/this-weekend', label: 'This weekend' }],
+      performerUrl: djUrlOf,
+    }
+  } catch { return null }
+}
+
+const PAGE_CACHE = { 'cache-control': 'public, max-age=0, s-maxage=600, stale-while-revalidate=3600' }
+
+// /dj/<slug>, /venue/<slug>, /p/<slug>, /genre/<slug>, /this-weekend -> a Response, or null when the path is none of these.
+async function landingPage(path, { origin, searchEngine }) {
+  const appHop = (p) => (searchEngine ? '' : `${p}?app=1`)
+  if (/^\/this-weekend\/?$/.test(path)) {
+    const data = await loadLandingData()
+    return html(weekendPageHtml(data.events, { origin, redirect: appHop('/this-weekend') }), 200, { 'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' })
+  }
+  let m = path.match(/^\/genre\/([^/]+)\/?$/)
+  if (m) {
+    const slug = m[1].toLowerCase()
+    const data = await loadLandingData()
+    if (!genreBySlug(slug) || !genrePages(data.events).some(g => g.slug === slug)) return html(notFoundHtml(), 404, { ...PAGE_CACHE, 'x-robots-tag': 'noindex' })
+    if (slug !== m[1]) return redirect(`${origin}/genre/${slug}`)
+    return html(genrePageHtml(slug, data.events, { origin, redirect: appHop(`/genre/${slug}`) }), 200, PAGE_CACHE)
+  }
+  m = path.match(/^\/(dj|venue|p)\/([^/]+)\/?$/)
+  if (m) {
+    const kind = m[1] === 'p' ? 'promoter' : m[1] === 'venue' ? 'venue' : 'dj'
+    let slug = ''
+    try { slug = decodeURIComponent(m[2]) } catch { slug = '' }
+    const data = await loadLandingData()
+    const hit = slug ? findEntity(buildEntities(data.events, data.peopleRows), kind, slug) : null
+    if (!hit) return html(notFoundHtml(), 404, { ...PAGE_CACHE, 'x-robots-tag': 'noindex' })
+    if (hit.redirect) return redirect(`${origin}/${m[1]}/${hit.redirect}`)
+    return html(entityPageHtml(hit.entity, { origin, redirect: appHop(`/${m[1]}/${hit.entity.slug}`) }), 200, { ...PAGE_CACHE, ...(hit.entity.indexable ? {} : { 'x-robots-tag': 'noindex' }) })
+  }
+  return null
+}
+
 export default async function middleware(request) {
   const url = new URL(request.url)
   const path = url.pathname
@@ -266,8 +330,9 @@ export default async function middleware(request) {
   const origin = url.origin
 
   if (path === '/' || path === '') {
-    const upcoming = await loadUpcoming()
-    return html(homeHtml({ upcoming, redirect: searchEngine ? '' : '/?app=1' }), 200, { 'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' })
+    const [upcoming, data] = await Promise.all([loadUpcoming(), loadLandingData().catch(() => null)])
+    const browse = data ? browseLinks(data.events, buildEntities(data.events, data.peopleRows)) : []
+    return html(homeHtml({ upcoming, browse, redirect: searchEngine ? '' : '/?app=1' }), 200, { 'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' })
   }
 
   const m = path.match(/^\/e\/([^/]+)\/?$/)
@@ -280,13 +345,16 @@ export default async function middleware(request) {
       if (to !== id) return new Response(null, { status: 301, headers: { location: `${origin}/e/${encodeURIComponent(to)}`, 'cache-control': 'public, max-age=0, s-maxage=3600' } })
     }
     const ev = ID.test(id) ? await applyLineup(await applyCover(await fetchEvent(id))) : null
-    const page = renderPreviewHtml({ ev, id, origin, redirect: !searchEngine })
+    const page = renderPreviewHtml({ ev, id, origin, redirect: !searchEngine, links: ev ? await eventLinks(ev) : null })
     return html(page, 200, {
       // Edge-cache briefly (events rarely change; a fix to the flyer shows up within minutes).
       'cache-control': ev ? 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' : 'public, max-age=0, s-maxage=60',
       ...(robotsTag(ev) ? { 'x-robots-tag': robotsTag(ev) } : {}),
     })
   }
+
+  const landing = await landingPage(path, { origin, searchEngine })
+  if (landing) return landing
 
   // Anything else is not a page: a real 404 for crawlers (people still get the app, which shows its own screens).
   return html(notFoundHtml(), 404, { 'cache-control': 'public, max-age=0, s-maxage=600', 'x-robots-tag': 'noindex' })

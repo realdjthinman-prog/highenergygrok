@@ -5,6 +5,7 @@ import { resolveEventId } from './lib/eventMerge'
 import { useCanonical } from './lib/canonical'
 import AppShell from './components/AppShell'
 import Events from './pages/Events'
+import Landing from './pages/Landing'
 import CreateGate from './pages/CreateGate'
 import AdminAccess from './pages/AdminAccess'
 import AdminModeration from './pages/AdminModeration'
@@ -42,6 +43,11 @@ function ShareRedirect() {
 }
 
 // Old-site event address /events/<slug> (the server redirects it; this covers an installed app that answers offline-first).
+function LandingKind() {
+  const { kindSeg } = useParams()
+  return ['dj', 'venue', 'p'].includes(kindSeg) ? <Landing /> : <Navigate to="/" replace />
+}
+
 function LegacyEventRedirect() {
   const { slug } = useParams()
   const [to, setTo] = useState(null)
@@ -94,7 +100,11 @@ export default function App() {
         <Route path="/events/:id/recap" element={<EventRecap />} />
         <Route path="/memorial/:id" element={<MemorialView />} />
         <Route path="/events/:slug" element={<LegacyEventRedirect />} />
-        {['/about', '/help', '/rentals', '/users/*', '/events'].map(p => <Route key={p} path={p} element={<Navigate to="/" replace />} />)}
+        <Route path="/rentals" element={<Navigate to="/dj/high-energy-sound" replace />} />
+        <Route path="/genre/:slug" element={<Landing />} />
+        <Route path="/this-weekend" element={<Landing />} />
+        <Route path="/:kindSeg/:slug" element={<LandingKind />} />
+        {['/about', '/help', '/users/*', '/events'].map(p => <Route key={p} path={p} element={<Navigate to="/" replace />} />)}
       </Routes>
     </AppShell>
   )
