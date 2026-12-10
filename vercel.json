@@ -45,6 +45,17 @@
   ],
   "redirects": [
     {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.highenergy.app"
+        }
+      ],
+      "destination": "https://highenergy.app/:path*",
+      "permanent": true
+    },
+    {
       "source": "/rentals",
       "destination": "/",
       "statusCode": 301
