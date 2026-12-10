@@ -42,7 +42,10 @@ export default function AdminPosting() {
   return (
     <div className="mx-auto max-w-xl space-y-4" data-testid="admin-posting">
       <div>
-        <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
+        <div className="flex items-center justify-between gap-2">
+          <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
+          <Link to="/admin/share" className="text-sm font-semibold text-primary" data-testid="posting-create-link">Create IG post →</Link>
+        </div>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">Posting accounts</h1>
         <p className="mt-1 text-sm text-gray-400">Admin posts go to the Facebook Pages and Instagram accounts you turn on here. Log in with Facebook and allow posting; your Pages and their linked Instagram accounts show up below.</p>
       </div>

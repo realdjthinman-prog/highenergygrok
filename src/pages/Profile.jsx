@@ -182,6 +182,18 @@ export default function Profile() {
         )}
         {auth.isAdmin && (
         <Row>
+          <p className="font-medium">Create IG post</p>
+          <Link to="/admin/share" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-share-link">Open</Link>
+        </Row>
+        )}
+        {auth.isAdmin && (
+        <Row>
+          <p className="font-medium">Weekly roundup</p>
+          <Link to="/admin/share?tab=roundup" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-roundup-link">Approve</Link>
+        </Row>
+        )}
+        {auth.isAdmin && (
+        <Row>
           <p className="font-medium">Event ideas</p>
           <Link to="/admin/ideas" className="touch gap-2 rounded-control bg-raised px-4 text-sm" data-testid="admin-ideas-link">Open</Link>
         </Row>
