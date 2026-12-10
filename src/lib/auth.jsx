@@ -9,6 +9,7 @@ import {
 } from './authCore'
 import { myAccess, FORCE_MOCK, mockState, MOCK_USER } from './rolesApi'
 import { myAccountStatus } from './moderationApi'
+import { refreshOwnedIds } from './ownedEvents'
 
 const AuthContext = createContext(null)
 
@@ -37,6 +38,9 @@ export function AuthProvider({ children }) {
     supabase.rpc('he_is_admin').then(({ data }) => { if (live) setIsAdmin(data === true) }, () => {})
     return () => { live = false }
   }, [uid, mock])
+
+  // events.owner_id is private: learn which events are mine once per sign-in (and clear on sign-out). Cards re-render when it lands.
+  useEffect(() => { if (!mock) refreshOwnedIds() }, [uid, mock])
 
   // my_access(): who may create, roles, pending / latest request. Loaded once per sign-in; refreshAccess() after a
   // request, a cancel or a review. null before the migration is live -> the old rule (admins only) stays in force.

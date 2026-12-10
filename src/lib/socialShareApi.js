@@ -8,6 +8,7 @@
 import { supabase } from './supabase'
 import { eventBlock } from './socialCaption'
 import { formatDateRange } from './eventTime'
+import { EVENT_SELECT } from './eventColumns'
 import { normalizeShareStatus, captionIssue, shareErrorCode, shareOffendingItem, accountState, postKind, platformKey, SHARE_MAX_ITEMS, SHARE_MAX_ACCOUNTS, SHARE_DEFAULT_PER_DAY } from './socialShare'
 import { MOCK_USER } from './rolesApi'
 import { flyerSrc } from './flyer'
@@ -244,7 +245,7 @@ export async function whatsappEventsByIds(ids) {
   const uniq = [...new Set((ids || []).filter(Boolean))]
   if (!uniq.length) return {}
   if (SHARE_MOCK) return Object.fromEntries(uniq.map(id => [id, evById(id)]).filter(([, e]) => e))
-  const { data, error } = await supabase.from('events').select('*').in('id', uniq)
+  const { data, error } = await supabase.from('events').select(EVENT_SELECT).in('id', uniq)
   if (error) throw error
   return Object.fromEntries((data || []).map(e => [e.id, e]))
 }
