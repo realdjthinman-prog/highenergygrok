@@ -73,6 +73,14 @@ export const validatePerk = (v) => (String(v ?? '').trim().length > PERK_MAX ? `
 
 // What to put in the reserve form from the signed-in account: the name only when the account has a real one (full_name / name in
 // user_metadata; never the email), and the account email.
+// The name a SIGNED-IN reservation is booked under, with no prompt: the account's own name, else the part of its email before the @.
+// (The database needs a non-empty name. accountPrefill stays as it is for the old form, which leaves the field empty.)
+export function accountBookingName(user) {
+  const own = accountPrefill(user).name
+  if (own) return own
+  const local = String(user?.email || '').trim().split('@')[0].trim()
+  return local ? local.slice(0, 120) : ''
+}
 export function accountPrefill(user) {
   const meta = user?.user_metadata || {}
   const name = String(meta.full_name || meta.name || '').trim()

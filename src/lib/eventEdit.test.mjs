@@ -69,6 +69,7 @@ assert.deepEqual(req.patch.ticket_pricing_tiers, [
 assert.equal(validateEventForm({ ...of, tiers: [{ name: '', price: '15', notes: '', _new: true }] }).tiers, 'Give each tier a name')
 assert.equal(validateEventForm({ ...of, tiers: [{ name: '', price: '', notes: 'Before 11', }] }).tiers, 'Give each tier a name')
 assert.deepEqual(validateEventForm({ ...of, tiers: [{ name: '', price: '15', notes: '' }] }), {}, 'a flyer tier with only a printed price stays valid')
+assert.equal(validateEventForm({ ...of, tiers: [{ id: 't9e5f50', name: '', price: 5, notes: 'AT THE DOOR', currency: 'USD' }] }).tiers, undefined, 'a flyer tier: price + fine print, no name (Ugly Sweater) stays valid')
 assert.match(validateEventForm({ ...of, tiers: [{ name: 'A', price: '', notes: 'x'.repeat(201) }] }).tiers, /Fine print/)
 assert.match(validateEventForm({ ...of, tiers: Array.from({ length: 21 }, (_, i) => ({ name: `T${i}`, price: '' })) }).tiers, /Up to 20/)
 assert.deepEqual(moveTier(['a', 'b', 'c'], 2, -1), ['a', 'c', 'b']); assert.deepEqual(moveTier(['a', 'b'], 0, -1), ['a', 'b'])
