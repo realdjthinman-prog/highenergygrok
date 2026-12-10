@@ -4,16 +4,19 @@ import FlagSheet, { FlagIcon } from './FlagSheet'
 import { CATEGORY_LABEL, REPORT_REASONS, sheetCopy } from '../lib/contentFlags'
 import { reportEvent } from '../lib/contentFlagsApi'
 import { parseErrorCode } from '../lib/errorCodes'
+import { isOwnEvent } from '../lib/eventPerms'
+import { useOwnedIds } from '../lib/ownedEvents'
 
 // Small flag on an event card (signed-in users, not on their own events). Tap -> gold sheet with optional reason chips and one
 // gold "Report" button. One report per user per event (the database keeps it so); at 3 different reporters the event hides
 // until an admin reviews it (report_event, migration 20261222000000).
 export default function ReportButton({ ev, userId }) {
+  const owned = useOwnedIds()
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState(null)
   const [state, setState] = useState('idle') // idle | sending | done | error
   const [err, setErr] = useState('')
-  if (!userId || !ev?.id || ev.owner_id === userId) return null
+  if (!userId || !ev?.id || isOwnEvent(ev, userId, owned)) return null
   async function send() {
     setState('sending'); setErr('')
     try { await reportEvent(ev.id, reason); setState('done') }

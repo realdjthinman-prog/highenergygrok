@@ -14,6 +14,7 @@ import { entertainersOf } from './src/lib/entertainers.js'
 import { flyerAbsolute, flyerOgImage, ogImageSize } from './src/lib/flyer.js'
 import { ogVideoUrl } from './src/lib/flyerMedia.js'
 import { withPrimaryMedia } from './src/lib/primaryMedia.js'
+import { EVENT_SELECT } from './src/lib/eventColumns.js'
 import { absoluteHttps, eventJsonLd, isIndexableEvent, safeJsonLd } from './src/lib/eventSeo.js'
 
 // Path-only matcher (Vercel matchers don't take query conditions). Scoped to /e/* so normal page loads never
@@ -57,7 +58,7 @@ export async function fetchEvent(id, fetchImpl = fetch) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), 3000)
   try {
-    const url = `${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(id)}&select=*&limit=1`
+    const url = `${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(id)}&select=${EVENT_SELECT}&limit=1`
     const res = await fetchImpl(url, { signal: ctl.signal, headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, Accept: 'application/json' } })
     if (!res.ok) return null
     const rows = await res.json()

@@ -34,6 +34,7 @@ const GOLD_GLASS_INLINE = { ...GOLD_GLASS, boxShadow: 'inset 0 1px 0 rgb(255 255
 import ContentFlagSheet from '../components/ContentFlagSheet'
 import { flagErrorKind, moderationOf, withModeration } from '../lib/contentFlags'
 import { acceptRules } from '../lib/contentFlagsApi'
+import { useOwnedIds, refreshOwnedIds } from '../lib/ownedEvents'
 
 const LINK_IMPORT_ACTIONS = new Set(['created', 'replaced', 'replaced_flyer', 'added_promo'])
 
@@ -200,11 +201,13 @@ export default function CreateEvent() {
   const [params] = useSearchParams()
   const targetId = params.get('event')
   const [target, setTarget] = useState(null)
+  const ownedIds = useOwnedIds() // events.owner_id is private: my event ids come from my_event_ids()
+  useEffect(() => { refreshOwnedIds() }, [targetId])
   const [targetMode, setTargetMode] = useState('auto')
   useEffect(() => {
     if (!targetId) return
     let live = true
-    supabase.from('events').select('id, title, event_date, owner_id').eq('id', targetId).maybeSingle().then(({ data }) => { if (live) setTarget(data || null) }, () => {})
+    supabase.from('events').select('id, title, event_date').eq('id', targetId).maybeSingle().then(({ data }) => { if (live) setTarget(data || null) }, () => {})
     return () => { live = false }
   }, [targetId])
   // /create?import=<item>[&slide=n]: an Instagram / Facebook post picked on /import. /draft answers with the analyse-flyer
@@ -745,6 +748,7 @@ export default function CreateEvent() {
     // ?importMock=1: nothing is published; the answer is a made-up 'created'
     const { data: res, error: err } = IMPORT_MOCK && cur.importItemId ? { data: { action: 'created', event_id: 'mock-event' }, error: null } : await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
     if (err) throw err
+    if (res?.action === 'created') refreshOwnedIds() // the new event is mine: show its Edit button
     const d = describeResult(res)
     // Imported flyers too: the sweep keeps any path referenced by social_import_items.media[].key (CONTRACT "Storage cleanup").
     if (discardsUpload(res)) supabase.rpc('discard_uploads', { p_paths: cur.media.storage_paths || [] }).then(() => {}, () => {})
@@ -875,7 +879,7 @@ export default function CreateEvent() {
       {target && (
         <fieldset className="card mb-4 space-y-2 p-3 text-sm" data-testid="target-event">
           <legend className="px-1 font-semibold">Flyer for “{target.title}”</legend>
-          {TARGET_CHOICES.filter(c => c.value !== 'replace_primary' || target.owner_id === auth.user?.id || auth.isAdmin).map(c => (
+          {TARGET_CHOICES.filter(c => c.value !== 'replace_primary' || ownedIds.has(target.id) || auth.isAdmin).map(c => (
             <label key={c.value} className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-control px-3 ${targetMode === c.value ? 'bg-brand/15 ring-1 ring-brand' : 'bg-raised'}`}>
               <input type="radio" name="target-mode" value={c.value} checked={targetMode === c.value} onChange={() => setTargetMode(c.value)} />
               <span>{c.label}</span>

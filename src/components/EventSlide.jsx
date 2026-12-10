@@ -13,7 +13,8 @@ import { normalizeName } from '../lib/entertainers'
 import VerifiedMark from './VerifiedMark'
 import { MapPinIcon, CalendarIcon, PencilIcon, MoreIcon } from './Icons'
 import EventMoreSheet from './EventMoreSheet'
-import { canManageEvent } from '../lib/eventPerms'
+import { canManageEvent, isOwnEvent } from '../lib/eventPerms'
+import { useOwnedIds } from '../lib/ownedEvents'
 import { eventApprovalBadge } from '../lib/moderation'
 import ReportButton from './ReportButton'
 import { visibilityBadgesFor } from '../lib/eventVisibility'
@@ -45,6 +46,7 @@ function EventSlide({
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
+  const owned = useOwnedIds() // my event ids (events.owner_id is private, so cards don't carry it)
   const ev = series.ev
   const status = eventStatus(ev, now)
   const title = eventTitle(ev)
@@ -64,7 +66,7 @@ function EventSlide({
   const mapHref = directionsUrl(ev)
 
   const cancelled = ev.status === 'cancelled' || ev.status === 'postponed'
-  const visBadges = visibilityBadgesFor(ev, { userId, isAdmin }) // Hidden (owner/admin only) and Archived (anyone with the link)
+  const visBadges = visibilityBadgesFor(ev, { userId, isAdmin, owned }) // Hidden (owner/admin only) and Archived (anyone with the link)
   const approval = eventApprovalBadge(ev)   // pending / rejected events are only ever served to their owner and the admins
   const src = flyerSrc(ev.flyer_url, { w: 960 })
   const srcSet = flyerSrcSet(ev.flyer_url)
@@ -94,7 +96,7 @@ function EventSlide({
   const flyerPress = useRef(null)
 
   // Report (content flags) lives in the more sheet: signed-in users, not on their own events.
-  const canReport = !!(userId && ev.id && ev.owner_id !== userId)
+  const canReport = !!(userId && ev.id && !isOwnEvent(ev, userId, owned))
   const hasMore = entertainers.length > 0 || !!(ev.description || ev.special_details) || canReport
   const allFollowed = entertainers.length > 0 && followedN === entertainers.length
   const followLabel = allFollowed
@@ -197,7 +199,7 @@ function EventSlide({
           </p>
         )}
         {matchNote && <p className="mt-0.5 truncate px-2 text-[11px] text-brand/80" data-testid="slide-match-note">{matchNote}</p>}
-        {onEdit && canManageEvent(ev, { userId, isAdmin }) && (
+        {onEdit && canManageEvent(ev, { userId, isAdmin, owned }) && (
           <div className="mt-1 px-2">
             <button type="button" onClick={() => onEdit(ev)} data-testid="edit-event"
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs text-gray-300 ring-1 ring-white/15 hover:text-white">
