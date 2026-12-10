@@ -1,6 +1,6 @@
 // Who sees the Edit / cover controls. (The database enforces the same rule: supabase/tests/event_edit_test.sql.)
 import assert from 'node:assert/strict'
-import { canManageEvent } from './eventPerms.js'
+import { canManageEvent, isOwnEvent } from './eventPerms.js'
 const ev = { id: 'e', owner_id: 'u1', status: 'active' }
 assert.equal(canManageEvent(ev, { userId: 'u1' }), true, 'owner')
 assert.equal(canManageEvent(ev, { userId: 'u2' }), false, 'someone else')
@@ -15,4 +15,13 @@ assert.equal(canManageEvent({ ...ev, removed_at: '2026-12-01' }, { userId: 'u1' 
 assert.equal(canManageEvent(ev, { userId: 'u1', isAdmin: 'yes' }), true, 'owner still matches when isAdmin is junk')
 assert.equal(canManageEvent(ev, { userId: 'u2', isAdmin: 'yes' }), false, 'only a real true counts as admin')
 assert.equal(canManageEvent(null, { userId: 'u1', isAdmin: true }), false)
+// feed rows no longer carry owner_id: the signed-in user's own ids (my_event_ids) decide
+const mine = new Set(['e'])
+assert.equal(canManageEvent({ id: 'e', status: 'active' }, { userId: 'u1', owned: mine }), true, 'owned id, no owner_id on the row')
+assert.equal(canManageEvent({ id: 'x', status: 'active' }, { userId: 'u1', owned: mine }), false, 'not in my ids')
+assert.equal(canManageEvent({ id: 'e', status: 'active' }, { userId: null, owned: mine }), false, 'signed out never owns')
+assert.equal(canManageEvent({ id: 'e', status: 'active' }, { userId: 'u1' }), false, 'no ids loaded yet')
+assert.equal(canManageEvent({ id: 'e', owner_id: 'u2', status: 'active' }, { userId: 'u1', owned: mine }), false, 'a row that names another owner wins')
+assert.equal(isOwnEvent({ id: 'e' }, 'u1', mine), true)
+assert.equal(isOwnEvent({ id: 'e' }, 'u1', null), false)
 console.log('eventPerms tests passed')

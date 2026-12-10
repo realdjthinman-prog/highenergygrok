@@ -76,3 +76,4 @@ export const QrXIcon = (p) => (<svg {...base} {...p}><rect x="4" y="4" width="6.
 export const ChatIcon = (p) => (<svg {...base} {...p}><path d="M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4 19.5l1.4-4.2A7.5 7.5 0 1 1 20 11.5Z" /></svg>)
 export const EyeIcon = (p) => (<svg {...base} {...p}><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.8" /></svg>)
 export const EyeOffIcon = (p) => (<svg {...base} {...p}><path d="M4 4l16 16" /><path d="M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-3.2 3.9M6.3 7.6A15.6 15.6 0 0 0 2.5 12S6 18.5 12 18.5c1.4 0 2.7-.3 3.8-.8" /><path d="M10 10a2.8 2.8 0 0 0 4 4" /></svg>)
+export const SendIcon = (p) => (<svg {...base} {...p}><path d="M21 3 10.5 13.5" /><path d="M21 3l-6.5 18-4-7.5L3 9.5 21 3Z" /></svg>)

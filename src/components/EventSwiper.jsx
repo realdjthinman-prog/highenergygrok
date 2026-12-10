@@ -21,9 +21,10 @@ import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
 import ShareSheet from './ShareSheet'
 import StoryShareSheet from './StoryShareSheet'
 import QrCodeSheet from './QrCodeSheet'
-import { canGetEventQr, eventLink, fetchOwnedEventIds } from '../lib/shareSource'
+import { canGetEventQr, eventLink } from '../lib/shareSource'
 import { slugTitle } from '../lib/shareFlyer'
 import { canManageEvent } from '../lib/eventPerms'
+import { useOwnedIds } from '../lib/ownedEvents'
 import { shareSelection, useShareStatus, toShareItem } from '../lib/shareStore'
 import { shareBlock } from '../lib/socialShare'
 import TicketSheet from './TicketSheet'
@@ -91,9 +92,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   useEffect(() => { let live = true; verifiedForCards(events).then(v => { if (live) setVerified(v) }, () => {}); return () => { live = false } }, [events])
   const { user, isAdmin, canCreate, roles } = useAuth()
   const uid = user?.id || null
-  // my own event ids (my_event_ids): owner_id is private after the data lockdown, so feed rows don't carry it
-  const [owned, setOwned] = useState(() => new Set())
-  useEffect(() => { let live = true; fetchOwnedEventIds(supabase, uid).then((ids) => { if (live) setOwned(ids) }); return () => { live = false } }, [uid])
+  const owned = useOwnedIds()
   const shareStatus = useShareStatus(!!uid && canCreate)
   // My reservations (signed in): an event I hold tickets for shows the booked pill instead of the gold deal pill.
   const myTickets = useMyTickets(uid)
@@ -553,7 +552,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           onFriend={() => share(actEv)}
           onSave={() => saveImage(actEv)}
           onCopy={() => copyLink(actEv)}
-          onSocial={shareStatus?.enabled && canCreate && canManageEvent(actEv, { userId: uid, isAdmin }) && !shareBlock(actEv) ? () => shareSelection.open([toShareItem(actEv)]) : null}
+          onSocial={shareStatus?.enabled && canCreate && canManageEvent(actEv, { userId: uid, isAdmin, owned }) && !shareBlock(actEv) ? () => shareSelection.open([toShareItem(actEv)]) : null}
           onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
           onStory={actEv?.id ? () => setStoryOpen(true) : null}
           onQr={actEv?.id && canGetEventQr(actEv, { userId: uid, isAdmin, roles, owned }) ? () => setQrOpen(true) : null}

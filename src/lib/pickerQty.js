@@ -1,0 +1,30 @@
+// The guest picker (src/components/tix/TierPickerSheet.jsx): starting quantity and "you already have n" counts.
+// Starting quantity (user, 2026-12-09): no tiers (one plain "Guests" stepper) or exactly one tier starts at 1; 2+ tiers all start at 0,
+// so nobody gets a tier they didn't pick. Never preselect when nothing more can be added (per-account limit reached, event full).
+import { ACCOUNT_LIMIT, heldCounts, perPersonCap } from '../../api/_lib/ticketMath.js'
+export { ACCOUNT_LIMIT, heldCounts, perPersonCap }   // the engine: "Up to 10 tickets per event" per account (tkt_book); caps in api/_lib/ticketMath.js
+
+// How many more this account can add: the per-account limit minus what they hold, and the event's spots left.
+export function pickerMax({ spotsLeft = null, heldTotal = 0 } = {}) {
+  const perAccount = Math.max(0, ACCOUNT_LIMIT - (Number(heldTotal) || 0))
+  const spots = spotsLeft == null ? Infinity : Math.max(0, Number(spotsLeft) || 0)
+  return Math.min(perAccount, spots)
+}
+
+// keys: the stepper keys ('plain' for the no-tier path, else the tier ids). -> { [key]: 0 | 1 }
+export function initialPickerQty(keys, max = ACCOUNT_LIMIT) {
+  const list = Array.isArray(keys) ? keys : []
+  const out = Object.fromEntries(list.map(k => [k, 0]))
+  if (list.length === 1 && max >= 1) out[list[0]] = 1
+  return out
+}
+
+// The event's raw ticket_pricing_tiers (an array, or JSON text holding one) as a Map by tier id ('i1', 'i2'... for a tier without an id),
+// the same addressing the server uses. The tiers' own "Per person" (max_per_person) is read from here: the quote does not carry it.
+export function rawTierMap(raw) {
+  let list = raw
+  if (typeof list === 'string') { try { list = JSON.parse(list) } catch { list = null } }
+  const m = new Map()
+  ;(Array.isArray(list) ? list : []).forEach((t, i) => { if (t && typeof t === 'object') m.set(String(t.id || '').trim() || `i${i + 1}`, t) })
+  return m
+}
