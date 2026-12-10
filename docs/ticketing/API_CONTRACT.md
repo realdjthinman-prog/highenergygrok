@@ -123,12 +123,17 @@ Order `kind` is `event` or `link`.
 - `discount` is new: dollars off, `0 ≤ discount ≤ price`. It is omitted when there is none.
 - It applies to **Pay now and Reserve**. The guest pays `price − discount`.
 - `id` is stable. Flyer tiers get one on the next save, which ends positional "iN" ids.
+- `quantity` (v1.5) is optional: how many seats of the tier can be held at once. Empty / null = no tier limit. Create and Edit send it
+  here, but after `12_tier_quantity_private.sql` it is **not stored here**: the database moves it to the private column
+  `events.ticket_tier_quantities` (`{ "<tier id>": n }`), so guests reading `events` never see it (§8).
 
 The API returns computed `TierQuote` for guests:
 ```json
 { "id": "t9f2k1", "name": "GA", "notes": "general admission",
-  "price_cents": 2000, "discount_cents": 500, "due_cents": 1500 }
+  "price_cents": 2000, "discount_cents": 500, "due_cents": 1500, "sold_out": false }
 ```
+`sold_out` (v1.5) is true when the tier's quantity is all taken. Guests never get a count. The event's manager or an admin also gets
+`quantity` and `remaining` (both `null` when the tier has no limit).
 
 ### 3.2 `EventRef`
 ```json
@@ -328,6 +333,8 @@ Query: `?event_id=<uuid>`
              { "id": "t7aa02", "name": "VIP", "notes": "Section + fast entry", "price_cents": 4000, "discount_cents": 0, "due_cents": 4000 } ] }
 ```
 - `spots_left` is `null` when there's no capacity.
+- Every tier has `sold_out` (v1.5). Signed in as the event's manager (owner) or an admin, each tier also has `quantity` and `remaining`.
+  Nobody else gets those fields; the API whitelists the guest tier fields.
 - An event with no tiers returns `tiers: []`. The UI then offers one plain reservation.
 
 Errors:
@@ -364,6 +371,7 @@ Errors:
 | 409 | `closed` | reservations off, event passed, event not active |
 | 409 | `reserve_off` | `mode:"reserve"` but "Reserve: pay on use" is off and a seat has a price |
 | 409 | `full` | capacity ("Only 2 spots left") |
+| 409 | `tier_sold_out` | (v1.5) a tier's quantity: "GA is sold out" or "Not enough GA left. Pick fewer" (never a number) |
 | 409 | `conflict` | more than 10 seats per account per event |
 | 429 | `rate_limited` | more than 5 bookings a minute |
 | 502 | `stripe_error` | Stripe failed; the hold is released |
@@ -605,6 +613,16 @@ Query: `?event_id=` or `?link_id=`, plus optional `&q=<name search>`
 - **No OUT count.** The mockup's "OUT" tile is dropped (decision 5).
 - **Legacy:** the old `totals` and guest fields stay for the old guest list.
 
+### 6.16a `tier-stock`: GET, manager (v1.5)
+Query: `?event_id=`
+```json
+{ "tiers": [ { "id": "ga", "name": "GA", "quantity": 100, "taken": 37, "remaining": 63, "sold_out": false },
+             { "id": "vip", "name": "VIP", "quantity": null, "taken": 4, "remaining": null, "sold_out": false } ] }
+```
+- `taken` = seats holding a spot now: reserved (also one whose card page was abandoned), paid, free, comp, and a card checkout until its hold ends.
+  Expired, cancelled (void) and refunded seats free their spot by themselves.
+Errors: 400 `validation`, 401 `unauthorized`, 403 `forbidden`, 404 `not_found`, 503 `not_ready` (11 not run yet).
+
 ### 6.17 `orders`: GET, admin
 Unchanged, plus a `seats` count per order and `collected_in_person_cents` in `totals`.
 
@@ -768,6 +786,17 @@ How they become editable: `ticket_pricing_tiers` was already in `he_editable_col
 - Unchanged: `ticket_url`. The trigger never clears an outside ticket link. Guests only get in-app booking when the event has no ticket link (`rsvpOffered`), so the editor clears the link in its form when Sell is turned on, and it is removed when the editor is saved.
 - `sell` still answers `{ "id", "sell_tickets" }`. Read `rsvp_enabled` from the event row if you need it.
 
+**Per-tier quantity (v1.5, `11_tier_quantity.sql`, `12_tier_quantity_private.sql`).**
+- Enforced by the database for every booking path: `book` (Reserve, Pay now, free) and the legacy `reserve` / `checkout` (a trigger on
+  `ticket_seats`). Answer: 409 `tier_sold_out`. `rsvp_capacity` still limits the whole event (409 `full`, checked first).
+- Never refused: paying for a seat already held, a late Stripe payment, the door, transfers. Lowering a quantity below what is taken keeps
+  every seat and refuses new ones.
+- Privacy (12): the trigger on `events` takes `quantity` out of each tier and keeps it in `events.ticket_tier_quantities`, which only the
+  service key and SECURITY DEFINER functions read. A tier sent **with** `quantity` sets it (`null` or `""` clears it); a tier sent
+  **without** it keeps its stored number; a removed tier loses it. A tier with a quantity and no id gets one.
+- Where Edit reads the numbers back (owner / admin only): `my_events()` rows (`ticket_tier_quantities`), `update_event`'s answer,
+  `quote` (`quantity`, `remaining`) and `tier-stock`. To clear a limit, Edit must send `quantity: null` (a missing key keeps it).
+
 ---
 
 ## 9. SQL run order (posted in the repo when written; not in this docs-only commit)
@@ -781,9 +810,16 @@ Under `supabase/deploy/ticketing-engine/`:
 7. `07_check_engine.sql`
 8. `08_pay_at_door.sql` (v1.3), then `08_check_pay_at_door.sql` (expects `ok`)
 9. `09_sell_opens_booking.sql` (v1.4), then `09_check_sell_opens_booking.sql` (expects `ok`; `inconsistent_events` should be 0)
+10. `10_party_requests.sql`, then `10_check_party_requests.sql`
+11. `11_tier_quantity.sql` (v1.5), then `11_check_tier_quantity.sql` (expects `ok|t|t|t|t|t|t|0`)
+12. `12_tier_quantity_private.sql` (v1.5, once Edit reads the quantities from §8), then `12_check_tier_quantity_private.sql`
+    (expects `ok|t|t|t|0|<events with quantities>`)
 
 Each gets an undo file in `undo/`, run in reverse (08, 06, 05, 04, 03, 01; 02 is undone by 01's undo). `undo/08_pay_at_door_undo.sql` only puts three functions back as 04 had them and can be run alone.
 `undo/09_sell_opens_booking_undo.sql` drops the 09 trigger and its function, changes no rows, and can be run alone.
+`undo/12_tier_quantity_private_undo.sql` puts every quantity back into the tiers. `undo/11_tier_quantity_undo.sql` also undoes 12 and puts
+`tkt_book` / `tkt_quote` back exactly as 04 made them.
+Mirrors: `supabase/migrations/20261231100001_ticketing_tier_quantity.sql`, `20261231100002_ticketing_tier_quantity_private.sql`.
 The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_*.sql` and `20261229000008_ticketing_pay_at_door.sql`.
 
 ---
@@ -813,3 +849,10 @@ The same files are mirrored as `supabase/migrations/20261229000001..6_ticketing_
 **v1.4** (Sell tickets opens booking). No response shape changed.
 - Database rule: Sell tickets on → booking (`rsvp_enabled`) on; booking off → Sell tickets off (§8).
 - SQL: `09_sell_opens_booking.sql` adds one trigger function and one BEFORE INSERT OR UPDATE trigger on `public.events`. No table, backfill or engine-function change. Run order 01–09.
+
+**v1.5** (per-tier quantity). Additive.
+- `TierQuote.sold_out` for everyone; `quantity` and `remaining` for the event's manager / an admin only (§3.1, §6.2).
+- Error code `tier_sold_out` (409) on `book` and the legacy `reserve` / `checkout` (§6.3).
+- New action `tier-stock` (§6.16a).
+- `events.ticket_pricing_tiers[i].quantity` no longer readable by guests after 12; stored in private `events.ticket_tier_quantities` (§8).
+- SQL: `11_tier_quantity.sql` (helpers, a `ticket_seats` trigger, `tkt_quote` / `tkt_book`, private column), `12_tier_quantity_private.sql`.

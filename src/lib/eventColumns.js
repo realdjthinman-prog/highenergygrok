@@ -22,6 +22,6 @@ export const EVENT_COLUMNS = [
 ]
 
 // Private on purpose; never add these to EVENT_COLUMNS.
-export const EVENT_PRIVATE_COLUMNS = ['owner_id', 'created_by', 'removed_by', 'moderated_by', 'payee_stripe_account', 'legacy_id', 'legacy_created_by', 'legacy_created_at', 'legacy_extra', 'parent_legacy_id', 'import_notes', 'inserted_via', 'hidden_batch', 'flyer_storage_paths', 'series_match_score', 'series_match_method', 'series_match_details', 'series_matched_at']
+export const EVENT_PRIVATE_COLUMNS = ['owner_id', 'created_by', 'removed_by', 'moderated_by', 'payee_stripe_account', 'legacy_id', 'legacy_created_by', 'legacy_created_at', 'legacy_extra', 'parent_legacy_id', 'import_notes', 'inserted_via', 'hidden_batch', 'flyer_storage_paths', 'series_match_score', 'series_match_method', 'series_match_details', 'series_matched_at', 'ticket_tier_quantities']
 
 export const EVENT_SELECT = EVENT_COLUMNS.join(',')

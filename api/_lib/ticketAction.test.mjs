@@ -117,7 +117,7 @@ st = fakeStripe({ sessions: { cs_open: { id: 'cs_open', status: 'open', url: 'ht
 r = await call(w, 'POST', 'book', { token: MEMBER, body: good }, { stripe: st })
 assert.equal(r.json().checkout_url, 'https://checkout.stripe.com/c/pay/cs_open'); assert.ok(!st.log.some((x) => x[0] === 'create'), 'no second session')
 // database refusals keep their codes
-for (const [code, status] of [['reserve_off', 409], ['full', 409], ['closed', 409], ['conflict', 409], ['rate_limited', 429], ['not_found', 404]]) {
+for (const [code, status] of [['reserve_off', 409], ['full', 409], ['tier_sold_out', 409], ['closed', 409], ['conflict', 409], ['rate_limited', 429], ['not_found', 404]]) {
   w = world({ tkt_book: () => sqlError(code, 'nope') })
   r = await call(w, 'POST', 'book', { token: MEMBER, body: { ...good, mode: 'reserve' } }); assert.equal(r.statusCode, status, code); assert.equal(r.json().error, code)
 }
@@ -437,4 +437,34 @@ r = await call(w, 'POST', 'scan', { token: ADMIN, body: { qr: `https://highenerg
 w = world({ tkt_claim_preview: () => ({ state: 'already_used', claimed_at: null, used_at: '2026-12-13T03:00:00Z' }), tkt_claim: () => sqlError('already_used', 'Ticket already used') })
 r = await call(w, 'GET', 'claim', { query: `?token=${'Z'.repeat(32)}` }); assert.equal(r.json().state, 'already_used')
 r = await call(w, 'POST', 'claim', { token: OTHER, body: { token: 'Z'.repeat(32), agreement_accepted: true } }); assert.equal(r.statusCode, 409); assert.equal(r.json().error, 'already_used')
+
+// --- v1.5: per-tier quantity (11_tier_quantity.sql) ---
+{
+  // book: the database's tier_sold_out is a 409 with its message (no number in it)
+  let w = world({ tkt_book: () => sqlError('tier_sold_out', 'GA is sold out') })
+  let r = await call(w, 'POST', 'book', { token: MEMBER, body: { event_id: EV, mode: 'reserve', items: [{ tier_id: 'ga', qty: 1 }], name: 'Ada', email: 'ada@example.com' } })
+  assert.equal(r.statusCode, 409); assert.equal(r.json().error, 'tier_sold_out'); assert.equal(r.json().message, 'GA is sold out')
+  // quote for a guest: sold_out per tier, never a count (even if the database sent one)
+  const tq = () => ({ event: { id: EV }, capacity: null, spots_left: null, tiers: [{ id: 'ga', name: 'GA', notes: null, price_cents: 2000, discount_cents: 0, due_cents: 2000, sold_out: true, quantity: 3, taken: 3 },
+                                                    { id: 'vip', name: 'VIP', notes: null, price_cents: 4000, discount_cents: 0, due_cents: 4000, sold_out: false }] })
+  const stock = () => [{ id: 'ga', name: 'GA', quantity: 3, taken: 3, left: 0, sold_out: true }, { id: 'vip', name: 'VIP', quantity: null, taken: 1, left: null, sold_out: false }]
+  w = world({ tkt_quote: tq, tkt_tier_stock: stock }, { managers: [ADMIN] })
+  for (const token of [undefined, MEMBER]) {
+    r = await call(w, 'GET', 'quote', { token, query: `?event_id=${EV}` })
+    assert.equal(r.statusCode, 200)
+    assert.deepEqual(r.json().tiers.map((t) => Object.keys(t).sort()), [0, 1].map(() => ['discount_cents', 'due_cents', 'id', 'name', 'notes', 'price_cents', 'sold_out']), 'guest tier fields')
+    assert.deepEqual(r.json().tiers.map((t) => t.sold_out), [true, false])
+  }
+  assert.equal(w.did('tkt_tier_stock').length, 0, 'guests never trigger a stock read')
+  // quote for the event's manager / an admin: quantity + remaining per tier
+  r = await call(w, 'GET', 'quote', { token: ADMIN, query: `?event_id=${EV}` })
+  assert.deepEqual(r.json().tiers.map((t) => [t.id, t.sold_out, t.quantity, t.remaining]), [['ga', true, 3, 0], ['vip', false, null, null]])
+  // tier-stock: manager only
+  r = await call(w, 'GET', 'tier-stock', { token: MEMBER, query: `?event_id=${EV}` }); assert.equal(r.statusCode, 403)
+  r = await call(w, 'GET', 'tier-stock', { query: `?event_id=${EV}` }); assert.equal(r.statusCode, 401)
+  r = await call(w, 'GET', 'tier-stock', { token: ADMIN, query: `?event_id=${EV}` }); assert.equal(r.statusCode, 200)
+  assert.deepEqual(r.json().tiers[0], { id: 'ga', name: 'GA', quantity: 3, taken: 3, remaining: 0, sold_out: true })
+  w = world({ tkt_tier_stock: () => Response.json({ message: 'function does not exist' }, { status: 404 }) }, { managers: [ADMIN] })
+  r = await call(w, 'GET', 'tier-stock', { token: ADMIN, query: `?event_id=${EV}` }); assert.equal(r.statusCode, 503); assert.equal(r.json().error, 'not_ready')
+}
 console.log('ticket action tests PASSED')
