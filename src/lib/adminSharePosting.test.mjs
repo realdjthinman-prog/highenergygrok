@@ -7,13 +7,13 @@ assert.equal(postingState({ mock: true }).ok, true)
 
 // Site-login connections (PR #99): ready accounts, named
 let s = postingState({ configured: false, posting: { source: 'connections', ready: 2, needs_reconnect: 0, targets: [
-  t({ platform: 'facebook', display_name: 'High Energy Entertainment' }), t({ platform: 'instagram', username: 'realdjthinman', display_name: 'x' }), t({ platform: 'facebook', display_name: 'Off', enabled: false })] } })
+  t({ platform: 'facebook_page', display_name: 'High Energy Entertainment' }), t({ platform: 'instagram', username: 'realdjthinman', display_name: 'x' }), t({ platform: 'facebook_page', display_name: 'Off', enabled: false })] } })
 assert.equal(s.ok, true); assert.equal(s.tone, 'ok'); assert.equal(s.fbName, 'High Energy Entertainment'); assert.equal(s.igName, '@realdjthinman')
 
 // A picked account that needs posting permission
-s = postingState({ posting: { source: 'connections', ready: 0, needs_reconnect: 1, targets: [t({ platform: 'facebook', display_name: 'P', can_post: false })] } })
+s = postingState({ posting: { source: 'connections', ready: 0, needs_reconnect: 1, targets: [t({ platform: 'facebook_page', display_name: 'P', can_post: false })] } })
 assert.equal(s.ok, false); assert.equal(s.text, 'reconnect'); assert.equal(s.needsReconnect, 1)
-s = postingState({ posting: { source: 'connections', ready: 1, needs_reconnect: 1, targets: [t({ platform: 'facebook', display_name: 'P' }), t({ platform: 'instagram', username: 'u', can_post: false })] } })
+s = postingState({ posting: { source: 'connections', ready: 1, needs_reconnect: 1, targets: [t({ platform: 'facebook_page', display_name: 'P' }), t({ platform: 'instagram', username: 'u', can_post: false })] } })
 assert.equal(s.ok, true); assert.equal(s.tone, 'warn'); assert.equal(s.igName, '')
 
 // Legacy env fallback, dry run, nothing

@@ -6,7 +6,7 @@ export function postingState(meta) {
   if (meta.mock) return { ok: true, tone: 'warn', text: 'preview', fbName: '', igName: '', needsReconnect: 0 }
   const post = meta.posting || null
   const targets = Array.isArray(post?.targets) ? post.targets.filter(t => t.enabled) : []
-  const names = (platform) => targets.filter(t => t.platform === platform && t.can_post).map(t => (platform === 'instagram' && t.username ? `@${t.username}` : t.display_name || t.username || '')).filter(Boolean).join(', ')
+  const names = (platform) => targets.filter(t => (platform === 'facebook' ? t.platform === 'facebook_page' : t.platform === platform) && t.can_post).map(t => (platform === 'instagram' && t.username ? `@${t.username}` : t.display_name || t.username || '')).filter(Boolean).join(', ')
   if (post?.source === 'connections') {
     const fbName = names('facebook'), igName = names('instagram')
     const needsReconnect = post.needs_reconnect || 0
