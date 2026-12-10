@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { BuildingIcon, CalendarIcon, CheckIcon, CloseIcon, FilterIcon, FlagIcon, ImageIcon, MapPinIcon, MusicIcon, NoteIcon, PencilIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
 import TicketsBody, { useSellTickets } from './EditTickets'
+import ReserveDefault from './ReserveDefault'
+import { DEFAULT_SPOTS } from '../lib/reserveDefault'
 import FloatSheet from './FloatSheet'
 import { Row, Section, SheetHead } from './EditUi'
 import { DescriptionSheet, DetailsSheet, LineupSheet, PromoterSheet, StatusSheet, TiersSheet, TitleSheet, VenueSheet, WhenSheet } from './EditSheets'
@@ -86,6 +88,27 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   const bad = useMemo(() => rowsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {}), [errors, reasonErr])
   const marks = useMemo(() => Object.fromEntries(Object.entries(accuracy.marks).filter(([r]) => !reviewed.has(r))), [accuracy, reviewed])
   const mode = ticketMode({ sell: sell.on, ticket_url: form.ticket_url, picked, reserve: form.rsvp_enabled === true })
+  // Tickets with NO outside ticket link: the same RSVP / Sell card as Create (ReserveDefault). The tiles start on the event's own state:
+  // Sell when card checkout is on; RSVP when reservations are on with "Reserve, pay on use"; RSVP with 30 spots when neither is on
+  // (e.g. an older event with rsvp_enabled but no pay-at-door reserve). The card only changes the form; the check button saves it
+  // through edit_event (rsvp_enabled, reserve_pay_later, rsvp_capacity). Sell tickets itself stays the admin-only sell call.
+  const [cardDone, setCardDone] = useState(false)
+  const [cardChoice, setCardChoice] = useState(null)   // 'rsvp' | 'sell' once a tile is tapped
+  const [cardSpots, setCardSpots] = useState(null)
+  const cardLink = !!String(form.ticket_url ?? '').trim() || picked === 'link' || picked === 'prices'
+  const reserveOn = form.rsvp_enabled === true && form.reserve_pay_later === true
+  const cardSell = cardChoice ? cardChoice === 'sell' : sell.on
+  const cardSpotsValue = cardSpots ?? (reserveOn || sell.on ? (form.rsvp_capacity ?? '') : (form.rsvp_capacity || DEFAULT_SPOTS))
+  const sellNote = !sell.isAdmin ? 'Admin sets this up' : sell.cfg && !sell.cfg.payments ? 'Stripe keys not set' : ''
+  const applyCard = (wantSell, spots) => {
+    if (wantSell) {
+      if (sell.isAdmin && sell.cfg?.payments && !sell.on) sell.flip(true)
+      if (!form.rsvp_enabled) set('rsvp_enabled', true)
+      return
+    }
+    if (sell.on && sell.isAdmin) sell.flip(false)
+    setForm(f => ({ ...f, rsvp_enabled: true, reserve_pay_later: true, rsvp_capacity: spots }))
+  }
   // Three ways (tix-01): Link (outside site, no reservations) / Sell or Reserve (booking here: rsvp_enabled on, tiers + per-tier discount,
   // "Reserve · pay on use"; admins also get the card-checkout switch) / Prices (display only, "from $XX"). Link and Sell or Reserve never
   // coexist: Sell or Reserve clears the outside link (saved with the check); Link or Prices turn booking off. Sell tickets itself is saved
@@ -180,7 +203,12 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
         </Section>
 
         <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets')}>
-          <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setOpenRow('tiers')} readLink={!!ev.ticket_url} analysed={analysed} readTiers={Array.isArray(ev.primary_extracted?.ai?.ticket_pricing_tiers) && ev.primary_extracted.ai.ticket_pricing_tiers.length > 0} />
+          {!cardLink ? (
+            <ReserveDefault tiers={form.tiers} spots={cardSpotsValue} setSpots={v => setCardSpots(v)} sell={cardSell} setSell={v => setCardChoice(v ? 'sell' : 'rsvp')}
+              canSell={sell.ready && sell.cfg?.payments === true} sellNote={sellNote} done={cardDone}
+              onOk={() => { if (!cardDone) applyCard(cardSell, cardSpotsValue); setCardDone(d => !d) }}
+              onTiers={() => setOpenRow('tiers')} onLink={() => pickMode('link')} />
+          ) : <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setOpenRow('tiers')} readLink={!!ev.ticket_url} analysed={analysed} readTiers={Array.isArray(ev.primary_extracted?.ai?.ticket_pricing_tiers) && ev.primary_extracted.ai.ticket_pricing_tiers.length > 0} />}
         </Section>
 
         <Section id="entertainment" icon={MusicIcon} title="Entertainment" summary={entertainmentSummary(form)} open={!!open.entertainment} onToggle={() => toggle('entertainment')} marked={sectionMarked(marks, 'entertainment')} problem={secBad('entertainment')}>
