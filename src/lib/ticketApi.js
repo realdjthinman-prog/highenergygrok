@@ -98,7 +98,7 @@ export const closeLink = (linkId, reopen = false) => call('link-close', { method
 export const getMyLinks = () => call('link-mine')
 export const getLinkPayments = (linkId) => call('link-payments', { query: { link_id: linkId } })
 
-// ── party requests (5+ guests): the guest asks, an admin sends a custom quote by hand (api/rsvp/[action].js, supabase/deploy/ticketing-engine/09_party_requests.sql) ──
+// ── party requests (5+ guests): the guest asks, an admin sends a custom quote by hand (api/rsvp/[action].js, supabase/deploy/ticketing-engine/10_party_requests.sql) ──
 export const partyRequest = ({ eventId, guests, note, name, email }) => call('party-request', { method: 'POST', body: { event_id: eventId, guests, note: note || undefined, name, email } })
 export const listPartyRequests = (status) => call('party-requests', { query: { status } })
 export const setPartyRequest = ({ id, status, adminNote }) => call('party-request-set', { method: 'POST', body: { id, status, admin_note: adminNote || undefined } })

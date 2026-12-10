@@ -35,7 +35,7 @@ export function makeTicketActions(h) {
   // best effort: an optional extra for an old answer (the engine SQL may not be deployed yet)
   const maybe = async (p) => { try { return await p } catch { return undefined } }
   const isDbMissing = (e) => e instanceof ApiError && e.code === 'db_error'
-  // the party-request functions are missing until 09_party_requests.sql is run: say so instead of a bare 502
+  // the party-request functions are missing until 10_party_requests.sql is run: say so instead of a bare 502
   const notReady = (e) => (e instanceof ApiError && e.code === 'db_error' ? new ApiError(503, 'not_ready', 'Party requests are not switched on yet') : e)
   // The event's raw ticket_pricing_tiers (the tiers' own "Per person" lives there; tkt_quote does not carry it). Service-role read, never sent out.
   async function eventTiers(ctx, eventId) {
@@ -181,7 +181,7 @@ export function makeTicketActions(h) {
 
   return {
     // ── party requests (5+ guests): the guest sends a count and a note; admins see the list and send a custom quote by hand ──
-    // The SQL is supabase/deploy/ticketing-engine/09_party_requests.sql; until it is run these answer 503 "not_ready".
+    // The SQL is supabase/deploy/ticketing-engine/10_party_requests.sql; until it is run these answer 503 "not_ready".
     async 'party-request'(req, ctx) {
       post(req)
       const user = await requireSignedIn(req, ctx)

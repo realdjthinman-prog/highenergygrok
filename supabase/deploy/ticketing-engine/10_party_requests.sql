@@ -10,7 +10,7 @@
 --                                 guest's own email and name. Never reachable by the browser: execute is granted to service_role only.
 --   tkt_party_request_set(...)    an admin sets the status and the quote note.
 -- Quotes are admin-only for now (user, 2026-12-10): guests never see the admin note and there is no guest-side status read yet.
--- Undo: undo/09_party_requests_undo.sql drops the three functions and the table (the requests are lost).
+-- Undo: undo/10_party_requests_undo.sql drops the three functions and the table (the requests are lost).
 
 create table if not exists public.party_requests (
   id          uuid primary key default gen_random_uuid(),

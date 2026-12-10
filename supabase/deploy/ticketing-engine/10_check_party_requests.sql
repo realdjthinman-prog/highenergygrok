@@ -1,4 +1,4 @@
--- Ticketing engine 9b check: one row. Expect status ok. Run after 09_party_requests.sql.
+-- Ticketing engine 10b check: one row. Expect status ok. Run after 10_party_requests.sql.
 --   table_ok     public.party_requests exists with row level security on
 --   fns_ok       the three functions exist
 --   browser_safe neither anon nor authenticated can execute them or read the table
