@@ -98,12 +98,17 @@ export const closeLink = (linkId, reopen = false) => call('link-close', { method
 export const getMyLinks = () => call('link-mine')
 export const getLinkPayments = (linkId) => call('link-payments', { query: { link_id: linkId } })
 
+// ── party requests (5+ guests): the guest asks, an admin sends a custom quote by hand (api/rsvp/[action].js, supabase/deploy/ticketing-engine/10_party_requests.sql) ──
+export const partyRequest = ({ eventId, guests, note, name, email }) => call('party-request', { method: 'POST', body: { event_id: eventId, guests, note: note || undefined, name, email } })
+export const listPartyRequests = (status) => call('party-requests', { query: { status } })
+export const setPartyRequest = ({ id, status, adminNote }) => call('party-request-set', { method: 'POST', body: { id, status, admin_note: adminNote || undefined } })
+
 // Error -> the guest's words. The API's own message is plain text already; these cover the codes the screens branch on.
 const TEXT = {
   network: 'No connection. Try again.', engine_pending: 'Tickets are being upgraded. Try again soon.', unpaid: 'Pay first to send',
   already_sent: 'Already sent once · can’t be sent again', already_paid: 'Already paid · ask the host for a refund', not_cancelable: 'This ticket can’t be cancelled', already_entered: 'Used for entry · can’t be sent', event_ended: 'Event ended',
   already_claimed: 'Already claimed', own_ticket: 'This is already your ticket', expired: 'This link expired', revoked: 'The sender took this ticket back',
-  sold_out: 'Sold out', closed: 'This link is closed', over_limit: 'That’s more than the limit for one payer', over_cap: 'That’s over the $500 limit per payer',
+  sold_out: 'Sold out', not_ready: 'Party requests aren’t on yet. Try again soon.', closed: 'This link is closed', over_limit: 'That’s more than the limit for one payer', over_cap: 'That’s over the $500 limit per payer',
   payments_off: 'Card payments aren’t on yet', reserve_off: 'Reserve isn’t on for this event', full: 'Not enough spots left', rate_limited: 'Too many tries. Wait a minute.',
 }
 export const ticketErrorText = (e) => (e?.message && e.code !== 'network' && e.code !== 'error' ? e.message : TEXT[e?.code] || 'Something went wrong. Try again.')
