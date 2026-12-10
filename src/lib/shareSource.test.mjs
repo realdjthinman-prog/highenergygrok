@@ -1,6 +1,6 @@
 // Run with: node src/lib/shareSource.test.mjs   (also part of `npm test`)
 import assert from 'node:assert/strict'
-const { eventLink, eventLinkLabel, focusTarget, canGetEventQr } = await import('./shareSource.js')
+const { eventLink, eventLinkLabel, focusTarget, canGetEventQr, QR_OPTION_ENABLED } = await import('./shareSource.js')
 const { linkLabel, fitLabel, qrCardSvg } = await import('./qrCard.js')
 const { storyInfo, storyStickerLink } = await import('./storyImage.js')
 
@@ -15,20 +15,25 @@ assert.equal(focusTarget('abc', '?src=qr'), '/?focus=abc&src=qr')
 assert.equal(focusTarget('abc', ''), '/?focus=abc')
 assert.equal(focusTarget('a b', '?src=story&x=1'), '/?focus=a%20b&src=story&x=1')
 
-// QR option: owner, admin, promoter
+// QR option is hidden for everyone for now (QR_OPTION_ENABLED = false), even for owners and admins
+assert.equal(QR_OPTION_ENABLED, false)
 const ev = { id: 'e1', owner_id: 'u1' }
-assert.equal(canGetEventQr(ev, {}), false)
-assert.equal(canGetEventQr(ev, { userId: 'u2' }), false)
-assert.equal(canGetEventQr(ev, { userId: 'u1' }), true)
-assert.equal(canGetEventQr(ev, { isAdmin: true }), true)
-assert.equal(canGetEventQr(ev, { userId: 'u2', roles: ['promoter'] }), true)
-assert.equal(canGetEventQr(ev, { userId: 'u2', roles: ['venue'] }), false)
-assert.equal(canGetEventQr({ ...ev, removed_at: 'x' }, { isAdmin: true }), false)
+assert.equal(canGetEventQr(ev, { userId: 'u1' }), false)
+assert.equal(canGetEventQr(ev, { isAdmin: true }), false)
+assert.equal(canGetEventQr({ id: 'e1' }, { userId: 'u1', owned: new Set(['e1']) }), false)
+// When it is turned back on: owner or admin only (the promoter role alone no longer gets it on other people's events)
+const on = { enabled: true }
+assert.equal(canGetEventQr(ev, { ...on }), false)
+assert.equal(canGetEventQr(ev, { ...on, userId: 'u2' }), false)
+assert.equal(canGetEventQr(ev, { ...on, userId: 'u1' }), true)
+assert.equal(canGetEventQr(ev, { ...on, isAdmin: true }), true)
+assert.equal(canGetEventQr(ev, { ...on, userId: 'u2', roles: ['promoter'] }), false)
+assert.equal(canGetEventQr({ ...ev, removed_at: 'x' }, { ...on, isAdmin: true }), false)
 // after the data lockdown feed rows have no owner_id: my_event_ids() says which are mine
 const locked = { id: 'e1' }
-assert.equal(canGetEventQr(locked, { userId: 'u1' }), false)
-assert.equal(canGetEventQr(locked, { userId: 'u1', owned: new Set(['e1']) }), true)
-assert.equal(canGetEventQr(locked, { userId: null, owned: new Set(['e1']) }), false)
+assert.equal(canGetEventQr(locked, { ...on, userId: 'u1' }), false)
+assert.equal(canGetEventQr(locked, { ...on, userId: 'u1', owned: new Set(['e1']) }), true)
+assert.equal(canGetEventQr(locked, { ...on, userId: null, owned: new Set(['e1']) }), false)
 
 // Story text: the short link is printed; the sticker link is tagged
 const info = storyInfo({ id: 'e1', title: 'Best of the Best', venue: 'CLUB CARIBBEAN', city: 'Detroit' })

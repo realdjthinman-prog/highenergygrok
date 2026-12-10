@@ -23,15 +23,19 @@ export function focusTarget(id, search = '') {
   return `/?focus=${encodeURIComponent(id)}${rest ? `&${rest}` : ''}`
 }
 
-// Who gets the "QR code" option on an event: its owner, an admin, or anyone with the promoter role.
+// The "QR code" flyer option is hidden for everyone for now (Dec 10 2026). To turn it back on, set QR_OPTION_ENABLED to true:
+// it then shows only on events the signed-in user owns, plus on every event for admins.
+export const QR_OPTION_ENABLED = false
+
+// Who gets the "QR code" option on an event: nobody while QR_OPTION_ENABLED is false; then its owner or an admin.
 // `owned` = the Set of the signed-in user's event ids from my_event_ids() (events.owner_id is private after the data
 // lockdown, so feed rows don't carry it). A row that still carries owner_id is judged by it.
-export function canGetEventQr(ev, { userId = null, isAdmin = false, roles = [], owned = null } = {}) {
+export function canGetEventQr(ev, { userId = null, isAdmin = false, owned = null, enabled = QR_OPTION_ENABLED } = {}) {
+  if (enabled !== true) return false
   if (!ev || ev.removed_at || ev.status === 'removed') return false
   if (isAdmin === true) return true
   if (userId && ev.owner_id && ev.owner_id === userId) return true
-  if (userId && owned && ev.id && owned.has(ev.id)) return true
-  return Array.isArray(roles) && roles.includes('promoter')
+  return !!(userId && owned && ev.id && owned.has(ev.id))
 }
 
 // The signed-in user's own event ids, from my_event_ids() (signed-in only; empty when signed out or unavailable).

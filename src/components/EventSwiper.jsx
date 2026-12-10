@@ -90,7 +90,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // Verified promoters / venues on this page of cards: ONE batched lookup per events list, never per card.
   const [verified, setVerified] = useState(NO_VERIFIED)
   useEffect(() => { let live = true; verifiedForCards(events).then(v => { if (live) setVerified(v) }, () => {}); return () => { live = false } }, [events])
-  const { user, isAdmin, canCreate, roles } = useAuth()
+  const { user, isAdmin, canCreate } = useAuth()
   const uid = user?.id || null
   const owned = useOwnedIds()
   const shareStatus = useShareStatus(!!uid && canCreate)
@@ -555,7 +555,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           onSocial={shareStatus?.enabled && canCreate && canManageEvent(actEv, { userId: uid, isAdmin, owned }) && !shareBlock(actEv) ? () => shareSelection.open([toShareItem(actEv)]) : null}
           onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
           onStory={actEv?.id ? () => setStoryOpen(true) : null}
-          onQr={actEv?.id && canGetEventQr(actEv, { userId: uid, isAdmin, roles, owned }) ? () => setQrOpen(true) : null}
+          onQr={actEv?.id && canGetEventQr(actEv, { userId: uid, isAdmin, owned }) ? () => setQrOpen(true) : null}
           onClose={closeShare}
           returnFocusRef={shareBtnRef}
         />
