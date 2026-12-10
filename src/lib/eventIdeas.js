@@ -1,0 +1,71 @@
+// Pure helpers for the admin "Ideas" page (concept events, stage 2 of event generation). No React, no Supabase.
+export const IDEA_TABS = [['new', 'New'], ['saved', 'Saved'], ['dismissed', 'Dismissed']]
+export const SOURCE_LABEL = { lineup_pair: 'Lineup pair', venue_fit: 'Venue fit', recurring: 'Due again', seasonal: 'Season', mixed: 'Mixed' }
+export const DOW_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+export function ideaDateLabel(idea) {
+  const d = idea?.idea_date
+  if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    const dt = new Date(d + 'T12:00:00Z')
+    return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  }
+  return Number.isInteger(idea?.day_of_week) ? `Any ${DOW_SHORT[idea.day_of_week]}` : 'Date to pick'
+}
+
+export const ideaErrorText = (e) => /admins only/i.test(String(e?.message || '')) ? 'Only an admin can do that.'
+  : /validation: (.*)/i.exec(String(e?.message || ''))?.[1] || (e?.message ? 'Something went wrong. Refresh and try again.' : 'Network problem. Try again.')
+
+// Patch for admin_update_event_idea from the edit form: only fields that changed.
+export function ideaPatch(idea, form) {
+  const p = {}
+  if ((form.title || '').trim() && form.title.trim() !== idea.title) p.title = form.title.trim()
+  if ((form.idea_date || '') !== (idea.idea_date || '')) p.idea_date = form.idea_date || ''
+  if ((form.venue_id || '') !== (idea.venue_id || '')) p.venue_id = form.venue_id || ''
+  const ids = (form.lineup || []).map(x => x.id)
+  if (ids.join(',') !== (idea.lineup || []).map(x => x.id).join(',')) p.lineup = ids
+  const themes = splitTags(form.themes)
+  if (themes.join(',') !== (idea.themes || []).join(',')) p.themes = themes
+  return p
+}
+
+export const splitTags = (s) => [...new Set((Array.isArray(s) ? s : String(s || '').split(',')).map(t => String(t).trim().toLowerCase()).filter(Boolean))].slice(0, 6)
+
+// people picker: match by name or alias, skip people already in the lineup
+export function searchPeople(people, q, exclude = [], n = 8) {
+  const t = String(q || '').trim().toLowerCase()
+  if (t.length < 2) return []
+  const ex = new Set(exclude)
+  const hit = (p) => String(p.name || '').toLowerCase().includes(t) || (p.aliases || []).some(a => String(a).toLowerCase().includes(t))
+  return (people || []).filter(p => !ex.has(p.id) && hit(p)).slice(0, n)
+}
+
+export const PERSON_TYPES = [['dj', 'DJ'], ['mc', 'MC'], ['singer', 'Singer'], ['rapper', 'Rapper'], ['live_band', 'Live band'], ['sound_system', 'Sound system'], ['artist', 'Artist'], ['host', 'Host']]
+
+// Seed form -> the body for /api/admin/ideas?action=seed. Every field is optional; empty ones are left out so Grok fills them.
+export function seedBody(form) {
+  const f = form || {}
+  const b = {}
+  if ((f.description || '').trim()) b.description = f.description.trim().slice(0, 600)
+  if ((f.title || '').trim()) b.title = f.title.trim().slice(0, 140)
+  if (f.dateMode === 'exact' && f.date) b.date = f.date
+  if (f.dateMode === 'range' && (f.date_from || f.date_to)) { if (f.date_from) b.date_from = f.date_from; if (f.date_to) b.date_to = f.date_to }
+  if (f.dateMode === 'weekday' && f.weekday !== '' && f.weekday != null) b.weekday = Number(f.weekday)
+  if (f.venue_id) b.venue_id = f.venue_id
+  if ((f.people || []).length) b.people = f.people.map(p => p.id)
+  const themes = splitTags(f.themes)
+  if (themes.length) b.themes = themes
+  return b
+}
+
+export function seedErrorText(e) {
+  if (e?.status === 401) return 'Sign in again, then retry.'
+  if (e?.status === 403) return 'Only an admin can do that.'
+  if (e?.code === 'not_configured') return 'Idea generation is not set up on the server yet (XAI_API_KEY).'
+  if (e?.code === 'network') return 'Network problem. Try again.'
+  if (e?.status === 504 || e?.status === 502) return 'Grok did not answer in time. Try again.'
+  if (e?.message && (e.status === 400 || e.status === 422)) return e.message
+  return 'Something went wrong. Try again.'
+}
+
+// Human text for the add-person / add-venue result.
+export const nearText = (cands) => (cands || []).slice(0, 3).map(c => c.name + (c.city ? ` (${c.city})` : '')).join(', ')

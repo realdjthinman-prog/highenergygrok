@@ -40,6 +40,17 @@ const COPY = {
 }
 export const KNOWN_ERRORS = Object.keys(COPY)
 
+// The same codes as a few words (error banners on the Profile screen). Never longer than one line at 360px; unknown codes get a
+// generic line, same as importErrorText.
+const TERSE = {
+  sign_in: 'Sign in first', he_cannot_create: 'Needs posting access', gate_unavailable: 'Try again in a minute', network: 'You look offline',
+  import_disabled: 'Importing is off', meta_not_configured: 'Not set up yet', provider_unavailable: 'Connect through Facebook',
+  too_soon: 'Just synced. Wait a moment', access_denied: 'Cancelled. Nothing connected', csrf: 'Link expired. Try again', bad_state: 'Link expired. Try again',
+  state_expired: 'Link expired. Try again', no_pages: 'No Facebook Page found', no_account: 'Didn’t connect. Try again', meta_error: 'Didn’t connect. Try again',
+  no_code: 'Didn’t connect. Try again', db_error: 'Didn’t connect. Try again', account_taken: 'Already linked to another account',
+}
+export const terseErrorText = (err, fallback = 'Something went wrong. Try again') => TERSE[importErrorCode(err)] || fallback
+
 // What the UI offers next, per code: 'retry' (try connecting again), 'request' (request access), 'upload' (use /create), 'none'.
 const NEXT = {
   he_cannot_create: 'request', access_denied: 'retry', csrf: 'retry', bad_state: 'retry', state_expired: 'retry',

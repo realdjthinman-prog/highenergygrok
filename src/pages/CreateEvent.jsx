@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { errorCode, roleErrorText } from '../lib/roles'
+import { errorCode } from '../lib/roles'
 import { supabase } from '../lib/supabase'
 import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom'
 import { formInstants } from '../lib/tz'
@@ -11,10 +11,10 @@ import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, s
 import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MAX_SECONDS, buildAnalyseRequest, formatBytes, formatDuration, validateFlyerFile } from '../lib/flyerMedia'
 import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
 import { useAuth } from '../lib/auth'
-import { friendlyAuthError } from '../lib/authCore'
 import SubmitResult from '../components/SubmitResult'
 import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
+import { postedToast } from '../lib/moderation'
 import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
 import { cleanTiers, formatTier } from '../lib/tiers'
 import { draftItem, linkItemEvent, IMPORT_MOCK, importMockState } from '../lib/socialImportApi'
@@ -22,10 +22,20 @@ import { importErrorCode, importErrorText, sourceLabel, platformShort } from '..
 import { useImportStatus, useConnections } from '../lib/useSocialImport'
 import ImportSourcePanel, { ImportSourceBanner, ImportEntry } from '../components/ImportSource'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
+import { friendlyCreateError, missingRequired, missingSummary } from '../lib/createErrors'
+import { callAnalyseFlyer } from '../lib/analyseFlyerApi'
+import { aiMetaFromAnalysis, withAiMeta } from '../lib/aiMeta'
+import { CloseIcon, RefreshIcon, PencilIcon } from '../components/Icons'
+import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
+import FormSection from '../components/FormSection'
+import { sectionStartsOpen, checkTags, detailsSummary, lineupSummary, sectionsWithProblems, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
 
-// Public anon key (same one as src/lib/supabase.js); not a secret.
+const GOLD_GLASS_INLINE = { ...GOLD_GLASS, boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 0.14)' }
+import ContentFlagSheet from '../components/ContentFlagSheet'
+import { flagErrorKind, moderationOf, withModeration } from '../lib/contentFlags'
+import { acceptRules } from '../lib/contentFlagsApi'
+
 const LINK_IMPORT_ACTIONS = new Set(['created', 'replaced', 'replaced_flyer', 'added_promo'])
-const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFtY2lndWtpcmV2b3R3eHpqbHhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjUwNjEsImV4cCI6MjExMTgwMTA2MX0.DLDRTK-UClUhHWiVNV2yNPXPedlI1ul4Y9puQSgCJxA'
 
 // Small badge shown next to the date when the analysis inferred the year or wants a second look
 function DateBadge({ meta }) {
@@ -139,6 +149,24 @@ function FlyerPreview({ src, isVideo, className }) {
 }
 
 // Problems with the file itself (type, size, length) send the user back to the picker instead of the retry screen.
+// Small warning glyph for the create-flow error sheet (local so the sheet stays easy to restyle).
+// Upload glyph: an arrow going UP out of a tray (the old "another flyer" icon pointed down and read as a download).
+function UploadGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 15V4" /><path d="m7.5 8.5 4.5-4.5 4.5 4.5" /><path d="M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15" />
+    </svg>
+  )
+}
+
+function WarnIcon() {
+  return (
+    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="rgb(232 186 48)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3.5 2.8 19.5h18.4L12 3.5Z" /><path d="M12 9.5v4.5" /><path d="M12 17h.01" strokeWidth="2.4" />
+    </svg>
+  )
+}
+
 const FILE_PROBLEMS = new Set(['type', 'size', 'duration', 'empty', 'none'])
 
 const inputClass = 'w-full bg-raised rounded-control px-4 py-3 text-white placeholder:text-gray-500 [color-scheme:dark]'
@@ -218,9 +246,14 @@ export default function CreateEvent() {
   const [dupHits, setDupHits] = useState([])
   const [result, setResult] = useState(null) // submit_flyer answer that needs the user (duplicate / ask / pending)
   const submitRef = useRef(null) // { args, media } of the last upload, reused for the follow-up choice (no re-upload)
+  // Content flags: the flyer read's moderation (read_id goes back to submit_flyer) and the sheet to show (blocked / review / ...)
+  const modRef = useRef(null)
+  const [flagSheet, setFlagSheet] = useState(null)
   const shaRef = useRef(null) // { file, sha } browser SHA-256 of the picked file (warning only)
   const [partial, setPartial] = useState(false)
   const [dateMeta, setDateMeta] = useState(null)
+  // flyer analysis metadata (per-field confidence, year_inferred, needs_review, warnings) -> p_extracted.ai_meta on post
+  const aiMetaRef = useRef(null)
   const [seriesMatch, setSeriesMatch] = useState(null)
   const [seriesChoice, setSeriesChoice] = useState('auto') // 'auto' = follow the matcher, 'none' = not a series, 'link' = accepted suggestion
   const seriesKeyRef = useRef(null)
@@ -234,6 +267,14 @@ export default function CreateEvent() {
   const preparedRef = useRef(null) // { file, prepared } from prepareFlyerMedia (poster + frames), reused by Try again and publish
   const libraryRef = useRef(null)
   const cameraRef = useRef(null)
+  // Reading the flyer (step 2) can be cancelled: the request is aborted where fetch allows it, and the run number makes a
+  // late answer (or a late failure) from a cancelled read be ignored, so the page never jumps on to review by itself.
+  const readRunRef = useRef(0)
+  const readAbortRef = useRef(null)
+  const [readErr, setReadErr] = useState(null) // { kind, text } from lib/createErrors, shown on step 2
+  const [checkedRequired, setCheckedRequired] = useState(false) // set when publishing found an empty title / date / venue
+  // Empty required fields (title, date, venue), only once publishing has been tried: each one is highlighted in the form.
+  const missing = checkedRequired ? missingRequired(eff) : {}
 
   useEffect(() => {
     previewRef.current = preview
@@ -253,6 +294,7 @@ export default function CreateEvent() {
       return
     }
     setError('')
+    setReadErr(null)
     preparedRef.current = null
     if (previewRef.current) URL.revokeObjectURL(previewRef.current)
     const url = URL.createObjectURL(f)
@@ -296,10 +338,12 @@ export default function CreateEvent() {
   // /draft (cached after the first call): the analysis, our copy of the flyer (already in the user's own folder, so it is
   // published as flyer_url with no re-upload) and the source post. The caption is context only: never merged into fields.
   async function loadImport(refresh = false) {
-    setAnalyzing(true); setError(''); setImportErr(''); setPartial(false); setNoEventInfo(false); setDateMeta(null)
+    const run = ++readRunRef.current
+    setAnalyzing(true); setError(''); setReadErr(null); setImportErr(''); setPartial(false); setNoEventInfo(false); setDateMeta(null); aiMetaRef.current = null
     setSelections({ venue: null, people: [] }); setMatchStatus('idle'); setOriginal(null); setStep(2)
     try {
       const r = await draftItem(importId, Number.isInteger(importSlide) ? importSlide : undefined, { refresh })
+      if (run !== readRunRef.current) return // cancelled
       setImportCtx({ itemId: r.item_id || importId, flyer: r.flyer, source: r.source })
       setPreview(r.flyer?.url || null); setPreviewIsVideo(false)
       // Duplicate check: ask the signed /api/fingerprint for our stored copy (never the draft's unsigned flyer.sha256).
@@ -311,17 +355,25 @@ export default function CreateEvent() {
         }, () => setFpState('unchecked'))
       } else setFpState(IMPORT_MOCK && importMockState() === 'fp-unchecked' ? 'unchecked' : 'ok')
       if (r.analysis?.error) throw Object.assign(new Error(r.analysis.error), { code: 'analysis_failed' })
-      await applyAnalysis(r.analysis || {})
+      await applyAnalysis(r.analysis || {}, run)
     } catch (err) {
+      if (run !== readRunRef.current) return // cancelled
       const c = importErrorCode(err) || 'error'
-      setImportErr(c); setError(importErrorText(c, err?.message || 'Couldn’t open that post'))
-    } finally { setAnalyzing(false) }
+      setImportErr(c)
+      // Known import codes already have plain copy; anything else gets the friendly create-flow copy, never raw server text.
+      setError(importErrorText(c, friendlyCreateError(err, 'read').text))
+      if (c === 'error' || c === 'network') setReadErr(friendlyCreateError(err, 'read'))
+    } finally { if (run === readRunRef.current) setAnalyzing(false) }
   }
   useEffect(() => { if (importId && auth.user) loadImport() }, [importId, auth.user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The analyse-flyer answer -> the form, tiers, people, date notes, matches and the review step. Used by a flyer you pick
   // and by an imported post (/draft returns the same JSON).
-  async function applyAnalysis(data) {
+  async function applyAnalysis(data, run) {
+    const stale = () => run != null && run !== readRunRef.current
+    if (stale()) return
+    modRef.current = moderationOf(data)
+    if (modRef.current.level === 'high') { setFlagSheet({ kind: 'blocked', strikes: modRef.current.strikes }); return }
     const nextForm = {
       title: data.title || '',
       event_date: data.event_date || '',
@@ -340,6 +392,7 @@ export default function CreateEvent() {
       end_date: data.end_date || '',
       dates: datesFromEvent({ event_dates: data.event_dates }).length >= 2 ? datesFromEvent({ event_dates: data.event_dates }) : []
     }
+    aiMetaRef.current = aiMetaFromAnalysis(data) // only what the analysis returned; null when it gave none
     setForm(nextForm)
     setOriginal(nextForm)
 
@@ -369,6 +422,7 @@ export default function CreateEvent() {
     })
     setPartial(!!data._partial)
     await applyMatches(data, nextForm)
+    if (stale()) return // cancelled while matching: stay where the user is
     // A promo clip with no readable event details: low confidence, so the user fills the form in by hand.
     setNoEventInfo(!!data.no_event_info && (data.frames_analysed || 1) > 1)
     // Review-first: skip the long form so the user can confirm and publish immediately
@@ -376,11 +430,17 @@ export default function CreateEvent() {
   }
 
   async function analyzeFlyer(imageFile) {
+    const run = ++readRunRef.current
+    readAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    readAbortRef.current = ctrl
     setAnalyzing(true)
     setError('')
+    setReadErr(null)
     setPartial(false)
     setNoEventInfo(false)
     setDateMeta(null)
+    aiMetaRef.current = null
     setSelections({ venue: null, people: [] })
     setMatchStatus('idle')
     setOriginal(null)
@@ -394,38 +454,46 @@ export default function CreateEvent() {
         })
         preparedRef.current = { file: imageFile, prepared }
       }
+      if (run !== readRunRef.current) return // cancelled while preparing
       setAnalyzeNote('')
       const requestBody = buildAnalyseRequest(prepared.frames, { kind: prepared.analyseKind, durationSeconds: prepared.duration })
 
-      const url = 'https://amcigukirevotwxzjlxq.supabase.co/functions/v1/analyse-flyer'
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${auth.accessToken || ANON_KEY}`, // the user's JWT (analyse-flyer can require it)
-          'apikey': ANON_KEY
-        },
-        body: JSON.stringify(requestBody)
-      })
-
-      const text = await res.text()
-      if (!res.ok) {
-        // role gate (analyse-flyer): 401 sign_in / 403 he_cannot_create / 503 gate_unavailable -> friendly copy
-        let code = ''; try { code = JSON.parse(text)?.code || '' } catch { /* not JSON */ }
-        if (/^(sign_in|he_cannot_create|gate_unavailable)$/.test(code)) { if (code === 'he_cannot_create') auth.refreshAccess?.(); throw new Error(roleErrorText(code)) }
-        throw new Error(`Function returned ${res.status}: ${text}`)
+      let data
+      try {
+        data = await callAnalyseFlyer({ body: requestBody, accessToken: auth.accessToken, signal: ctrl.signal })
+      } catch (e) {
+        if (run === readRunRef.current && e?.code === 'he_cannot_create') { auth.refreshAccess?.(); auth.refreshAccount?.() }   // a restricted / banned account lands here too (he_can_create is false): the refresh swaps this form for the account notice
+        throw e
       }
-      const data = JSON.parse(text)
-      if (data.error) throw new Error(data.error)
+      if (run !== readRunRef.current) return // cancelled while the flyer was being read
 
-      await applyAnalysis(data)
+      await applyAnalysis(data, run)
     } catch (err) {
-      setError(err.message || 'Analysis failed')
+      if (run !== readRunRef.current) return // cancelled: ignore the late failure
+      const friendly = friendlyCreateError(err, 'read')
+      if (friendly.kind === 'cancelled') return
+      setReadErr(friendly)
+      setError(friendly.text)
       if (FILE_PROBLEMS.has(err?.code)) setStep(1) // too big / too long / unsupported: pick another file
       // Stay on the analyze step with retry — do not dump an empty form
     } finally {
-      setAnalyzing(false)
+      if (run === readRunRef.current) setAnalyzing(false)
     }
+  }
+
+  // ✕ Cancel while the flyer is being read: back to the upload step with the chosen flyer still selected (Read again / pick
+  // another). An imported post goes back to the import list. The request is aborted client-side; if the server still
+  // finishes, its answer is ignored (run number).
+  function cancelReading() {
+    readRunRef.current += 1
+    readAbortRef.current?.abort()
+    readAbortRef.current = null
+    setAnalyzing(false)
+    setAnalyzeNote('')
+    setError('')
+    setReadErr(null)
+    if (importId) nav('/import')
+    else setStep(1)
   }
 
   const venueKey = (f) => [f.venue, f.venue_address, f.city, f.state].map(x => String(x || '').trim().toLowerCase()).join('|')
@@ -528,6 +596,10 @@ export default function CreateEvent() {
   const lowKeys = Object.keys(dateMeta?.confidence || {}).filter(lowConf)
   const dateNeedsCheck = !!dateMeta && (dateMeta.year_inferred || dateMeta.needs_review || lowConf('date_info') || dateMeta.is_range || dateMeta.date_count > 1 || !!dateMeta.recurring)
   const reviewCount = flags.length + lowKeys.length + (partial ? 1 : 0)
+  // Sections open by themselves for a missing title / date / venue (after publishing was tried) and for a venue or person that still needs a match;
+  // an unsure reading only adds a small "Check" tag to the closed section.
+  const bad = sectionsWithProblems(missing, unresolved(selections).length ? { matches: 'Pick a match' } : {})
+  const checks = checkTags({ dateMeta, lowConf })
 
   function updateField(key, value) { setForm(prev => ({ ...prev, [key]: value })) }
 
@@ -539,7 +611,11 @@ export default function CreateEvent() {
   }
 
   async function publish() {
-    if (!file && !importCtx) return setError('Flyer is required')
+    if (!file && !importCtx) return setError('Add a flyer first.')
+    // Client-side check: title, date and venue must be filled. Opens the form with the empty ones highlighted.
+    const miss = missingRequired(eff)
+    setCheckedRequired(true)
+    if (Object.keys(miss).length) { setError(''); setStep(3); return }
     if (matchStatus === 'loading') return setError('Still checking saved venues and people. Try again in a moment.')
     const pending = unresolved(selections)
     if (pending.length) return setError(`Pick a match (or "New") for: ${pending.join(', ')}`)
@@ -625,6 +701,7 @@ export default function CreateEvent() {
       // Imported post: track our stored copy on the event through p_event.storage_paths, even when p_fp is null (the
       // submit_flyer wrapper merges it into p_fp.storage_paths). Landing in p_extracted too is harmless.
       if (importCtx?.flyer?.key) args.p_event = { ...args.p_event, storage_paths: [importCtx.flyer.key] }
+      args.p_event = withModeration(args.p_event, modRef.current) // content flags: the server checks this read
       // submit_flyer (signed-in only) decides: new event, already posted, promo flyer for an existing event, or a
       // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
       submitRef.current = {
@@ -633,16 +710,31 @@ export default function CreateEvent() {
         fpUnchecked: !!importCtx && !serverFp,
         series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
         args: { ...args, p_fp: importCtx && !serverFp ? null : fpForSubmit(media, serverFp, browserSha),
-                p_extracted: { event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null } },
+                p_extracted: withAiMeta({ event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null }, aiMetaRef.current) },
       }
       await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {
+      const flagKind = flagErrorKind(err)
+      if (flagKind) { setFlagSheet({ kind: flagKind }); return }
       const gate = errorCode(err)
       if (gate === 'he_cannot_create') auth.refreshAccess?.()
-      setError(/^(he_cannot_create|gate_unavailable)$/.test(gate) ? roleErrorText(gate) : /sign in|42501|jwt/i.test(err?.message || '') ? friendlyAuthError(err) : (err.message || 'Failed to create event'))
+      if (/^he_(restricted|banned|post_cap|pending_limit)$/.test(gate)) auth.refreshAccount?.()   // abuse protection: account status / limits changed
+      setError(friendlyCreateError(err, 'publish').text)
     } finally {
       setLoading(false)
     }
+  }
+
+  // true when the event just created is waiting for admin approval (and a toast says so)
+  async function noteApproval(res) {
+    if (IMPORT_MOCK || res?.action !== 'created' || !res.event_id) return false
+    try {
+      const { data } = await supabase.from('events').select('moderation_status').eq('id', res.event_id).maybeSingle()
+      if (data?.moderation_status !== 'pending') return false
+      showToast({ text: postedToast('pending'), ms: 9000 })
+      auth.refreshAccount?.()
+      return true
+    } catch { return false }
   }
 
   async function sendSubmit(choice) {
@@ -657,6 +749,12 @@ export default function CreateEvent() {
     if (d.navigate) {
       submitRef.current = null
       setResult(null)
+      // content flags: published hidden for review -> the sheet, then My events (it isn't in the feed yet)
+      if (res?.review) {
+        if (LINK_IMPORT_ACTIONS.has(res.action) && res.event_id && cur.importItemId) await linkItemEvent(cur.importItemId, res.event_id).catch(() => null)
+        setFlagSheet({ kind: 'review', next: '/me/events' })
+        return
+      }
       if (d.toast && !(cur.importItemId && LINK_IMPORT_ACTIONS.has(res?.action))) { // the import branch below shows its own toast
         showToast({
           text: d.title + (d.body ? `. ${d.body}` : ''),
@@ -664,6 +762,8 @@ export default function CreateEvent() {
             .then(({ error: e }) => showToast({ text: e ? `Couldn’t undo: ${e.message}` : 'Removed that flyer and what it added.' })) } : {}),
         })
       }
+      // New accounts: the event is private until an admin approves it. Say so, instead of a card that never shows up in the feed.
+      const waiting = await noteApproval(res)
       // Series: an accepted suggestion is linked once the new event exists; "Not part of a series" is unlinked as belt and braces.
       if (res?.action === 'created' && res.event_id && cur.series) {
         if (cur.series.linkTo) await linkEventSeries(res.event_id, cur.series.linkTo).catch(() => {}) // the event is saved either way
@@ -680,20 +780,33 @@ export default function CreateEvent() {
         const link = !linked ? ' We couldn’t link the post, so it stays in Drafted.'
           : linked.source_link_set ? ` Your ${platform} post is linked to the event.` : ''
         const fp = cur.fpUnchecked ? ' We couldn’t check for duplicates.' : ''
-        showToast({ text: `${head}.${link}${fp}`, actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000 })
+        showToast({ text: `${head}.${link}${fp}${waiting ? ` ${postedToast('pending')}` : ''}`, actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000 })
         nav(IMPORT_MOCK ? '/import?tab=published' : `/?focus=${encodeURIComponent(res.event_id)}`)
         return
       }
-      nav(res?.event_id ? `/?focus=${encodeURIComponent(res.event_id)}` : '/')
+      nav(waiting ? '/me/events' : res?.event_id ? `/?focus=${encodeURIComponent(res.event_id)}` : '/')   // a waiting event isn't in the feed yet
       return
     }
     setResult(res)
   }
 
+  // content flags sheet closed: review -> My events; paused -> home; blocked -> pick another flyer (or back to /import)
+  function closeFlagSheet() {
+    const sh = flagSheet
+    setFlagSheet(null)
+    if (sh?.kind === 'review') return nav(sh.next || '/me/events')
+    if (sh?.kind === 'suspended') return nav('/')
+    if (sh?.kind === 'blocked') {
+      modRef.current = null
+      if (importId) return nav('/import')
+      setFile(null); setStep(1)
+    }
+  }
+
   async function chooseResult(choice) {
     setLoading(true); setError('')
     try { await sendSubmit({ action: choice, event_id: result?.event_id, media_id: result?.flyer?.media_id || null }) }
-    catch (err) { setError(err.message || 'Could not save') }
+    catch (err) { setError(friendlyCreateError(err, 'publish').text) }
     finally { setLoading(false) }
   }
 
@@ -790,6 +903,15 @@ export default function CreateEvent() {
 
       {step === 1 && (
         <div className="space-y-4">
+          {file && preview && !importId && (
+            <div className="card flex items-center gap-3 p-3" data-testid="selected-flyer">
+              <FlyerPreview src={preview} isVideo={previewIsVideo} className="h-24 w-20 shrink-0 rounded-md object-cover bg-surface" />
+              <p className="min-w-0 flex-1 truncate text-sm text-gray-300">{file.name}</p>
+              <button type="button" onClick={() => { setStep(2); analyzeFlyer(file) }} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-control bg-brand px-4 text-sm font-bold text-brand-fg" data-testid="read-again">
+                <RefreshIcon width="16" height="16" /> Read again
+              </button>
+            </div>
+          )}
           <div
             role="button"
             tabIndex={0}
@@ -828,49 +950,50 @@ export default function CreateEvent() {
       )}
 
       {step === 2 && (
-        <div className="text-center py-12">
-          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-64 object-contain rounded-control bg-surface mb-6" />}
+        <div className="text-center py-4 pb-56">
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-[max(9rem,calc(100dvh_-_var(--tabbar)_-_27rem))] object-contain rounded-control bg-surface" />}
           {analyzing ? (
+            <CreateStatusSheet
+              testId="reading-sheet"
+              icon={<span className="block h-9 w-9 rounded-full border-2 border-brand border-t-transparent animate-spin" aria-hidden="true" />}
+              text={analyzeNote || (previewIsVideo ? 'Reading your video…' : 'Reading your flyer…')}
+              onClose={cancelReading}
+              closeLabel="Cancel reading"
+            />
+          ) : importId ? (
             <>
-              <div className="mx-auto mb-4 w-10 h-10 rounded-full border-2 border-brand border-t-transparent animate-spin" aria-hidden="true" />
-              <p className="text-xl">{previewIsVideo ? 'Reading your video…' : 'Reading your flyer…'}</p>
-              <p className="text-gray-400 mt-2 text-sm">{analyzeNote || (previewIsVideo ? 'Grabbing frames and reading the text on them' : 'Extracting title, tiers, people, venue and details')}</p>
-              <p className="mt-4 text-brand animate-pulse">Analyzing with Grok…</p>
-            </>
-          ) : (
-            importId ? (
-              <>
-                <p className="text-xl text-red-300" data-testid="import-draft-error">{importErr === 'analysis_failed' ? 'Couldn\u2019t read that flyer' : importErr === 'he_cannot_create' ? 'Posting access is needed' : 'Couldn\u2019t open that post'}</p>
-                {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{importErr === 'analysis_failed' ? 'Reading it didn\u2019t work this time. Try again, or upload the flyer instead.' : error}</p>}
-                <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-                  {importErr === 'he_cannot_create' ? (
-                    <Link to="/create" className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Request access</Link>
-                  ) : (
-                    <>
-                      {importErr !== 'no_media' && importErr !== 'already_published' && <button type="button" onClick={() => loadImport(true)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Try again</button>}
-                      <button type="button" onClick={() => nav('/create', { replace: true })} className="px-6 py-3 bg-raised rounded-control">Upload the flyer instead</button>
-                    </>
-                  )}
-                  <button type="button" onClick={() => nav('/import')} className="px-6 py-3 bg-raised rounded-control">Back to import</button>
-                </div>
-              </>
-            ) : (
-            <>
-              <p className="text-xl text-red-300">Couldn&apos;t read that flyer</p>
-              {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{error}</p>}
+              <p className="mt-6 text-xl text-red-300" data-testid="import-draft-error">{importErr === 'analysis_failed' ? 'Couldn\u2019t read that flyer' : importErr === 'he_cannot_create' ? 'Posting access is needed' : 'Couldn\u2019t open that post'}</p>
+              {error && <p className="mt-3 text-red-400 text-sm max-w-md mx-auto break-words">{importErr === 'analysis_failed' ? 'Reading it didn\u2019t work this time. Try again, or upload the flyer instead.' : error}</p>}
               <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-                <button type="button" onClick={() => file && analyzeFlyer(file)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">
-                  Try again
-                </button>
-                <button type="button" onClick={() => { setError(''); setStep(3) }} className="px-6 py-3 bg-raised rounded-control">
-                  Enter details manually
-                </button>
-                <button type="button" onClick={() => { setError(''); setStep(1) }} className="px-6 py-3 bg-raised rounded-control">
-                  Choose another flyer
-                </button>
+                {importErr === 'he_cannot_create' ? (
+                  <Link to="/create" className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Request access</Link>
+                ) : (
+                  <>
+                    {importErr !== 'no_media' && importErr !== 'already_published' && <button type="button" onClick={() => loadImport(true)} className="px-6 py-3 bg-brand text-brand-fg rounded-control font-semibold">Try again</button>}
+                    <button type="button" onClick={() => nav('/create', { replace: true })} className="px-6 py-3 bg-raised rounded-control">Upload the flyer instead</button>
+                  </>
+                )}
+                <button type="button" onClick={() => nav('/import')} className="px-6 py-3 bg-raised rounded-control">Back to import</button>
               </div>
             </>
-            )
+          ) : flagSheet ? null : (
+            <CreateStatusSheet
+              testId="read-error"
+              kind={readErr?.kind || 'failed'}
+              icon={<WarnIcon />}
+              text={readErr?.text || 'Unable to gather event details.'}
+              onClose={() => { setError(''); setReadErr(null); setStep(1) }}
+              closeLabel="Close"
+              primary={readErr?.kind === 'he_cannot_create'
+                ? { node: <Link to="/create" onClick={() => auth.refreshAccess?.()} className="mt-4 flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-[rgb(232_186_48/0.92)] text-[15px] font-semibold text-[#17120a]">Request access</Link> }
+                : readErr?.kind === 'sign_in'
+                  ? { node: <Link to="/signin?next=%2Fcreate" className="mt-4 flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-[rgb(232_186_48/0.92)] text-[15px] font-semibold text-[#17120a]">Sign in</Link> }
+                  : null}
+              choices={readErr?.kind === 'he_cannot_create' || readErr?.kind === 'sign_in' ? [] : [
+                { label: 'Upload', icon: <UploadGlyph />, onClick: () => { setError(''); setReadErr(null); setStep(1) } },
+                { label: 'Enter details', icon: <PencilIcon width="18" height="18" />, onClick: () => { setError(''); setReadErr(null); setStep(3) } },
+              ]}
+            />
           )}
         </div>
       )}
@@ -881,117 +1004,130 @@ export default function CreateEvent() {
           {partial && !noEventInfo && <p className="text-amber-400 text-sm">Some fields may be incomplete — please review.</p>}
           {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-80 object-contain rounded-control bg-surface" />}
 
-          <Field id="title" label="Event title *">
-            <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" className={`${inputClass} ${hl(lowConf('title'))}`} />
-          </Field>
-          {form.dates.length >= 2 ? (
-            <DateRowsEditor rows={form.dates} flag={dateNeedsCheck}
-              onChange={(i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))}
-              onAdd={() => setForm(f => addDateRow(f))} onRemove={i => setForm(f => removeDateRow(f, i))} />
-          ) : (
-            <>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <Field id="event_date" label="Date">
-                <input id="event_date" type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} className={`${inputClass} ${dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
-              </Field>
-              <Field id="start_time" label="Start time">
-                <input id="start_time" type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className={inputClass} />
-              </Field>
-              <Field id="end_time" label="End time">
-                <input id="end_time" type="time" value={form.end_time} onChange={e => updateField('end_time', e.target.value)} className={inputClass} />
-              </Field>
-            </div>
-              {form.end_date && (
-                <Field id="end_date" label="Last date">
-                  <input id="end_date" type="date" value={form.end_date} onChange={e => updateField('end_date', e.target.value)} className={inputClass} />
-                </Field>
-              )}
-              <button type="button" onClick={() => setForm(f => addDateRow(f))} className="text-xs text-brand underline" data-testid="add-dates">The flyer prints more than one date</button>
-            </>
-          )}
-          {dateMeta && (dateMeta.raw_date_text || dateMeta.tz || dateNeedsCheck) && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 -mt-3">
-              {dateMeta.raw_date_text && <span>Flyer says: <span className="text-gray-200">{dateMeta.raw_date_text}</span></span>}
-              <DateBadge meta={dateMeta} />
-              {dateMeta.tz && <span className={dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? 'text-amber-400' : ''}>Time zone: {dateMeta.tz}{dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? ' (estimated)' : ''}</span>}
-              {!dateMeta.tz && <span className="text-amber-400">Time zone: unknown</span>}
-              {dateMeta.year_inferred && <span className="text-amber-400">Year: inferred</span>}
-            </div>
-          )}
+          {Object.keys(missing).length > 0 && <p className="text-sm text-red-400" role="alert" data-testid="missing-required">{missingSummary(missing)}</p>}
           <ReviewFlagsBanner />
-          <Field id="venue" label="Venue *">
-            <input id="venue" value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue name" className={`${inputClass} ${hl(lowConf('venue'))}`} />
-          </Field>
-          <Field id="venue_address" label="Street address">
-            <input id="venue_address" value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className={`${inputClass} ${hl(lowConf('address'))}`} />
-          </Field>
-          <div className="grid grid-cols-2 gap-4">
-            <Field id="city" label="City">
-              <input id="city" value={form.city} onChange={e => updateField('city', e.target.value)} placeholder="City" className={inputClass} />
-            </Field>
-            <Field id="state" label="State">
-              <input id="state" value={form.state} onChange={e => updateField('state', e.target.value)} placeholder="State" className={inputClass} />
-            </Field>
-          </div>
-          <Field id="description" label="Description">
-            <textarea id="description" value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className={inputClass} />
-          </Field>
 
-          <Field id="ticket_url" label="Ticket URL">
-            <input id="ticket_url" value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="https://" className={`${inputClass} ${hl(lowConf('ticket_url'))}`} />
-          </Field>
-          <Field id="promoter" label="Main promoter">
-            <input id="promoter" value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className={inputClass} />
-          </Field>
-          <div className="grid grid-cols-2 gap-4">
-            <Field id="age_restriction" label="Age restriction">
-              <input id="age_restriction" value={form.age_restriction} onChange={e => updateField('age_restriction', e.target.value)} placeholder="21+" className={inputClass} />
+          <FormSection id="title" title="Title" summary={titleSummary(form)} problem={bad.has('title')} check={checks.has('title')}>
+            <Field id="title" label="Event title *">
+              <input id="title" value={form.title} onChange={e => updateField('title', e.target.value)} placeholder="Event title" aria-invalid={missing.title ? 'true' : undefined} className={`${inputClass} ${missing.title ? 'ring-2 ring-red-400' : hl(lowConf('title'))}`} />
+              {missing.title && <p className="mt-1 text-xs text-red-400">{missing.title}</p>}
             </Field>
-            <Field id="dress_code" label="Dress code">
-              <input id="dress_code" value={form.dress_code} onChange={e => updateField('dress_code', e.target.value)} placeholder="Dress code" className={inputClass} />
-            </Field>
-          </div>
-          <Field id="category" label="Category">
-            <input id="category" value={form.category} onChange={e => updateField('category', e.target.value)} placeholder="Category" className={inputClass} />
-          </Field>
-
-          {peopleLines}
-
-          <div className="border border-white/10 rounded-card p-4">
-            <div className="flex justify-between mb-3">
-              <span className="font-medium">Ticket Tiers</span>
-              <button type="button" onClick={() => setTiers([...tiers, { name: '', price: null, quantity: null }])} className="touch -my-2 -mr-2 px-3 text-sm font-semibold text-brand">+ Add</button>
-            </div>
-            {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
-            <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs text-gray-400 px-1">
-              <span className="col-span-5">Label</span>
-              <span className="col-span-3">Price</span>
-              <span className="col-span-3">Quantity</span>
-            </div>
-            {tiers.map((t, i) => (
-              <div key={i} className="grid grid-cols-2 sm:grid-cols-12 gap-2 mb-2 text-sm">
-                <input
-                  aria-label={`Tier ${i + 1} label`}
-                  value={t.name ?? ''}
-                  onChange={e => updateTier(i, 'name', e.target.value)}
-                  placeholder="Tier label (exact, from flyer)"
-                  className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${lowConf('ticket_pricing_tiers') ? 'ring-2 ring-amber-400' : ''}`}
-                />
-                <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price ?? ''} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price (blank = not printed)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
-                <input aria-label={`Tier ${i + 1} quantity`} type="number" min="1" value={t.quantity ?? ''} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
-                <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="touch text-red-400 sm:col-span-1 justify-self-start sm:justify-self-center" aria-label={`Remove tier ${i + 1}`}>✕</button>
+          </FormSection>
+          <FormSection id="when" title="Date & time" summary={whenSummary(form)} problem={bad.has('when')} check={checks.has('when')}>
+            {form.dates.length >= 2 ? (
+              <DateRowsEditor rows={form.dates} flag={dateNeedsCheck} error={missing.event_date}
+                onChange={(i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))}
+                onAdd={() => setForm(f => addDateRow(f))} onRemove={i => setForm(f => removeDateRow(f, i))} />
+            ) : (
+              <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <Field id="event_date" label="Date">
+                  <input id="event_date" type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} aria-invalid={missing.event_date ? 'true' : undefined} className={`${inputClass} ${missing.event_date ? 'ring-2 ring-red-400' : dateNeedsCheck ? 'ring-2 ring-amber-400' : ''}`} />
+                  {missing.event_date && <p className="mt-1 text-xs text-red-400">{missing.event_date}</p>}
+                </Field>
+                <Field id="start_time" label="Start time">
+                  <input id="start_time" type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} className={inputClass} />
+                </Field>
+                <Field id="end_time" label="End time">
+                  <input id="end_time" type="time" value={form.end_time} onChange={e => updateField('end_time', e.target.value)} className={inputClass} />
+                </Field>
               </div>
-            ))}
-          </div>
-
-          {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
-            <div className="border border-white/10 rounded-card p-4 text-sm">
-              <p className="font-medium mb-1">Table reservations</p>
-              {dateMeta.table_reservation_info.text && <p className="text-gray-300">{dateMeta.table_reservation_info.text}</p>}
-              {dateMeta.table_reservation_info.contact && <p className="text-gray-400">Contact: {dateMeta.table_reservation_info.contact}</p>}
-              {dateMeta.table_reservation_info.url && <p className="text-gray-400">{dateMeta.table_reservation_info.url}</p>}
+                {form.end_date && (
+                  <Field id="end_date" label="Last date">
+                    <input id="end_date" type="date" value={form.end_date} onChange={e => updateField('end_date', e.target.value)} className={inputClass} />
+                  </Field>
+                )}
+                <button type="button" onClick={() => setForm(f => addDateRow(f))} className="text-xs text-brand underline" data-testid="add-dates">The flyer prints more than one date</button>
+              </>
+            )}
+            {dateMeta && (dateMeta.raw_date_text || dateMeta.tz || dateNeedsCheck) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
+                {dateMeta.raw_date_text && <span>Flyer says: <span className="text-gray-200">{dateMeta.raw_date_text}</span></span>}
+                <DateBadge meta={dateMeta} />
+                {dateMeta.tz && <span className={dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? 'text-amber-400' : ''}>Time zone: {dateMeta.tz}{dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' ? ' (estimated)' : ''}</span>}
+                {!dateMeta.tz && <span className="text-amber-400">Time zone: unknown</span>}
+                {dateMeta.year_inferred && <span className="text-amber-400">Year: inferred</span>}
+              </div>
+            )}
+          </FormSection>
+          <FormSection id="venue" title="Venue" summary={venueSummary(form)} problem={bad.has('venue')} check={checks.has('venue')}>
+            <Field id="venue" label="Venue *">
+              <input id="venue" value={form.venue} onChange={e => updateField('venue', e.target.value)} placeholder="Venue name" aria-invalid={missing.venue ? 'true' : undefined} className={`${inputClass} ${missing.venue ? 'ring-2 ring-red-400' : hl(lowConf('venue'))}`} />
+              {missing.venue && <p className="mt-1 text-xs text-red-400">{missing.venue}</p>}
+            </Field>
+            <Field id="venue_address" label="Street address">
+              <input id="venue_address" value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} placeholder="Street address" className={`${inputClass} ${hl(lowConf('address'))}`} />
+            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field id="city" label="City">
+                <input id="city" value={form.city} onChange={e => updateField('city', e.target.value)} placeholder="City" className={inputClass} />
+              </Field>
+              <Field id="state" label="State">
+                <input id="state" value={form.state} onChange={e => updateField('state', e.target.value)} placeholder="State" className={inputClass} />
+              </Field>
             </div>
-          )}
+          </FormSection>
+          <FormSection id="lineup" defaultOpen={sectionStartsOpen('lineup')} title="Lineup & matches" summary={lineupSummary({ entertainers, promoters: promoters.length ? promoters : [form.promoter] })} problem={bad.has('lineup')}>
+            <Field id="promoter" label="Main promoter">
+              <input id="promoter" value={form.promoter} onChange={e => updateField('promoter', e.target.value)} placeholder="Main promoter" className={inputClass} />
+            </Field>
+            {peopleLines}
+          </FormSection>
+          <FormSection id="tickets" defaultOpen={sectionStartsOpen('tickets')} title="Tickets" summary={ticketsSummary({ ticket_url: form.ticket_url, tiers })} problem={bad.has('tickets')} check={checks.has('tickets')}>
+            <Field id="ticket_url" label="Ticket URL">
+              <input id="ticket_url" value={form.ticket_url} onChange={e => updateField('ticket_url', e.target.value)} placeholder="https://" className={`${inputClass} ${hl(lowConf('ticket_url'))}`} />
+            </Field>
+            <div className="border border-white/10 rounded-card p-4">
+              <div className="flex justify-between mb-3">
+                <span className="font-medium">Ticket Tiers</span>
+                <button type="button" onClick={() => setTiers([...tiers, { name: '', price: null, quantity: null }])} className="touch -my-2 -mr-2 px-3 text-sm font-semibold text-brand">+ Add</button>
+              </div>
+              {dateMeta?.ticket_price_raw && <p className="text-xs text-gray-400 mb-2">Flyer says: <span className="text-gray-200">{dateMeta.ticket_price_raw}</span></p>}
+              <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs text-gray-400 px-1">
+                <span className="col-span-5">Label</span>
+                <span className="col-span-3">Price</span>
+                <span className="col-span-3">Quantity</span>
+              </div>
+              {tiers.map((t, i) => (
+                <div key={i} className="grid grid-cols-2 sm:grid-cols-12 gap-2 mb-2 text-sm">
+                  <input
+                    aria-label={`Tier ${i + 1} label`}
+                    value={t.name ?? ''}
+                    onChange={e => updateTier(i, 'name', e.target.value)}
+                    placeholder="Tier label (exact, from flyer)"
+                    className={`col-span-2 sm:col-span-5 bg-raised rounded-lg px-3 py-2 ${lowConf('ticket_pricing_tiers') ? 'ring-2 ring-amber-400' : ''}`}
+                  />
+                  <input aria-label={`Tier ${i + 1} price`} type="number" min="0" step="any" value={t.price ?? ''} onChange={e => updateTier(i, 'price', e.target.value)} placeholder="Price (blank = not printed)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                  <input aria-label={`Tier ${i + 1} quantity`} type="number" min="1" value={t.quantity ?? ''} onChange={e => updateTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)" className="bg-raised rounded-lg px-3 py-2 sm:col-span-3" />
+                  <button type="button" onClick={() => setTiers(tiers.filter((_, idx) => idx !== i))} className="touch text-red-400 sm:col-span-1 justify-self-start sm:justify-self-center" aria-label={`Remove tier ${i + 1}`}>✕</button>
+                </div>
+              ))}
+            </div>
+            {dateMeta?.table_reservation_info && (dateMeta.table_reservation_info.text || dateMeta.table_reservation_info.contact || dateMeta.table_reservation_info.url) && (
+              <div className="border border-white/10 rounded-card p-4 text-sm">
+                <p className="font-medium mb-1">Table reservations</p>
+                {dateMeta.table_reservation_info.text && <p className="text-gray-300">{dateMeta.table_reservation_info.text}</p>}
+                {dateMeta.table_reservation_info.contact && <p className="text-gray-400">Contact: {dateMeta.table_reservation_info.contact}</p>}
+                {dateMeta.table_reservation_info.url && <p className="text-gray-400">{dateMeta.table_reservation_info.url}</p>}
+              </div>
+            )}
+          </FormSection>
+          <FormSection id="details" title="Details" summary={detailsSummary(form)} problem={bad.has('details')}>
+            <Field id="description" label="Description">
+              <textarea id="description" value={form.description} onChange={e => updateField('description', e.target.value)} placeholder="Description" rows={3} className={inputClass} />
+            </Field>
+            <div className="grid grid-cols-2 gap-4">
+              <Field id="age_restriction" label="Age restriction">
+                <input id="age_restriction" value={form.age_restriction} onChange={e => updateField('age_restriction', e.target.value)} placeholder="21+" className={inputClass} />
+              </Field>
+              <Field id="dress_code" label="Dress code">
+                <input id="dress_code" value={form.dress_code} onChange={e => updateField('dress_code', e.target.value)} placeholder="Dress code" className={inputClass} />
+              </Field>
+            </div>
+            <Field id="category" label="Category">
+              <input id="category" value={form.category} onChange={e => updateField('category', e.target.value)} placeholder="Category" className={inputClass} />
+            </Field>
+          </FormSection>
 
           <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
             <button type="button" onClick={() => (file ? goToReview() : setStep(1))} className="px-6 py-3 bg-raised rounded-control">
@@ -1037,7 +1173,13 @@ export default function CreateEvent() {
             {peopleLines}
           </div>
           {importCtx && <ImportSourcePanel source={importCtx.source} />}
-          {error && <p className="text-red-400 text-sm">{error}</p>}
+          {error && !result && (
+            <div role="alert" data-testid="publish-error" className="flex items-center gap-3 rounded-2xl px-4 py-3 text-sm" style={GOLD_GLASS_INLINE}>
+              <WarnIcon />
+              <span className="min-w-0 flex-1">{error}</span>
+              <button type="button" onClick={() => setError('')} aria-label="Dismiss" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#f6ecd0]/80"><CloseIcon width="16" height="16" /></button>
+            </div>
+          )}
           <div className="sticky bottom-[var(--tabbar)] -mx-2 sm:mx-0 pt-3 pb-3 z-10 bg-ink/80 backdrop-blur-xl flex gap-3">
             <button type="button" onClick={() => setStep(3)} className="px-6 py-3 bg-raised rounded-control">Edit</button>
             <button type="button" onClick={publish} disabled={loading} className="flex-1 bg-brand text-brand-fg py-3 rounded-control font-semibold disabled:opacity-60">
@@ -1046,6 +1188,7 @@ export default function CreateEvent() {
           </div>
         </div>
       )}
+      <ContentFlagSheet sheet={flagSheet} onClose={closeFlagSheet} onAccept={async () => { await acceptRules(); setFlagSheet(null) }} />
     </div>
   )
 }

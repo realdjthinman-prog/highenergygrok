@@ -1,7 +1,7 @@
 import { verifiedForCards } from '../lib/rolesApi'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
 import { initialIndex, eventStatus } from '../lib/eventTime'
@@ -18,19 +18,27 @@ import { missingTable } from '../lib/savedEvents'
 import { savedStore, useSaved } from '../lib/savedStore'
 import { showToast } from '../lib/toast'
 import { fillProgress, REDUCED_FILL, headingFade } from '../lib/scrollFill'
-import ShareFloat from './ShareFloat'
+import ShareSheet from './ShareSheet'
 import { canManageEvent } from '../lib/eventPerms'
 import { shareSelection, useShareStatus, toShareItem } from '../lib/shareStore'
 import { shareBlock } from '../lib/socialShare'
 import TicketSheet from './TicketSheet'
-import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon } from './Icons'
+import TicketCodeChip from './TicketCodeChip'
+import ReserveSheet from './ReserveSheet'
+import TierPickerSheet from './tix/TierPickerSheet'
+import { engineOn } from '../lib/ticketApi'
+import { useMyTickets } from '../lib/myTicketsStore'
+import { heldFor, paidFor } from '../lib/rsvp'
+import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
+import SignInSheet from './SignInSheet'
+import { ShareIcon, CalendarPlusIcon, CalendarCheckIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { shareOnWhatsApp } from '../lib/whatsappShare'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
 import StickyHeadingBar from './StickyHeadingBar'
 import { buildTabs } from '../lib/timelineTabs'
-import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
+import { FEED_SNAP_DURATION as SNAP_DURATION, FEED_RELEASE_DURATION as RELEASE_DURATION } from '../lib/swipeFeel'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, one full-width
@@ -41,7 +49,7 @@ import { SNAP_DURATION, RELEASE_DURATION } from '../lib/swipeFeel'
 
 const NO_VERIFIED = { people: new Set() }
 
-export default function EventSwiper({ events, focusId, onEventChanged }) {
+export default function EventSwiper({ events, focusId, onEventChanged, matchNotes = null }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
     const f = focusId ? events.findIndex(e => e.id === focusId) : -1
@@ -80,6 +88,8 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const { user, isAdmin, canCreate } = useAuth()
   const uid = user?.id || null
   const shareStatus = useShareStatus(!!uid && canCreate)
+  // My reservations (signed in): an event I hold tickets for shows the booked pill instead of the gold deal pill.
+  const myTickets = useMyTickets(uid)
   // Owner / admin: the Edit sheet for one event (see EventEditSheet). The database re-checks every save.
   const [editing, setEditing] = useState(null)
   const openEdit = useCallback((ev) => setEditing(ev), [])
@@ -87,9 +97,11 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const editChanged = useCallback((next) => { setEditing(next); onEventChanged?.(next) }, [onEventChanged])
   // The occurrence on screen (a series card can step to another date); the floating actions act on it.
   const [activeEv, setActiveEv] = useState(null)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [shareMounted, setShareMounted] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   const [ticketOpen, setTicketOpen] = useState(false)
+  // The compact reserve sheet (RSVP pill). ?reserve=1 (the old /reserve/:id link, e.g. after signing in) opens it too.
+  const [reserveOpen, setReserveOpen] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
   const ticketBtnRef = useRef(null)
   const navigate = useNavigate()
   const actionsRef = useRef(null)
@@ -121,45 +133,65 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
 
   // The carousel is as tall as the card on screen (not the tallest of ~280 cards), so scrolling stops right after
   // its description clears the floating actions instead of running on into empty space.
+  // The height is written at most a few times per swipe, NEVER per animation frame: it used to be re-eased on every Embla
+  // 'scroll' tick, and each write re-laid-out and repainted the whole 250-slide track (the swipe stutter). Now: at the
+  // finger-down / when the target changes it grows to the tallest of the cards that can slide in (nothing is clipped, and the
+  // extra strip under a shorter card is just page background), and once the spring has settled it shrinks to the card on screen.
+  const movingRef = useRef(false)
+  const fromRef = useRef(home)
   const applyHeight = useCallback(() => {
     const vp = viewportRef.current
     const hs = heightsRef.current
     if (!vp || !embla) return
-    const n = embla.scrollSnapList().length
     const at = embla.selectedScrollSnap()
-    const base = hs.get(at)
-    if (!base) return
-    const f = n > 1 ? Math.min(n - 1, Math.max(0, embla.scrollProgress() * (n - 1))) : 0
-    const lo = Math.floor(f), hi = Math.min(n - 1, lo + 1), k = f - lo
-    const a = hs.get(lo) || base, b = hs.get(hi) || base
-    const h = Math.round(a + (b - a) * k)
-    // A jump across several cards (heading arrows) has no measured heights in between: ease instead of popping.
-    vp.style.transition = hs.has(lo) && hs.has(hi) ? 'none' : 'height 200ms ease'
+    let h = hs.get(at)
+    if (!h) return
+    if (movingRef.current) for (const i of [fromRef.current, at - 1, at + 1]) { const v = hs.get(i); if (v && v > h) h = v }
     if (h !== lastH.current) { lastH.current = h; vp.style.height = `${h}px` }
   }, [embla])
 
   useEffect(() => {
     if (!embla) return
     const engine = embla.internalEngine()
-    // Do not update React mid-drag (heading, video, height). Wait until the finger is up / the spring has settled.
-    const applySelect = () => startTransition(() => setSelected(embla.selectedScrollSnap()))
-    const onSelect = () => { if (!engine.dragHandler.pointerDown()) applySelect() }
-    // Finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets).
+    // Do not update React mid-drag or mid-spring (heading, video, pills, accent sampling, the next flyers' images). The
+    // re-render is a long task: committed while the flyer was still gliding it froze rAF for ~40ms+ on a phone, Embla then ran
+    // its fixed 60Hz steps back to back (catch-up) and the flyer jolted and crept back ~1px: the "shimmy". So the new
+    // selection is committed only once the flyer has all but landed (< 3px left, or settle), when nothing visible is moving.
+    const applySelect = () => { pending = false; startTransition(() => setSelected(embla.selectedScrollSnap())) }
+    let pending = false
+    let dir = 0 // which way the spring is travelling to the snap, to catch an overshoot
+    const toTop = () => { if (scrollRef.current) scrollRef.current.scrollTop = 0 } // the new card starts at its top, now, not at the end
+    const onSelect = () => { dir = 0; movingRef.current = true; applyHeight(); if (!engine.dragHandler.pointerDown()) { pending = true; toTop() } }
+    let tail = 0
+    const onDown = () => { clearTimeout(tail); dir = 0; fromRef.current = embla.selectedScrollSnap(); movingRef.current = true; applyHeight() }
+    const onSettle = () => { clearTimeout(tail); dir = 0; movingRef.current = false; fromRef.current = embla.selectedScrollSnap(); applySelect(); applyHeight() }
+    // Land exactly: finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets), and
+    // if the spring ever crosses the snap (release speed, or a frame-drop catch-up) put it on the snap instead of bouncing back.
     const onScroll = () => {
-      applyHeight()
       if (engine.dragHandler.pointerDown()) return
       const gap = engine.target.get() - engine.location.get()
-      if (gap !== 0 && Math.abs(gap) < 0.5) embla.scrollTo(embla.selectedScrollSnap(), true)
+      if (gap === 0) return
+      const g = Math.abs(gap)
+      if (!dir && g > 1) dir = Math.sign(gap)
+      if (pending && g < 3) applySelect()
+      if (g < 0.5 || g < Math.abs(engine.scrollBody.velocity()) || (dir && Math.sign(gap) !== dir)) { dir = 0; embla.scrollTo(embla.selectedScrollSnap(), true) }
     }
-    const onRelease = () => { engine.scrollBody.useDuration(reduced ? 4 : RELEASE_DURATION).useBaseFriction() }
+    const onRelease = () => {
+      engine.scrollBody.useDuration(reduced ? 4 : RELEASE_DURATION).useBaseFriction()
+      dir = 0; pending = true
+      clearTimeout(tail); tail = setTimeout(onSettle, 1400) // a tap with no drag may never emit 'settle'
+    }
+    embla.on('pointerDown', onDown)
     embla.on('select', onSelect)
-    embla.on('settle', applySelect)
+    embla.on('settle', onSettle)
     embla.on('scroll', onScroll)
     embla.on('pointerUp', onRelease)
     applySelect()
     return () => {
+      clearTimeout(tail)
+      embla.off('pointerDown', onDown)
       embla.off('select', onSelect)
-      embla.off('settle', applySelect)
+      embla.off('settle', onSettle)
       embla.off('scroll', onScroll)
       embla.off('pointerUp', onRelease)
     }
@@ -209,7 +241,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   }, [selected, events, embla, applyHeight])
 
   // Each new event starts at the top of the page scroller (the original leaves the scroll where it was).
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setMenuOpen(false); setShareMounted(false); setTicketOpen(false) }, [selected])
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; setShareOpen(false); setTicketOpen(false) }, [selected])
 
   // One passive, rAF-throttled listener writes --fill (0..1) on the action bar and --heading-fade (1..0) on the
   // floating heading, so scrolling never re-renders React. The pills fill in over the whole scroll; the heading,
@@ -320,22 +352,41 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
   const actTicket = actEv ? ticketAction(actEv, typeof window !== 'undefined' ? window.location.origin : '') : { show: false, label: '', mode: 'noop', tiers: [], link: { kind: 'none' } }
   const pill = 'fill-pill pointer-events-auto relative flex h-14 min-w-0 flex-1 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
   const pillGold = '!border-primary/50 !bg-primary/40 !text-primary' // calendar saved
-  const closeShare = useCallback(() => setMenuOpen(false), [])
-  const onShareExited = useCallback(() => setShareMounted(false), [])
-  const toggleShare = useCallback(() => {
-    markCueSeen()
-    setTicketOpen(false)
-    if (menuOpen) setMenuOpen(false)
-    else { setShareMounted(true); setMenuOpen(true) }
-  }, [markCueSeen, menuOpen])
+  const closeShare = useCallback(() => setShareOpen(false), [])
+  const openShare = useCallback(() => { markCueSeen(); setTicketOpen(false); setShareOpen(true) }, [markCueSeen])
 
   const closeTickets = useCallback(() => setTicketOpen(false), [])
+  // RSVP pill: signed in -> the compact sheet over the card; signed out -> sign in, which comes back to /reserve/:id and on to
+  // this card with the sheet open (?reserve=1).
+  const rsvpQuery = searchParams.get('reserve') === '1'
+  const pillAnimOff = pillAnimDisabled(`?${searchParams.toString()}`)   // ?pillAnim=off for tests / debugging
+  const openReserve = useCallback(() => {
+    setShareOpen(false); setTicketOpen(false)
+    if (!user) { setSignInOpen(true); return }
+    setReserveOpen(true)
+  }, [user, actEv, navigate])
+  // Signed-out tap on the deal pill: a sign-in bottom sheet over the card instead of the RequireAuth page; once signed in,
+  // the reserve sheet opens straight away. Save is unchanged: signed out it saves on this phone (no sign-in).
+  const [signInOpen, setSignInOpen] = useState(false)
+  const closeSignIn = useCallback(() => setSignInOpen(false), [])
+  const closeReserve = useCallback(() => {
+    setReserveOpen(false)
+    if (searchParams.get('reserve')) { const next = new URLSearchParams(searchParams); next.delete('reserve'); setSearchParams(next, { replace: true }) }
+  }, [searchParams, setSearchParams])
+  useEffect(() => {
+    if (rsvpQuery && user && actEv && actTicket.rsvp) setReserveOpen(true)
+  }, [rsvpQuery, user, actEv, actTicket.rsvp])
+  useEffect(() => {
+    if (!user || !signInOpen) return
+    setSignInOpen(false)
+    if (actEv && actTicket.rsvp) setReserveOpen(true)
+  }, [user, signInOpen]) // eslint-disable-line react-hooks/exhaustive-deps
   const goTicketLink = useCallback((link) => {
     if (link?.kind === 'internal' && link.path) navigate(link.path)
     else if (link?.kind === 'external' && link.href) window.open(link.href, '_blank', 'noopener,noreferrer')
   }, [navigate])
   const onTickets = useCallback(() => {
-    if (actTicket.mode === 'sheet') { setMenuOpen(false); setShareMounted(false); setTicketOpen(o => !o) }
+    if (actTicket.mode === 'sheet') { setShareOpen(false); setTicketOpen(o => !o) }
     else if (actTicket.mode === 'link') goTicketLink(actTicket.link)
   }, [actTicket, goTicketLink])
 
@@ -344,6 +395,8 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
       {/* Heading title + chevrons float over the flyer (no reserved bar). Vertical scroll is this page
           scroller; the Embla viewport is overflow-hidden only; the track is flex. A swipe still moves one
           flyer; the arrows jump a whole heading. */}
+      {/* Phones: the date-group label and its heading arrows are gone; the groups live in the filter sheet (top-left). Desktop keeps the heading bar. */}
+      <div className="hidden md:contents">
       <StickyHeadingBar
         ref={headingRef}
         ev={actEv}
@@ -353,10 +406,11 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
         onPrev={(t) => embla?.scrollTo(t.first)}
         onNext={(t) => embla?.scrollTo(t.first)}
       />
+      </div>
       <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         <div className="pb-[calc(var(--actions-h)+1.25rem)]" style={{ scrollSnapAlign: 'start' }} data-testid="card-scroll-content">
-          <div className="mx-auto w-full max-w-xl px-2 sm:px-4">
+          <div className="mx-auto w-full max-w-xl px-0 sm:px-4">
             {/* Desktop-only earlier/later chevrons. Hidden on phones so they don't add space above the flyer. */}
             <div className="mb-0 hidden items-center justify-end gap-2 sm:mb-6 sm:flex">
               <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
@@ -367,12 +421,12 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                 {events.map((ev, i) => (
                   <div
                     key={ev.id}
-                    className="min-w-0 w-full flex-shrink-0 px-1 sm:px-2"
+                    className="min-w-0 w-full flex-shrink-0 px-0 sm:px-2"
                     role="group"
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} onEdit={openEdit} />
+                    <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} onEdit={openEdit} />
                   </div>
                 ))}
               </div>
@@ -383,62 +437,79 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
 
       {/* Floating actions for the card on screen: icon-only, 56px frosted pills hovering just above the tab bar (no solid
           band). The card scrolls up behind them; the page's bottom padding lets its last line clear them. */}
-      {actEv && shareMounted && (
-        <div className="share-hit" onClick={closeShare} aria-hidden="true" data-testid="share-dim" />
-      )}
       {actEv && (
-        <div ref={actionsRef} className={`pointer-events-none absolute inset-x-0 bottom-0 px-3.5 py-2.5 ${shareMounted || ticketOpen ? 'z-50' : 'z-30'}`} data-testid="card-actions">
-          {shareMounted && <div className={`share-shade ${menuOpen ? '' : 'is-off'}`} aria-hidden="true" data-testid="share-shade" />}
+        <div ref={actionsRef} className={`pointer-events-none absolute inset-x-0 bottom-0 px-3.5 py-2.5 ${ticketOpen ? 'z-50' : 'z-30'}`} data-testid="card-actions">
           <div className="mx-auto flex w-full max-w-xl gap-2.5" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
             onClickCapture={(e) => {
-              if (menuOpen && !e.target.closest?.('[data-share-wrap]')) closeShare()
               if (ticketOpen && !e.target.closest?.('[data-ticket-wrap]')) closeTickets()
             }}>
-            <div className="relative flex min-w-0 flex-1" data-share-wrap="">
-              <button ref={shareBtnRef} type="button" onPointerDown={(e) => { if (!menuOpen) e.preventDefault() }} onClick={toggleShare} aria-expanded={menuOpen} aria-controls={shareMounted ? 'share-float' : undefined} aria-label="Share" data-testid="share-bar"
-                className={`${pill} fill-pill-gold w-full ${shareMounted ? 'fill-pill-open' : ''} ${!cueSeen ? 'anim-share-cue' : ''}`}>
+            <div className={`relative flex min-w-0 ${actUpcoming && actTicket.show && (actTicket.pillText || '').length > 16 ? 'flex-[0.8]' : 'flex-1'}`} data-share-wrap="">
+              <button ref={shareBtnRef} type="button" onClick={openShare} aria-haspopup="dialog" aria-expanded={shareOpen} aria-label="Share" data-testid="share-bar"
+                className={`${pill} fill-pill-gold w-full ${!cueSeen ? 'anim-share-cue' : ''}`}>
                 <ShareIcon width="28" height="28" />
               </button>
-              {shareMounted && (
-                <ShareFloat
-                  open={menuOpen}
-                  hasFlyer={!!actEv.flyer_url}
-                  originRef={shareBtnRef}
-                  onFriend={() => share(actEv)}
-                  onSave={() => saveImage(actEv)}
-                  onCopy={() => copyLink(actEv)}
-                  onSocial={shareStatus?.enabled && canCreate && canManageEvent(actEv, { userId: uid, isAdmin }) && !shareBlock(actEv) ? () => shareSelection.open([toShareItem(actEv)]) : null}
-                  onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
-                  onClose={closeShare}
-                  onExited={onShareExited}
-                  returnFocusRef={shareBtnRef}
-                />
-              )}
             </div>
             {actUpcoming ? (
               <button type="button" onClick={() => toggleCalendar(actEv)} aria-pressed={actSaved} aria-label={actSaved ? 'Saved to your calendar' : 'Save to your calendar'} data-testid="rail-calendar"
-                className={`${pill} action-side ${actSaved ? pillGold : ''} ${shareMounted ? 'share-recess' : ''}`}>
+                className={`${pill} action-side ${actSaved ? pillGold : ''}`}>
                 {actSaved ? <CalendarCheckIcon width="28" height="28" /> : <CalendarPlusIcon width="28" height="28" />}
               </button>
             ) : (
-              <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`${pill} action-side ${shareMounted ? 'share-recess' : ''}`}>
+              <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`${pill} action-side`}>
                 <ClapperboardIcon width="28" height="28" />
               </Link>
             )}
             {actUpcoming && actTicket.show && (() => {
-              const label = actTicket.label
-              const aria = label ? `Tickets, ${label}` : 'Tickets'
-              const icon = label ? 22 : 28
-              const cls = `${pill} action-side gap-1 px-1.5 ${ticketOpen ? 'fill-pill-open' : ''} ${shareMounted ? 'share-recess' : ''}`
+              const isRsvp = actTicket.mode === 'rsvp'
+              // Booked: I hold n tickets for this event. A check with a soft glow (no gold shimmer / flip); tapping still opens the
+              // reserve sheet, which adds another ticket.
+              const booked = isRsvp && user ? heldFor(myTickets.list, actEv.id) : 0
+              if (booked > 0) {
+                const paid = paidFor(myTickets.list, actEv.id)
+                return (
+                  <div className="relative flex min-w-0 flex-1" data-ticket-wrap="">
+                    <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={`${booked === 1 ? 'Booked, 1 ticket' : `Booked, ${booked} tickets`}${paid ? ', paid' : ''}. Add another`}
+                      data-testid="rail-rsvp" data-booked={booked} className={`${pill} action-side fill-pill-booked px-1.5 ${pillAnimOff ? '' : 'anim-booked'}`}>
+                      <span className="booked-check" aria-hidden="true"><CheckIcon width="20" height="20" /></span>
+                      {booked > 1 && <span className="ml-1.5 text-[15px] font-semibold tabular-nums" aria-hidden="true" data-testid="booked-count">{booked}</span>}
+                      {paid && <span className="booked-paid ml-1.5" aria-hidden="true" data-testid="booked-paid"><CardIcon width="16" height="16" /></span>}
+                    </button>
+                  </div>
+                )
+              }
+              // Text only when there is text (the perk, else the printed flyer price). With no text (a ticket link with no printed
+              // price, or RSVP with no perk and no price) the ticket icon alone; the aria-label still names the action.
+              const pillText = actTicket.pillText || ''
+              // Flipping pill: screen readers get both faces once (the back face is aria-hidden).
+              const pillAnim = pillAnimFor({ deal: actTicket.dealFace, canFlip: actTicket.canFlip }, { disabled: pillAnimOff })
+              const ariaText = pillAnim === 'flip' ? `${actTicket.dealFace}, ${actTicket.priceFace}` : pillText
+              const aria = isRsvp ? ['Reserve', ariaText].filter(Boolean).join(', ') : (ariaText ? `Tickets, ${ariaText}` : 'Tickets')
+              const cls = `${pill} action-side px-1.5 ${ticketOpen ? 'fill-pill-open' : ''}`
+              const textCls = 'min-w-0 break-words text-center text-[15px] font-semibold leading-tight tracking-tight'
+              const flip = pillAnim === 'flip'
+              const shimmer = pillAnim === 'shimmer'
               const inner = <>
-                <TicketIcon width={icon} height={icon} />
-                {label ? <span className="max-w-[4.25rem] truncate text-[13px] font-semibold tabular-nums leading-none tracking-tight" data-testid="ticket-price">{label}</span> : null}
+                {flip ? (
+                  <span className="deal-flip" data-testid="pill-flip">
+                    <span className="deal-flip-rotor">
+                      <span className={`deal-flip-face ${textCls}`} data-testid="pill-face-deal">{actTicket.dealFace}</span>
+                      <span className={`deal-flip-face deal-flip-back ${textCls}`} aria-hidden="true" data-testid="pill-face-price">{actTicket.priceFace}</span>
+                    </span>
+                  </span>
+                ) : pillText
+                  ? <span className={textCls} data-testid={isRsvp ? 'rsvp-label' : 'ticket-price'}>{pillText}</span>
+                  : <TicketIcon width={28} height={28} className="shrink-0" />}
+                {shimmer && <span className="deal-shimmer" aria-hidden="true" data-testid="pill-shimmer" />}
               </>
               const isInternal = actTicket.mode === 'link' && actTicket.link.kind === 'internal'
               const isExternal = actTicket.mode === 'link' && actTicket.link.kind === 'external'
               return (
                 <div className="relative flex min-w-0 flex-1" data-ticket-wrap="">
-                  {isInternal ? (
+                  {/* High Energy code for a non-Eventbrite outside link: a small copyable chip floating just above the Tickets pill. */}
+                  {actTicket.codeChip && !ticketOpen && !reserveOpen && <TicketCodeChip code={actTicket.codeChip} className="absolute bottom-[calc(100%+6px)] right-0 z-10" />}
+                  {isRsvp ? (
+                    <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</button>
+                  ) : isInternal ? (
                     <Link to={actTicket.link.path} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</Link>
                   ) : isExternal ? (
                     <a href={actTicket.link.href} target="_blank" rel="noopener noreferrer" aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</a>
@@ -446,7 +517,7 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
                     <button type="button" ref={ticketBtnRef} onClick={onTickets} aria-expanded={actTicket.mode === 'sheet' ? ticketOpen : undefined} aria-controls={ticketOpen ? 'ticket-sheet' : undefined} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</button>
                   )}
                   {ticketOpen && actTicket.mode === 'sheet' && (
-                    <TicketSheet tiers={actTicket.tiers} link={actTicket.link} onClose={closeTickets} returnFocusRef={ticketBtnRef} />
+                    <TicketSheet tiers={actTicket.tiers} link={actTicket.link} rsvpPath={actTicket.rsvpPath} onReserve={actTicket.rsvp ? openReserve : null} onClose={closeTickets} returnFocusRef={ticketBtnRef} codeChip={actTicket.codeChip} />
                   )}
                 </div>
               )
@@ -467,6 +538,21 @@ export default function EventSwiper({ events, focusId, onEventChanged }) {
       {flyer && <MediaViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} />}
 
       {editing && <EventEditSheet ev={editing} onClose={closeEdit} onChanged={editChanged} />}
+      {shareOpen && actEv && (
+        <ShareSheet
+          hasFlyer={!!actEv.flyer_url}
+          onFriend={() => share(actEv)}
+          onSave={() => saveImage(actEv)}
+          onCopy={() => copyLink(actEv)}
+          onSocial={shareStatus?.enabled && canCreate && canManageEvent(actEv, { userId: uid, isAdmin }) && !shareBlock(actEv) ? () => shareSelection.open([toShareItem(actEv)]) : null}
+          onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
+          onClose={closeShare}
+          returnFocusRef={shareBtnRef}
+        />
+      )}
+      {/* the ticket engine's picker (Pay now / Reserve) once it is live; the legacy reserve sheet until then */}
+      {reserveOpen && actEv && user && (engineOn() ? <TierPickerSheet ev={actEv} onClose={closeReserve} /> : <ReserveSheet ev={actEv} onClose={closeReserve} />)}
+      {signInOpen && !user && <SignInSheet onClose={closeSignIn} />}
     </section>
   )
 }

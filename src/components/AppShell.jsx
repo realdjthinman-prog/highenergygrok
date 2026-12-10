@@ -1,5 +1,6 @@
 import { NavLink, Link, useLocation } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
+import { clearTicketKeys } from '../lib/ticketKeys'
 import { EventsIcon, PlusIcon, TicketIcon, UserIcon, CalendarIcon, CalendarCheckIcon } from './Icons'
 import { supabase } from '../lib/supabase'
 import { savedStore } from '../lib/savedStore'
@@ -10,7 +11,7 @@ import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
 import Toaster from './Toaster'
 import RolesMockBar from './RolesMockBar'
-import ShareSheet from './share/ShareSheet'
+import ShareOutSheet from './share/ShareSheet'
 import ShareHost from './share/ShareHost'
 import { SearchButton, SearchField } from './HeaderSearch'
 import { useEventSearch } from '../lib/eventSearch'
@@ -50,15 +51,18 @@ function TopBar() {
   const { canCreate } = useAuth()
   const { open: searching } = useEventSearch()
   const onEvents = pathname === '/'
+  // Phones: the main events screen has no top bar (search and + float over the flyer, see EventsTopControls).
+  // Desktop keeps it (it holds the desktop nav).
+  const phoneEvents = onEvents ? 'max-md:hidden' : ''
   if (onEvents && searching) {
     return (
-      <header className="sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)]">
+      <header className={`sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)] ${phoneEvents}`}>
         <SearchField />
       </header>
     )
   }
   return (
-    <header className="sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)]">
+    <header className={`sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)] ${phoneEvents}`}>
       {/* Phones: 64px, profile on the left, wordmark centred (the original has it on the right), and on the events screen
           a Search icon on the right. Desktop keeps logo left + nav. */}
       <div className="relative mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4">
@@ -90,7 +94,11 @@ function TopBar() {
   )
 }
 
+// Phones: the main events screen has no bottom tab bar (the ☰ menu at the top right of the flyer has Events, Calendar, My
+// Tickets, Profile and Create). Every other page keeps it. Desktop never had it.
 function TabBar() {
+  const { pathname } = useLocation()
+  if (pathname === '/') return null
   return (
     <nav
       className="md:hidden fixed inset-x-0 bottom-0 z-40 glass border-t border-white/10 pb-[env(safe-area-inset-bottom)]"
@@ -130,15 +138,37 @@ function SavedSync() {
   return null
 }
 
+// Standalone ticket pages (shared links and the door) have their own header, like the mockups: no top bar or tab bar.
+export const BARE = /^\/(t|claim|pay|door)\//
+// Sign-out clears every cached live-QR secret on this device (API_CONTRACT §4.3).
+function TicketKeysSync() {
+  const { ready, user } = useAuth()
+  const was = useRef(null)
+  useEffect(() => {
+    if (!ready) return
+    if (was.current && !user) clearTicketKeys()
+    was.current = user?.id || null
+  }, [ready, user])
+  return null
+}
+
 export default function AppShell({ children }) {
   const { pathname } = useLocation()
+  const bare = BARE.test(pathname)
+  useEffect(() => {
+    const root = document.documentElement
+    if (pathname === '/') root.setAttribute('data-no-tabbar', '')
+    else root.removeAttribute('data-no-tabbar')
+    return () => root.removeAttribute('data-no-tabbar')
+  }, [pathname])
   return (
     <div className={pathname === '/' ? '' : 'min-h-[100dvh]'}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>
       <SavedSync />
-      <TopBar />
+      <TicketKeysSync />
+      {!bare && <TopBar />}
       {/* key restarts the fade/slide-in on every route change; reduced-motion users get none (see index.css). */}
-      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : 'animate-page-in max-w-5xl px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6'}`}>
+      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : bare ? 'animate-page-in max-w-5xl px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)]' : 'animate-page-in max-w-5xl px-4 pt-4 pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 sm:pt-6'}`}>
         {children}
       </main>
       <InstallPrompt />
@@ -146,8 +176,8 @@ export default function AppShell({ children }) {
       <Toaster />
       <RolesMockBar />
       <ShareHost />
-      <ShareSheet />
-      <TabBar />
+      <ShareOutSheet />
+      {!bare && <TabBar />}
     </div>
   )
 }

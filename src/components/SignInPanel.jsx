@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import {
   AUTH_OAUTH_ENABLED, AUTH_PROVIDERS, MIN_PASSWORD_LENGTH,
   emailFieldProps, passwordFieldProps, isEmail,
+  captchaEnabled, CAPTCHA_WAIT, CAPTCHA_LOAD_FAILED,
 } from '../lib/authCore'
+import Captcha, { TURNSTILE_SITE_KEY } from './Captcha'
 
 const fieldClass = 'w-full min-h-[48px] rounded-control bg-raised px-3 text-base'
 const btnClass = 'w-full min-h-[48px] rounded-control bg-brand font-bold text-brand-fg disabled:opacity-60'
@@ -19,33 +21,41 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [checkBlurb, setCheckBlurb] = useState('')
+  // Bot check (Cloudflare Turnstile): sign in, create account and forgot password all send its token. Off when no site key is set.
+  const captchaOn = captchaEnabled(TURNSTILE_SITE_KEY)
+  const [captchaToken, setCaptchaToken] = useState('')
+  const captchaRef = useRef(null)
+  const freshCaptcha = () => { setCaptchaToken(''); captchaRef.current?.reset() }   // tokens are single use: every failed try needs a new one
 
   function switchMode(m) {
     setMode(m)
     setError('')
     setPassword('')
+    setCaptchaToken('')
   }
 
   async function onSubmit(e) {
     e.preventDefault()
     if (!isEmail(email)) return setError('Enter your email address.')
+    if (captchaOn && !captchaToken) return setError(CAPTCHA_WAIT)
     setBusy(true); setError('')
     try {
       if (mode === 'signin') {
-        await auth.signInWithPassword(email, password)
+        await auth.signInWithPassword(email, password, captchaToken || undefined)
       } else if (mode === 'signup') {
-        const result = await auth.signUp(email, password)
+        const result = await auth.signUp(email, password, next !== '/' ? next : undefined, captchaToken || undefined)
         if (result?.needsEmailConfirm) {
           setCheckBlurb(`Check ${email.trim()} to confirm your account, then come back and sign in.`)
           setMode('check-email')
         }
       } else if (mode === 'forgot') {
-        await auth.resetPassword(email)
+        await auth.resetPassword(email, captchaToken || undefined)
         setCheckBlurb(`Check ${email.trim()} for a link to choose a new password.`)
         setMode('check-email')
       }
     } catch (err) {
       setError(err.message)
+      freshCaptcha()
     } finally {
       setBusy(false)
     }
@@ -84,6 +94,7 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
                 className={fieldClass} />
             </div>
           )}
+          {captchaOn && <Captcha key={mode} ref={captchaRef} siteKey={TURNSTILE_SITE_KEY} onToken={setCaptchaToken} onError={() => setError(CAPTCHA_LOAD_FAILED)} />}
           <button type="submit" disabled={busy} className={btnClass}>
             {busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}
           </button>

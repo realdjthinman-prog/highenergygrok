@@ -1,7 +1,7 @@
 -- Local-test stub only (never run on Supabase): the bits of Supabase's auth + storage schemas the migrations use.
 create extension if not exists pgcrypto;
 drop schema if exists auth cascade; create schema auth;
-create table auth.users (id uuid primary key default gen_random_uuid(), email text unique);
+create table auth.users (id uuid primary key default gen_random_uuid(), email text unique, created_at timestamptz not null default now());
 create function auth.uid() returns uuid language sql stable as $$
   select nullif(nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'sub', '')::uuid $$;
 create function auth.role() returns text language sql stable as $$

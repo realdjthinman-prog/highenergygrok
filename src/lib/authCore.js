@@ -38,10 +38,19 @@ export function passwordResetRedirectUrl(origin) {
   return `${originOf(origin)}/reset-password`
 }
 
+// ---- bot check (Cloudflare Turnstile through Supabase Auth's captcha support) ----
+// The widget gives a one-time token; supabase-js takes it as options.captchaToken on sign up, sign in and password reset.
+// With no site key (VITE_TURNSTILE_SITE_KEY unset) there is no widget and no token: auth works as before.
+export const captchaEnabled = (siteKey) => /^[0-9A-Za-z_-]{8,}$/.test(String(siteKey || '').trim())
+export const captchaOptions = (token) => (token ? { captchaToken: String(token) } : {})
+export const CAPTCHA_WAIT = 'One moment, we’re checking that you’re human. Try again in a second.'
+export const CAPTCHA_LOAD_FAILED = 'We couldn’t load the human check. An ad blocker can cause this: turn it off for this site, reload and try again.'
+
 export const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || '').trim())
 
 export function friendlyAuthError(err) {
   const m = String(err?.message || err || '')
+  if (/captcha/i.test(m)) return 'The human check didn’t pass. Wait for it to finish, then try again.'
   if (/invalid login credentials|invalid_credentials/i.test(m)) return 'Wrong email or password.'
   if (/email not confirmed|email_not_confirmed/i.test(m)) return 'Check your email and confirm your account, then try again.'
   if (/user already registered|already been registered|already registered/i.test(m)) return 'An account with that email already exists. Sign in, or reset your password.'
@@ -64,19 +73,21 @@ export function userLabel(user) {
 // ---- supabase-js wrappers (pass a client, so tests can mock it) ----
 const trimEmail = (email) => String(email || '').trim()
 
-export async function signInWithPassword(client, email, password) {
+export async function signInWithPassword(client, email, password, captchaToken) {
   if (!isEmail(email)) throw new Error('Enter your email address.')
   if (!password) throw new Error('Enter your password.')
-  const { error } = await client.auth.signInWithPassword({ email: trimEmail(email), password })
+  const opts = captchaOptions(captchaToken)
+  const { error } = await client.auth.signInWithPassword({ email: trimEmail(email), password, ...(opts.captchaToken ? { options: opts } : {}) })
   if (error) throw new Error(friendlyAuthError(error))
 }
 
-export async function signUpWithPassword(client, email, password, origin) {
+export async function signUpWithPassword(client, email, password, origin, next, captchaToken) {
   if (!isEmail(email)) throw new Error('Enter your email address.')
   if (String(password || '').length < MIN_PASSWORD_LENGTH) throw new Error(`Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`)
   const { data, error } = await client.auth.signUp({
     email: trimEmail(email), password,
-    options: { emailRedirectTo: `${originOf(origin)}/signin` },
+    // `next`: where to land after confirming the email (e.g. back on the reserve page). /signin reads it and goes on.
+    options: { emailRedirectTo: next ? authRedirectUrl(origin, next) : `${originOf(origin)}/signin`, ...captchaOptions(captchaToken) },
   })
   if (error) throw new Error(friendlyAuthError(error))
   // Supabase may return a user with no identities when the email is already registered.
@@ -86,9 +97,9 @@ export async function signUpWithPassword(client, email, password, origin) {
   return { needsEmailConfirm: !data?.session }
 }
 
-export async function requestPasswordReset(client, email, origin) {
+export async function requestPasswordReset(client, email, origin, captchaToken) {
   if (!isEmail(email)) throw new Error('Enter your email address.')
-  const { error } = await client.auth.resetPasswordForEmail(trimEmail(email), { redirectTo: passwordResetRedirectUrl(origin) })
+  const { error } = await client.auth.resetPasswordForEmail(trimEmail(email), { redirectTo: passwordResetRedirectUrl(origin), ...captchaOptions(captchaToken) })
   if (error) throw new Error(friendlyAuthError(error))
 }
 

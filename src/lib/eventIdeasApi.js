@@ -1,0 +1,38 @@
+// RPC wrappers for the admin concept ideas (supabase/migrations/20261225000000_event_ideas.sql, 20261227000000_event_ideas_seed.sql)
+// and the one admin route /api/admin/ideas?action=... (seed, batch; later flyer, publish). Admins only: the database refuses others.
+import { supabase } from './supabase'
+
+async function rpc(name, args) {
+  const res = await supabase.rpc(name, args)
+  if (res.error) throw res.error
+  return res.data
+}
+export const listEventIdeas = (status = null, limit = 60) => rpc('admin_list_event_ideas', { p_status: status, p_limit: limit })
+export const updateEventIdea = (id, status = null, patch = null) => rpc('admin_update_event_idea', { p_id: id, p_status: status, p_patch: patch })
+export const eventIdeaOptions = () => rpc('admin_event_idea_options', {})
+// -> { status: 'exists' | 'near' | 'created', person | venue, candidates? }
+export const createIdeaPerson = (name, type = 'dj', force = false) => rpc('admin_create_idea_person', { p_name: name, p_type: type, p_force: force })
+export const createIdeaVenue = ({ name, address, city, state }, force = false) =>
+  rpc('admin_create_idea_venue', { p_name: name, p_address: address || null, p_city: city || null, p_state: state || null, p_force: force })
+
+export class IdeasApiError extends Error {
+  constructor(status, code, message) { super(message || code); this.status = status; this.code = code }
+}
+async function ideasAction(action, body) {
+  const { data } = await supabase.auth.getSession()
+  let res
+  try {
+    res = await fetch(`/api/admin/ideas?action=${encodeURIComponent(action)}`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${data?.session?.access_token || ''}` },
+      body: JSON.stringify(body || {}),
+    })
+  } catch (e) { throw new IdeasApiError(0, 'network', e?.message) }
+  const j = await res.json().catch(() => null)
+  if (!res.ok) throw new IdeasApiError(res.status, j?.error || 'error', j?.message)
+  return j
+}
+/** -> { id, idea, warnings, locked, from_description } */
+export const seedIdea = (seed) => ideasAction('seed', { seed })
+/** -> { ids, accepted, topped_up, rejected } */
+export const generateIdeaBatch = (count = 3) => ideasAction('batch', { count })

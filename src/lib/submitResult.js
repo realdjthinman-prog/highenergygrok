@@ -28,10 +28,30 @@ export function diffRows(diff) {
   return rows
 }
 
+// ───────────── one flyer per entertainer ─────────────
+// A promoter often posts one flyer per act for the SAME night: same template, same venue, a different artist (and maybe a
+// different set time). Those are not duplicates and must not replace each other. A flyer is "another flyer for this event" when
+// its diff shows the same night and venue (no date / venue / status change) but a different or extra person, or another time.
+const SAME_NIGHT_BREAKERS = new Set(['event_date', 'venue', 'venue_address', 'status'])
+const PERSON_FIELDS = new Set(['entertainer', 'host'])
+const TIME_FIELDS = new Set(['start_time', 'end_time'])
+
+// -> { sibling: boolean, what: string[] } ; what = plain labels of what this flyer shows differently (e.g. ['Entertainers', 'Starts'])
+export function siblingFlyer(diff) {
+  const material = Array.isArray(diff?.material) ? diff.material : []
+  const additive = Array.isArray(diff?.additive) ? diff.additive : []
+  if (material.some(d => SAME_NIGHT_BREAKERS.has(d.field))) return { sibling: false, what: [] }
+  const people = additive.filter(d => PERSON_FIELDS.has(d.field) && Array.isArray(d.add) && d.add.length)
+  const times = [...material, ...additive].filter(d => TIME_FIELDS.has(d.field))
+  const what = [...new Set([...people, ...times].map(d => LABEL[d.field] || d.field))]
+  return { sibling: what.length > 0, what }
+}
+
 export const OPTION_LABEL = {
   replace_primary: 'Replace main flyer (update details)',
   replace_flyer: 'Replace that flyer with this one',
   add_promo: 'Add to promo flyers',
+  add_sibling: 'Add as another flyer for this event',
   new_event: 'It’s a different event: post it separately',
   cancel: 'Cancel',
   open: 'Open the event',
@@ -51,13 +71,29 @@ export function describeResult(res) {
     const q = res.quality === 'higher' ? ' Your copy is sharper; the owner can swap it in.' : ''
     return { tone: 'info', title: 'Already posted', body: `This flyer is already on ${where}. Nothing was added.${q}`,
       links: (res.options || ['open']).filter(o => o !== 'replace_primary' && o !== 'replace_flyer'),
-      choices: (res.options || []).filter(o => o === 'replace_primary' || o === 'replace_flyer').map(v => ({ value: v, label: OPTION_LABEL[v] })) }
+      choices: [
+        ...(res.options || []).filter(o => o === 'replace_primary' || o === 'replace_flyer').map(v => ({ value: v, label: OPTION_LABEL[v] })),
+        // a look-alike (the same picture within the dHash threshold, not the same file) can be another act's flyer on the same
+        // template: never a dead end. The exact same file (distance 0) has nothing to add.
+        ...(Number(res.flyer?.distance) > 0 ? [{ value: 'add_promo', label: 'It’s a different flyer: add it as another flyer for this event' }] : []),
+      ] }
   }
   if (a === 'nothing_new') return { tone: 'info', title: 'Nothing new', body: `${where} already has everything on this flyer, so nothing was added.`,
     links: ['open'], choices: (res.options || []).includes('add_promo') ? [{ value: 'add_promo', label: 'Add it to the promo flyers anyway' }] : [] }
   if (a === 'ask') {
     const title = { material: 'This flyer changes the details', higher_quality: 'Higher-quality version', updated_version: 'Updated version of a flyer', near_date: 'Same flyer, a day apart' }[res.kind] || 'Choose what to do'
     const body = res.kind === 'higher_quality' ? 'This looks like a higher-quality version. Replace?' : (res.message || '')
+    const sib = (res.kind === 'material' || res.kind === 'updated_version') && (res.options || []).includes('add_promo') ? siblingFlyer(res.diff) : { sibling: false }
+    if (sib.sibling) {
+      // Same night, same venue, a different act or time: most likely one flyer per entertainer. Adding it is the safe default;
+      // replacing stays one tap away for a real re-issue of the same flyer.
+      const options = (res.options || []).filter(o => o !== 'cancel')
+      const ordered = ['add_promo', ...options.filter(o => o !== 'add_promo')]
+      return { tone: 'ask', sibling: true, title: 'Another flyer for this event?',
+        body: `Same night and venue, but this flyer shows a different ${sib.what.join(' / ').toLowerCase()}. If it is one of several flyers for ${where} (one per entertainer, say), add it.`,
+        choices: ordered.map(v => ({ value: v, label: v === 'add_promo' ? OPTION_LABEL.add_sibling : OPTION_LABEL[v] || v })),
+        preselect: 'add_promo', cancel: true, links: ['open'] }
+    }
     return { tone: 'ask', title, body, choices: (res.options || []).filter(o => o !== 'cancel').map(v => ({ value: v, label: OPTION_LABEL[v] || v })),
       preselect: res.preselect || null, cancel: true, links: ['open'] }
   }

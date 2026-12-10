@@ -6,14 +6,17 @@ import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { entertainersOf } from '../lib/follow'
 import { useFlyerAccent } from '../lib/useAccent'
-import EntertainerChip from './EntertainerChip'
 import FlyerMotion from './FlyerMotion'
 import SeriesNav, { useSeriesOccurrence } from './SeriesNav'
 import { organizersOf } from '../lib/organizer'
 import { normalizeName } from '../lib/entertainers'
 import VerifiedMark from './VerifiedMark'
-import { MapPinIcon, CalendarIcon, StarIcon, StarOutlineIcon, PencilIcon } from './Icons'
+import { MapPinIcon, CalendarIcon, PencilIcon, MoreIcon } from './Icons'
+import EventMoreSheet from './EventMoreSheet'
 import { canManageEvent } from '../lib/eventPerms'
+import { eventApprovalBadge } from '../lib/moderation'
+import ReportButton from './ReportButton'
+import { visibilityBadgesFor } from '../lib/eventVisibility'
 
 // getProximityColor from the original (event-card.tsx 501-514): only the date line is coloured.
 const TONE = {
@@ -38,7 +41,7 @@ const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 // code, and the description LAST. The actions (Share, Calendar or Recap, Tickets) are not in the card: they float above
 // the tab bar for the card on screen (EventSwiper), and the page scrolls until the description clears them.
 function EventSlide({
-  ev: baseEv, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, onEdit,
+  ev: baseEv, matchNote = null, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, onEdit,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -61,6 +64,8 @@ function EventSlide({
   const mapHref = directionsUrl(ev)
 
   const cancelled = ev.status === 'cancelled' || ev.status === 'postponed'
+  const visBadges = visibilityBadgesFor(ev, { userId, isAdmin }) // Hidden (owner/admin only) and Archived (anyone with the link)
+  const approval = eventApprovalBadge(ev)   // pending / rejected events are only ever served to their owner and the admins
   const src = flyerSrc(ev.flyer_url, { w: 960 })
   const srcSet = flyerSrcSet(ev.flyer_url)
   const fine = [ev.age_restriction, ev.dress_code].filter(Boolean).join(' · ')
@@ -84,11 +89,13 @@ function EventSlide({
     if (w > 0 && h > 0) { rememberFlyerSize(ev.flyer_url, w, h); const k = knownFlyerSize(ev); setSize(prev => (Math.abs(prev.ratio - k.ratio) > 0.002 ? k : prev)) }
   }
   const [broken, setBroken] = useState(false)
-  const [expanded, setExpanded] = useState(false)
-  const [followBurst, setFollowBurst] = useState(0)
+  const [moreOpen, setMoreOpen] = useState(false)
   // A drag that starts on the flyer is a scroll, not a tap: don't open full screen.
   const flyerPress = useRef(null)
 
+  // Report (content flags) lives in the more sheet: signed-in users, not on their own events.
+  const canReport = !!(userId && ev.id && ev.owner_id !== userId)
+  const hasMore = entertainers.length > 0 || !!(ev.description || ev.special_details) || canReport
   const allFollowed = entertainers.length > 0 && followedN === entertainers.length
   const followLabel = allFollowed
     ? `Following ${entertainers.length === 1 ? entertainers[0].name : `${entertainers.length} entertainers`}. Tap to unfollow`
@@ -96,8 +103,6 @@ function EventSlide({
 
   // The floating action bar follows the occurrence on screen (a series card can step to another date).
   useEffect(() => { if (selected) onActive?.(ev, index) }, [selected, ev, index, onActive])
-  // Small follow-all star beside the Entertainers label; the ::before gives it a 44px touch area.
-  const iconBtn = 'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors before:absolute before:-inset-2.5 before:content-[\'\'] active:scale-95'
   // Per-card backdrop: the event's own tiny blur preview stretched over the card (the browser's upscaling does the
   // blurring, so there is no CSS filter), darkened for legibility. Only the card on screen and its neighbours paint it.
   // Without a preview, a soft wash of the flyer's sampled accent colour.
@@ -108,7 +113,7 @@ function EventSlide({
       data-status={status}
       data-testid="event-slide"
       style={{ '--accent': `${accent.h} ${accent.s}% ${accent.l}%` }}
-      className="relative isolate overflow-hidden rounded-[20px] px-3 pb-3.5 pt-2.5"
+      className="relative isolate overflow-hidden rounded-[20px] px-1 pb-3.5 pt-1 sm:px-3 sm:pt-2.5"
     >
       {eager && (ev.blur_data_url ? (
         <span aria-hidden="true" data-testid="card-backdrop" className="absolute -inset-[15%] -z-20 bg-cover bg-center" style={{ backgroundImage: `url("${ev.blur_data_url}")` }} />
@@ -164,14 +169,25 @@ function EventSlide({
             {withImage && <FlyerMotion ev={ev} active={!!selected} />}
           </>
         )}
+        {approval && (
+          <span className={`absolute left-2 right-2 ${cancelled ? 'top-14' : 'top-2'} rounded-md bg-black/80 px-3 py-2 text-center text-xs font-bold uppercase tracking-wide ${ev.moderation_status === 'rejected' ? 'text-red-300' : 'text-amber-300'}`} data-testid="approval-banner">
+            {approval.label}<span className="mt-0.5 block text-[11px] font-normal normal-case tracking-normal text-gray-300">Only you and the admins can see this event.</span>
+          </span>
+        )}
         {cancelled && (
           <span className={`absolute left-2 right-2 top-2 rounded-md px-3 py-2 text-center text-sm font-bold uppercase tracking-wide ${ev.status === 'cancelled' ? 'bg-red-600 text-white' : 'bg-amber-500 text-black'}`}>{ev.status}{ev.status_reason && <span className="mt-0.5 block text-xs font-normal normal-case tracking-normal">{ev.status_reason}</span>}</span>
         )}
+        {visBadges.map((b, i) => (
+          <span key={b.key} style={{ top: `${0.5 + (cancelled || approval ? 3.5 : 0) + i * 3.25}rem` }}
+            className={`absolute left-2 right-2 rounded-md px-3 py-2 text-center text-xs font-bold uppercase tracking-wide ${b.key === 'hidden' ? 'bg-zinc-900/90 text-zinc-100 ring-1 ring-white/30' : 'bg-slate-700/90 text-slate-100'}`} data-testid={`visibility-${b.key}`}>
+            {b.label}<span className="mt-0.5 block text-[11px] font-normal normal-case tracking-normal text-gray-300">{b.note}</span>
+          </span>
+        ))}
       </button>
 
       {/* Key info sits directly under the flyer, in priority order: title, venue name, address (tap = directions), date and
           time, price. The action row follows it (slim, so it never pushes the info down); lineup and description come last. */}
-      <div className="mt-2 px-1">
+      <div className="mt-1 px-1 sm:mt-2">
         <h2 className="line-clamp-2 rounded bg-muted/30 px-2 py-0.5 font-display text-lg font-bold uppercase tracking-wide" data-testid="slide-title">{title}</h2>
         {byline.length > 0 && (
           <p className="mt-0.5 truncate px-2 text-[10px] text-muted-foreground/70" data-testid="slide-byline">
@@ -180,6 +196,7 @@ function EventSlide({
             ))}
           </p>
         )}
+        {matchNote && <p className="mt-0.5 truncate px-2 text-[11px] text-brand/80" data-testid="slide-match-note">{matchNote}</p>}
         {onEdit && canManageEvent(ev, { userId, isAdmin }) && (
           <div className="mt-1 px-2">
             <button type="button" onClick={() => onEdit(ev)} data-testid="edit-event"
@@ -223,33 +240,25 @@ function EventSlide({
         </div>
       </div>
 
-      {/* Lineup, then age / dress code, then the description LAST (the page scrolls until its end clears the floating
-          actions). The lineup is tiny text, so it renders on every card (not only the ones near the one on screen). */}
-      <div className="mt-2 space-y-2 px-3">
-        {entertainers.length > 0 && (
-          <div data-testid="entertainers">
-            <div className="mb-1 flex items-center gap-1.5">
-              <p className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">Entertainers</p>
-              <button type="button" onClick={() => { onToggleAll(ev, entertainers); setFollowBurst(b => b + 1) }} aria-label={followLabel} title={followLabel} aria-pressed={allFollowed} data-testid="rail-follow"
-                className={`${iconBtn} ${allFollowed ? 'text-primary' : ''} ${followBurst > 0 && allFollowed ? 'anim-pop' : ''}`}>
-                {allFollowed ? <StarIcon width="13" height="13" /> : followedN > 0 ? <StarIcon width="13" height="13" className="opacity-50" /> : <StarOutlineIcon width="13" height="13" />}
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {entertainers.map(e => (
-                <EntertainerChip key={e.key} name={e.name} verified={!!(e.id && verified?.people?.has(e.id))} following={follows.has(e.key)} onToggle={() => onToggleFollow(e)} />
-              ))}
-            </div>
-          </div>
-        )}
-        {fine && <p className="text-[11px] text-muted-foreground" data-testid="slide-fine">{fine}</p>}
-        {(ev.description || ev.special_details) && (
-          <button type="button" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} className="block w-full text-left" data-testid="slide-description">
-            <span className={`text-xs leading-relaxed text-muted-foreground ${expanded ? 'block whitespace-pre-line' : 'line-clamp-3'}`}>{ev.description || ev.special_details}</span>
-            {expanded && ev.description && ev.special_details && <span className="mt-1.5 block whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{ev.special_details}</span>}
-          </button>
-        )}
-      </div>
+      {/* Age / dress code stay on the card (one line). The lineup and the description moved into the "more" sheet, so the
+          floating action buttons no longer cover any text. */}
+      {(fine || hasMore) && (
+        <div className="mt-0.5 flex items-center gap-2 px-3 sm:mt-1.5">
+          {fine && <p className="min-w-0 flex-1 text-[11px] text-muted-foreground" data-testid="slide-fine">{fine}</p>}
+          {hasMore && (
+            <button type="button" onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-label={`More about ${title}: lineup and details`} data-testid="slide-more"
+              className="relative ml-auto flex h-7 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/15 transition active:scale-95 before:absolute before:-inset-2 before:content-['']">
+              <MoreIcon width="18" height="18" />
+            </button>
+          )}
+        </div>
+      )}
+      {moreOpen && (
+        <EventMoreSheet title={title} entertainers={entertainers} follows={follows} verified={verified} onToggleFollow={onToggleFollow}
+          onToggleAll={() => onToggleAll(ev, entertainers)} allFollowed={allFollowed} followedN={followedN} followLabel={followLabel}
+          description={ev.description} details={ev.special_details} onClose={() => setMoreOpen(false)}
+          footer={canReport ? <ReportButton ev={ev} userId={userId} /> : null} />
+      )}
       <p className="sr-only">Event {index + 1} of {total}</p>
     </article>
   )

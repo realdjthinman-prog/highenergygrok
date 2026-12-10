@@ -1,0 +1,118 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import DateChips from './DateChips'
+import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventSearch'
+import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon } from './Icons'
+import { useAuth } from '../lib/auth'
+import { engineOn } from '../lib/ticketApi'
+import { useExit } from './FloatSheet'
+
+// Phones, main events screen: two small round glass buttons float over the flyer's top corners. Search (top-left) and Menu
+// (top-right). Each opens a panel that drops DOWN from its own button (top things float down; bottom sheets float up).
+// Desktop keeps the old top bar, so this is md:hidden.
+//
+// Menu: Events, Calendar, My Tickets, Profile, Create. Create goes to /create, which already decides: signed out -> sign in
+// (and back to /create), signed in without the posting role -> the request / upgrade screen, with the role -> the create flow.
+export const MENU_ITEMS = [
+  { to: '/', label: 'Events', Icon: EventsIcon, id: 'events' },
+  { to: '/calendar', label: 'Calendar', Icon: CalendarIcon, id: 'calendar' },
+  { to: '/tickets', label: 'My Tickets', Icon: TicketIcon, id: 'tickets' },
+  { to: '/profile', label: 'Profile', Icon: UserIcon, id: 'profile' },
+  { to: '/create', label: 'Create', Icon: PlusIcon, id: 'create', accent: true },
+]
+// Admins only (user, 2026-12-09): an Admin group with Pay links. Everyone else never sees it. Shown once the ticket engine is on.
+export const ADMIN_MENU_ITEMS = [
+  { to: '/admin/pay-links', label: 'Pay links', Icon: CoinIcon, id: 'pay-links' },
+]
+
+function MenuPanel({ onClosed, buttonRef }) {
+  const [closing, close] = useExit(onClosed, 150)
+  const panel = useRef(null)
+  const { isAdmin } = useAuth()
+  const admin = isAdmin && engineOn()
+  useEffect(() => {
+    const id = requestAnimationFrame(() => panel.current?.querySelector('a')?.focus({ preventScroll: true }))
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close() } }
+    window.addEventListener('keydown', onKey)
+    const btn = buttonRef?.current
+    return () => { cancelAnimationFrame(id); window.removeEventListener('keydown', onKey); btn?.focus?.({ preventScroll: true }) }
+  }, [close, buttonRef])
+  return (
+    <>
+      <div className={`top-drop-dim ${closing ? 'is-closing' : ''}`} onClick={close} aria-hidden="true" data-testid="menu-dim" />
+      <nav ref={panel} aria-label="Menu" id="events-menu" data-testid="menu-panel" className={`top-drop top-drop-right ${closing ? 'is-closing' : ''}`}>
+        {MENU_ITEMS.map((it, i) => (
+          <Link key={it.id} to={it.to} onClick={close} data-testid={`menu-${it.id}`} style={{ '--i': i }}
+            className={`top-drop-row ${it.accent ? 'is-accent' : ''}`}>
+            <span className="top-drop-ico"><it.Icon width="20" height="20" /></span>
+            <span className="text-[15px] font-semibold">{it.label}</span>
+          </Link>
+        ))}
+        {admin && (
+          <>
+            <div className="mx-3 mt-1.5 flex items-center gap-1.5 border-t border-white/10 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-wide text-white/40" data-testid="menu-admin"><ShieldIcon width="13" height="13" />Admin</div>
+            {ADMIN_MENU_ITEMS.map((it, i) => (
+              <Link key={it.id} to={it.to} onClick={close} data-testid={`menu-${it.id}`} style={{ '--i': MENU_ITEMS.length + i }} className="top-drop-row">
+                <span className="top-drop-ico"><it.Icon width="20" height="20" /></span>
+                <span className="text-[15px] font-semibold">{it.label}</span>
+              </Link>
+            ))}
+          </>
+        )}
+      </nav>
+    </>
+  )
+}
+
+function SearchPanel({ onClosed }) {
+  const { query } = useEventSearch()
+  const input = useRef(null)
+  const [closing, close] = useExit(() => { closeSearch(); onClosed() }, 150)
+  useEffect(() => { input.current?.focus() }, [])
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close() } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [close])
+  return (
+    <div role="search" data-testid="events-top-search" className={`top-drop top-drop-left top-drop-search ${closing ? 'is-closing' : ''}`}>
+      <form className="flex items-center gap-2 pl-3 pr-1" onSubmit={(e) => { e.preventDefault(); input.current?.blur() }}>
+        <SearchIcon width="18" height="18" className="shrink-0 text-white/60" />
+        <input ref={input} type="search" enterKeyHint="search" value={query} onChange={(e) => setQuery(e.target.value)}
+          placeholder="Events, venues, performers" aria-label="Search events, venues, performers"
+          className="h-11 min-w-0 flex-1 bg-transparent text-base text-white outline-none placeholder:text-white/50 [&::-webkit-search-cancel-button]:appearance-none" />
+        <button type="button" onClick={close} aria-label="Close search" data-testid="search-close" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/70">
+          <CloseIcon width="18" height="18" />
+        </button>
+      </form>
+      <DateChips className="px-3 pb-3 pt-0.5" />
+    </div>
+  )
+}
+
+export default function EventsTopControls() {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { open: searching } = useEventSearch()
+  const menuBtn = useRef(null)
+  const searchBtn = useRef(null)
+  const toggleSearch = () => { if (searching) return; setMenuOpen(false); openSearch() }
+  const toggleMenu = () => { if (searching) closeSearch(); setMenuOpen(o => !o) }
+  return (
+    <div className={`events-top-controls pointer-events-none md:hidden ${menuOpen ? 'is-open' : ''}`} data-testid="events-top-controls">
+      <div className="relative">
+        <button ref={searchBtn} type="button" onClick={toggleSearch} aria-expanded={searching} aria-label="Search events, venues, performers" data-testid="search-open"
+          className="glass-btn pointer-events-auto">
+          <span className="glass-round"><SearchIcon width="18" height="18" /></span>
+        </button>
+        {searching && <div className="pointer-events-auto"><SearchPanel onClosed={() => {}} /></div>}
+      </div>
+      <div className="relative">
+        <button ref={menuBtn} type="button" onClick={toggleMenu} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'events-menu' : undefined} aria-label="Menu" data-testid="menu-open"
+          className="glass-btn pointer-events-auto">
+          <span className="glass-round"><MenuIcon width="18" height="18" /></span>
+        </button>
+        {menuOpen && <div className="pointer-events-auto"><MenuPanel buttonRef={menuBtn} onClosed={() => setMenuOpen(false)} /></div>}
+      </div>
+    </div>
+  )
+}

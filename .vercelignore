@@ -1,0 +1,3 @@
+# Test files under api/ are counted as Serverless Functions on Vercel (Hobby limit 12)
+api/**/*.test.mjs
+api/_lib/fixtures

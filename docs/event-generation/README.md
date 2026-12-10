@@ -1,0 +1,113 @@
+# Event generation - stage 1: describe the flyers
+
+Admin-only tool. Grok vision reads each flyer once and records how it looks (palette, layout, typography, imagery, themes, mood, designer credit).
+Results go to the new table `public.flyer_styles` (RLS on, no public policy, admins may read). The existing `events.visual_style / dominant_colors / layout_style` columns are NOT touched.
+Later stages (concept events, flyer generation) read this table. Nothing here is visible on the public site.
+
+## Files
+- `supabase/migrations/20261224000000_flyer_styles.sql` (same file in `supabase/deploy/event-generation/flyer_styles.sql`), check `check_flyer_styles.sql`, undo `flyer_styles_undo.sql`
+- `scripts/describe_flyer_styles.mjs` (batch), `scripts/flyerStyle.mjs` (prompt, schema, parsing), `scripts/flyerStyle.test.mjs`
+- `docs/event-generation/flyer-style-schema.md`
+
+## Which flyers
+Event date `coalesce(starts_at, event_date)` within the last `--years` (default 2) or in the future, an `http(s)` image flyer (not video), not hidden, not removed (`--include-hidden` to include those). Memorial / celebration-of-life flyers are excluded by default (`--include-memorial` overrides). A flyer counts as memorial if it has a `memorial_group_id`, a memorial-like category, or a title phrase such as "celebrating the life", "celebrating a life", "celebration of life", "in loving memory", "homegoing", "memorial", "funeral", "rip". "Life of" alone is not a match ("LIFE OF A CAPRICORN BIRTHDAY" is a party).
+
+## Run
+```
+export XAI_API_KEY=...                       # Grok key; never pasted into chat or committed
+node scripts/describe_flyer_styles.mjs --dry-run --diverse --limit 20   # list what would run
+node scripts/describe_flyer_styles.mjs --diverse --limit 20             # a mixed sample (varied venues / categories / series)
+node scripts/describe_flyer_styles.mjs --concurrency 4                  # the rest (idempotent, skips described ones)
+```
+Options: `--limit N`, `--diverse`, `--years N`, `--concurrency N` (default 3, max 8), `--model`, `--redo`, `--include-hidden`, `--out`, `--sql`, `--write-db`.
+Idempotent: events already in the `--out` ndjson (and, with `SUPABASE_SERVICE_ROLE_KEY` set, already in `flyer_styles`) are skipped.
+Output: one ndjson line per flyer (`docs/event-generation/flyer-styles.ndjson`) and an upsert SQL file (`supabase/deploy/event-generation/flyer_styles_data.sql`) for the SQL editor.
+`--write-db` upserts straight into the table and needs `SUPABASE_SERVICE_ROLE_KEY` in the environment.
+Cost / time: one Grok call per flyer, about 10-15 s each; ~165 flyers at concurrency 4 is roughly 10 minutes.
+
+## Note for stage 2 (event suggestions)
+Flyer **styles** stay limited to the rolling 2-year window (the user: older flyers are not used for the look). Stage 2 (suggesting concept events from patterns: DJs who share lineups, venues that host which nights, series due another date) **may** also use the lineup, venue and date data of events older than 2 years, because those details do not affect the look. Going forward, new events add to the pool on their own.
+
+# Stage 2: concept event ideas (admin pitch tool)
+
+Admin page **/admin/ideas** (Profile → Event ideas). Cards with a working title, date, venue, lineup chips, theme / vibe tags, a plain "why" citing real counts, and 2-5 style-reference flyers. Save, Dismiss (and Restore), Edit (title, date, venue, lineup, themes). Nothing is ever published.
+
+## Data
+- `public.event_ideas` (migration `supabase/migrations/20261225000000_event_ideas.sql`, same file in `supabase/deploy/event-generation/event_ideas.sql`; check `check_event_ideas.sql`; undo `event_ideas_undo.sql`). RLS on, no policies, no table grants: only the admin RPCs below touch it (`he_require_admin()`, the moderation RPCs' check).
+- RPCs: `admin_event_idea_source(p_style_years)` (inputs), `admin_insert_event_ideas`, `admin_list_event_ideas`, `admin_update_event_idea`, `admin_event_idea_options` (edit pickers).
+- Trigger `he_event_ideas_validate`: every person in `lineup` must exist in `people`, every `style_refs` id must have a `flyer_styles` row on a visible event, `venue_id` is a foreign key.
+- Source rules: hidden, removed, not-approved and memorial events are never used (`he_is_memorial_event`). Lineup / venue / date history has **no age limit**; flyer styles (style references) are limited to the last 2 years.
+
+## Patterns (api/_lib/eventIdeas.js `computePatterns`)
+- (a) lineup pairs: performers (DJs, sound systems, artists, hosts; importer placeholders like "Unnamed entertainer ..." skipped) who shared 2+ past lineups, with counts and top venues.
+- (b) venue fit: per venue, number of events, usual nights, months hosted, categories, flyer themes, regular performers.
+- (c) recurring nights due again: events grouped by series id or by title "franchise" (edition words removed, e.g. all "Afro Plus Dancehall ..." nights), median gap -> cadence -> next due date on the usual weekday, if it has no future date yet and falls in the horizon (default 90 days).
+- (d) seasons: holidays, Reggae Month, zodiac birthday seasons etc. coming up in the horizon, with how they were done before.
+
+## Generation
+```
+XAI_API_KEY=... node scripts/generate_event_ideas.mjs --source source.json --count 12     # source.json = output of: select public.admin_event_idea_source(2)
+# or, with the service key in the environment, fetch + insert directly:
+XAI_API_KEY=... SUPABASE_SERVICE_ROLE_KEY=... node scripts/generate_event_ideas.mjs --count 12 --write-db
+```
+Writes `supabase/deploy/event-generation/event_ideas_data.sql` (one `admin_insert_event_ideas(...)` call; run it in the SQL editor or with the connector). `--dry-run --patterns-out p.json` shows the patterns without calling Grok.
+Grok (`grok-4.3`, strict JSON schema) gets the patterns with ids and must copy ids; the code then checks every concept (`validateConcepts`):
+unknown people / venues / style refs are dropped (a concept needs a real venue and 2+ real people), the date must be in the horizon and on a night the venue uses (or the holiday itself), no summer-only venue in winter, holiday words and years in the title must fit the date, no one but High Energy Sound in more than 3 concepts, and every "A and B have shared N lineups, M at Venue" in the why is recounted from the data (a wrong number rejects the concept). Up to 3 Grok calls fill the count; each follow-up is told what was accepted and why the others were rejected. About 1-3 minutes for 12.
+No /api route: a 12-idea run takes 1-3 minutes of Grok time, longer than the 60 s the other functions get on the Hobby plan, and it would use one of the 12 function slots (9 are in use). A "Refresh ideas" button can be added later as a small route that generates 3-4 at a time.
+
+## Stage 3 (not started): flyer generation
+Per idea: take the 2-5 `style_refs` flyers (and their `flyer_styles` palette / layout / typography), generate wordless artwork with image generation in that style, then lay the real title, date, venue and lineup over it with our own template (so names are always spelled right). Save to storage and show on the idea card. Hidden events are already excluded from style refs (trigger + list RPC).
+
+## Stage 2b: more varied ideas (2026-12-09)
+- `admin_event_idea_source` now also returns each event's `promoters` (migration `20261226000000_event_idea_source_promoters.sql`).
+- **High Energy Sound is optional**: at most half of a batch (6 of 12) may include it, and it is capped at 3 ideas per batch like every other person.
+- **Spread**: no person in more than 3 ideas; no two ideas share the exact same lineup.
+- **Fresh titles**: a title that fuzzy-matches any past event title is rejected (`titlesSimilar`: same words, or the smaller title's words almost all in the other, or Jaccard >= 0.6; one-word past titles like "Saturday" only match one-word titles; month names and edition words ignored). Because every past title counts, a night that ran in the last 30 days is covered too. Ideas may not repeat each other's titles either.
+- **Other promoters' brands**: a title family (2+ editions) whose promoter credits (event_people role 'promoter' + events.promoter) name someone else and never High Energy Sound is an "other promoter brand" and is not offered or accepted (e.g. Jerk X Jollof, Afro Island Ting / Ghana Independence = SplashOff, Tropical Friday = Toi the Bartender).
+- **Style references**: topped up to 3 (up to 5).
+- **Why**: must cite a number; every "A and B shared N lineups, M at Venue" (including "but also K at Other") is recounted; every venue named must be the concept's venue (placeholder venue "the venue" ignored); people named must be in the concept's lineup.
+- Up to 4 Grok calls per run.
+- Follow-up Grok calls list the real pairs still open under the caps (`openPairs`), so it stops re-pitching used-up people.
+- A "why" with no number is replaced by `factualWhy`, a sentence built from the real shared-lineup counts (Grok's text is kept in `inputs.grok_why`).
+- Style refs: one flyer per distinct flyer title (two "AFRO ISLAND Ting" flyers count as one reference).
+- Venue check: "876 Exclusive" written inside "876 Exclusive Cultural Com." is the concept's own venue, not another one.
+- Other-promoter brands: HES being on the lineup of a brand does not make it ours; only a promoter credit to High Energy Sound does.
+
+# Phase A: seeded ideas, inline add, lead time, batch top-up (2026-12-09)
+
+**Seeded ideas.** On /admin/ideas, **+ New idea** opens a form where every field is optional: description, title, date (exact, range or weekday), venue, DJs/entertainers and themes. `POST /api/admin/ideas?action=seed` fills in the rest with Grok from the same real-data patterns and runs the same checks (`validateConcepts`): real ids only, recounted claims, venue-night fit, a fresh title, 3-5 style refs from the last 2 years. Fields the admin gave, or that were parsed exactly from the description (venue or person name/alias, month/day, weekday, theme words), are **locked**: they are copied over Grok's values and are never the reason for a rejection. A soft rule broken by a locked field shows as a warning on the card. Hard rules still apply: real ids, a future date, locked people in the lineup. With no input at all it returns one good idea. The result is saved as **New** and opens in the editor. Code: `api/_lib/ideaSeed.js` (`parseSeedText`, `normalizeSeed`, `generateSeeded`), `api/_lib/grok.js`.
+
+**Generate 3.** `POST /api/admin/ideas?action=batch` (count 1-4) makes one Grok call, then one top-up call if time is left (the function's maxDuration is 60 s; one call takes about 15-25 s).
+
+**Top-up** (web batch and `scripts/generate_event_ideas.mjs`). When Grok stops short, skeletons are built from real open pairs: a venue the pair played, on its usual night, at least 14 days out. Grok then fills only the title, themes, refs and why. A skeleton that fails only on its title gets an "A x B" working title.
+
+**Lead time.** Generated dates are at least `LEAD_DAYS` = 14 days out. A date the admin gives is used as given.
+
+**Inline add (editor and seed form).** "+ New: <name>" with a type in the people picker, and "+ New venue…" (name, street address, city) in the venue select. Both go through admin-only RPCs:
+- `admin_create_idea_person(name, type, force)`
+- `admin_create_idea_venue(name, address, city, state, force)`
+
+Each returns one of three statuses:
+- `exists`: an exact name or alias match. The existing record is picked and nothing is created.
+- `near`: a similar name (match_person / match_venue plus a trigram pass). The UI shows "Did you mean…" and "Create anyway".
+- `created`: a new record, made the way the app makes them (people: roles {entertainer}, unverified; venues: parse_address, America/Detroit for MI), with source `admin_ideas` and an `admin_audit_log` row.
+
+**One function for every idea action.** `api/admin/ideas.js` takes `?action=`. Flyer and publish will be added here as actions, not as new functions. Vercel functions: 10 of the Hobby limit of 12.
+
+**Auth.** Bearer token → `userFromToken` → `he_is_admin()` as that user. Every RPC runs as the user, and the `admin_*` RPCs re-check `he_require_admin`. No service role key is needed.
+
+**SQL.** `supabase/migrations/20261227000000_event_ideas_seed.sql` (applied to prod on 2026-12-09; undo: `supabase/deploy/event-generation/event_ideas_seed_undo.sql`) adds:
+- `admin_insert_event_idea`
+- `admin_create_idea_person`
+- `admin_create_idea_venue`
+- a wider `admin_event_idea_options`: venue address and aliases; people aliases; performers with 0 events.
+
+## What merging feat/event-generation puts live
+- `/admin/ideas` (admins only) and its link from Profile: idea cards with Save, Dismiss and Edit; New idea; Generate 3; warnings and "Your details kept" on cards; inline add of a DJ/entertainer or venue.
+- `api/admin/ideas.js`: the 10th Vercel function, with `maxDuration` 60 in vercel.json.
+- No database step: every migration on this branch is already applied to prod. The ideas tables and RPCs are admin-only.
+
+## Vercel env (Production)
+- `XAI_API_KEY` (or `GROK_API_KEY`): required for New idea and Generate 3. Without it the route answers 503 `not_configured`. The social import already reads the same name, so it may be set already.
+- `GROK_MODEL` (optional; default `grok-4.3`).
+- `SUPABASE_URL` and the anon key: already used by the other functions. No service role key.

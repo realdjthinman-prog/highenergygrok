@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { importErrorCode, importErrorText, parseReturn, connectionState, cooldownLeftMs, clock, syncSummary, newCount, tabFromParam, errorNext, KNOWN_ERRORS } from './socialImport.js'
+import { importErrorCode, importErrorText, parseReturn, connectionState, cooldownLeftMs, clock, syncSummary, newCount, tabFromParam, errorNext, KNOWN_ERRORS, terseErrorText } from './socialImport.js'
 
 assert.equal(importErrorCode({ details: 'too_soon', code: '429' }), 'too_soon')
 assert.equal(importErrorCode({ error: 'account_taken' }), 'account_taken')
@@ -47,3 +47,8 @@ assert.deepEqual(parseReturn('?connected=0&skipped=account_taken').skipped, ['ac
 console.log('shared error tests ok')
 // no_pages may carry missing=<scopes not granted>; unknown params are ignored
 assert.deepEqual(parseReturn('?error=no_pages&missing=business_management%2Cpages_read_engagement'), { connected: 0, skipped: [], error: 'no_pages' })
+// terse banners: every known code has a short line (or the generic one), and the short line is one line at 360px
+for (const k of KNOWN_ERRORS) assert.ok(terseErrorText(k).length <= 40, `terse text for ${k}`)
+assert.equal(terseErrorText({ details: 'network' }), 'You look offline')
+assert.equal(terseErrorText('zzz'), 'Something went wrong. Try again')
+console.log('terse error tests ok')

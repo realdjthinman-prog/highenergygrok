@@ -8,6 +8,11 @@ export const SHARED_ERROR_COPY = {
   he_cannot_create: 'Only admins and approved promoters or venues can post or import events. Ask for access from your profile.',
   gate_unavailable: 'We couldn’t check your access just now. Give it a minute and try again.',
   network: 'You look offline. Check your connection and try again.',
+  // account status + new-account approval (20261223000000_abuse_protection.sql)
+  he_restricted: 'Your account is restricted: you can browse the site, but you can’t post or edit right now. If you think that’s a mistake, contact an admin.',
+  he_banned: 'This account has been banned from posting and reserving. If you think that’s a mistake, contact an admin.',
+  he_post_cap: 'You can post up to 10 new events every 24 hours, and you’ve reached that. Try again later.',
+  he_pending_limit: 'You already have 3 events waiting for an admin to approve them. You can post more once one is approved.',
 }
 
 const CODE = /^[a-z][a-z_]+$/

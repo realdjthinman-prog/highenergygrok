@@ -9,7 +9,7 @@ import { formatDateRange, formatTimeRange } from './eventTime.js'
 import { cleanTiers, priceOf } from './tiers.js'
 import { isPlaceholderName } from './lineup.js'
 
-export const DEFAULT_SITE_ORIGIN = 'https://highenergy.app'
+export const DEFAULT_SITE_ORIGIN = 'https://highenergygrok.vercel.app'
 export const IG_CAPTION_MAX = 2200
 export const MAX_HASHTAGS = 30
 
