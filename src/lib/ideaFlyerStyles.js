@@ -26,16 +26,22 @@ export const FORMAT_RATIO = Object.fromEntries(FLYER_FORMATS.map(([k, , r]) => [
 // for our own text later (the stage-3 plan in docs/event-generation/README.md).
 export const FLYER_TEXT_MODES = [['full', 'With text'], ['artwork', 'Artwork only']]
 
-// Picker options for one idea: its style references first ("Like <title>"), then the presets.
+// Picker options for one idea: "All references" first when there are two or more (the default: every reference flyer counts,
+// as pictures and as merged style notes), then each reference on its own ("Like <title>"), then the presets.
+export const ALL_REFS = 'refs:all'
+export const MAX_REF_IMAGES = 5   // xAI image edits take at most 5 source images
 export function styleOptions(idea) {
-  const refs = (idea?.style_refs || []).filter(r => r?.event_id).map(r => ({ value: `ref:${r.event_id}`, label: `Like “${String(r.title || 'reference').slice(0, 32)}”`, ref: r }))
-  return [...refs, ...FLYER_PRESETS.map(([k, l]) => ({ value: `preset:${k}`, label: l }))]
+  const list = (idea?.style_refs || []).filter(r => r?.event_id)
+  const refs = list.map(r => ({ value: `ref:${r.event_id}`, label: `Like “${String(r.title || 'reference').slice(0, 32)}”`, ref: r }))
+  const all = list.length >= 2 ? [{ value: ALL_REFS, label: `All references (${Math.min(list.length, MAX_REF_IMAGES)})`, refs: list.slice(0, MAX_REF_IMAGES) }] : []
+  return [...all, ...refs, ...FLYER_PRESETS.map(([k, l]) => ({ value: `preset:${k}`, label: l }))]
 }
 export const defaultStyle = (idea) => styleOptions(idea)[0]?.value || 'preset:vibrant'
 
-// 'ref:<uuid>' | 'preset:<key>' -> { ref } | { preset } | null
+// 'refs:all' | 'ref:<uuid>' | 'preset:<key>' -> { all: true } | { ref } | { preset } | null
 export function parseStyle(value) {
   const s = String(value || '')
+  if (s === ALL_REFS) return { all: true }
   let m = /^ref:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(s)
   if (m) return { ref: m[1].toLowerCase() }
   m = /^preset:([a-z]+)$/.exec(s)

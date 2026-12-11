@@ -92,6 +92,14 @@ export function flyerErrorText(e) {
   return detail('Something went wrong.')
 }
 
+// One line under a new flyer: how the reference flyers were used (refs from /api/admin/ideas?action=flyer).
+export function refsNote(refs) {
+  if (!refs || !(refs.total > 0)) return ''
+  if (refs.mode === 'images') return `Style taken from ${refs.sent} reference flyer${refs.sent === 1 ? '' : 's'} (their pictures)${refs.failed ? `; ${refs.failed} could not be loaded` : ''}.`
+  if (refs.fallback) return 'The image service did not accept the reference pictures, so their style was described in words instead.'
+  return 'The reference pictures could not be loaded, so their style was described in words instead.'
+}
+
 // Error line for "Publish as draft" (codes from /api/admin/ideas?action=publish and the create path's gates).
 export function publishErrorText(e) {
   if (e?.status === 401) return 'Sign in again, then retry.'
