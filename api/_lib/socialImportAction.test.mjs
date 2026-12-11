@@ -260,6 +260,23 @@ let state, nonce
   assert.match(o.headers['content-type'], /text\/html/); assert.match(o.body, /Status: <b>completed<\/b>/)
 }
 
+// ── Meta data deletion / deauthorize: GET / HEAD answer 200 for Meta's dashboard URL check; other methods stay POST only ──
+{
+  const db = fakeDb()
+  for (const [a, src] of [['data-deletion', 'data_deletion'], ['deauthorize', 'deauthorize']]) {
+    let o = await call(req('GET', `/api/social-import/${a}`), { env: BASE_ENV, svc: db.svc, store: store() })
+    assert.equal(o.statusCode, 200, `${a} GET answers 200 (Meta's URL check)`); assert.match(o.headers['content-type'], /application\/json/)
+    assert.deepEqual(o.json(), { ok: true, callback: src, method: 'POST signed_request' })
+    o = await call(req('HEAD', `/api/social-import/${a}`), { env: BASE_ENV, svc: db.svc, store: store() })
+    assert.equal(o.statusCode, 200, `${a} HEAD answers 200`); assert.equal(o.body, '')
+    o = await call(req('PUT', `/api/social-import/${a}`), { env: BASE_ENV, svc: db.svc, store: store() })
+    assert.equal(o.statusCode, 405, `${a} PUT stays 405`)
+    o = await call(req('POST', `/api/social-import/${a}`, { body: 'signed_request=abc.def', headers: { 'content-type': 'application/x-www-form-urlencoded' } }), { env: BASE_ENV, svc: db.svc, store: store() })
+    assert.equal(o.statusCode, 400, `${a} POST with a bad signed_request stays 400`)
+  }
+  assert.equal(db.deleted.length, 0, 'GET / HEAD / bad POST delete nothing')
+}
+
 // ── dry run: connect -> callback without Meta ──
 {
   const db = fakeDb(); const env = { ...BASE_ENV, META_IMPORT_DRY_RUN: '1' }
