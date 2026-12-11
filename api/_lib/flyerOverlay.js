@@ -155,7 +155,7 @@ export async function regionStats(img, box) {
 }
 
 // Fine print grain over the finished flyer (real flyers are photographed / printed / exported with noise, AI art is too clean).
-async function grain(w, h, seed = 7) {
+export async function grain(w, h, seed = 7) {
   const px = Buffer.alloc(w * h * 4)
   let s = seed >>> 0
   for (let i = 0; i < w * h; i++) { s = (s * 1664525 + 1013904223) >>> 0; const v = 128 + ((s >>> 24) - 128) * 0.35; px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v; px[i * 4 + 3] = 46 }
