@@ -53,7 +53,8 @@ function GateView({ view, auth, loc }) {
     return (
       <>
         {note && <p className="mx-auto mb-3 max-w-xl rounded-control bg-brand/10 p-3 text-sm text-brand" role="note" data-testid="approval-note">{note}</p>}
-        <CreateEvent key={new URLSearchParams(loc.search).get('import') || 'upload'} />
+        {/* "Add another" on the success screen navigates here with state.fresh: a new key = a brand-new, empty Create. */}
+        <CreateEvent key={`${new URLSearchParams(loc.search).get('import') || 'upload'}:${loc.state?.fresh || ''}`} />
         {needRules && <div className="fixed inset-0 z-40 bg-black/50" aria-hidden="true" />}
         <ContentFlagSheet sheet={needRules ? { kind: 'rules' } : null} onClose={() => nav('/')}
           onAccept={async () => { const r = await acceptRules(); setStanding(r || { ...standing, rules_accepted_at: new Date().toISOString() }) }} />

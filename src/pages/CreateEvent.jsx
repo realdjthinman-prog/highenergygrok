@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-do
 import { formInstants } from '../lib/tz'
 import DateRowsEditor from '../components/DateRowsEditor'
 import { addDateRow, datesFromEvent, datesList, effectiveForm, removeDateRow } from '../lib/myEvents'
-import { cardDateLine } from '../lib/eventTime'
+import { cardDateLine, proximityTone } from '../lib/eventTime'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
 import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, seriesName } from '../lib/series'
@@ -17,7 +17,7 @@ import { describeResult, discardsUpload } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
 import { postedToast } from '../lib/moderation'
 import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
-import { cleanTiers, formatTier } from '../lib/tiers'
+import { cleanTiers } from '../lib/tiers'
 import { draftItem, linkItemEvent, IMPORT_MOCK, importMockState } from '../lib/socialImportApi'
 import { importErrorCode, importErrorText, sourceLabel, platformShort } from '../lib/socialImport'
 import { useImportStatus, useConnections } from '../lib/useSocialImport'
@@ -27,7 +27,7 @@ import { friendlyCreateError, missingRequired, missingSummary } from '../lib/cre
 import { withFirstDateFromText } from '../lib/flyerDateFallback'
 import { callAnalyseFlyer } from '../lib/analyseFlyerApi'
 import { aiMetaFromAnalysis, withAiMeta } from '../lib/aiMeta'
-import { BackIcon, CalendarIcon, CloseIcon, FilterIcon, MapPinIcon, MusicIcon, RefreshIcon, PencilIcon, TicketIcon } from '../components/Icons'
+import { BackIcon, CalendarIcon, CheckIcon, CloseIcon, EyeIcon, FilterIcon, ImageIcon, LinkIcon, MapPinIcon, MusicIcon, NoteIcon, PlusIcon, RefreshIcon, PencilIcon, TagIcon, TicketIcon, UserIcon } from '../components/Icons'
 import FloatingActions from '../components/FloatingActions'
 import { FlyerSays, TableReservations } from '../components/TicketsNotes'
 import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
@@ -35,6 +35,14 @@ import FormSection from '../components/FormSection'
 import CreateTickets from '../components/CreateTickets'
 import { BLANK_TIX, applyTicketsPlan, planIsEmpty, ticketProblems, ticketsPlan, ticketsReviewLine } from '../lib/createTickets'
 import { setSellTickets } from '../lib/rsvpApi'
+import { ReviewRow, TallSheet, reviewInput, round } from '../components/ReviewParts'
+import ReviewTickets from '../components/ReviewTickets'
+import ReviewPeople, { personName } from '../components/ReviewPeople'
+import RecurrenceChip from '../components/RecurrenceChip'
+import MediaViewer from '../components/MediaViewer'
+import { recurrenceFromText } from '../lib/recurrence'
+import { seededTix, ticketsRowValue } from '../lib/reviewTickets'
+import { PROMO_MAX, attachPromoMedia, promoSummary } from '../lib/promoQueue'
 import { sectionStartsOpen, checkTags, detailsSummary, lineupSummary, sectionsWithProblems, ticketsSummary, titleSummary, venueSummary, whenSummary } from '../lib/formSections'
 
 const GOLD_GLASS_INLINE = { ...GOLD_GLASS, boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 0.14)' }
@@ -199,6 +207,8 @@ export function reviewFlags(meta, _tiers) {
 
 // Model confidence below this (per field) is highlighted for review
 const LOW_CONF = 0.7
+// the event card's date colours (EventSlide TONE), so the review's date reads exactly like the card
+const TONE = { past: 'text-muted-foreground', today: 'text-orange-500', tomorrow: 'text-amber-500', week: 'text-yellow-500', later: 'text-foreground' }
 
 export default function CreateEvent() {
   const nav = useNavigate()
@@ -285,6 +295,15 @@ export default function CreateEvent() {
   const readRunRef = useRef(0)
   const readAbortRef = useRef(null)
   const [readErr, setReadErr] = useState(null) // { kind, text } from lib/createErrors, shown on step 2
+  // Review (step 4): the row being edited in place (with a snapshot for ✕), the open sheet, the full-screen flyer, the promo media
+  // waiting to be attached after posting, and the success screen (step 5) once a new event is created.
+  const [editing, setEditing] = useState('')
+  const editSnap = useRef(null)
+  const [sheet, setSheet] = useState('') // tickets | people | description
+  const [viewer, setViewer] = useState(false)
+  const [promo, setPromo] = useState([]) // [{ file, url, isVideo }]
+  const promoRef = useRef(null)
+  const [done, setDone] = useState(null) // { eventId, waiting, title, promo: null | 'busy' | results }
   const [checkedRequired, setCheckedRequired] = useState(false) // set when publishing found an empty title / date / venue
   // Empty required fields (title, date, venue), only once publishing has been tried: each one is highlighted in the form.
   const missing = checkedRequired ? missingRequired(eff) : {}
@@ -412,7 +431,9 @@ export default function CreateEvent() {
     setOriginal(nextForm)
 
     setTiers(cleanTiers(data.ticket_pricing_tiers)) // none printed -> none (also clears the tiers of an earlier flyer)
-    setTix(BLANK_TIX) // a new read starts the Tickets choices over
+    // A new read starts the Tickets choices over: RSVP (pay at the door, 30 spots) when the flyer gave no outside ticket link, as the
+    // ReserveDefault card does, so the Review's Tickets row and what is published agree.
+    setTix(seededTix(nextForm.ticket_url, BLANK_TIX))
     if (Array.isArray(data.entertainers)) setEntertainers(data.entertainers)
     if (Array.isArray(data.promoters)) setPromoters(data.promoters)
     if (Array.isArray(data.hosts)) setHosts(data.hosts)
@@ -620,17 +641,91 @@ export default function CreateEvent() {
 
   function updateField(key, value) { setForm(prev => ({ ...prev, [key]: value })) }
 
+  // Review rows: one open at a time. ✕ puts the fields back as they were; ✓ keeps them (the venue is matched again).
+  function openRow(key) {
+    if (editing === 'venue' && key !== 'venue') recheckVenue()
+    editSnap.current = form
+    setEditing(key)
+  }
+  function closeRow() {
+    if (editing === 'venue') recheckVenue()
+    editSnap.current = null
+    setEditing('')
+  }
+  function cancelRow() {
+    if (editSnap.current) setForm(editSnap.current)
+    editSnap.current = null
+    setEditing('')
+  }
+
+  // Entertainers sheet: add goes through addSuggestion (re-matches people, keeps earlier choices); remove drops the name and its match.
+  function addPerson(field, name, fromSuggestion = false) {
+    const lists = { entertainers, hosts, sponsors, promoters }
+    if (!fromSuggestion && (lists[field] || []).some(p => personName(p).toLowerCase() === name.toLowerCase())) return
+    addSuggestion(field, name)
+  }
+  function removePerson(field, i) {
+    const lists = { entertainers, hosts, sponsors }
+    const gone = personName(lists[field]?.[i])
+    const next = (lists[field] || []).filter((_, j) => j !== i)
+    if (field === 'entertainers') setEntertainers(next)
+    if (field === 'hosts') setHosts(next)
+    if (field === 'sponsors') setSponsors(next)
+    const role = field === 'entertainers' ? 'entertainer' : field === 'hosts' ? 'host' : ''
+    if (role && !next.some(p => personName(p) === gone)) setSelections(sel => ({ ...sel, people: sel.people.filter(p => !(p.role === role && p.name === gone)) }))
+  }
+
+  // "+ promo media": files picked on Review wait here (the event has no id yet) and are attached after a successful post.
+  function onPromoFiles(e) {
+    const picked = Array.from(e.target.files || [])
+    e.target.value = ''
+    const room = PROMO_MAX - promoListRef.current.length
+    const ok = []
+    for (const f of picked) {
+      const c = validateFlyerFile(f)
+      if (!c.ok) { showToast({ text: c.message }); continue }
+      if (ok.length >= room) { showToast({ text: `Up to ${PROMO_MAX} at a time` }); break }
+      ok.push({ file: f, url: URL.createObjectURL(f), isVideo: c.kind === 'video' })
+    }
+    if (ok.length) setPromo(list => [...list, ...ok])
+  }
+  function removePromo(i) { setPromo(list => { URL.revokeObjectURL(list[i]?.url); return list.filter((_, j) => j !== i) }) }
+  const promoListRef = useRef(promo)
+  useEffect(() => { promoListRef.current = promo }, [promo])
+  useEffect(() => () => promoListRef.current.forEach(x => URL.revokeObjectURL(x.url)), [])
+
+  // After a new event is posted: each queued file goes through the "Add a flyer" path (upload, check, read, submit_flyer add_promo).
+  async function attachQueuedPromo(eventId, title, onDone) {
+    const files = promoListRef.current.map(x => x.file)
+    if (!files.length || !eventId || IMPORT_MOCK) return null
+    const deps = {
+      supabase, prepareFlyerMedia, uploadFlyerMedia, serverFingerprint, sha256OfBlob, precheckDuplicate,
+      analyse: callAnalyseFlyer, auth: { accessToken: auth.accessToken, userId: auth.user?.id },
+    }
+    const results = await attachPromoMedia({ files, ev: { id: eventId, title }, deps })
+    onDone?.(results)
+    return results
+  }
+
   async function publish() {
     if (!file && !importCtx) return setError('Add a flyer first.')
     // Client-side check: title, date and venue must be filled. Opens the form with the empty ones highlighted.
     const miss = missingRequired(eff)
     setCheckedRequired(true)
-    if (Object.keys(miss).length) { setError(''); setStep(3); return }
+    if (Object.keys(miss).length) {
+      setError('')
+      // On Review the first empty one opens in place (red ring); the long form only when publishing from elsewhere.
+      if (step === 4) { setSheet(''); openRow(miss.title ? 'title' : miss.event_date ? 'date' : 'venue') } else setStep(3)
+      return
+    }
     if (matchStatus === 'loading') return setError('Still checking saved venues and people. Try again in a moment.')
     const pending = unresolved(selections)
-    if (pending.length) return setError(`Pick a match (or "New") for: ${pending.join(', ')}`)
+    if (pending.length) {
+      if (step === 4) { if (selections.venue?.choice === '') openRow('venue'); else setSheet('people') }
+      return setError(`Pick a match (or "New") for: ${pending.join(', ')}`)
+    }
     const tixProblem = Object.values(ticketProblems({ ticket_url: form.ticket_url, tiers, tix }))[0]
-    if (tixProblem) { setError(tixProblem); setStep(3); return }
+    if (tixProblem) { setError(tixProblem); if (step === 4) { setEditing(''); setSheet('tickets') } else setStep(3); return }
     setLoading(true)
     setError('')
     try {
@@ -768,8 +863,16 @@ export default function CreateEvent() {
         const { failed } = await applyTicketsPlan({ rpc: (n, a) => supabase.rpc(n, a), setSell: setSellTickets }, res.event_id, cur.tickets)
         if (failed.length) showToast({ text: 'Posted, but the ticket choices did not save. Set them in Edit.', ms: 7000 })
       }
+      // Promo media queued on Review: attached once the new event exists (the success screen shows how it went).
+      const created = res?.action === 'created' && !!res.event_id
+      const hasPromo = created && promoListRef.current.length > 0
+      const promoInBackground = () => {
+        if (!hasPromo) return
+        attachQueuedPromo(res.event_id, cur.args?.p_event?.title, (r) => { const t = promoSummary(r); if (t) showToast({ text: `Promo media: ${t}`, ms: 6000 }) })
+      }
       // content flags: published hidden for review -> the sheet, then My events (it isn't in the feed yet)
       if (res?.review) {
+        promoInBackground()
         if (LINK_IMPORT_ACTIONS.has(res.action) && res.event_id && cur.importItemId) await linkItemEvent(cur.importItemId, res.event_id).catch(() => null)
         setFlagSheet({ kind: 'review', next: '/me/events' })
         return
@@ -793,6 +896,7 @@ export default function CreateEvent() {
       // when empty. pending / duplicate / nothing_new / an unanswered ask don't navigate here, so the item stays Drafted.
       // Never blocks the publish.
       if (LINK_IMPORT_ACTIONS.has(res?.action) && res.event_id && cur.importItemId) {
+        promoInBackground()
         const linked = await linkItemEvent(cur.importItemId, res.event_id).catch(() => null)
         const platform = platformShort(importCtx?.source?.platform === 'instagram' ? 'instagram' : 'facebook_page')
         const head = res.action === 'created' ? 'Posted' : (d.title || 'Saved')
@@ -801,6 +905,14 @@ export default function CreateEvent() {
         const fp = cur.fpUnchecked ? ' We couldn’t check for duplicates.' : ''
         showToast({ text: `${head}.${link}${fp}${waiting ? ` ${postedToast('pending')}` : ''}`, actionLabel: 'Back to import', onAction: () => nav('/import'), ms: 7000 })
         nav(IMPORT_MOCK ? '/import?tab=published' : `/?focus=${encodeURIComponent(res.event_id)}`)
+        return
+      }
+      // A new event: the success screen (View it / Add another), with the promo media attaching under it.
+      if (created) {
+        setDone({ eventId: res.event_id, waiting, title: cur.args?.p_event?.title || form.title, promo: hasPromo ? 'busy' : null })
+        setEditing(''); setSheet(''); setStep(5)
+        window.scrollTo?.(0, 0)
+        if (hasPromo) attachQueuedPromo(res.event_id, cur.args?.p_event?.title, (r) => setDone(d => (d ? { ...d, promo: r } : d)))
         return
       }
       nav(waiting ? '/me/events' : res?.event_id ? `/?focus=${encodeURIComponent(res.event_id)}` : '/')   // a waiting event isn't in the feed yet
@@ -843,7 +955,7 @@ export default function CreateEvent() {
       <div className="border border-amber-500/50 bg-amber-500/10 rounded-control p-3 text-xs text-amber-300 space-y-1" data-testid="review-flags">
         <p className="font-medium">Please check before publishing</p>
         {compact ? (
-          <p>⚠ {reviewCount} item(s) flagged for review. Use Edit to review them before publishing.</p>
+          <p>⚠ {reviewCount} item(s) flagged for review. Check the rows marked with a pencil before publishing.</p>
         ) : (
           <ul className="list-disc pl-4">
             {partial && <li>Some fields may be incomplete — please review.</li>}
@@ -887,8 +999,20 @@ export default function CreateEvent() {
 
   return (
     <div className="max-w-2xl mx-auto pb-8">
-      <h1 className="text-2xl sm:text-3xl font-bold text-brand mb-1">Create Event</h1>
-      <p className="text-gray-400 mb-4 text-sm">{importId ? 'From your post. Check the details the flyer shows, then publish.' : 'Upload a flyer and we\u2019ll extract the event details.'}</p>
+      {step >= 4 ? (
+        // Review / success: a compact header (title + ✓ ✓ 3) so the flyer and the rows get the screen
+        <div className="mb-2.5 flex items-center justify-between gap-3">
+          <h1 className="shrink-0 text-xl font-bold text-brand">Create Event</h1>
+          <div className="flex items-center gap-1.5" role="img" aria-label={step === 5 ? 'Posted' : 'Step 3 of 3: Review'} data-testid="mini-stepper">
+            {[1, 2, 3].map(n => <span key={n} aria-hidden="true" className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold ${n === 3 && step === 4 ? 'bg-brand text-brand-fg' : 'bg-brand/25 text-brand'}`}>{n === 3 && step === 4 ? 3 : '✓'}</span>)}
+          </div>
+        </div>
+      ) : (
+        <>
+          <h1 className="text-2xl sm:text-3xl font-bold text-brand mb-1">Create Event</h1>
+          <p className="text-gray-400 mb-4 text-sm">{importId ? 'From your post. Check the details the flyer shows, then publish.' : 'Upload a flyer and we\u2019ll extract the event details.'}</p>
+        </>
+      )}
       {target && (
         <fieldset className="card mb-4 space-y-2 p-3 text-sm" data-testid="target-event">
           <legend className="px-1 font-semibold">Flyer for “{target.title}”</legend>
@@ -900,7 +1024,7 @@ export default function CreateEvent() {
           ))}
         </fieldset>
       )}
-      <Stepper current={step} first={importId ? 'Import' : 'Upload'} />
+      {step < 4 && <Stepper current={step} first={importId ? 'Import' : 'Upload'} />}
 
       <input
         ref={libraryRef}
@@ -1122,49 +1246,217 @@ export default function CreateEvent() {
         </div>
       )}
 
-      {step === 4 && (
-        <div className="space-y-6 pb-24">
-          {importCtx && <ImportSourceBanner source={importCtx.source} />}
-          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="w-full max-h-64 object-contain rounded-control" />}
-          <div className="bg-surface rounded-card p-5 space-y-2 text-sm">
-            <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
-            <p>
-              <span className="text-gray-400">Date:</span>{' '}
-              {/* Same text and style as the event card's date line (EventSlide -> cardDateLine), so the review reads like the card. */}
-              <span className="font-bold uppercase tracking-wide" data-testid="review-date">{cardDateLine({ ...eff, event_dates: datesList(form.dates) }) || '—'}</span>{' '}
-              <DateBadge meta={dateMeta} />
-              {dateMeta?.raw_date_text && <span className="block text-xs text-gray-400">Flyer says: {dateMeta.raw_date_text}</span>}
-            </p>
-            <ReviewFlagsBanner compact />
-            <DupNotice hits={dupHits} date={eff.event_date} />
-            {importCtx && fpState === 'unchecked' && (
-              <p className="text-xs text-gray-400" role="status" data-testid="fp-unchecked">Couldn’t check for duplicates. You can still publish.</p>
+      {step === 4 && (() => {
+        const dateEv = { ...eff, event_dates: datesList(form.dates), event_tz: dateMeta?.tz || undefined }
+        const dateText = cardDateLine(dateEv)
+        const repeat = recurrenceFromText(dateMeta?.raw_date_text) || (typeof dateMeta?.recurring === 'string' ? recurrenceFromText(dateMeta.recurring, { loose: true }) : '')
+        const tixErrors = ticketProblems({ ticket_url: form.ticket_url, tiers, tix })
+        const tv = ticketsRowValue({ ticket_url: form.ticket_url, tiers, tix })
+        const venueSel = selections.venue?.choice
+        const venueTag = !selections.venue ? '' : venueSel === '' ? 'pick' : /^[0-9a-f-]{36}$/i.test(String(venueSel || '')) ? 'saved' : 'new'
+        const people = [...entertainers, ...hosts].map(personName).filter(Boolean)
+        const peopleNeedPick = (selections.people || []).some(p => p.choice === '')
+        const row = (key) => ({ editing: editing === key, onOpen: () => openRow(key), onDone: closeRow, onCancel: cancelRow })
+        const ageDress = [form.age_restriction, form.dress_code].filter(Boolean).join(' · ')
+        return (
+          <div className="pb-28" data-testid="review">
+            {importCtx && <div className="mb-3"><ImportSourceBanner source={importCtx.source} /></div>}
+            {/* the flyer: about 42% of the screen height, never cropped; tap = full screen; the round button picks another flyer */}
+            {preview && (
+              <div className="relative mb-3 flex h-[42dvh] items-center justify-center overflow-hidden rounded-[1.4rem] bg-white/[0.035] ring-1 ring-white/10" data-testid="flyer-box">
+                <button type="button" onClick={() => setViewer(true)} aria-label="Flyer: view full screen" className="flex h-full w-full items-center justify-center" data-testid="flyer-open">
+                  <FlyerPreview src={preview} isVideo={previewIsVideo} className="max-h-full max-w-full object-contain" />
+                </button>
+                {!importId && (
+                  <button type="button" onClick={() => libraryRef.current?.click()} aria-label="Replace flyer" data-testid="replace-flyer"
+                    className={`${round} absolute bottom-2.5 right-2.5 h-11 w-11 bg-[#1c1c20]/85 text-brand ring-1 ring-white/15 backdrop-blur`}><ImageIcon width="20" height="20" /></button>
+                )}
+              </div>
             )}
-            {result && (
-              <SubmitResult key={JSON.stringify([result.action, result.kind, result.event_id])} result={result} busy={loading}
-                onChoose={chooseResult} onCancel={closeResult}
-                onOpen={(id) => { closeResult(); nav(`/?focus=${encodeURIComponent(id)}`) }}
-                onReread={(id) => { closeResult(); nav(`/me/events?reread=${encodeURIComponent(id)}`) }} />
-            )}
-            <p><span className="text-gray-400">Venue:</span> {form.venue || '—'}</p>
-            <p><span className="text-gray-400">Address:</span> {form.venue_address || '—'}</p>
-            <SeriesControl match={seriesMatch} choice={seriesChoice} onChoice={setSeriesChoice} eventDate={eff.event_date} venue={form.venue} />
-            {(form.city || form.state) && <p><span className="text-gray-400">City:</span> {[form.city, form.state].filter(Boolean).join(', ') || '—'}</p>}
-            <p><span className="text-gray-400">Tiers:</span> {cleanTiers(tiers).map(formatTier).join(', ') || 'none printed'}</p>
-            {form.ticket_url && <p><span className="text-gray-400">Tickets:</span> {form.ticket_url}</p>}
-            {ticketsReviewLine({ ticket_url: form.ticket_url, tix }) && <p><span className="text-gray-400">Booking:</span> {ticketsReviewLine({ ticket_url: form.ticket_url, tix })}</p>}
-            {peopleLines}
-          </div>
-          {importCtx && <ImportSourcePanel source={importCtx.source} />}
-          {error && !result && (
-            <div role="alert" data-testid="publish-error" className="flex items-center gap-3 rounded-2xl px-4 py-3 text-sm" style={GOLD_GLASS_INLINE}>
-              <WarnIcon />
-              <span className="min-w-0 flex-1">{error}</span>
-              <button type="button" onClick={() => setError('')} aria-label="Dismiss" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#f6ecd0]/80"><CloseIcon width="16" height="16" /></button>
+            {reusedRead && <p className="mb-2 text-gray-400 text-xs" data-testid="reused-read">Reused the earlier read of this flyer, so there was no new AI read.</p>}
+
+            <div className="divide-y divide-white/[0.07] overflow-hidden rounded-[1.4rem] bg-white/[0.045] ring-1 ring-white/10 backdrop-blur-xl" data-testid="review-rows">
+              <ReviewRow icon={UserIcon} name="Promoter" testid="row-promoter" low={lowConf('promoters')} {...row('promoter')}
+                view={form.promoter ? <span className="block truncate text-[15px] text-white">{form.promoter}</span> : <span className="block text-[15px] text-white/35">—</span>}
+                edit={<input value={form.promoter} onChange={e => updateField('promoter', e.target.value)} aria-label="Promoter" placeholder="Promoter" className={reviewInput} autoFocus />} />
+
+              <ReviewRow icon={TagIcon} name="Title" testid="row-title" low={lowConf('title')} problem={missing.title || ''} {...row('title')}
+                view={<span className={`block font-display text-[19px] font-bold uppercase leading-tight tracking-wide ${form.title ? 'text-white' : 'text-white/35'}`} data-testid="review-title">{form.title || '—'}</span>}
+                edit={<input value={form.title} onChange={e => updateField('title', e.target.value)} aria-label="Title" placeholder="Event title" aria-invalid={missing.title ? 'true' : undefined} className={reviewInput} autoFocus />} />
+
+              <ReviewRow icon={CalendarIcon} name="Date" testid="row-date" low={dateNeedsCheck} problem={missing.event_date || ''} {...row('date')}
+                view={<>
+                  <span className={`flex flex-wrap items-center gap-y-0.5 text-[15px] font-bold uppercase tracking-wide ${dateText ? TONE[proximityTone(dateEv)] : 'text-white/35'}`} data-testid="review-date">
+                    {dateText ? dateText.split(' · ').map((part, i) => <span key={i} className="whitespace-nowrap">{i ? '\u00a0·\u00a0' : ''}{part}</span>) : '—'}
+                  </span>
+                  {repeat && <RecurrenceChip label={repeat} className="mt-1" testid="review-recurrence" />}
+                  {dateNeedsCheck && dateMeta?.raw_date_text && <span className="mt-1 block text-xs text-gray-400">Flyer says: {dateMeta.raw_date_text}</span>}
+                </>}
+                edit={<div className="space-y-2">
+                  {form.dates.length >= 2 ? (
+                    <DateRowsEditor rows={form.dates} flag={dateNeedsCheck} error={missing.event_date}
+                      onChange={(i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))}
+                      onAdd={() => setForm(f => addDateRow(f))} onRemove={i => setForm(f => removeDateRow(f, i))} />
+                  ) : (
+                    <>
+                      <input type="date" value={form.event_date} onChange={e => updateField('event_date', e.target.value)} aria-label="Date" aria-invalid={missing.event_date ? 'true' : undefined} className={reviewInput} data-testid="edit-date" />
+                      <input type="time" value={form.start_time} onChange={e => updateField('start_time', e.target.value)} aria-label="Start time" className={reviewInput} />
+                      <input type="time" value={form.end_time} onChange={e => updateField('end_time', e.target.value)} aria-label="End time" className={reviewInput} />
+                      {form.end_date && <input type="date" value={form.end_date} onChange={e => updateField('end_date', e.target.value)} aria-label="Last date" className={reviewInput} />}
+                      <button type="button" onClick={() => setForm(f => addDateRow(f))} aria-label="The flyer prints more than one date" className="inline-flex min-h-[40px] items-center gap-1.5 px-1 text-[13px] text-white/50" data-testid="add-dates"><PlusIcon width="14" height="14" /><CalendarIcon width="14" height="14" /></button>
+                    </>
+                  )}
+                  {dateMeta && (dateMeta.raw_date_text || dateMeta.tz) && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
+                      {dateMeta.raw_date_text && <span>Flyer says: <span className="text-gray-200">{dateMeta.raw_date_text}</span></span>}
+                      <DateBadge meta={dateMeta} />
+                      {dateMeta.tz && dateMeta.tz_source !== 'geocoded' && dateMeta.tz_source !== 'provided' && <span className="text-amber-400">Time zone: {dateMeta.tz} (estimated)</span>}
+                    </div>
+                  )}
+                </div>} />
+
+              <ReviewRow icon={MapPinIcon} name="Venue" testid="row-venue" low={lowConf('venue') || lowConf('address')} problem={missing.venue || (venueTag === 'pick' ? 'Pick a match' : '')} {...row('venue')}
+                view={<>
+                  <span className="flex items-center gap-2">
+                    <span className={`truncate text-[15px] font-semibold ${form.venue ? 'text-white' : 'text-white/35'}`}>{form.venue || '—'}</span>
+                    {venueTag === 'saved' && <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-brand/15 px-2 text-[11px] text-brand" data-testid="venue-tag"><CheckIcon width="11" height="11" />Saved</span>}
+                    {venueTag === 'new' && <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 text-[11px] text-white/70" data-testid="venue-tag"><PlusIcon width="11" height="11" />New</span>}
+                  </span>
+                  {(form.venue_address || form.city || form.state) && <span className="block truncate text-[13px] text-white/55">{[form.venue_address, [form.city, form.state].filter(Boolean).join(', ')].filter(Boolean).join(', ')}</span>}
+                </>}
+                edit={<div className="space-y-2">
+                  <input value={form.venue} onChange={e => updateField('venue', e.target.value)} aria-label="Venue name" placeholder="Venue name" aria-invalid={missing.venue ? 'true' : undefined} className={reviewInput} autoFocus />
+                  <input value={form.venue_address} onChange={e => updateField('venue_address', e.target.value)} aria-label="Street address" placeholder="Street address" className={reviewInput} />
+                  <div className="grid grid-cols-[1fr_5rem] gap-2">
+                    <input value={form.city} onChange={e => updateField('city', e.target.value)} aria-label="City" placeholder="City" className={reviewInput} />
+                    <input value={form.state} onChange={e => updateField('state', e.target.value)} aria-label="State" placeholder="State" className={reviewInput} />
+                  </div>
+                  <MatchPanel status={matchStatus} selections={{ venue: selections.venue, people: [] }} venueLabel={form.venue || form.venue_address} onVenue={setVenueSel} onPerson={() => {}} />
+                </div>} />
+
+              <ReviewRow icon={TicketIcon} name={tv.kind === 'empty' ? 'Tickets: add RSVP or tickets' : 'Tickets'} testid="row-tickets" sheet onOpen={() => { closeRow(); setSheet('tickets') }}
+                low={lowConf('ticket_url') || lowConf('ticket_pricing_tiers')} problem={Object.values(tixErrors)[0] || ''}
+                view={tv.kind === 'empty'
+                  ? <span className={`${round} h-10 w-10 border border-dashed border-brand/60 text-brand`} aria-hidden="true"><PlusIcon width="20" height="20" /></span>
+                  : tv.kind === 'link'
+                    ? <span className="flex items-center gap-2 text-[15px]" data-testid="tickets-value">
+                        <span className="flex min-w-0 items-center gap-1.5 text-brand"><LinkIcon width="15" height="15" className="shrink-0" /><span className="truncate underline decoration-brand/40 underline-offset-2">{tv.main}</span></span>
+                        {tv.extra && <span className="shrink-0 text-white/55">· {tv.extra}</span>}
+                      </span>
+                    : <span className="flex items-center gap-2 whitespace-nowrap text-[15px] text-white" data-testid="tickets-value">
+                        <span className="shrink-0">{tv.main}</span>
+                        {tv.extra && <span className="min-w-0 truncate text-white/55">· {tv.extra}</span>}
+                      </span>} />
+
+              <ReviewRow icon={MusicIcon} name="Entertainers" testid="row-entertainers" sheet onOpen={() => { closeRow(); setSheet('people') }}
+                low={lowConf('entertainers')} problem={peopleNeedPick ? 'Pick a match' : ''}
+                view={people.length
+                  ? <span className="block truncate text-[15px] text-white">{people.join(', ')}</span>
+                  : <span className={`${round} h-10 w-10 border border-dashed border-white/25 text-white/60`} aria-hidden="true"><PlusIcon width="20" height="20" /></span>} />
+
+              <ReviewRow icon={NoteIcon} name="Description" testid="row-description" sheet onOpen={() => { closeRow(); setSheet('description') }}
+                view={form.description || ageDress
+                  ? <>
+                      {form.description && <span className="block truncate text-[15px] text-white">{form.description}</span>}
+                      {ageDress && <span className="block truncate text-[13px] text-white/55">{ageDress}</span>}
+                    </>
+                  : <span className={`${round} h-10 w-10 border border-dashed border-white/25 text-white/60`} aria-hidden="true"><PlusIcon width="20" height="20" /></span>} />
             </div>
+
+            {/* + promo media: extra pictures / videos, attached to the event right after it is posted */}
+            <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1" data-testid="promo-strip">
+              {promo.map((x, i) => (
+                <div key={x.url} className="relative h-16 w-14 shrink-0 overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/10" data-testid="promo-thumb">
+                  {x.isVideo ? <video src={x.url} muted playsInline className="h-full w-full object-cover" /> : <img src={x.url} alt="" className="h-full w-full object-cover" />}
+                  <button type="button" onClick={() => removePromo(i)} aria-label={`Remove ${x.file.name}`} className={`${round} absolute right-0.5 top-0.5 h-6 w-6 bg-black/70 text-white`}><CloseIcon width="12" height="12" /></button>
+                </div>
+              ))}
+              {promo.length < PROMO_MAX && (
+                <button type="button" onClick={() => promoRef.current?.click()} aria-label="Add promo media" data-testid="promo-add"
+                  className="inline-flex h-16 shrink-0 items-center gap-1.5 rounded-xl border border-dashed border-brand/50 px-3.5 text-[14px] text-brand">
+                  <PlusIcon width="18" height="18" /><ImageIcon width="18" height="18" />{promo.length === 0 && <span>Promo</span>}
+                </button>
+              )}
+              <input ref={promoRef} type="file" accept={FLYER_ACCEPT} multiple className="sr-only" onChange={onPromoFiles} data-testid="promo-input" />
+            </div>
+
+            {/* notices under the rows */}
+            <div className="mt-3 space-y-2 text-sm">
+              <ReviewFlagsBanner compact />
+              <DupNotice hits={dupHits} date={eff.event_date} />
+              {importCtx && fpState === 'unchecked' && (
+                <p className="text-xs text-gray-400" role="status" data-testid="fp-unchecked">Couldn’t check for duplicates. You can still publish.</p>
+              )}
+              <SeriesControl match={seriesMatch} choice={seriesChoice} onChoice={setSeriesChoice} eventDate={eff.event_date} venue={form.venue} />
+              {result && (
+                <SubmitResult key={JSON.stringify([result.action, result.kind, result.event_id])} result={result} busy={loading}
+                  onChoose={chooseResult} onCancel={closeResult}
+                  onOpen={(id) => { closeResult(); nav(`/?focus=${encodeURIComponent(id)}`) }}
+                  onReread={(id) => { closeResult(); nav(`/me/events?reread=${encodeURIComponent(id)}`) }} />
+              )}
+              {importCtx && <ImportSourcePanel source={importCtx.source} />}
+              {error && !result && (
+                <div role="alert" data-testid="publish-error" className="flex items-center gap-3 rounded-2xl px-4 py-3 text-sm" style={GOLD_GLASS_INLINE}>
+                  <WarnIcon />
+                  <span className="min-w-0 flex-1">{error}</span>
+                  <button type="button" onClick={() => setError('')} aria-label="Dismiss" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#f6ecd0]/80"><CloseIcon width="16" height="16" /></button>
+                </div>
+              )}
+            </div>
+
+            {!sheet && (
+              <FloatingActions aboveTabbar label={loading ? 'Publishing…' : 'Confirm & Publish'} onClick={publish} busy={loading} testid="create-publish"
+                back={{ label: 'Back', icon: BackIcon, onClick: () => { setEditing(''); if (importId) nav('/import'); else setStep(1) }, testid: 'create-back' }} />
+            )}
+
+            {sheet === 'tickets' && (
+              <TallSheet title="Tickets" icon={TicketIcon} onClose={() => setSheet('')} peek={preview} peekIsVideo={previewIsVideo} testid="sheet-tickets">
+                <ReviewTickets ticketUrl={form.ticket_url} setTicketUrl={v => updateField('ticket_url', v)} tiers={tiers} setTiers={setTiers} tix={tix} setTix={setTix}
+                  errors={tixErrors} priceRaw={dateMeta?.ticket_price_raw} tableInfo={dateMeta?.table_reservation_info} />
+              </TallSheet>
+            )}
+            {sheet === 'people' && (
+              <TallSheet title="Entertainers" icon={MusicIcon} onClose={() => setSheet('')} peek={preview} peekIsVideo={previewIsVideo} testid="sheet-entertainers">
+                <ReviewPeople lists={{ entertainers, hosts, sponsors }} onAdd={addPerson} onRemove={removePerson} suggestions={suggestions} igTags={igTags} genreTags={genreTags}
+                  matchPanel={<MatchPanel status={matchStatus} selections={{ venue: null, people: selections.people }} onVenue={() => {}} onPerson={setPersonSel} />} />
+              </TallSheet>
+            )}
+            {sheet === 'description' && (
+              <TallSheet title="Description" icon={NoteIcon} onClose={() => setSheet('')} peek={preview} peekIsVideo={previewIsVideo} testid="sheet-description">
+                <div className="space-y-3">
+                  <textarea value={form.description} onChange={e => updateField('description', e.target.value)} rows={6} aria-label="Description" placeholder="Description" className={`${reviewInput} py-3 leading-relaxed`} data-testid="edit-description" />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input value={form.age_restriction} onChange={e => updateField('age_restriction', e.target.value)} aria-label="Age" placeholder="Age (21+)" className={reviewInput} data-testid="edit-age" />
+                    <input value={form.dress_code} onChange={e => updateField('dress_code', e.target.value)} aria-label="Dress code" placeholder="Dress code" className={reviewInput} data-testid="edit-dress" />
+                  </div>
+                </div>
+              </TallSheet>
+            )}
+            {viewer && preview && (
+              <MediaViewer ev={{ title: form.title, flyer_url: previewIsVideo ? null : preview, flyer_media_url: previewIsVideo ? preview : null, flyer_media_type: previewIsVideo ? 'video' : 'image' }} onClose={() => setViewer(false)} />
+            )}
+          </div>
+        )
+      })()}
+
+      {step === 5 && done && (
+        <div className="flex flex-col items-center pb-28 pt-6 text-center" data-testid="create-success">
+          <span className={`${round} h-20 w-20 bg-brand text-brand-fg shadow-[0_10px_30px_rgb(0_0_0/0.45)]`} aria-hidden="true"><CheckIcon width="40" height="40" /></span>
+          <h2 className="mt-4 text-xl font-bold text-white" data-testid="success-title">{done.waiting ? 'Waiting for approval' : 'Posted'}</h2>
+          {done.title && <p className="mt-1 max-w-xs truncate font-display text-lg font-semibold uppercase tracking-wide text-white/80">{done.title}</p>}
+          {preview && <FlyerPreview src={preview} isVideo={previewIsVideo} className="mt-4 max-h-[30dvh] max-w-[70%] rounded-2xl object-contain ring-1 ring-white/10" />}
+          {done.promo && (
+            <p className="mt-3 inline-flex items-center gap-1.5 text-sm text-gray-400" role="status" data-testid="promo-status">
+              <ImageIcon width="15" height="15" />
+              {done.promo === 'busy' ? <span className="animate-pulse">Adding promo media…</span> : <span>{promoSummary(done.promo) || 'Promo media done'}</span>}
+            </p>
           )}
-          <FloatingActions aboveTabbar label={loading ? 'Publishing…' : 'Confirm & Publish'} onClick={publish} busy={loading} testid="create-publish"
-            back={{ label: 'Edit', icon: PencilIcon, onClick: () => setStep(3), testid: 'create-edit' }} />
+          <div className="mt-6 grid w-full max-w-xs grid-cols-2 gap-3">
+            <button type="button" onClick={() => nav(done.waiting ? '/me/events' : `/?focus=${encodeURIComponent(done.eventId)}`)} aria-label="View the event" data-testid="success-view"
+              className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-white/10 text-[15px] font-semibold text-white ring-1 ring-white/15"><EyeIcon width="20" height="20" />View</button>
+            <button type="button" onClick={() => nav('/create', { state: { fresh: Date.now() } })} aria-label="Add another event" data-testid="success-another"
+              className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-brand text-[15px] font-bold text-brand-fg"><PlusIcon width="20" height="20" />Another</button>
+          </div>
         </div>
       )}
       <ContentFlagSheet sheet={flagSheet} onClose={closeFlagSheet} onAccept={async () => { await acceptRules(); setFlagSheet(null) }} />
