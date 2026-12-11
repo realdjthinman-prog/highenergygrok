@@ -4,6 +4,7 @@ import {
   type Geocoder,
   inferYear,
   detroitTodayRef,
+  firstDateInText,
   isValidDate,
   nominatimGeocoder,
   normalizeTime,
@@ -473,4 +474,77 @@ Deno.test("single date and plain range: no event_dates list; a range keeps its e
   assertEquals(range.endDate, "2026-12-13"); // the printed last date, not the morning after
   assertEquals(range.dateList, []);
   assertEquals(range.occurrences[0].localDate, "2026-12-11");
+});
+
+// ---- "December 13 and every Sunday": a printed first date next to a repeat phrase (Dec 13 2026 is a Sunday) ----
+// The 4:03 AM Dec 11 flyer: the model read the whole line as a recurring pattern and returned dates: [], so event_date came back "" and Publish was blocked.
+Deno.test("repro: dates [] + recurring 'December 13 and every Sunday' now gives Dec 13 2026 as the first date, recurrence kept as text", async () => {
+  const r = await processDateInfo(
+    { date_info: info({ raw_date_text: "DECEMBER 13 AND EVERY SUNDAY", dates: [], recurring: "December 13 and every Sunday", start_time: "21:00" }), address: "100 Main St", city: "Detroit", state: "MI" },
+    { refDate: REF },
+  );
+  assertEquals(r.occurrences.length, 1);
+  assertEquals(r.occurrences[0].localDate, "2026-12-13");
+  assertEquals(r.occurrences[0].startLocal.slice(11, 16), "21:00");
+  assertEquals(r.dateFromText, true);
+  assertEquals(r.needsReview, true);
+  assertEquals(r.recurring, "December 13 and every Sunday");
+  assertEquals(r.endDate ?? null, null); // one event, not weekly copies
+  assertEquals(r.dateList ?? [], []);
+  assert(r.warnings.some((w) => w.includes("read from the printed text")));
+});
+
+Deno.test("fallback: the date is taken from raw_date_text when the recurrence has none, and from the recurrence when raw text is empty", async () => {
+  const a = await processDateInfo({ date_info: info({ raw_date_text: "SUN DEC 13", dates: [], recurring: "every Sunday" }) }, { refDate: REF });
+  assertEquals(a.occurrences[0].localDate, "2026-12-13");
+  assertEquals(a.occurrences[0].yearMethod, "weekday");
+  const b = await processDateInfo({ date_info: info({ raw_date_text: null, dates: [], recurring: "Dec 13th & every Sunday after" }) }, { refDate: REF });
+  assertEquals(b.occurrences[0].localDate, "2026-12-13");
+});
+
+Deno.test("fallback: next occurrence in Detroit time (a printed Jan date rolls into next year; a printed year is kept)", async () => {
+  const jan = await processDateInfo({ date_info: info({ dates: [], recurring: "January 3 and every Sunday" }) }, { refDate: REF });
+  assertEquals(jan.occurrences[0].localDate, "2027-01-03");
+  const yr = await processDateInfo({ date_info: info({ dates: [], recurring: "Dec 13, 2026 and every Sunday" }) }, { refDate: REF });
+  assertEquals(yr.occurrences[0].localDate, "2026-12-13");
+  assertEquals(yr.occurrences[0].yearMethod, "explicit");
+});
+
+Deno.test("fallback does NOT invent a date for a pure pattern or when the model already listed dates", async () => {
+  for (const rec of ["every Friday", "Fridays", "first Saturday of the month", "every 1st Friday", "every other Sunday in December", "Thursdays from 9PM", "$5 before 10:30"]) {
+    const r = await processDateInfo({ date_info: info({ raw_date_text: rec, dates: [], recurring: rec }) }, { refDate: REF });
+    assertEquals(r.occurrences, [], rec);
+    assertEquals(r.dateFromText, undefined, rec);
+    assert(r.warnings.includes("Only a recurring pattern was found; no concrete dates."), rec);
+  }
+  // model gave a date: its date wins, the fallback never runs
+  const kept = await processDateInfo(
+    { date_info: info({ dates: [{ month: 12, day: 20, year: null, weekday: "SUN" }], raw_date_text: "Dec 13 and every Sunday", recurring: "and every Sunday" }) },
+    { refDate: REF },
+  );
+  assertEquals(kept.occurrences.map((o) => o.localDate), ["2026-12-20"]);
+  assertEquals(kept.dateFromText, undefined);
+});
+
+Deno.test("firstDateInText: the shapes a flyer prints", () => {
+  const ymdOf = (t: string) => { const d = firstDateInText(t); return d && `${d.month}/${d.day}/${d.year ?? ""}/${d.weekday ?? ""}`; };
+  assertEquals(ymdOf("December 13 and every Sunday"), "12/13//");
+  assertEquals(ymdOf("DEC 13TH"), "12/13//");
+  assertEquals(ymdOf("Dec. 13"), "12/13//");
+  assertEquals(ymdOf("Sunday, December 13th, 2026"), "12/13/2026/Sunday");
+  assertEquals(ymdOf("13 December"), "12/13//");
+  assertEquals(ymdOf("13th of Dec every Sunday"), "12/13//");
+  assertEquals(ymdOf("12/13 + every Sunday"), "12/13//");
+  assertEquals(ymdOf("13/12 every Sunday"), "12/13//", "a first number above 12 is the day");
+  assertEquals(ymdOf("Every Sunday starting 12.13"), "12/13//");
+  assertEquals(ymdOf("Fridays | Nov 6 | Nov 13"), "11/6//", "the first printed date");
+  assertEquals(ymdOf("Feb 29"), "2/29//");
+  assertEquals(firstDateInText("Feb 30"), null);
+  assertEquals(firstDateInText("every Sunday"), null);
+  assertEquals(firstDateInText("Sundays in December"), null);
+  assertEquals(firstDateInText("May the 4th"), null);
+  assertEquals(firstDateInText("doors 10:30, $5.00 before 11"), null);
+  assertEquals(firstDateInText("Dec 2026"), null);
+  assertEquals(firstDateInText(null), null);
+  assertEquals(firstDateInText(""), null);
 });
