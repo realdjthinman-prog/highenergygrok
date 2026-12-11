@@ -8,7 +8,7 @@ import { matches } from '../lib/searchMatch'
 import { eventTitle } from '../lib/text'
 import { cardDateLine } from '../lib/eventTime'
 import { sortSearchResults } from '../lib/searchSheetSort'
-import { openSearch, setQuery as setStoreQuery } from '../lib/eventSearch'
+import { openSearch, showResults, setQuery as setStoreQuery } from '../lib/eventSearch'
 import FlyerImage from './FlyerImage'
 
 // Search from any page but the events screen. A bottom sheet with a search field (focused at once) and result rows
@@ -45,7 +45,8 @@ export default function SearchSheet({ onClose }) {
   const shown = hits.slice(0, MAX_ROWS)
 
   const openEvent = (id) => { nav(`/?focus=${encodeURIComponent(id)}`) }
-  const seeAll = () => { setStoreQuery(q.trim()); openSearch(); nav('/') }
+  // Phones: the events screen opens with the results sheet; desktop: with its header search filtering the feed.
+  const seeAll = () => { setStoreQuery(q.trim()); if (window.matchMedia?.('(min-width: 768px)').matches) openSearch(); else showResults(); nav('/') }
 
   return createPortal(
     <>

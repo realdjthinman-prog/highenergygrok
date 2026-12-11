@@ -8,7 +8,10 @@ import { reserve, startCheckout } from '../lib/rsvpApi'
 import { eventTitle } from '../lib/text'
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { useSheetPresence } from '../lib/sheetPresence'
-import { TicketIcon, UserIcon, CloseIcon, CheckIcon, PlusIcon, CardIcon } from './Icons'
+import { TicketIcon, UserIcon, CloseIcon, CheckIcon, PlusIcon, CardIcon, CalendarCheckIcon } from './Icons'
+import { supabase } from '../lib/supabase'
+import { saveOnReserve } from '../lib/reserveCalendar'
+import { useSaved } from '../lib/savedStore'
 import QrCode from './QrCode'
 import SoldOutChip from './SoldOutChip'
 
@@ -29,6 +32,7 @@ export function TierLabel({ t, className = '' }) {
 //                 opens Stripe's own checkout page; Stripe sends the guest back to /ticket/:token, which waits for the payment.
 //   confirmation: QR, event name, date, tier, perk, guest count, fine print. Same content as /ticket/:token. + adds another ticket.
 export default function ReserveSheet({ ev, onClose, initialDone = null }) {
+  const inCal = useSaved().ids.has(ev?.id)
   useSheetPresence()   // body data-sheet-open / --sheet-top while this sheet is up (shared signal, src/lib/sheetPresence.js)
   const { user } = useAuth()
   const tickets = useMyTickets(user?.id)
@@ -83,6 +87,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
       const row = { token: out.token, name: out.name || name.trim(), party_size: out.party_size || party, ...snap, created_at: new Date().toISOString(), checked_in_at: null,
         event: { id: ev.id, title: ev.title, event_date: ev.event_date, end_date: ev.end_date, start_time: ev.start_time, end_time: ev.end_time, venue: ev.venue, status: ev.status, rsvp_perk: ev.rsvp_perk } }
       myTicketsStore.add(row)
+      saveOnReserve(supabase, ev.id)   // into My Calendar by default (user, 2026-12-11); a failure here never blocks the reservation
       setDone(row)
     } catch (err) {
       setError(reserveErrorText(err.code, err.message))
@@ -117,6 +122,8 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
               {done.tier_name && <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-sm font-semibold text-white" data-testid="confirmed-tier"><TicketIcon width="16" height="16" /><TierLabel t={done} /></span>}
               {perk && <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-sm font-semibold text-primary" data-testid="confirmed-perk"><TicketIcon width="16" height="16" />{perk}</span>}
               <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm font-semibold text-white/90" data-testid="confirmed-guests" aria-label={done.party_size === 1 ? '1 guest' : `${done.party_size} guests`}><UserIcon width="16" height="16" />{done.party_size}</span>
+              {/* Reserving put it in My Calendar on its own (no button, user 2026-12-11): this chip just says so. */}
+              {inCal && <span className="inline-flex items-center gap-1.5 rounded-full border border-[#7be0b4]/40 bg-[#7be0b4]/10 px-3 py-1 text-sm font-semibold text-[#7be0b4]" aria-label="Saved to My Calendar" data-testid="confirmed-calendar"><CalendarCheckIcon width="16" height="16" /><CheckIcon width="14" height="14" /></span>}
             </div>
             {done.tier_notes && <p className="mt-2 max-w-[18rem] text-xs leading-snug text-white/55" data-testid="confirmed-fineprint">{done.tier_notes}</p>}
             <button type="button" onClick={() => { setDone(null); setError('') }} aria-label="Add another ticket" data-testid="reserve-another"

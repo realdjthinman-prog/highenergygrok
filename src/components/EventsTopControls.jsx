@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import SearchSheet from './SearchSheet'
 import DateChips from './DateChips'
-import { closeSearch, openSearch, setQuery, useEventSearch } from '../lib/eventSearch'
+import { closeSearch, openSearch, setQuery, showResults, useEventSearch } from '../lib/eventSearch'
 import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon, UsersIcon, CalendarCheckIcon, PencilIcon } from './Icons'
 import { useAuth } from '../lib/auth'
 import { engineOn } from '../lib/ticketApi'
@@ -92,7 +92,7 @@ function SearchPanel({ onClosed }) {
   }, [close])
   return (
     <div role="search" data-testid="events-top-search" className={`top-drop top-drop-left top-drop-search ${closing ? 'is-closing' : ''}`}>
-      <form className="flex items-center gap-2 pl-3 pr-1" onSubmit={(e) => { e.preventDefault(); input.current?.blur() }}>
+      <form className="flex items-center gap-2 pl-3 pr-1" onSubmit={(e) => { e.preventDefault(); input.current?.blur(); if (query.trim()) showResults() }}>
         <SearchIcon width="18" height="18" className="shrink-0 text-white/60" />
         <input ref={input} type="search" enterKeyHint="search" value={query} onChange={(e) => setQuery(e.target.value)}
           placeholder="Events, venues, performers" aria-label="Search events, venues, performers"

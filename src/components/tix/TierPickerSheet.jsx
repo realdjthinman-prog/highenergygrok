@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import FloatSheet from '../FloatSheet'
 import { Stepper, GoldButton, GhostButton, evWhen } from './TixUi'
-import { TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon } from '../Icons'
+import { TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon, CalendarCheckIcon } from '../Icons'
+import { supabase } from '../../lib/supabase'
+import { saveOnReserve } from '../../lib/reserveCalendar'
+import { useSaved } from '../../lib/savedStore'
 import PartyRequest from './PartyRequest'
 import SoldOutChip from '../SoldOutChip'
 import { book, getQuote, getMine, ticketErrorText } from '../../lib/ticketApi'
@@ -48,6 +51,7 @@ function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = t
     return () => clearTimeout(t)
   }, [hasQr, auto])
   const chip = 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-semibold'
+  const inCal = useSaved().ids.has(ev?.id)
   return (
     <div className="flex flex-col items-center pb-1 pt-2 text-center" role="status" data-testid="reserved-confirmation">
       <span className={`flex items-center justify-center rounded-full bg-primary text-[#17120a] ${hasQr ? 'mb-2 h-9 w-9' : 'mb-3 h-12 w-12'}`} aria-hidden="true"><CheckIcon width={hasQr ? 20 : 26} height={hasQr ? 20 : 26} /></span>
@@ -56,6 +60,8 @@ function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = t
       <p className="mt-1 max-w-full break-words font-display text-[17px] font-semibold uppercase leading-tight text-primary" data-testid="reserved-event">{ev.title}</p>
       <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
         <span className={`${chip} border-white/15 bg-white/5 text-white/90`} aria-label={guests === 1 ? '1 guest' : `${guests} guests`} data-testid="reserved-guests"><UserIcon width="16" height="16" />{guests === 1 ? '1 guest' : `${guests} guests`}</span>
+        {/* Reserving put it in My Calendar on its own (no button, user 2026-12-11): this chip just says so. */}
+        {inCal && <span className={`${chip} border-[#7be0b4]/40 bg-[#7be0b4]/10 text-[#7be0b4]`} aria-label="Saved to My Calendar" data-testid="reserved-calendar"><CalendarCheckIcon width="16" height="16" /><CheckIcon width="14" height="14" /></span>}
         {doorNote && <span className={`${chip} border-primary/40 bg-primary/15 text-primary`} data-testid="reserved-door"><ClockIcon width="15" height="15" />{doorNote}</span>}
       </div>
       <div className={`flex w-full gap-2.5 ${hasQr ? 'mt-4' : 'mt-5'}`}>
@@ -135,6 +141,7 @@ export default function TierPickerSheet({ ev, onClose }) {
       if (mode === 'reserve') {
         // Reserve: the confirmation shows in this sheet, over the event (like the earlier reserve sheet); closing it leaves the guest on the event.
         // The reservation stays in My Tickets.
+        saveOnReserve(supabase, ev.id)   // into My Calendar by default (user, 2026-12-11); never blocks the confirmation
         setConfirmed({ guests: count, doorNote: door && cart.net > 0 ? `${usd(cart.net)} at the door` : '', seat: out.seats?.[0] || null, path: out.ticket_path || '' })
         setBusy('')
         return

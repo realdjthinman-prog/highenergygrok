@@ -614,3 +614,30 @@
    bounce carried the flyer past the top and sprang it back, which read as a jump ("when I scroll all the way up, the
    flyer jumps"). Pull-to-refresh is our own touch handler (it calls preventDefault), so it still works. */
 .card-scroll { overscroll-behavior: none; }
+/* Events-screen search results (phones): taller than the other pages' search sheet, the list scrolls inside it. */
+.results-sheet { height: min(78dvh, calc(100dvh - 24px - env(safe-area-inset-top))); max-height: none; bottom: calc(10px + env(safe-area-inset-bottom)); }
+
+/* Phones, events screen (user, 2026-12-11): the top row (search, date-group label + arrows, menu) is one slim slice, ~36px,
+   so the flyer gets the height. The buttons show ~32px; their hit areas stay 44px (the button box). The flyer tucks a little
+   under the row and its top is blurred into the row's bottom (a masked backdrop blur + a fade to the page background).
+   Desktop keeps its sizes. */
+@media (max-width: 767px) {
+  .sticky-day { padding-top: 0; background: linear-gradient(to bottom, rgb(0 0 0 / 0.55) 0%, rgb(0 0 0 / 0.35) 60%, rgb(0 0 0 / 0) 100%); }
+  .sticky-day-row { height: 36px; }
+  .sticky-heading-arrow { width: 40px; height: 36px; }
+  .events-top-controls:not(.page-top-controls) { top: -4px; }
+  .events-top-controls:not(.page-top-controls) .glass-btn > .glass-round { width: 32px; height: 32px; }
+  .card-scroll::before {
+    content: '';
+    position: absolute;
+    left: 0; right: 0; top: 0;
+    height: 58px;
+    z-index: 20;
+    pointer-events: none;
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    background: linear-gradient(to bottom, hsl(var(--background)) 0%, hsl(var(--background) / 0.85) 48%, hsl(var(--background) / 0) 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 52%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 52%, transparent 100%);
+  }
+}
