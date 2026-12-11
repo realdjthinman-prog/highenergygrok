@@ -1,15 +1,16 @@
 // Event ideas stage 3: proposed flyer (prompt builder, style picker values, image API errors, /api/admin/ideas?action=flyer).
 // Run: node scripts/ideaFlyer.test.mjs
+import fs from "node:fs"
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import { buildFlyerPrompt, flyerText, flyerDate, makeImageGen, flyerKey, FlyerError, imageModel, mergeStyles, loadRefImages, refHosts } from '../api/_lib/ideaFlyer.js'
 import handler, { parseFlyerBody } from '../api/admin/ideas.js'
-import { pickVariation, treatmentPool, themeImagery, buildPartyPrompt, titleMatches, editDistance, TITLE_TREATMENTS } from '../api/_lib/ideaFlyer.js'
+import { pickVariation, treatmentPool, themeImagery, buildPartyPrompt, titleMatches, editDistance, TITLE_TREATMENTS, DIRECTIONS, directionKeys, pickDirection } from '../api/_lib/ideaFlyer.js'
 import { renderDetails, DETAIL_VARIANTS } from '../api/_lib/flyerDetails.js'
 import { pickScheme, paletteLines, paletteDrift, HARMONIES, hueGap, rgbToHsl } from '../api/_lib/flyerPalette.js'
 const hueOf = (hex) => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255); const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360 }
 import { styleOptions, defaultStyle, parseStyle, PRESET_KEYS, FLYER_TEXT_MODES, DEFAULT_TEXT_MODE } from '../src/lib/ideaFlyerStyles.js'
-import { flyerErrorText, refsNote, sourceCredits, paletteSwatches, paletteTitle } from '../src/lib/eventIdeas.js'
+import { flyerErrorText, refsNote, sourceCredits, paletteSwatches, paletteGroups, recentDirections, rememberDirection, directionLine, paletteTitle } from '../src/lib/eventIdeas.js'
 import { isOwnUploadKey } from '../src/lib/mediaKeys.js'
 
 const u = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -62,8 +63,8 @@ assert.deepEqual(parseStyle(`ref:${REF.toUpperCase()}`), { ref: REF }); assert.d
 assert.equal(parseStyle('preset:evil'), null); assert.equal(parseStyle('ref:123'), null); assert.equal(parseStyle(''), null)
 
 // ---- body validation
-assert.deepEqual(parseFlyerBody({ id: IDEA }), { id: IDEA, style: null, text: 'party', format: 'portrait', note: '', photos: false, palette: 'auto' })
-assert.deepEqual(parseFlyerBody({ id: IDEA.toUpperCase(), style: 'preset:retro', text: 'artwork', format: 'story' }), { id: IDEA, style: { preset: 'retro' }, text: 'artwork', format: 'story', note: '', photos: false, palette: 'auto' })
+assert.deepEqual(parseFlyerBody({ id: IDEA }), { id: IDEA, style: null, text: 'party', format: 'portrait', note: '', photos: false, palette: 'auto', avoid: [] })
+assert.deepEqual(parseFlyerBody({ id: IDEA.toUpperCase(), style: 'preset:retro', text: 'artwork', format: 'story' }), { id: IDEA, style: { preset: 'retro' }, text: 'artwork', format: 'story', note: '', photos: false, palette: 'auto', avoid: [] })
 for (const bad of [null, {}, { id: 'x' }, { id: IDEA, text: 'big' }, { id: IDEA, format: '4:5' }, { id: IDEA, style: 'preset:evil' }, { id: IDEA, style: 'https://x' }]) {
   assert.throws(() => parseFlyerBody(bad), (e) => e.status === 400 && e.code === 'validation', JSON.stringify(bad))
 }
@@ -324,13 +325,13 @@ r = await callAll({ image: async (a) => { prompts.push(a.prompt); return { buf: 
 assert.equal(prompts.length, 2); assert.match(prompts[1], /RETRY: the previous attempt had neon glow/); assert.equal(r.body.checks.retried, true); assert.equal(r.body.checks.glowy, false)
 // no time left for a retry -> keep the first result, say it was glowy
 prompts = []; let t = 1765000000000
-r = await callAll({ now: () => (t += 9000), image: async (a) => { prompts.push(a.prompt); return { buf: NEON, model: a.model } } })
+r = await callAll({ now: () => (t += 30000), image: async (a) => { prompts.push(a.prompt); return { buf: NEON, model: a.model } } })
 assert.equal(r.status, 200); assert.equal(prompts.length, 1); assert.equal(r.body.checks.glowy, true); assert.equal(r.body.checks.retried, false)
 // a broken lettering step keeps the art and reports it (no lost run)
 r = await callAll({ image: async (a) => ({ buf: Buffer.from(await sharp({ create: { width: 2, height: 2, channels: 3, background: '#222' } }).jpeg().toBuffer()), model: a.model }) })
 assert.equal(r.status, 200); assert.ok(r.body.overlay?.layout || r.body.overlay?.error)
 // the image timeout follows the remaining budget
-assert.ok(okImage.last.timeoutMs <= 42000)
+assert.ok(okImage.last.timeoutMs <= 80000)
 
 // ---- round 3: "Party title" (default): AI letters the title only, our fonts set the details; canvas first; variation; spelling guard
 r = await callAll({ body: { id: IDEA } })
@@ -338,7 +339,7 @@ assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.text, '
 assert.deepEqual(r.body.refs, { mode: 'images', sent: 3, total: 3, photos: 0, posters: 0, canvas: true })
 assert.equal(okImage.last.images.length, 4, 'blank canvas + 3 references (5 max)')
 const dims = await Promise.all(okImage.last.images.map(d => sharp(Buffer.from(d.split(',')[1], 'base64')).metadata().then(m => `${m.width}x${m.height}`)))
-assert.equal(dims[0], '864x1152', 'image 1 is the blank canvas at the flyer shape'); assert.ok(dims.slice(1).every(d => d.startsWith('512x')), 'references shrunk to a mood board')
+assert.equal(dims[0], '864x1152', 'image 1 is the blank canvas at the flyer shape'); assert.ok(dims.slice(1).every(d => d.startsWith('384x')), 'references shrunk to a small mood board (384px)')
 const pp = okImage.last.prompt
 assert.match(pp, /Image 1: an EMPTY dark canvas/); assert.match(pp, /Images 2–4: past High Energy flyers, a MOOD BOARD only/); assert.match(pp, /Do NOT keep or reproduce their composition, layout, objects, characters/)
 assert.match(pp, /Letter exactly this title, spelled letter for letter: "Soca Sunrise Fete"/); assert.match(pp, /NO OTHER TEXT anywhere/); assert.match(pp, /LOWER 30%/)
@@ -377,7 +378,7 @@ grokCalls = []
 r = await callAll({ body: { id: IDEA, text: 'full' }, grok: grokSays('Soca Sunrise Fete') }); assert.equal(grokCalls.length, 1); assert.equal(r.body.checks.title.ok, true)
 // no time for a retry -> keep it and report the misspelling
 grokCalls = []; prompts = []; t = 1765000000000
-r = await callAll({ body: { id: IDEA }, now: () => (t += 6000), grok: grokSays('Soca Sunrice'), image: async (a) => { prompts.push(a.prompt); return { buf: png, model: a.model } } })
+r = await callAll({ body: { id: IDEA }, now: () => (t += 30000), grok: grokSays('Soca Sunrice'), image: async (a) => { prompts.push(a.prompt); return { buf: png, model: a.model } } })
 assert.equal(prompts.length, 1); assert.equal(r.body.checks.title?.ok ?? false, false)
 assert.ok(titleMatches('Sexy vs Ugly Sweater Partay', 'SEXY VS. UGLY SWEATER PARTAY!')); assert.ok(!titleMatches('Sexy vs Ugly Sweater Partay', 'Sexy vs Ugly Sweatr Partey'))
 assert.equal(editDistance('kitten', 'sitting'), 3)
@@ -398,7 +399,8 @@ assert.equal((await renderDetails(partyArt, {}, {})).width, 864, 'nothing to set
 // ---- round 4: one planned colour scheme per generation, calmer background, palette drift retry
 const refStyle4 = { refs: [{ style: { palette: ['#C8102E', '#FFD700', '#0B6E4F', '#111111'] } }, { style: { palette: ['#7B2CBF', '#00E5FF', '#111111'] } }] }
 const sw = pickScheme(sweater, refStyle4, { run: 0 })
-assert.equal(sw.colors.length, 6); assert.deepEqual(sw.colors.map(c => c.role), ['background', 'support 1', 'support 2', 'accent', 'light neutral', 'dark neutral'])
+assert.equal(sw.colors.length, 8); assert.deepEqual(sw.colors.map(c => c.role), ['background', 'support 1', 'support 2', 'support 3', 'support 4', 'accent', 'light neutral', 'dark neutral'])
+assert.equal(sw.secondary.colors.length, 8); assert.equal(sw.schemes.length, 2); assert.equal(sw.secondary.support.length, 4, 'round 5: two schemes, 4 supporting colours + 1 accent each')
 assert.ok(sw.colors.every(c => /^#[0-9A-F]{6}$/.test(c.hex))); assert.ok(HARMONIES.includes(sw.harmony))
 assert.ok(rgbToHsl(sw.bg.rgb).l < 0.2, 'dominant background is deep'); assert.ok(rgbToHsl(sw.accent.rgb).l > 0.5, 'accent is bright')
 assert.deepEqual(pickScheme(sweater, refStyle4, { run: 0 }).colors, sw.colors, 'deterministic per idea + run')
@@ -407,23 +409,24 @@ assert.ok(new Set(runs.map(x => x.bg.hex)).size >= 4, 'Regenerate changes the sc
 for (const x of runs) { for (const c of [x.bg, ...x.support, x.accent]) { const h = rgbToHsl(c.rgb).h; assert.ok(!(h >= 55 && h < 110), `no olive/acid yellow-green: ${c.hex}`) } }
 assert.equal(pickScheme(sweater, refStyle4, { run: 0, creative: true }).creative, true)
 assert.ok(hueGap(rgbToHsl(pickScheme(sweater, refStyle4, { run: 3, creative: true }).bg.rgb).h, 350) > 0)
-assert.ok(pickScheme(sweater, { preset: 'vibrant' }, { run: 1 }).colors.length === 6, 'presets get a scheme from the theme')
+assert.ok(pickScheme(sweater, { preset: 'vibrant' }, { run: 1 }).colors.length === 8, 'presets get a scheme from the theme')
 const pl = paletteLines(sw).join('\n')
-assert.match(pl, /use ONLY these colours/); for (const c of [sw.bg, sw.accent, ...sw.support]) assert.ok(pl.includes(c.hex))
+assert.match(pl, /TWO matching palettes/); assert.match(pl, /small natural variations in tone/); assert.ok(!/use ONLY these colours/.test(pl), 'round 5: softened'); for (const c of [sw.bg, sw.accent, ...sw.support, sw.secondary.bg, sw.secondary.accent, ...sw.secondary.support]) assert.ok(pl.includes(c.hex))
 // the prompt carries the scheme, the calm-background rules, and no outside colours from the refs
 const p4 = buildPartyPrompt(sweater, refStyle4, { variation: pickVariation(sweater, refStyle4, 0), refs: 2, canvas: true }).prompt
 assert.match(p4, /minimal, editorial, poster-like/); assert.match(p4, /Less is more/); assert.match(p4, /BANNED: string lights, fairy lights, bulbs, bells, baubles/)
 assert.match(p4, /stage beams or light rays crossing the frame/); assert.match(p4, /The ONE focal subject/); assert.match(p4, /NOT their colours/)
-assert.ok(!/Colour palette: #C8102E/.test(p4), 'the refs\' own palette line is replaced by the scheme'); assert.match(p4, /COLOUR SCHEME/)
+assert.ok(!/Colour palette: #C8102E/.test(p4), 'the refs\' own palette line is replaced by the scheme'); assert.match(p4, /PALETTE A/); assert.match(p4, /PALETTE B/)
 assert.ok(!/string lights, a decorated tree|ornaments hanging|stage light, spotlights/.test(p4))
 assert.ok(themeImagery(sweater).every(t => !/lights|ornament|bell/i.test(t.replace(/\(.*?\)/g, ''))), 'theme props are calm')
 // end to end: palette in the response + prompt, creative switch, details use the scheme (not sampled colours)
 r = await callAll({ body: { id: IDEA } })
-assert.equal(r.status, 200); assert.equal(r.body.palette.colors.length, 6); assert.ok(okImage.last.prompt.includes(r.body.palette.colors[0].hex)); assert.match(okImage.last.prompt, /use ONLY these colours/)
-assert.equal(r.body.overlay.colors.main.toUpperCase(), r.body.palette.colors.find(c => c.role === 'accent').hex, 'date bar = accent hex')
+assert.equal(r.status, 200); assert.equal(r.body.palette.colors.length, 8); assert.equal(r.body.palette.schemes.length, 2); assert.ok(okImage.last.prompt.includes(r.body.palette.colors[0].hex)); assert.ok(okImage.last.prompt.includes(r.body.palette.schemes[1].colors[0].hex)); assert.match(okImage.last.prompt, /TWO matching palettes/)
+assert.equal(r.body.overlay.colors.main.toUpperCase(), r.body.palette.schemes[1].colors.find(c => c.role === 'accent').hex, 'date bar = the title/details palette accent hex')
+assert.equal(r.body.overlay.colors.second.toUpperCase(), r.body.palette.schemes[0].colors.find(c => c.role === 'accent').hex, 'bullets = the art palette accent')
 r = await callAll({ body: { id: IDEA, palette: 'creative' } }); assert.equal(r.body.palette.creative, true); assert.match(r.body.palette.name, /bold/)
 assert.throws(() => parseFlyerBody({ id: IDEA, palette: 'x' }) && (() => { throw new Error('ok') })(), /ok/); assert.equal(parseFlyerBody({ id: IDEA, palette: 'x' }).palette, 'auto')
-r = await callAll({ body: { id: IDEA, text: 'overlay' } }); assert.match(okImage.last.prompt, /COLOUR SCHEME/, 'every mode gets the scheme')
+r = await callAll({ body: { id: IDEA, text: 'overlay' } }); assert.match(okImage.last.prompt, /TWO matching palettes/, 'every mode gets the schemes')
 // palette drift check: art in the scheme passes, a rainbow fails
 const hslRgbHex = (h) => { const c = 0.55, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = 0.05; const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x]; return [r + m, g + m, b + m].map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('') }
 const inScheme = await sharp({ create: { width: 300, height: 400, channels: 3, background: sw.bg.hex } }).composite([{ input: await sharp({ create: { width: 200, height: 160, channels: 3, background: sw.accent.hex } }).png().toBuffer(), top: 80, left: 50 }]).jpeg().toBuffer()
@@ -431,23 +434,83 @@ assert.equal((await paletteDrift(inScheme, sw)).drifted, false)
 const rainbowSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400">${['#00ff00', '#ff00ff', '#00aaff', '#ff3300', '#ffee00', '#8800ff'].map((c, i) => `<rect x="0" y="${i * 66}" width="300" height="66" fill="${c}"/>`).join('')}</svg>`
 const rainbow = await sharp(Buffer.from(rainbowSvg)).jpeg().toBuffer()
 const swGreen = pickScheme(sweater, { refs: [{ style: { palette: ['#C8102E'] } }] }, { run: 0 })
-assert.equal((await paletteDrift(rainbow, swGreen)).drifted, true)
-// drift -> one retry with the palette line, kept only when it improves
+assert.ok((await paletteDrift(rainbow, swGreen)).off > 0.25, 'a rainbow is still measured as far off (warning only)')
+// drift is now a WARNING only (round 5): off-scheme art is reported in the checks but never retried
 prompts = []
-// the first result is built from hues far from the scheme the prompt names; the retry result sits inside it
-r = await callAll({ body: { id: IDEA }, image: async (a) => {
-  prompts.push(a.prompt)
-  const hexes = [...a.prompt.split('COLOUR SCHEME')[1].matchAll(/#([0-9A-F]{6})/g)].map(m => '#' + m[1]).slice(0, 4)
-  const hs = hexes.map(h => rgbToHsl([1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)))).filter(c => c.s > 0.25).map(c => c.h)
-  const far = [0, 60, 120, 180, 240, 300].map(h => ({ h, gap: Math.min(...hs.map(x => hueGap(h, x))) })).sort((x, y) => y.gap - x.gap)[0].h
-  const offHex = '#' + hslRgbHex(far)
-  const buf = prompts.length === 1 ? await sharp({ create: { width: 300, height: 400, channels: 3, background: offHex } }).jpeg().toBuffer() : inScheme
-  return { buf, model: a.model }
-} })
-assert.equal(prompts.length, 2); assert.match(prompts[1], /RETRY: the previous attempt used colours outside the scheme/); assert.equal(r.body.checks.retry_reason, 'palette')
+{
+  const rbow = await sharp(Buffer.from(rainbowSvg)).jpeg().toBuffer()
+  r = await callAll({ body: { id: IDEA }, image: async (a) => { prompts.push(a.prompt); return { buf: rbow, model: a.model } } })
+  assert.equal(r.status, 200); assert.notEqual(r.body.checks.retry_reason, 'palette', 'no palette retry (a glow retry may still happen for neon art)'); assert.ok(r.body.checks.palette_off > 0.1, 'drift still reported')
+}
+// ---- round 5: the timeout. One flyer must finish inside the 120 s function limit (105 s budget), at most ONE retry, only with > 45% left
+{
+  // at most one retry even when BOTH the spelling and the glow are bad (title first, then done)
+  prompts = []; grokCalls = []
+  r = await callAll({ body: { id: IDEA }, grok: grokSays('Soca Sunrice', 'Soca Sunrice'), image: async (a) => { prompts.push(a.prompt); return { buf: NEON, model: a.model } } })
+  assert.equal(r.status, 200); assert.equal(prompts.length, 2, 'two image calls at most (1 + 1 retry)'); assert.equal(r.body.checks.retry_reason, 'title')
+  // a retry that fails or times out keeps the first picture (no lost run)
+  prompts = []
+  r = await callAll({ body: { id: IDEA }, image: async (a) => { prompts.push(a.prompt); if (prompts.length > 1) throw new FlyerError('image_timeout', 'slow'); return { buf: NEON, model: a.model } } })
+  assert.equal(r.status, 200); assert.equal(prompts.length, 2); assert.ok(r.body.url); assert.equal(r.body.saved, true)
+  // a very slow first image (90 s of the 105 s budget) -> no retry, no read-back, and the flyer is still made and saved
+  let clock = 1765000000000; prompts = []; grokCalls = []
+  r = await callAll({ body: { id: IDEA }, now: () => clock, grok: grokSays('Soca Sunrice'), image: async (a) => { prompts.push(a.prompt); clock += 90000; return { buf: NEON, model: a.model } } })
+  assert.equal(r.status, 200); assert.equal(prompts.length, 1, 'less than 45% of the budget left -> no retry'); assert.equal(grokCalls.length, 0, 'read-back skipped when time is short'); assert.equal(r.body.saved, true)
+  assert.equal(r.body.timing.budget_ms, 105000); assert.ok(r.body.timing.image_ms >= 90000)
+  // quick first image (10 s) with a bad title -> the one retry runs
+  clock = 1765000000000; prompts = []
+  r = await callAll({ body: { id: IDEA }, now: () => clock, grok: grokSays('Soca Sunrice', 'Soca Sunrise Fete'), image: async (a) => { prompts.push(a.prompt); clock += 10000; return { buf: png, model: a.model } } })
+  assert.equal(prompts.length, 2); assert.equal(r.body.checks.retried, true)
+  // each image call is capped (80 s) and never runs past the budget minus the 15 s margin
+  clock = 1765000000000; const caps = []
+  await callAll({ body: { id: IDEA }, now: () => clock, image: async (a) => { caps.push(a.timeoutMs); clock += 60000; return { buf: NEON, model: a.model } } })
+  assert.ok(caps.every(c => c <= 80000)); assert.ok(caps[0] <= 80000 && caps[0] >= 60000, String(caps[0]))
+  // fewer, smaller references: the canvas + at most 3 at 384 px (the idea has 3 refs; 'all' never sends more than 3 in party mode)
+  r = await callAll({ body: { id: IDEA } }); assert.ok(okImage.last.images.length <= 4)
+  // time reported
+  assert.ok(Number.isFinite(r.body.timing.setup_ms) && Number.isFinite(r.body.timing.image_ms) && Number.isFinite(r.body.timing.total_ms))
+}
+assert.match(flyerErrorText({ status: 0, code: 'client_timeout' }), /may still finish and be saved/)
+assert.match(flyerErrorText({ status: 504, code: 'error' }), /may still finish and be saved/)
+assert.match(flyerErrorText({ status: 504, code: 'image_timeout' }), /Nothing was lost/)
+assert.match(flyerErrorText({ status: 0, code: 'network' }), /may still have been saved/)
+const vj = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')); assert.equal(vj.functions['api/admin/ideas.js'].maxDuration, 120)
+// ---- round 5: art directions (several clearly different styles per idea, random, never the last two)
+{
+  assert.equal(DIRECTIONS.length, 8); assert.deepEqual(directionKeys(), ['minimal-editorial', 'swiss-geometric', 'riso-screenprint', 'duotone-silhouette', 'retro-70s-80s', 'cut-paper-collage', 'painterly-brush', 'black-one-colour'])
+  for (const d of DIRECTIONS) { assert.ok(d.label && d.words.length > 60 && d.bg.length > 30, d.key); assert.ok(!/string lights|fairy|bells|baubles|confetti|snow|bokeh|lens flare/i.test(d.words + d.bg), `${d.key} stays calm`) }
+  // avoids the last two, uses every direction over time, and a seeded rand is repeatable
+  let avoid = [], seen = new Set(), last = null; let seed = 7; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+  for (let i = 0; i < 60; i++) { const d = pickDirection(avoid, rnd); assert.ok(!avoid.slice(0, 2).includes(d.key), 'never repeats the last two'); seen.add(d.key); avoid = [d.key, ...avoid].slice(0, 2) }
+  assert.equal(seen.size, 8, 'all directions get used')
+  assert.equal(pickDirection(['swiss-geometric'], () => 0).key, 'minimal-editorial'); assert.equal(pickDirection(['minimal-editorial', 'swiss-geometric'], () => 0).key, 'riso-screenprint')
+  assert.ok(DIRECTIONS.includes(pickDirection(directionKeys(), () => 0.5)), 'all excluded -> still picks one')
+  // the prompt carries the chosen direction and its own background line; title, banned list and palette stay
+  for (const d of DIRECTIONS) {
+    const v = pickVariation(sweater, refStyle4, 2, { avoid: [], rand: () => directionKeys().indexOf(d.key) / 8 + 0.01 }); assert.equal(v.direction.key, d.key)
+    const pr = buildPartyPrompt(sweater, refStyle4, { variation: v, refs: 2, canvas: true }).prompt
+    assert.match(pr, new RegExp(`ART DIRECTION: ${d.label.replace(/[+/]/g, '.')}`)); assert.ok(pr.includes(d.words)); assert.ok(pr.includes(d.bg)); assert.match(pr, /BANNED: string lights/); assert.match(pr, /PALETTE A/); assert.match(pr, /Letter exactly this title/)
+    assert.ok(pr.length < 6500, 'prompt stays inside the length cap')
+  }
+  // end to end: direction in the response, `avoid` is honoured and sanitised, no extra image call
+  const dirs = []
+  for (let i = 0; i < 6; i++) { r = await callAll({ body: { id: IDEA, avoid: dirs.slice(-2).reverse() } }); assert.equal(r.status, 200); assert.ok(r.body.direction.key && r.body.direction.label); assert.ok(!dirs.slice(-2).includes(r.body.direction.key)); assert.equal(r.body.variation.direction, r.body.direction.key); assert.ok(okImage.last.prompt.includes('ART DIRECTION: ' + r.body.direction.label)); dirs.push(r.body.direction.key) }
+  assert.equal(parseFlyerBody({ id: IDEA, avoid: ['swiss-geometric', 'bogus', 5, 'x'.repeat(50)] }).avoid.join(), 'swiss-geometric'); assert.deepEqual(parseFlyerBody({ id: IDEA }).avoid, [])
+  prompts = []
+  r = await callAll({ body: { id: IDEA }, image: async (a) => { prompts.push(a.prompt); return { buf: png, model: a.model } }, grok: grokSays('Soca Sunrise Fete') }); assert.equal(prompts.length, 1, 'directions never add an image call')
+  // other text modes are untouched (no direction)
+  r = await callAll({ body: { id: IDEA, text: 'overlay' } }); assert.equal(r.body.direction, undefined)
+  // browser memory of the last two directions
+  const mem = new Map(); const store = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) }
+  assert.deepEqual(recentDirections('i1', store), []); rememberDirection('i1', 'swiss-geometric', store); rememberDirection('i1', 'riso-screenprint', store); rememberDirection('i1', 'painterly-brush', store)
+  assert.deepEqual(recentDirections('i1', store), ['painterly-brush', 'riso-screenprint']); assert.deepEqual(recentDirections('i2', store), []); assert.deepEqual(rememberDirection('i1', '<script>', store), [])
+  assert.equal(directionLine({ label: 'Risograph screenprint' }), 'Style: Risograph screenprint'); assert.equal(directionLine(null), '')
+}
 // UI helpers
 assert.deepEqual(paletteSwatches({ colors: [{ role: 'accent', name: 'gold', hex: '#f9ce1f' }, { role: 'x', hex: 'javascript:1' }] }), [{ role: 'accent', label: 'accent: gold #f9ce1f', hex: '#F9CE1F' }])
 assert.equal(paletteTitle({ name: 'analogous' }), 'Palette: analogous'); assert.deepEqual(paletteSwatches(null), [])
+assert.deepEqual(paletteGroups({ schemes: [{ label: 'Art', name: 'analogous', colors: [{ role: 'accent', name: 'gold', hex: '#f9ce1f' }] }, { label: 'Title and details', name: 'complementary', colors: [{ role: 'accent', hex: '#112233' }, { role: 'x', hex: 'red' }] }] }).map(g => [g.label, g.swatches.length]), [['Art', 1], ['Title and details', 1]])
+assert.equal(paletteGroups({ colors: [{ role: 'accent', hex: '#112233' }] }).length, 1, 'round-4 shape still shows'); assert.deepEqual(paletteGroups(null), [])
 
 // ---- UI error text
 assert.match(flyerErrorText({ status: 429, code: 'rate_limited', retryAfter: 20 }), /20 s/)

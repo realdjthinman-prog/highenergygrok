@@ -60,11 +60,11 @@ function strokeBar(x, y, w, h, skew, seed) {
 // Location pin (for the venue bar).
 const pin = (cx, top, h) => { const r = h * 0.32; const cy = top + r; return `M${cx},${top + h}C${cx - r * 0.2},${top + h * 0.78} ${cx - r},${cy + r * 0.55} ${cx - r},${cy}A${r},${r} 0 1 1 ${cx + r},${cy}C${cx + r},${cy + r * 0.55} ${cx + r * 0.2},${top + h * 0.78} ${cx},${top + h}ZM${cx},${cy - r * 0.42}A${r * 0.42},${r * 0.42} 0 1 0 ${cx},${cy + r * 0.42}A${r * 0.42},${r * 0.42} 0 1 0 ${cx},${cy - r * 0.42}Z` }
 
-// Scheme -> detail colours: accent bar with a neutral on top, accent bullets.
+// Scheme -> detail colours: date bar in the title/details palette's accent (palette B), bullets in the art palette's accent, a neutral on top.
 export function schemeDetailColors(sc) {
-  const main = sc.accent.rgb
+  const main = (sc.secondary || sc).accent.rgb
   const onMain = contrast(sc.dark.rgb, main) >= contrast(sc.light.rgb, main) ? sc.dark.rgb : sc.light.rgb
-  return { main, second: sc.accent.rgb, onMain }   // bullets in the accent too: supporting colours are often too dark to read on the art
+  return { main, second: sc.accent.rgb, onMain }   // supporting colours are often too dark to read on the art, so bullets use an accent
 }
 
 export const DETAIL_VARIANTS = ['bars', 'pill']

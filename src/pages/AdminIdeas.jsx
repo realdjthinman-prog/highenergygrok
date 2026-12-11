@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft } from '../lib/eventIdeasApi'
-import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, sourceCredits, paletteSwatches, paletteTitle, publishErrorText, publishState } from '../lib/eventIdeas'
+import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, sourceCredits, paletteGroups, paletteTitle, recentDirections, rememberDirection, directionLine, publishErrorText, publishState } from '../lib/eventIdeas'
 import { styleOptions, defaultStyle, FLYER_FORMATS, FLYER_TEXT_MODES, DEFAULT_TEXT_MODE } from '../lib/ideaFlyerStyles'
 import { flyerSrc } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
@@ -167,6 +167,7 @@ function IdeaFlyer({ idea }) {
   const [lastRefs, setLastRefs] = useState(null)
   const [lastSources, setLastSources] = useState([])
   const [lastPalette, setLastPalette] = useState(null)
+  const [lastDirection, setLastDirection] = useState(null)   // art direction of the newest flyer (response.direction)
   const [creative, setCreative] = useState(false)   // bolder (still coherent) colour scheme for the next run
   const [overlayFailed, setOverlayFailed] = useState(false)
   const [made, setMade] = useState([])          // this session's results, newest first
@@ -179,9 +180,9 @@ function IdeaFlyer({ idea }) {
   async function run() {
     setBusy(true); setError('')
     try {
-      const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(photos ? { photos: true } : {}), ...(creative ? { palette: 'creative' } : {}), ...(note.trim() ? { note: note.trim() } : {}) })
+      const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(photos ? { photos: true } : {}), ...(creative ? { palette: 'creative' } : {}), avoid: recentDirections(idea.id), ...(note.trim() ? { note: note.trim() } : {}) })
       setMade(m => [{ url: r.url, style: r.style, format: r.format, text: r.text, width: r.width, height: r.height, saved: r.saved, local: true }, ...m])
-      setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || []); setLastPalette(r.palette || null); setOverlayFailed(!!r.overlay?.error)
+      setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || []); setLastPalette(r.palette || null); setLastDirection(r.direction || null); if (r.direction?.key) rememberDirection(idea.id, r.direction.key); setOverlayFailed(!!r.overlay?.error)
     } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
   }
   if (!open) {
@@ -231,7 +232,7 @@ function IdeaFlyer({ idea }) {
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
             <SparkleIcon width="28" height="28" className="text-primary" />
             <p className="text-sm font-semibold">Making the flyer…</p>
-            <p className="text-[12px] text-gray-400">Usually 15–40 seconds</p>
+            <p className="text-[12px] text-gray-400">Usually 20–60 seconds, up to two minutes. You can wait here; it saves on the idea either way.</p>
           </div>
         </div>
       ) : current ? (
@@ -240,9 +241,14 @@ function IdeaFlyer({ idea }) {
         </a>
       ) : null}
       {current && !busy && lastRefs && refsNote(lastRefs) && <p className="text-[11px] text-gray-500" data-testid="idea-flyer-refs">{refsNote(lastRefs)}</p>}
-      {current && !busy && current === made[0]?.url && paletteSwatches(lastPalette).length > 0 && (
-        <div data-testid="idea-flyer-palette"><p className="mb-1 text-[11px] text-gray-500">{paletteTitle(lastPalette)}</p>
-          <div className="flex gap-1.5" role="list" aria-label="Colour scheme">{paletteSwatches(lastPalette).map(c => <span key={c.role} role="listitem" title={c.label} aria-label={c.label} className="h-6 flex-1 rounded ring-1 ring-white/20" style={{ backgroundColor: c.hex }} />)}</div>
+      {current && !busy && current === made[0]?.url && directionLine(lastDirection) && <p className="text-[12px] font-semibold text-gray-300" data-testid="idea-flyer-direction">{directionLine(lastDirection)}</p>}
+      {current && !busy && current === made[0]?.url && paletteGroups(lastPalette).length > 0 && (
+        <div data-testid="idea-flyer-palette" className="space-y-1"><p className="text-[11px] text-gray-500">{paletteTitle(lastPalette)}</p>
+          {paletteGroups(lastPalette).map(g => (
+            <div key={g.label || g.name} data-testid="idea-flyer-scheme"><p className="mb-0.5 text-[10px] uppercase tracking-wide text-gray-500">{[g.label, g.name].filter(Boolean).join(': ')}</p>
+              <div className="flex gap-1.5" role="list" aria-label={`Colour scheme${g.label ? `: ${g.label}` : ''}`}>{g.swatches.map(c => <span key={c.role} role="listitem" title={c.label} aria-label={c.label} className="h-6 flex-1 rounded ring-1 ring-white/20" style={{ backgroundColor: c.hex }} />)}</div>
+            </div>
+          ))}
         </div>
       )}
       {current && !busy && current === made[0]?.url && overlayFailed && <p className="text-[11px] text-amber-300" data-testid="idea-flyer-overlay-failed">The real fonts could not be added this time, so this is the artwork only. Regenerate to try again.</p>}

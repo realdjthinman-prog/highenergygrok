@@ -18,7 +18,8 @@ export const createIdeaVenue = ({ name, address, city, state }, force = false) =
 export class IdeasApiError extends Error {
   constructor(status, code, message) { super(message || code); this.status = status; this.code = code }
 }
-async function ideasAction(action, body) {
+// timeoutMs: the browser gives up after this long (the flyer call can legitimately take ~100 s; the server saves the flyer even if we have left).
+async function ideasAction(action, body, { timeoutMs } = {}) {
   const { data } = await supabase.auth.getSession()
   let res
   try {
@@ -26,8 +27,9 @@ async function ideasAction(action, body) {
       method: 'POST', credentials: 'same-origin',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${data?.session?.access_token || ''}` },
       body: JSON.stringify(body || {}),
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     })
-  } catch (e) { throw new IdeasApiError(0, 'network', e?.message) }
+  } catch (e) { throw new IdeasApiError(0, e?.name === 'TimeoutError' ? 'client_timeout' : 'network', e?.message) }
   const j = await res.json().catch(() => null)
   if (!res.ok) { const e = new IdeasApiError(res.status, j?.error || 'error', j?.message); if (j?.retry_after) e.retryAfter = j.retry_after; if (j?.event_id) e.eventId = j.event_id; throw e }
   return j
@@ -38,6 +40,7 @@ export const seedIdea = (seed) => ideasAction('seed', { seed })
 export const generateIdeaBatch = (count = 3) => ideasAction('batch', { count })
 /** { id, style?: 'ref:<event id>' | 'preset:<key>', text?: 'full' | 'artwork', format?: 'portrait' | 'story' | 'square' }
  *  -> { id, url, key, width, height, style, text, format, model, prompt, saved, idea? } */
-export const generateIdeaFlyer = (args) => ideasAction('flyer', args)
+export const FLYER_CLIENT_TIMEOUT_MS = 125000   // a little over the server's 120 s limit
+export const generateIdeaFlyer = (args) => ideasAction('flyer', args, { timeoutMs: FLYER_CLIENT_TIMEOUT_MS })
 /** { id, flyer_url?, force? } -> { action: 'drafted' | 'already', event_id, hidden, idea? }; 409 'match' carries e.eventId */
 export const publishIdeaDraft = (args) => ideasAction('publish', args)

@@ -399,8 +399,46 @@ export function themeImagery(idea) {
   return THEME_PROPS.filter(([re]) => re.test(text)).map(([, w]) => w).slice(0, 2)
 }
 
-/** Per-generation variation (run = how many flyers the idea already has): every dimension moves on each Regenerate, and ONE colour scheme is chosen first. */
-export function pickVariation(idea, style, run = 0, { creative = false } = {}) {
+// ---- Art directions (round 5; user: "we dont want the same flyer everytime for the same input. so probably try several different styles.
+// and be creative"). One full art style is picked per run, at random, never one of the last two used for the idea (the client sends
+// them as `avoid`). Every direction stays simple and clean: it changes the MEDIUM and the composition, never adds clutter.
+export const DIRECTIONS = [
+  { key: 'minimal-editorial', label: 'Minimal editorial poster',
+    words: 'a minimal editorial poster: a smooth soft gradient, one precisely placed subject, fine details, generous negative space, the calm confidence of a magazine cover',
+    bg: 'A smooth gradient or plain soft texture in the dominant background colour, with ONE soft light source at most.' },
+  { key: 'swiss-geometric', label: 'Bold Swiss geometric shapes',
+    words: 'a bold Swiss / geometric poster: a few big flat shapes (a circle, an arch, a stripe block, a quarter-circle) with hard clean edges, the subject built from those simple shapes, strong grid-like alignment, zero gradients and zero texture',
+    bg: 'Flat, solid colour fields only (no gradient, no texture, no light effects): the dominant background colour with two or three big flat shapes in the other palette colours.' },
+  { key: 'riso-screenprint', label: 'Risograph screenprint',
+    words: 'a risograph screenprint: two or three flat ink layers in the palette colours, visible halftone grain, slight mis-registration between layers, an uncoated paper texture, handmade and imperfect',
+    bg: 'Flat ink colour on textured paper with fine grain; the dominant background colour as a flat fill, nothing glowing.' },
+  { key: 'duotone-silhouette', label: 'Duotone photo silhouette',
+    words: 'a duotone photographic silhouette: a photo-style subject rendered in just two palette colours (a dark tone and a bright tone) with fine film grain, high contrast, a single clean shape',
+    bg: 'A soft photographic gradient in the two duotone colours with fine film grain, ONE soft light at most.' },
+  { key: 'retro-70s-80s', label: 'Retro 70s / 80s',
+    words: 'a retro 70s / 80s poster: a big flat sun or moon circle, a few wide smooth colour bands or arches, chunky confident shapes, warm print-like grain (no light rays, no beams, no grid floor)',
+    bg: 'A warm retro print look: flat colour bands and one big flat circle on the dominant background colour, fine print grain, no glow.' },
+  { key: 'cut-paper-collage', label: 'Cut-paper collage',
+    words: 'a cut-paper collage: a handful of big layered paper shapes with torn or cut edges and soft paper shadows, visible paper fibre texture, the subject assembled from a few paper pieces',
+    bg: 'A plain textured paper background in the dominant colour with three to five large cut-paper pieces, soft paper shadows, nothing glowing.' },
+  { key: 'painterly-brush', label: 'Painterly brush',
+    words: 'a painterly poster: loose gouache brush strokes with visible bristle texture and a hand-painted feel, expressive but disciplined, large calm areas left open',
+    bg: 'Broad hand-painted brush texture in the dominant background colour with big quiet areas, no glow or light effects.' },
+  { key: 'black-one-colour', label: 'High-contrast black + one colour',
+    words: 'a high-contrast graphic poster: near-black background, the subject in ONE bright palette colour plus warm white, nothing else, stark and striking',
+    bg: 'A near-black background (deep, plain, slightly textured) with only one bright palette colour and warm white; no other hues.' },
+]
+export const directionKeys = () => DIRECTIONS.map(d => d.key)
+/** Random art direction that is not one of the last two used (avoid: keys, most recent first). rand: () => [0,1). */
+export function pickDirection(avoid = [], rand = Math.random) {
+  const recent = (avoid || []).filter(k => typeof k === 'string').slice(0, 2)
+  let pool = DIRECTIONS.filter(d => !recent.includes(d.key))
+  if (!pool.length) pool = DIRECTIONS
+  return pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))]
+}
+
+/** Per-generation variation (run = how many flyers the idea already has): every dimension moves on each Regenerate, and two colour schemes are chosen first. */
+export function pickVariation(idea, style, run = 0, { creative = false, avoid = [], rand = Math.random } = {}) {
   const props = themeImagery(idea)
   const focal = ['a single DJ silhouette behind the decks, softly back-lit', 'one dancer mid-move as a clean silhouette',
     ...props, 'one bold abstract shape (a big circle, arch or stripe block) with a single small dancer silhouette', 'a pair of dancers seen from behind, simple shapes']
@@ -408,8 +446,9 @@ export function pickVariation(idea, style, run = 0, { creative = false } = {}) {
   const zone = ['upper half', 'centre (above the lower 30%)']
   const scheme = pickScheme(idea, style, { run, creative })
   const pool = treatmentPool(style)
+  const direction = pickDirection(avoid, rand)
   const at = (list, dim) => list[(hash(`${idea?.id}:${dim}`) + run) % list.length]
-  return { run, treatment: pool[run % pool.length], focal: at(focal, 'focal'), camera: at(camera, 'camera'), zone: at(zone, 'zone'), scheme, lead: scheme.bg.hex, props: props.slice(0, 2) }
+  return { run, direction, treatment: pool[run % pool.length], focal: at(focal, 'focal'), camera: at(camera, 'camera'), zone: at(zone, 'zone'), scheme, lead: scheme.bg.hex, props: props.slice(0, 2) }
 }
 
 // What the references themselves do may stay (loosening the strict list only where they use that look).
@@ -440,30 +479,31 @@ export function buildPartyPrompt(idea, style, { format = 'portrait', variation, 
   const looks = refLooks(style)
   const warm = sc ? [sc.accent, ...sc.support].some(c => { const h = rgbToHsl(c.rgb).h; return h >= 20 && h <= 60 }) : true
   const p = []
-  p.push(`Design a brand-new ${shape} PARTY FLYER for a Detroit African and Caribbean nightlife event (dancehall, afrobeats, soca, reggae, amapiano). Style: minimal, editorial, poster-like. Less is more: one strong idea, one strong subject, lots of calm negative space. The party energy comes from the title, the colour and the single subject, NOT from clutter.`)
+  p.push(`Design a brand-new ${shape} PARTY FLYER for a Detroit African and Caribbean nightlife event (dancehall, afrobeats, soca, reggae, amapiano). Overall: minimal, editorial, poster-like in spirit (the ART DIRECTION below sets the medium). Less is more: one strong idea, one strong subject, lots of calm negative space. The party energy comes from the title, the colour and the single subject, NOT from clutter.`)
   p.push(`Event: "${title}"${mood.length ? `; vibe and themes: ${mood.join(', ')}` : ''}.`)
   if (v.props.length) p.push(`Theme (use at most ${v.props.length === 1 ? 'one' : 'two or three'} deliberate hints, placed with intent and never scattered): ${v.props.join('; ')}.`)
   if (canvas || refs) {
     p.push('', 'INPUT IMAGES')
     if (canvas) p.push('- Image 1: an EMPTY dark canvas. It has no content to keep: paint the whole new flyer over it, edge to edge.')
-    if (refs) p.push(`- ${refs === 1 ? `Image ${canvas ? 2 : 1}` : `Images ${canvas ? 2 : 1}–${(canvas ? 1 : 0) + refs}`}: past High Energy flyers, a MOOD BOARD only. Take their party energy and title craft so the new flyer clearly belongs to the same brand, but NOT their busyness, and NOT their colours (the colour scheme below replaces theirs). Do NOT keep or reproduce their composition, layout, objects, characters, props, icons, logos, badges, price tags, names or text. Create a NEW, calmer flyer that could sit next to them in a feed without looking like a copy of any of them.`)
+    if (refs) p.push(`- ${refs === 1 ? `Image ${canvas ? 2 : 1}` : `Images ${canvas ? 2 : 1}–${(canvas ? 1 : 0) + refs}`}: past High Energy flyers, a MOOD BOARD only. Take their party energy and title craft so the new flyer clearly belongs to the same brand, but NOT their busyness, and NOT their colours (the two palettes below replace theirs). Do NOT keep or reproduce their composition, layout, objects, characters, props, icons, logos, badges, price tags, names or text. Create a NEW, calmer flyer that could sit next to them in a feed without looking like a copy of any of them.`)
   }
   p.push('', 'STYLE (from the reference flyers; the colour scheme below overrides any colours mentioned here)', ...styleLines(style).filter(l => !/Colour palette/.test(l)))
   if (sc) p.push('', ...paletteLines(sc))
+  p.push('', `ART DIRECTION: ${v.direction.label}`, `Render the whole flyer as ${v.direction.words}. Keep it simple and clean in that style: one subject, few elements, nothing fussy.`)
   p.push('', 'THIS VERSION (make it different from earlier versions)')
   p.push(`- The ONE focal subject: ${v.focal}.`, `- Camera: ${v.camera}.`, `- Title placement: ${v.zone}.`)
   p.push('', 'BACKGROUND (calm, simple)')
-  p.push('- A smooth gradient or a plain soft texture in the dominant background colour, with ONE soft light source at most (a gentle glow behind the subject or a single soft spotlight).')
+  p.push(`- ${v.direction.bg}`)
   p.push('- Big areas of empty space around the subject and the title. At most one subject and two or three props in total, each placed deliberately.')
   p.push('- BANNED: string lights, fairy lights, bulbs, bells, baubles or ornaments scattered or hanging, rows of lights, stage beams or light rays crossing the frame, laser lines, disco-ball sparkle, snow or confetti, crowds of tiny people, stacked decorations, any pattern that fills the background.')
   p.push('', 'TITLE (the only text)')
   p.push(`Letter exactly this title, spelled letter for letter: "${title}". Do not change, shorten, translate or add any letter.`)
   p.push(`Title treatment: ${TITLE_TREATMENTS[v.treatment]?.words || TITLE_TREATMENTS.mixed.words}. Make it big and the hero of the flyer, crisp and legible, sitting in the ${v.zone}.`)
-  if (sc) p.push(`Title colours come from the scheme: ${warm ? 'the face may be gold or the accent' : `the face in the accent ${sc.accent.hex}`}, extrusions and outlines in ${sc.bg.hex} or ${sc.dark.hex}, white words in ${sc.light.hex}, script in a supporting colour.`)
+  if (sc) p.push(`Title colours come from palette B: ${warm ? `the face may be gold or the accent ${sc.secondary.accent.hex}` : `the face in the accent ${sc.secondary.accent.hex}`}, extrusions and outlines in ${sc.bg.hex} or ${sc.dark.hex}, white words in ${sc.light.hex}, script in one of palette B's lighter supporting colours.`)
   p.push('NO OTHER TEXT anywhere: no date, venue, names, lineup, prices, times, "presents" lines, logos, hashtags, websites, badges, stickers or price tags, and no writing on clothing, signs or screens.')
   p.push('Keep the LOWER 30% of the image free of the title and of important detail: darker and simpler there (plain dark gradient or shadow), because the date, venue and lineup are added there afterwards.')
   p.push('', 'ENERGY WITHOUT CLUTTER')
-  p.push(`- One strong, confident focal subject, high contrast against the calm background; saturated colour only from the scheme${looks.lights ? '; at most one soft light behind the subject' : ''}.`)
+  p.push(`- One strong, confident focal subject, high contrast against the calm background; saturated colour only from the two palettes${looks.lights ? '; at most one soft light behind the subject' : ''}.`)
   p.push('', 'AVOID THE GENERIC AI LOOK')
   p.push('- No floating clip-art props pasted around the edges (Santa heads, snowmen, speakers, champagne, money, lightning bolts): a theme object must be part of the scene, lit like it.')
   p.push(`- ${looks.glitter ? 'Glitter and 3D effects only on the title (as in the references), not on the background.' : '3D, metallic or glitter effects only on the title, never on the background.'} No lens-flare stars, bokeh orbs, particle clouds, neon outlines around objects, fire or explosions.`)
@@ -504,4 +544,3 @@ export async function readTitle(callGrok, { jpg, model, expected, timeoutMs = 90
 }
 export const titleRetryLine = (title, read) => `RETRY: the previous attempt misspelled the title as "${clean(read, 80)}". Letter it exactly: "${clean(title)}" (${lettersOf(title).toUpperCase().split('').join('-')}).`
 export const PARTY_GLOW_RETRY_LINE = 'RETRY: the previous attempt had too much glow and sparkle. Keep the party lighting and the title treatment, but make the scene cleaner: no sparkles, bokeh orbs, lens flares, particle clouds or glow halos around objects.'
-export const PALETTE_RETRY_LINE = 'RETRY: the previous attempt used colours outside the scheme and was too busy. Redo it calmer: one focal subject, a plain gradient background, and ONLY the exact hex colours listed above.'

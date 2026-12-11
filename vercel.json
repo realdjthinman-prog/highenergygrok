@@ -26,7 +26,7 @@
       "memory": 1024
     },
     "api/admin/ideas.js": {
-      "maxDuration": 60,
+      "maxDuration": 120,
       "includeFiles": "api/_lib/fonts/**"
     }
   },
