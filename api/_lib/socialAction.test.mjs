@@ -218,4 +218,41 @@ const posting = (platform, id) => ({ id, set_id: SET, platform, kind: platform =
   assert.ok(finishCalls.length === 2 && finishCalls.every(f => f.p_ok === true), 'a published row is never recorded as failed')
   assert.equal(r.json().results[0].status, 'posted'); assert.match(r.json().results[0].warning, /could not be saved/)
 }
+// ── notify: admin e-mail alerts for scheduled posts (Resend) ──
+{
+  const queued = [{ id: 11, kind: 'scheduled', attempt: 1, set: { id: SET, name: 'Weekend', status: 'scheduled', platforms: ['facebook'], scheduled_for: '2026-12-12T02:30:00Z', caption: 'Come party' }, events: [card(1)], created_by_email: 'admin@example.test', targets: [], admin_emails: ['admin@example.test'] }]
+  const finishes = []
+  const mails = []
+  const w = world({ rpcs: { social_notify_claim: () => queued, social_notify_finish: (b) => { finishes.push(b); return { ok: true } } } })
+  const inner = w.fetch
+  const withResend = { ...w, fetch: async (url, init) => { if (String(url).startsWith('https://api.resend.com/')) { mails.push(JSON.parse(init.body)); return Response.json({ id: 'em_1' }) } return inner(url, init) } }
+  const envOn = { ...ENV, RESEND_API_KEY: 're_test', ADMIN_NOTIFY_EMAILS: 'owner@example.test' }
+  // no auth needed: it takes no input; it can only send what the database queued
+  let r = await call(withResend, 'POST', 'notify', {}, { env: envOn })
+  assert.equal(r.statusCode, 200); assert.deepEqual(r.json(), { claimed: 1, sent: 1, failed: 0 })
+  assert.deepEqual(mails[0].to, ['owner@example.test']); assert.match(mails[0].subject, /^Post scheduled for Fri, Dec 11, 9:30 PM EST: Weekend$/); assert.match(mails[0].text, /Come party/)
+  assert.deepEqual(finishes, [{ p_id: 11, p_ok: true, p_error: null }])
+  assert.equal((await call(withResend, 'DELETE', 'notify', {}, { env: envOn })).statusCode, 405)
+  // a body / query cannot change who is mailed or what is sent
+  mails.length = 0
+  r = await call(withResend, 'POST', 'notify', { body: { to: 'evil@example.test', set_id: 'x' }, query: '?to=evil@example.test' }, { env: envOn })
+  assert.ok(mails.every(m => m.to.every(a => a === 'owner@example.test')))
+  // not configured: 200 with a skip, nothing claimed, nothing sent
+  const w2 = world({ rpcs: { social_notify_claim: () => { throw new Error('must not claim without a key') } } })
+  r = await call(w2, 'GET', 'notify', {}, { env: ENV })
+  assert.equal(r.statusCode, 200); assert.equal(r.json().skipped, 'no_resend_key'); assert.equal(w2.calls.rpc.length, 0)
+  // the migration is not applied yet: a quiet skip, never a 500
+  const w3 = world({})
+  r = await call(w3, 'GET', 'notify', {}, { env: envOn })
+  assert.equal(r.statusCode, 200); assert.equal(r.json().skipped, 'rpc_unavailable')
+  // tick backstop: drains too, and a notify failure never changes the tick result
+  const w4 = world({ rpcs: { social_posts_mark_stuck: () => 0, social_roundup_ensure: () => ({ roundup: 'skipped' }), social_posts_claim_due: () => [], social_notify_claim: () => queued, social_notify_finish: () => ({ ok: true }) } })
+  const w4m = { ...w4, fetch: async (url, init) => String(url).startsWith('https://api.resend.com/') ? Response.json({ id: 'e' }) : w4.fetch(url, init) }
+  r = await call(w4m, 'GET', 'tick', { token: CRON }, { env: envOn })
+  assert.equal(r.statusCode, 200); assert.equal(r.json().notify.sent, 1); assert.equal(r.json().claimed, 0)
+  const w5 = world({ rpcs: { social_posts_mark_stuck: () => 0, social_roundup_ensure: () => ({ roundup: 'skipped' }), social_posts_claim_due: () => [], social_notify_claim: () => queued, social_notify_finish: () => ({ ok: true }) } })
+  const w5m = { ...w5, fetch: async (url, init) => String(url).startsWith('https://api.resend.com/') ? Response.json({ message: 'down' }, { status: 503 }) : w5.fetch(url, init) }
+  r = await call(w5m, 'GET', 'tick', { token: CRON }, { env: envOn })
+  assert.equal(r.statusCode, 200); assert.equal(r.json().notify.failed, 1)
+}
 console.log('api/social handler: ok')
