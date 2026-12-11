@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer } from '../lib/eventIdeasApi'
-import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText } from '../lib/eventIdeas'
+import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft } from '../lib/eventIdeasApi'
+import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, publishErrorText, publishState } from '../lib/eventIdeas'
 import { styleOptions, defaultStyle, FLYER_FORMATS, FLYER_TEXT_MODES } from '../lib/ideaFlyerStyles'
 import { flyerSrc } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
@@ -73,7 +73,7 @@ export default function AdminIdeas() {
       {batch.note && <p className="text-sm text-gray-400" role="status">{batch.note}</p>}
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
       {rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
-        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'new' ? 'No new ideas. Tap New idea or Generate 3.' : tab === 'saved' ? 'Nothing saved yet.' : 'Nothing dismissed.'}</div>
+        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'new' ? 'No new ideas. Tap New idea or Generate 3.' : tab === 'saved' ? 'Nothing saved yet.' : tab === 'published' ? 'No drafted events yet. Generate a flyer on an idea, then Publish as draft.' : 'Nothing dismissed.'}</div>
         : <ul className="space-y-3">{rows.map(r => <IdeaCard key={r.id} idea={r} onChanged={load} options={options} needOptions={needOptions} addOption={addOption} startEditing={r.id === openId} />)}</ul>}
     </div>
   )
@@ -125,6 +125,7 @@ function IdeaCard({ idea, onChanged, options, needOptions, addOption, startEditi
           </div>
         </div>
       )}
+      {idea.published_event_id && <DraftedLink />}
       <IdeaFlyer idea={idea} />
       {editing ? <EditIdea idea={idea} options={options} addOption={addOption} onDone={(changed) => { setEditing(false); if (changed) onChanged() }} />
         : (
@@ -248,6 +249,60 @@ function IdeaFlyer({ idea }) {
           {busy ? 'Generating…' : current ? 'Regenerate' : 'Generate flyer'}
         </button>
       </div>
+      {!busy && <PublishDraft idea={idea} flyerUrl={current} saved={cur?.local ? cur.saved !== false : true} />}
+    </div>
+  )
+}
+
+const DraftedLink = () => (
+  <Link to="/me/events" className="mt-3 flex min-h-[44px] items-center justify-center gap-1.5 rounded-control bg-green-500/15 text-sm font-semibold text-green-300 ring-1 ring-green-500/30" data-testid="idea-drafted">
+    <CheckIcon width="16" height="16" /> Drafted → view event
+  </Link>
+)
+
+// "Publish as draft": the idea + this flyer become a HIDDEN event through the normal create path (/api/admin/ideas?action=publish).
+// Nothing goes live; the admin reviews it under My events / Edit and un-hides it there.
+function PublishDraft({ idea, flyerUrl, saved }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [match, setMatch] = useState(null)       // { eventId, message } when a look-alike event exists
+  const [done, setDone] = useState(null)
+  const st = publishState(idea, flyerUrl, saved)
+  if (done || st.drafted) return done ? <DraftedLink /> : null
+  if (!st.show) return null
+  async function go(force = false) {
+    setBusy(true); setError('')
+    try {
+      const r = await publishIdeaDraft({ id: idea.id, flyer_url: flyerUrl, force })
+      setMatch(null); setDone(r)
+    } catch (e) {
+      if (e?.code === 'match') setMatch({ eventId: e.eventId, message: publishErrorText(e) })
+      else setError(publishErrorText(e))
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="space-y-2 border-t border-white/5 pt-2" data-testid="idea-publish">
+      <button type="button" onClick={() => go(false)} disabled={busy || st.disabled}
+        className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-control bg-raised text-sm font-bold ring-1 ring-primary/40 disabled:opacity-50" data-testid="idea-publish-go">
+        {busy ? 'Creating the draft…' : 'Publish as draft'}
+      </button>
+      <p className="text-[11px] text-gray-500">{st.hint || 'Makes a hidden event from this idea and flyer (title, date, venue, lineup only). Nothing goes live until you un-hide it in Edit.'}</p>
+      {match && (
+        <div className="space-y-2 rounded-control bg-amber-500/10 p-2 text-[13px] text-amber-200" role="alert" data-testid="idea-publish-match">
+          <p>{match.message}</p>
+          <div className="flex gap-2">
+            {match.eventId && <Link to={`/e/${match.eventId}`} className="flex min-h-[40px] flex-1 items-center justify-center rounded-control bg-raised text-sm font-semibold text-foreground">Open it</Link>}
+            <button type="button" onClick={() => go(true)} disabled={busy} className="flex min-h-[40px] flex-[1.4] items-center justify-center rounded-control bg-raised text-sm font-semibold text-foreground disabled:opacity-50">Separate draft anyway</button>
+          </div>
+        </div>
+      )}
+      {error && (
+        <div className="flex items-start gap-2 rounded-control bg-red-500/10 p-2 text-[13px] text-red-300" role="alert" data-testid="idea-publish-error">
+          <WarnIcon width="16" height="16" className="mt-0.5 shrink-0" />
+          <span className="flex-1">{error}</span>
+          <button type="button" onClick={() => go(false)} className="shrink-0 font-semibold text-foreground underline">Retry</button>
+        </div>
+      )}
     </div>
   )
 }

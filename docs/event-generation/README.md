@@ -122,3 +122,17 @@ Each returns one of three statuses:
 - `XAI_IMAGE_MODEL` (optional; default `grok-imagine-image-2.0`; `grok-imagine-image` is the cheaper v1).
 - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE`: required for Generate flyer (already used by uploads and social slides).
 - `SUPABASE_URL` and the anon key: already used by the other functions. No service role key.
+
+## Stage 4: Publish as draft
+
+Once an idea has a saved flyer, the flyer panel shows **Publish as draft** (admins only; `POST /api/admin/ideas?action=publish`, same router, no new Vercel function).
+
+- It calls `admin_publish_event_idea(p_id, p_flyer_url, p_force)` (SQL: `supabase/migrations/20261231240000_event_idea_publish.sql`, deploy copy `supabase/deploy/event-generation/event_idea_publish.sql`, check `check_event_idea_publish.sql`, undo `event_idea_publish_undo.sql`).
+- The event goes through the normal create path (`submit_flyer` → `publish_event` gates: `he_can_create`, the daily cap, the missing-date block, flyer fields only). It carries only what the idea and flyer say: title, date, venue, lineup and the flyer image. No prices, no ticket tiers.
+- The new event is hidden in the same transaction (`hidden_reason = 'Draft from event idea'`), so nothing goes live and no follower alerts fire until you un-hide it in Edit.
+- If an event that looks the same already exists, nothing is written; the admin sees **Open it** or **Separate draft anyway** (`force`).
+- The idea moves to status `published` with `published_event_id`; it shows under the **Drafted** tab with a "Drafted → view event" link (to /me/events, where hidden owned events are listed).
+- The flyer must be the idea's current flyer or one of its saved flyers, and the idea needs a date that is not in the past.
+- Until the SQL is applied the button answers "Publish is not switched on yet" (501 `not_installed`).
+
+Screenshots (360px, mocked API): `screenshots/idea-publish/`.
