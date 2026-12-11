@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft } from '../lib/eventIdeasApi'
-import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, sourceCredits, publishErrorText, publishState } from '../lib/eventIdeas'
+import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, sourceCredits, paletteSwatches, paletteTitle, publishErrorText, publishState } from '../lib/eventIdeas'
 import { styleOptions, defaultStyle, FLYER_FORMATS, FLYER_TEXT_MODES, DEFAULT_TEXT_MODE } from '../lib/ideaFlyerStyles'
 import { flyerSrc } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
@@ -166,6 +166,8 @@ function IdeaFlyer({ idea }) {
   const [error, setError] = useState('')
   const [lastRefs, setLastRefs] = useState(null)
   const [lastSources, setLastSources] = useState([])
+  const [lastPalette, setLastPalette] = useState(null)
+  const [creative, setCreative] = useState(false)   // bolder (still coherent) colour scheme for the next run
   const [overlayFailed, setOverlayFailed] = useState(false)
   const [made, setMade] = useState([])          // this session's results, newest first
   const [shown, setShown] = useState(null)      // url being previewed
@@ -177,9 +179,9 @@ function IdeaFlyer({ idea }) {
   async function run() {
     setBusy(true); setError('')
     try {
-      const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(photos ? { photos: true } : {}), ...(note.trim() ? { note: note.trim() } : {}) })
+      const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(photos ? { photos: true } : {}), ...(creative ? { palette: 'creative' } : {}), ...(note.trim() ? { note: note.trim() } : {}) })
       setMade(m => [{ url: r.url, style: r.style, format: r.format, text: r.text, width: r.width, height: r.height, saved: r.saved, local: true }, ...m])
-      setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || []); setOverlayFailed(!!r.overlay?.error)
+      setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || []); setLastPalette(r.palette || null); setOverlayFailed(!!r.overlay?.error)
     } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
   }
   if (!open) {
@@ -217,6 +219,11 @@ function IdeaFlyer({ idea }) {
         <span>Add related public photos</span>
         <span className={`relative h-5 w-9 rounded-full ${photos ? 'bg-primary' : 'bg-gray-600'}`} aria-hidden="true"><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${photos ? 'left-[18px]' : 'left-0.5'}`} /></span>
       </button>
+      <button type="button" role="switch" aria-checked={creative} disabled={busy} onClick={() => setCreative(v => !v)} data-testid="idea-flyer-creative"
+        className="flex min-h-[40px] w-full items-center justify-between rounded-full bg-raised px-3 text-[13px] font-semibold text-gray-200 disabled:opacity-60">
+        <span>Creative palette <span className="font-normal text-gray-500">(bolder colours)</span></span>
+        <span className={`relative h-5 w-9 rounded-full ${creative ? 'bg-primary' : 'bg-gray-600'}`} aria-hidden="true"><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${creative ? 'left-[18px]' : 'left-0.5'}`} /></span>
+      </button>
       <input type="text" value={note} onChange={e => setNote(e.target.value.slice(0, 140))} disabled={busy} maxLength={140} aria-label="Optional tweak for the next flyer"
         placeholder={current ? 'Tweak (optional): darker background' : 'Note (optional): plain background'} className={input} data-testid="idea-flyer-note" />
       {busy ? (
@@ -233,6 +240,11 @@ function IdeaFlyer({ idea }) {
         </a>
       ) : null}
       {current && !busy && lastRefs && refsNote(lastRefs) && <p className="text-[11px] text-gray-500" data-testid="idea-flyer-refs">{refsNote(lastRefs)}</p>}
+      {current && !busy && current === made[0]?.url && paletteSwatches(lastPalette).length > 0 && (
+        <div data-testid="idea-flyer-palette"><p className="mb-1 text-[11px] text-gray-500">{paletteTitle(lastPalette)}</p>
+          <div className="flex gap-1.5" role="list" aria-label="Colour scheme">{paletteSwatches(lastPalette).map(c => <span key={c.role} role="listitem" title={c.label} aria-label={c.label} className="h-6 flex-1 rounded ring-1 ring-white/20" style={{ backgroundColor: c.hex }} />)}</div>
+        </div>
+      )}
       {current && !busy && current === made[0]?.url && overlayFailed && <p className="text-[11px] text-amber-300" data-testid="idea-flyer-overlay-failed">The real fonts could not be added this time, so this is the artwork only. Regenerate to try again.</p>}
       {current && !busy && current === made[0]?.url && sourceCredits(lastSources).length > 0 && (
         <ul className="space-y-0.5 text-[11px] text-gray-500" aria-label="Picture credits" data-testid="idea-flyer-credits">

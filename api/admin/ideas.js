@@ -4,10 +4,11 @@
 //        -> { id, idea, warnings, locked, from_description }   one idea filled in by Grok, saved as status 'new'
 //   POST /api/admin/ideas?action=batch  admin  { count: 1-4 } -> { ids, ideas, rejected, topped_up }
 //   POST /api/admin/ideas?action=flyer  admin  { id, style?: 'refs:all' (default with 2+ references) | 'ref:<event id>' | 'preset:<key>', text?: 'party' (default: AI title only + our details in real fonts) | 'overlay' (art only + all text in real fonts) | 'full' (AI lettering) | 'artwork',
-//                                                 format?: 'portrait' | 'story' | 'square', note?: short tweak (<= 140), photos?: true to add related Openverse photos (off by default) }
+//                                                 format?: 'portrait' | 'story' | 'square', note?: short tweak (<= 140), photos?: true to add related Openverse photos (off by default),
+//                                                 palette?: 'creative' for a bolder (still coherent) colour scheme }
 //        -> { id, url, key, width, height, style, text, format, model, prompt, refs: { mode, sent, total, photos, posters, failed?, fallback? },
 //             sources: [{ role, title, creator, license, license_url, url }] (attribution of the open images used), overlay: { layout, type, fonts } | null,
-//             variation?: { run, treatment, focal, camera, zone, lead } (party), checks: { glow: { neon, peaks }, glowy, title: { read, ok } | null, retried, retry_reason },
+//             palette: { name, harmony, creative, colors: [{ role, name, hex }] } (the one scheme used), variation?: { run, treatment, focal, camera, zone, lead } (party), checks: { glow: { neon, peaks }, glowy, title: { read, ok } | null, retried, retry_reason },
 //             saved, idea? }
 //           one proposed flyer (xAI image API -> R2). With references, their pictures are fetched server-side and sent to /v1/images/edits as style references;
 //           if that call is refused (HTTP 4xx) the same prompt goes to /v1/images/generations with the merged style notes instead (refs.mode 'text').
@@ -26,7 +27,8 @@ import { generateSeeded, generateBatchWeb, normalizeSeed, horizonFor } from '../
 import { makeGrok, grokKey, grokModel } from '../_lib/grok.js'
 import { buildFlyerPrompt, makeImageGen, imageModel, toJpeg, flyerKey, storeFlyer, loadRefImages, refHosts, FlyerError, mergeStyles, flyerWords,
   loadOpenImages, shrinkDataUri, orderImages, glowScore, GLOW_RETRY_LINE, GLOW_LIMITS, PARTY_GLOW_RETRY_LINE, pickVariation, buildPartyPrompt, canvasImage,
-  readTitle, titleRetryLine } from '../_lib/ideaFlyer.js'
+  readTitle, titleRetryLine, PALETTE_RETRY_LINE } from '../_lib/ideaFlyer.js'
+import { pickScheme, paletteLines, paletteDrift, publicScheme } from '../_lib/flyerPalette.js'
 import { renderDetails, DETAIL_VARIANTS } from '../_lib/flyerDetails.js'
 import { renderOverlay, pickLayout } from '../_lib/flyerOverlay.js'
 import { findOpenImages, attribution } from '../_lib/openImages.js'
@@ -109,7 +111,7 @@ export function parseFlyerBody(body) {
   if (body.style != null && body.style !== '') { style = parseStyle(body.style); if (!style) throw new ApiError(400, 'validation', 'unknown style') }
   const note = body.note == null ? '' : String(body.note).replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim()
   if (note.length > 140) throw new ApiError(400, 'validation', 'The tweak note is at most 140 characters')
-  return { id: id.toLowerCase(), style, text, format, note, photos: body.photos === true }
+  return { id: id.toLowerCase(), style, text, format, note, photos: body.photos === true, palette: body.palette === 'creative' ? 'creative' : 'auto' }
 }
 
 // Full flyer_styles for the idea's references (admin_idea_flyer_styles, SQL 20261231230000); before that SQL is applied, the
@@ -209,7 +211,9 @@ const actions = {
     const layout = pickLayout(merged.layouts)
     const party = q.text === 'party'
     const run = (idea.flyers || []).length                 // Regenerate count -> a different variation every time
-    const variation = party ? pickVariation(idea, style, run) : null
+    const variation = party ? pickVariation(idea, style, run, { creative: q.palette === 'creative' }) : null
+    // ONE colour scheme per generation, chosen before prompting; the prompt, the details overlay and the UI swatches all use it.
+    const scheme = variation?.scheme || pickScheme(idea, style, { run, creative: q.palette === 'creative' })
     // In parallel: the references' own pictures and, only when an admin turns it on, 1-2 related openly licensed photos (Openverse).
     // No public posters any more: the user wants only our own flyers as inputs.
     const [loaded, open] = await Promise.all([
@@ -241,7 +245,7 @@ const actions = {
     const build = (imgs, extra) => {
       const b = party
         ? buildPartyPrompt(idea, style, { format: q.format, variation, refs: imgs ? counts.refs + counts.photos : 0, canvas: imgs && !!canvas, note: q.note })
-        : buildFlyerPrompt(idea, style, { text: q.text, format: q.format, images: imgs ? counts : 0, note: q.note, layout })
+        : (() => { const b0 = buildFlyerPrompt(idea, style, { text: q.text, format: q.format, images: imgs ? counts : 0, note: q.note, layout }); return { ...b0, prompt: `${b0.prompt}\n\n${paletteLines(scheme).join('\n')}` } })()
       return extra ? { ...b, prompt: `${b.prompt}\n${extra}` } : b
     }
     const timeLeft = () => Math.min(42000, deadline - ctx.now() - 5000)
@@ -265,8 +269,9 @@ const actions = {
     let art = await toJpeg((await gen(null)).buf)
     // Checks, at most ONE retry per run (time permitting): the AI title's spelling first (grok reads it back), then glow.
     const lettered = party || q.text === 'full'
+    const checkDrift = async (jpg) => { const d = await paletteDrift(jpg, scheme).catch(() => null); return d || { off: 0, vivid: 0, drifted: false } }
     const readBack = async (jpg) => (lettered && ctx.hasKey ? readTitle(ctx.grok, { jpg, model: ctx.model, expected: idea.title, timeoutMs: Math.min(9000, deadline - ctx.now() - 8000) }) : null)
-    let [title, glow] = await Promise.all([readBack(art.jpg), glowScore(art.jpg)])
+    let [title, glow, drift] = await Promise.all([readBack(art.jpg), glowScore(art.jpg), checkDrift(art.jpg)])
     glow = { ...glow, glowy: isGlowy(glow) }
     let retried = false, retryReason = null
     const roomForRetry = () => deadline - ctx.now() > 30000
@@ -274,13 +279,15 @@ const actions = {
       retried = true; retryReason = 'title'
       const again = await toJpeg((await gen(titleRetryLine(idea.title, title.read))).buf)
       const t2 = await readBack(again.jpg)
-      if (!t2 || t2.ok) { art = again; title = t2; const g = await glowScore(art.jpg); glow = { ...g, glowy: isGlowy(g) } }
-    } else if (glow.glowy && roomForRetry()) {
-      retried = true; retryReason = 'glow'
-      const again = await toJpeg((await gen(party ? PARTY_GLOW_RETRY_LINE : GLOW_RETRY_LINE)).buf)
-      const g2 = await glowScore(again.jpg)
+      if (!t2 || t2.ok) { art = again; title = t2; const g = await glowScore(art.jpg); glow = { ...g, glowy: isGlowy(g) }; drift = await checkDrift(art.jpg) }
+    } else if ((glow.glowy || drift.drifted) && roomForRetry()) {
+      retried = true; retryReason = glow.glowy ? 'glow' : 'palette'
+      const extra = [glow.glowy ? (party ? PARTY_GLOW_RETRY_LINE : GLOW_RETRY_LINE) : null, drift.drifted && party ? PALETTE_RETRY_LINE : null].filter(Boolean).join('\n')
+      const again = await toJpeg((await gen(extra || PALETTE_RETRY_LINE)).buf)
+      const [g2, d2] = await Promise.all([glowScore(again.jpg), checkDrift(again.jpg)])
       const t2 = lettered ? await readBack(again.jpg) : null
-      if ((!isGlowy(g2) || g2.neon + g2.peaks < glow.neon + glow.peaks) && !(t2 && !t2.ok && title?.ok)) { art = again; glow = { ...g2, glowy: isGlowy(g2) }; if (t2) title = t2 }
+      const worse = (glow.glowy && isGlowy(g2) && g2.neon + g2.peaks >= glow.neon + glow.peaks) || (!glow.glowy && drift.drifted && d2.off >= drift.off)
+      if (!worse && !(t2 && !t2.ok && title?.ok)) { art = again; glow = { ...g2, glowy: isGlowy(g2) }; drift = d2; if (t2) title = t2 }
     }
     let { jpg, width, height } = art, overlay = null
     // If the lettering step itself fails (e.g. a font file missing from the bundle), keep the art and say so instead of losing the run.
@@ -288,11 +295,11 @@ const actions = {
       try {
         if (party) {
           const w = flyerWords(idea)
-          const o = await renderDetails(art.jpg, { date: w.date, venue: w.venue, lineup: w.lineup }, { palette: merged.palette, variant: DETAIL_VARIANTS[run % DETAIL_VARIANTS.length], seed: run + 1 })
+          const o = await renderDetails(art.jpg, { date: w.date, venue: w.venue, lineup: w.lineup }, { palette: merged.palette, variant: DETAIL_VARIANTS[run % DETAIL_VARIANTS.length], seed: run + 1, scheme })
           jpg = o.jpg; width = o.width; height = o.height
           overlay = { details: o.variant, colors: o.colors }
         } else {
-          const o = await renderOverlay(art.jpg, flyerWords(idea), { palette: merged.palette, typography: merged.typography, layouts: merged.layouts }, { layout })
+          const o = await renderOverlay(art.jpg, flyerWords(idea), { palette: scheme.colors.filter(c => /background|support|accent/.test(c.role)).map(c => c.hex), typography: merged.typography, layouts: merged.layouts }, { layout })
           jpg = o.jpg; width = o.width; height = o.height
           overlay = { layout: o.layout, type: o.type, fonts: o.fonts }
         }
@@ -309,10 +316,10 @@ const actions = {
       if (!(e instanceof ApiError && e.code === 'missing_rpc')) ctx.log({ action: 'flyer', id: idea.id, save_error: String(e?.message || e).slice(0, 200) })
     }
     ctx.log({ action: 'flyer', id: idea.id, style: styleValue, text: q.text, format: q.format, refs: refs.mode, refs_sent: refs.sent, photos: refs.photos,
-      treatment: variation?.treatment, glow: glow.neon + '/' + glow.peaks, title_ok: title ? title.ok : null, retried: retryReason, note: !!q.note, bytes: jpg.byteLength, ms: ctx.now() - t0, saved })
-    return { id: idea.id, url, ...meta, prompt: built.prompt, refs, sources, overlay,
+      treatment: variation?.treatment, palette: scheme.name, palette_off: drift.off, glow: glow.neon + '/' + glow.peaks, title_ok: title ? title.ok : null, retried: retryReason, note: !!q.note, bytes: jpg.byteLength, ms: ctx.now() - t0, saved })
+    return { id: idea.id, url, ...meta, prompt: built.prompt, refs, sources, overlay, palette: publicScheme(scheme),
       ...(variation ? { variation: { run, treatment: variation.treatment, focal: variation.focal, camera: variation.camera, zone: variation.zone, lead: variation.lead } } : {}),
-      checks: { glow: { neon: glow.neon, peaks: glow.peaks }, glowy: glow.glowy, title: title ? { read: title.read, ok: title.ok } : null, retried, retry_reason: retryReason },
+      checks: { glow: { neon: glow.neon, peaks: glow.peaks }, glowy: glow.glowy, title: title ? { read: title.read, ok: title.ok } : null, palette_off: drift.off, retried, retry_reason: retryReason },
       saved, ...(updated ? { idea: updated } : {}) }
   },
 

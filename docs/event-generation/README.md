@@ -223,3 +223,36 @@ tough job because you have to be like the existing flyers but still very unique"
 
 No SQL, env or edge-function change. Samples: /workspace/high-energy/flyer-overlay-samples/round3-*.png (box), copies and 360 px
 screenshots in `docs/event-generation/screenshots/idea-party/`.
+
+## Stage 3e: one colour scheme per flyer, calmer backgrounds (2026-12-11, branch feat/idea-flyer-palette)
+
+User test of 3d: "flyers should have a color scheme too kinda with matching palettes, not just random colors thrown together. can get
+creative sometimes too ... title is ok but that background smh. those lights and christmas bells are just too overwhelming and fussy".
+
+Diagnosis of the 2:17 PM ET flyer (Party title, refs:all): about 4 baubles, thousands of fairy lights, 10+ coloured stage beams
+fanning across the frame, a lit tree, a crowd, a checkerboard floor, and red/green/blue/orange/pink/yellow all at once; the orange
+date bar and green venue bar (sampled from the art) clashed with the gold title. The title was fine. Response metadata (variation,
+treatment, edits vs fallback) is not stored on the idea (admin_set_idea_flyer keeps fixed fields), so it cannot be read back.
+
+- **One planned colour scheme** (`api/_lib/flyerPalette.js`, `pickScheme`): chosen before prompting from the references' merged
+  palette (base hue rotated per run, theme hues as backup), with a harmony (analogous, complementary, split-complementary,
+  monochrome + accent): 1 dominant deep background, 2 supporting colours, 1 bright accent, plus warm white / near-black neutrals, all
+  as exact hex values; olive / acid yellow-green is avoided. About 1 run in 4, or the "Creative palette" switch (`palette: 'creative'`),
+  gives a bolder, still coherent scheme with the base hue stepped away from the references.
+- **Prompt**: "use ONLY these colours" with the hexes and rough shares (60/30/10); the references' own palette line is dropped and
+  they are a mood board for energy and title craft, "NOT their colours". Applies to every text mode.
+- **Details overlay** uses the scheme's hexes (date bar = accent, venue bar = darkened background, bullets = accent, text = warm
+  white), not colours sampled from the art. The response returns `palette` and the UI shows swatches under the flyer.
+- **Calmer background**: "minimal, editorial, poster-like, less is more", ONE focal subject, smooth gradient with one soft light at
+  most, lots of negative space, 2-3 deliberate theme hints. Banned: string / fairy lights, bulbs, bells, baubles, scattered
+  ornaments, rows of lights, stage beams or rays across the frame, laser lines, snow / confetti, crowds of tiny people, filled
+  patterns. Theme props are now single shapes (one tree silhouette, one or two dancers from behind, a palm leaf ...). Beams are no
+  longer allowed even when a reference has them. Title behaviour is unchanged.
+- **Checks** (one retry per run, time permitting): title spelling, then glow and **palette drift** (share of vivid pixels whose hue is
+  more than 38 degrees from every scheme hue, gold allowed for titles; limit 0.30). A drifted result is retried once with the
+  scheme restated and kept only if it is closer. A generic clutter metric (edge density, bright blobs, light points) was tried on the
+  bad flyer and on the references and did not separate them (the references are busier than the flyer the user rejected), so none was
+  added; the prompt bans do that work, and palette drift catches the rainbow look.
+
+No SQL, env or edge-function change. Samples: /workspace/high-energy/flyer-overlay-samples/round4-*.png (box), copies and 360 px
+screenshots in `docs/event-generation/screenshots/idea-palette/`.

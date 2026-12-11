@@ -6,9 +6,10 @@ import { buildFlyerPrompt, flyerText, flyerDate, makeImageGen, flyerKey, FlyerEr
 import handler, { parseFlyerBody } from '../api/admin/ideas.js'
 import { pickVariation, treatmentPool, themeImagery, buildPartyPrompt, titleMatches, editDistance, TITLE_TREATMENTS } from '../api/_lib/ideaFlyer.js'
 import { renderDetails, DETAIL_VARIANTS } from '../api/_lib/flyerDetails.js'
+import { pickScheme, paletteLines, paletteDrift, HARMONIES, hueGap, rgbToHsl } from '../api/_lib/flyerPalette.js'
 const hueOf = (hex) => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255); const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360 }
 import { styleOptions, defaultStyle, parseStyle, PRESET_KEYS, FLYER_TEXT_MODES, DEFAULT_TEXT_MODE } from '../src/lib/ideaFlyerStyles.js'
-import { flyerErrorText, refsNote, sourceCredits } from '../src/lib/eventIdeas.js'
+import { flyerErrorText, refsNote, sourceCredits, paletteSwatches, paletteTitle } from '../src/lib/eventIdeas.js'
 import { isOwnUploadKey } from '../src/lib/mediaKeys.js'
 
 const u = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -61,8 +62,8 @@ assert.deepEqual(parseStyle(`ref:${REF.toUpperCase()}`), { ref: REF }); assert.d
 assert.equal(parseStyle('preset:evil'), null); assert.equal(parseStyle('ref:123'), null); assert.equal(parseStyle(''), null)
 
 // ---- body validation
-assert.deepEqual(parseFlyerBody({ id: IDEA }), { id: IDEA, style: null, text: 'party', format: 'portrait', note: '', photos: false })
-assert.deepEqual(parseFlyerBody({ id: IDEA.toUpperCase(), style: 'preset:retro', text: 'artwork', format: 'story' }), { id: IDEA, style: { preset: 'retro' }, text: 'artwork', format: 'story', note: '', photos: false })
+assert.deepEqual(parseFlyerBody({ id: IDEA }), { id: IDEA, style: null, text: 'party', format: 'portrait', note: '', photos: false, palette: 'auto' })
+assert.deepEqual(parseFlyerBody({ id: IDEA.toUpperCase(), style: 'preset:retro', text: 'artwork', format: 'story' }), { id: IDEA, style: { preset: 'retro' }, text: 'artwork', format: 'story', note: '', photos: false, palette: 'auto' })
 for (const bad of [null, {}, { id: 'x' }, { id: IDEA, text: 'big' }, { id: IDEA, format: '4:5' }, { id: IDEA, style: 'preset:evil' }, { id: IDEA, style: 'https://x' }]) {
   assert.throws(() => parseFlyerBody(bad), (e) => e.status === 400 && e.code === 'validation', JSON.stringify(bad))
 }
@@ -145,7 +146,7 @@ assert.equal(r.body.model, 'grok-imagine-image-2.0'); assert.equal(r.body.width,
 assert.match(r.body.key, new RegExp(`^u/${ADMIN}/1765000000000-[0-9a-f]{16}-idea-flyer-soca-sunrise-fete\\.jpg$`))
 assert.equal(r.body.url, `https://pub-0123456789abcdef0123456789abcdef.r2.dev/${r.body.key}`)
 assert.equal(r.r2.puts.length, 1); assert.equal(r.r2.puts[0].o.contentType, 'image/jpeg')
-assert.match(okImage.last.prompt, /#123456/, 'fallback style subset from admin_event_idea_source'); assert.equal(okImage.last.aspect_ratio, '3:4')
+assert.match(okImage.last.prompt, /COLOUR SCHEME .*royal blue|deep royal blue/s, 'scheme derived from the fallback style subset (#123456 is blue)'); assert.equal(okImage.last.aspect_ratio, '3:4')
 assert.ok(!r.logs.some(l => l.save_error), 'a missing save RPC is expected, not logged as an error')
 // after the SQL: full style row, saved on the idea
 r = await call({ haveSetRpc: true, haveStylesRpc: true, body: { id: IDEA, style: `ref:${REF}`, format: 'story', text: 'artwork' } })
@@ -342,7 +343,7 @@ const pp = okImage.last.prompt
 assert.match(pp, /Image 1: an EMPTY dark canvas/); assert.match(pp, /Images 2–4: past High Energy flyers, a MOOD BOARD only/); assert.match(pp, /Do NOT keep or reproduce their composition, layout, objects, characters/)
 assert.match(pp, /Letter exactly this title, spelled letter for letter: "Soca Sunrise Fete"/); assert.match(pp, /NO OTHER TEXT anywhere/); assert.match(pp, /LOWER 30%/)
 assert.ok(!/February|Club Caribbean|High Energy Sound|DJ Cecilia/.test(pp), 'details never go to the image model in party mode')
-assert.match(pp, /PARTY ENERGY/); assert.match(pp, /No floating clip-art props/)
+assert.match(pp, /ENERGY WITHOUT CLUTTER/); assert.match(pp, /No floating clip-art props/)
 assert.ok(Object.keys(TITLE_TREATMENTS).includes(r.body.variation.treatment)); assert.equal(r.body.variation.run, 0)
 assert.ok(DETAIL_VARIANTS.includes(r.body.overlay.details), JSON.stringify(r.body.overlay)); assert.equal(r.body.checks.title, null, 'no grok key in this call: guard skipped')
 // every Regenerate changes every dimension; treatments follow the references
@@ -352,7 +353,7 @@ const v0 = pickVariation(sweater, glitterRefs, 0), v1 = pickVariation(sweater, g
 for (const k of ['treatment', 'focal', 'camera', 'zone', 'lead']) assert.notEqual(v0[k], v1[k], k)
 assert.deepEqual(treatmentPool(glitterRefs), ['mixed', 'glitter3d', 'brush']); assert.deepEqual(treatmentPool({ preset: 'neon' }), ['mixed', 'glitter3d'])
 assert.ok(treatmentPool({ refs: [{ style: { typography: 'neon tube letters' } }] }).includes('neon'), 'neon only when a reference has it')
-assert.ok(themeImagery(sweater).some(t => /sweater/.test(t)) && themeImagery(sweater).some(t => /Christmas/.test(t)))
+assert.ok(themeImagery(sweater).some(t => /sweater/.test(t)) && themeImagery(sweater).some(t => /decorated tree/.test(t)))
 assert.match(buildPartyPrompt(sweater, glitterRefs, { variation: v0 }).prompt, /Glitter and 3D effects only on the title \(as in the references\)/)
 assert.match(buildPartyPrompt(sweater, { preset: 'vibrant' }, {}).prompt, /3D, metallic or glitter effects only on the title, never on the background/)
 assert.ok(!/INPUT IMAGES/.test(buildPartyPrompt(sweater, glitterRefs, {}).prompt))
@@ -393,6 +394,60 @@ const partyArt = await sharp({ create: { width: 864, height: 1152, channels: 3, 
 const det = await renderDetails(partyArt, { date: 'Saturday, December 26', venue: 'Caribbean Chill and Grill, Detroit', lineup: ['High Energy Sound', 'DJ Traxtion'] }, { palette: ['#FFD700'], variant: 'bars', seed: 1 })
 assert.equal(det.width, 864); assert.equal(det.height, 1152); assert.ok(hueOf(det.colors.main) > 300 || hueOf(det.colors.main) < 20, `bar colour from the art's pink, got ${det.colors.main}`)
 assert.equal((await renderDetails(partyArt, {}, {})).width, 864, 'nothing to set is fine')
+
+// ---- round 4: one planned colour scheme per generation, calmer background, palette drift retry
+const refStyle4 = { refs: [{ style: { palette: ['#C8102E', '#FFD700', '#0B6E4F', '#111111'] } }, { style: { palette: ['#7B2CBF', '#00E5FF', '#111111'] } }] }
+const sw = pickScheme(sweater, refStyle4, { run: 0 })
+assert.equal(sw.colors.length, 6); assert.deepEqual(sw.colors.map(c => c.role), ['background', 'support 1', 'support 2', 'accent', 'light neutral', 'dark neutral'])
+assert.ok(sw.colors.every(c => /^#[0-9A-F]{6}$/.test(c.hex))); assert.ok(HARMONIES.includes(sw.harmony))
+assert.ok(rgbToHsl(sw.bg.rgb).l < 0.2, 'dominant background is deep'); assert.ok(rgbToHsl(sw.accent.rgb).l > 0.5, 'accent is bright')
+assert.deepEqual(pickScheme(sweater, refStyle4, { run: 0 }).colors, sw.colors, 'deterministic per idea + run')
+const runs = Array.from({ length: 8 }, (_, i) => pickScheme(sweater, refStyle4, { run: i }))
+assert.ok(new Set(runs.map(x => x.bg.hex)).size >= 4, 'Regenerate changes the scheme'); assert.ok(runs.some(x => x.creative) && runs.some(x => !x.creative), 'about 1 in 4 runs is bold')
+for (const x of runs) { for (const c of [x.bg, ...x.support, x.accent]) { const h = rgbToHsl(c.rgb).h; assert.ok(!(h >= 55 && h < 110), `no olive/acid yellow-green: ${c.hex}`) } }
+assert.equal(pickScheme(sweater, refStyle4, { run: 0, creative: true }).creative, true)
+assert.ok(hueGap(rgbToHsl(pickScheme(sweater, refStyle4, { run: 3, creative: true }).bg.rgb).h, 350) > 0)
+assert.ok(pickScheme(sweater, { preset: 'vibrant' }, { run: 1 }).colors.length === 6, 'presets get a scheme from the theme')
+const pl = paletteLines(sw).join('\n')
+assert.match(pl, /use ONLY these colours/); for (const c of [sw.bg, sw.accent, ...sw.support]) assert.ok(pl.includes(c.hex))
+// the prompt carries the scheme, the calm-background rules, and no outside colours from the refs
+const p4 = buildPartyPrompt(sweater, refStyle4, { variation: pickVariation(sweater, refStyle4, 0), refs: 2, canvas: true }).prompt
+assert.match(p4, /minimal, editorial, poster-like/); assert.match(p4, /Less is more/); assert.match(p4, /BANNED: string lights, fairy lights, bulbs, bells, baubles/)
+assert.match(p4, /stage beams or light rays crossing the frame/); assert.match(p4, /The ONE focal subject/); assert.match(p4, /NOT their colours/)
+assert.ok(!/Colour palette: #C8102E/.test(p4), 'the refs\' own palette line is replaced by the scheme'); assert.match(p4, /COLOUR SCHEME/)
+assert.ok(!/string lights, a decorated tree|ornaments hanging|stage light, spotlights/.test(p4))
+assert.ok(themeImagery(sweater).every(t => !/lights|ornament|bell/i.test(t.replace(/\(.*?\)/g, ''))), 'theme props are calm')
+// end to end: palette in the response + prompt, creative switch, details use the scheme (not sampled colours)
+r = await callAll({ body: { id: IDEA } })
+assert.equal(r.status, 200); assert.equal(r.body.palette.colors.length, 6); assert.ok(okImage.last.prompt.includes(r.body.palette.colors[0].hex)); assert.match(okImage.last.prompt, /use ONLY these colours/)
+assert.equal(r.body.overlay.colors.main.toUpperCase(), r.body.palette.colors.find(c => c.role === 'accent').hex, 'date bar = accent hex')
+r = await callAll({ body: { id: IDEA, palette: 'creative' } }); assert.equal(r.body.palette.creative, true); assert.match(r.body.palette.name, /bold/)
+assert.throws(() => parseFlyerBody({ id: IDEA, palette: 'x' }) && (() => { throw new Error('ok') })(), /ok/); assert.equal(parseFlyerBody({ id: IDEA, palette: 'x' }).palette, 'auto')
+r = await callAll({ body: { id: IDEA, text: 'overlay' } }); assert.match(okImage.last.prompt, /COLOUR SCHEME/, 'every mode gets the scheme')
+// palette drift check: art in the scheme passes, a rainbow fails
+const hslRgbHex = (h) => { const c = 0.55, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = 0.05; const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x]; return [r + m, g + m, b + m].map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('') }
+const inScheme = await sharp({ create: { width: 300, height: 400, channels: 3, background: sw.bg.hex } }).composite([{ input: await sharp({ create: { width: 200, height: 160, channels: 3, background: sw.accent.hex } }).png().toBuffer(), top: 80, left: 50 }]).jpeg().toBuffer()
+assert.equal((await paletteDrift(inScheme, sw)).drifted, false)
+const rainbowSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400">${['#00ff00', '#ff00ff', '#00aaff', '#ff3300', '#ffee00', '#8800ff'].map((c, i) => `<rect x="0" y="${i * 66}" width="300" height="66" fill="${c}"/>`).join('')}</svg>`
+const rainbow = await sharp(Buffer.from(rainbowSvg)).jpeg().toBuffer()
+const swGreen = pickScheme(sweater, { refs: [{ style: { palette: ['#C8102E'] } }] }, { run: 0 })
+assert.equal((await paletteDrift(rainbow, swGreen)).drifted, true)
+// drift -> one retry with the palette line, kept only when it improves
+prompts = []
+// the first result is built from hues far from the scheme the prompt names; the retry result sits inside it
+r = await callAll({ body: { id: IDEA }, image: async (a) => {
+  prompts.push(a.prompt)
+  const hexes = [...a.prompt.split('COLOUR SCHEME')[1].matchAll(/#([0-9A-F]{6})/g)].map(m => '#' + m[1]).slice(0, 4)
+  const hs = hexes.map(h => rgbToHsl([1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)))).filter(c => c.s > 0.25).map(c => c.h)
+  const far = [0, 60, 120, 180, 240, 300].map(h => ({ h, gap: Math.min(...hs.map(x => hueGap(h, x))) })).sort((x, y) => y.gap - x.gap)[0].h
+  const offHex = '#' + hslRgbHex(far)
+  const buf = prompts.length === 1 ? await sharp({ create: { width: 300, height: 400, channels: 3, background: offHex } }).jpeg().toBuffer() : inScheme
+  return { buf, model: a.model }
+} })
+assert.equal(prompts.length, 2); assert.match(prompts[1], /RETRY: the previous attempt used colours outside the scheme/); assert.equal(r.body.checks.retry_reason, 'palette')
+// UI helpers
+assert.deepEqual(paletteSwatches({ colors: [{ role: 'accent', name: 'gold', hex: '#f9ce1f' }, { role: 'x', hex: 'javascript:1' }] }), [{ role: 'accent', label: 'accent: gold #f9ce1f', hex: '#F9CE1F' }])
+assert.equal(paletteTitle({ name: 'analogous' }), 'Palette: analogous'); assert.deepEqual(paletteSwatches(null), [])
 
 // ---- UI error text
 assert.match(flyerErrorText({ status: 429, code: 'rate_limited', retryAfter: 20 }), /20 s/)
