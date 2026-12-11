@@ -14,6 +14,7 @@ import { uploadKey } from '../../src/lib/mediaKeys.js'
 import { layoutSpaceText as layoutSpace } from './flyerOverlay.js'
 import { OPEN_HOSTS } from './openImages.js'
 import { pickScheme, paletteLines, rgbToHsl } from './flyerPalette.js'
+import { restGet, loadLineups } from '../../src/lib/seoData.js'
 
 export const IMAGE_URL = 'https://api.x.ai/v1/images/generations'
 export const IMAGE_EDIT_URL = 'https://api.x.ai/v1/images/edits'   // reference images: 1 as `image`, 2-5 as `images` (docs.x.ai multi-image editing)
@@ -212,6 +213,29 @@ export async function loadRefImages(refs, { fetchImpl = fetch, allowHosts = refH
   return { images: done.filter(d => d.dataUri), failed: done.filter(d => !d.dataUri).map(d => ({ event_id: d.event_id, why: d.why })) }
 }
 
+/**
+ * Round 6: what the reference flyers' own text says, so the model can tell a reference's TITLE from its lineup / venue / date.
+ * refs: [{ event_id, title, date }] (the idea's style_refs). Read-only public REST (RLS applies), time-boxed, fails soft: a reference with
+ * no data just keeps its title. -> Map(event_id -> { title, date, venue, lineup: [names] })
+ */
+export async function loadRefDetails(refs, { fetchImpl = fetch, timeoutMs = 3500 } = {}) {
+  const out = new Map()
+  const list = (refs || []).filter(r => /^[0-9a-f-]{36}$/i.test(String(r?.event_id || '')))
+  for (const r of list) out.set(r.event_id, { title: clean(r.title, 80), date: /^\d{4}-\d{2}-\d{2}/.test(String(r.date || '')) ? String(r.date).slice(0, 10) : '', venue: '', lineup: [] })
+  if (!list.length) return out
+  let timer
+  try {
+    const ids = list.map(r => r.event_id).join(',')
+    const [venues, lu] = await Promise.race([
+      Promise.all([restGet(`events?select=id,event_date,venue_info:venues(name,city)&id=in.(${ids})`, { fetchImpl, timeout: timeoutMs }), loadLineups(list.map(r => r.event_id), { fetchImpl })]),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), timeoutMs + 500) }),
+    ])
+    for (const v of Array.isArray(venues) ? venues : []) { const o = out.get(v.id); const n = v.venue_info; if (o && !o.date && /^\d{4}-\d{2}-\d{2}/.test(String(v.event_date || ''))) o.date = String(v.event_date).slice(0, 10); if (o && n?.name) o.venue = [clean(n.name, 60), clean(n.city, 30)].filter(Boolean).join(', ') }
+    for (const [id, l] of lu?.map || []) { const o = out.get(id); if (o) o.lineup = (l.performers || []).map(x => clean(x.name, 40)).filter(Boolean).slice(0, 4) }
+  } catch { /* soft: titles and dates only */ } finally { clearTimeout(timer) }
+  return out
+}
+
 // xAI image generation. -> async ({ prompt, aspect_ratio, model, images?: [data URI], timeoutMs }) => { buf, model, revised_prompt }
 // With `images` it calls /v1/images/edits (the pictures are style references); without, /v1/images/generations.
 export function makeImageGen({ key, fetchImpl = fetch } = {}) {
@@ -366,7 +390,7 @@ export const GLOW_RETRY_LINE = 'RETRY: the previous attempt had neon glow, spark
 // Title treatments. `re` finds the look in the references' typography / imagery notes; 'mixed' and 'glitter3d' are always in the
 // pool (the first Dec 11 flyer's title, the one the user liked, was 3D gold glitter + white outlined caps + brush script).
 export const TITLE_TREATMENTS = {
-  mixed: { words: 'each part of the title in a different treatment, like a real promo flyer: the first word in chunky 3D extruded letters with a gold-glitter face and dark bevelled sides, the middle words in bold white textured caps with a thick dark outline, the connector word ("vs", "and", "&") or last word in a bright fat brush script' },
+  mixed: { words: 'the HOUSE TITLE STYLE of High Energy (the look of our best flyer): each part of the title in a different treatment, like a real promo flyer: the first word in chunky 3D extruded letters with a gold-glitter face and dark bevelled sides, the middle words in bold white textured caps with a thick dark outline, the connector word ("vs", "and", "&") or last word in a bright fat brush script' },
   glitter3d: { re: /glitter|sparkl|3d|extrud|bevel/i, words: 'chunky 3D extruded letters with a glitter face in a palette colour, dark bevelled sides and one hard drop shadow' },
   chrome: { re: /chrome|metal|silver|foil|gold/i, words: 'polished metallic 3D letters (gold or chrome) with crisp reflections and a dark outline' },
   brush: { re: /script|brush|hand|graffiti|marker/i, words: 'fat brush-script lettering with a thick contrasting outline and an offset shadow, energetic and slanted' },
@@ -381,6 +405,18 @@ export function treatmentPool(style) {
   return pool
 }
 
+/** Title treatment odds: the house style ('mixed', the user's favourite) is about half of all runs; the rest share the other half. */
+export const HOUSE_TITLE_SHARE = 0.5
+export function treatmentWeights(pool) {
+  const others = pool.filter(k => k !== 'mixed')
+  if (!pool.includes('mixed')) return Object.fromEntries(pool.map(k => [k, 1 / pool.length]))
+  return { mixed: others.length ? HOUSE_TITLE_SHARE : 1, ...Object.fromEntries(others.map(k => [k, (1 - HOUSE_TITLE_SHARE) / others.length])) }
+}
+export function pickTreatment(pool, rand = Math.random) {
+  let x = rand()
+  for (const [k, w] of Object.entries(treatmentWeights(pool))) { if ((x -= w) < 0) return k }
+  return pool[0]
+}
 const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h }
 
 // Imagery from the idea's own theme (title, themes, vibe) instead of outside photos.
@@ -448,7 +484,7 @@ export function pickVariation(idea, style, run = 0, { creative = false, avoid = 
   const pool = treatmentPool(style)
   const direction = pickDirection(avoid, rand)
   const at = (list, dim) => list[(hash(`${idea?.id}:${dim}`) + run) % list.length]
-  return { run, direction, treatment: pool[run % pool.length], focal: at(focal, 'focal'), camera: at(camera, 'camera'), zone: at(zone, 'zone'), scheme, lead: scheme.bg.hex, props: props.slice(0, 2) }
+  return { run, direction, treatment: pickTreatment(pool, rand), focal: at(focal, 'focal'), camera: at(camera, 'camera'), zone: at(zone, 'zone'), scheme, lead: scheme.bg.hex, props: props.slice(0, 2) }
 }
 
 // What the references themselves do may stay (loosening the strict list only where they use that look).
@@ -467,8 +503,18 @@ export async function canvasImage(format = 'portrait', lead = null) {
   return `data:image/jpeg;base64,${jpg.toString('base64')}`
 }
 
-/** Party-title prompt. opts: { format, variation (pickVariation, has .scheme), refs: number of reference images after the canvas, canvas: bool, note } */
-export function buildPartyPrompt(idea, style, { format = 'portrait', variation, refs = 0, canvas = false, note = '' } = {}) {
+// One short line per reference image: which lettering is its TITLE and which text is DETAILS (info: { title, date, venue, lineup, typography }, any may be missing).
+export function refLabel(n, info) {
+  if (info?.photo) return `- Image ${n}: a related photo, a subject and mood reference only (no text to copy).`
+  const t = clean(info?.title, 60)
+  if (!t) return `- Image ${n}: a past flyer. Its biggest stylized lettering is the TITLE: study how it is drawn. Smaller text (names, venue, date) is DETAILS: ignore its wording.`
+  const details = [info.lineup?.length ? `lineup ${info.lineup.slice(0, 4).map(x => clean(x, 30)).join(', ')}` : '', info.venue ? `venue ${clean(info.venue, 50)}` : '', info.date ? `date ${clean(info.date, 12)}` : ''].filter(Boolean)
+  const typo = clean(info.typography, 60)
+  return `- Image ${n}: past flyer "${t}". Its TITLE is the big lettering reading "${t}"${typo ? ` (${typo})` : ''}: study how that title is drawn. ${details.length ? `The smaller text (${details.join('; ')}) is DETAILS: ignore its wording.` : 'Anything smaller is DETAILS: ignore its wording.'}`.slice(0, 340)
+}
+
+/** Party-title prompt. opts: { format, variation (pickVariation, has .scheme), refs: number of reference images after the canvas, canvas: bool, note, refInfo: [{ title, date, venue, lineup, typography }] in image order } */
+export function buildPartyPrompt(idea, style, { format = 'portrait', variation, refs = 0, canvas = false, note = '', refInfo = [] } = {}) {
   if (!idea || !clean(idea.title)) throw new FlyerError('validation', 'The idea needs a title')
   const aspect = FORMAT_RATIO[format] || FORMAT_RATIO.portrait
   const shape = { '3:4': 'portrait (3:4)', '9:16': 'tall 9:16 Instagram story', '1:1': 'square (1:1) social media' }[aspect]
@@ -485,9 +531,14 @@ export function buildPartyPrompt(idea, style, { format = 'portrait', variation, 
   if (canvas || refs) {
     p.push('', 'INPUT IMAGES')
     if (canvas) p.push('- Image 1: an EMPTY dark canvas. It has no content to keep: paint the whole new flyer over it, edge to edge.')
-    if (refs) p.push(`- ${refs === 1 ? `Image ${canvas ? 2 : 1}` : `Images ${canvas ? 2 : 1}–${(canvas ? 1 : 0) + refs}`}: past High Energy flyers, a MOOD BOARD only. Take their party energy and title craft so the new flyer clearly belongs to the same brand, but NOT their busyness, and NOT their colours (the two palettes below replace theirs). Do NOT keep or reproduce their composition, layout, objects, characters, props, icons, logos, badges, price tags, names or text. Create a NEW, calmer flyer that could sit next to them in a feed without looking like a copy of any of them.`)
+    if (refs) {
+      const first = canvas ? 2 : 1
+      p.push('- The other images are past High Energy flyers, a MOOD BOARD only. Each is labelled so you can tell its TITLE (big stylized lettering) from its DETAILS (smaller lineup, venue, date).')
+      for (let i = 0; i < refs; i++) p.push(refLabel(first + i, refInfo[i]))
+      p.push('Take their party energy and how their titles are lettered, but NOT their busyness or colours (the two palettes below replace theirs). Never copy their words, names, venue, date, layout, objects, props, logos or badges. Make a NEW, calmer flyer that belongs next to them without looking like a copy.')
+    }
   }
-  p.push('', 'STYLE (from the reference flyers; the colour scheme below overrides any colours mentioned here)', ...styleLines(style).filter(l => !/Colour palette/.test(l)))
+  p.push('', 'STYLE (from the reference flyers; the colour scheme below overrides any colours mentioned here)', ...styleLines(style).filter(l => !/Colour palette|^Match the |^- Overall|^- Layout/.test(l)))
   if (sc) p.push('', ...paletteLines(sc))
   p.push('', `ART DIRECTION: ${v.direction.label}`, `Render the whole flyer as ${v.direction.words}. Keep it simple and clean in that style: one subject, few elements, nothing fussy.`)
   p.push('', 'THIS VERSION (make it different from earlier versions)')
@@ -505,13 +556,11 @@ export function buildPartyPrompt(idea, style, { format = 'portrait', variation, 
   p.push('', 'ENERGY WITHOUT CLUTTER')
   p.push(`- One strong, confident focal subject, high contrast against the calm background; saturated colour only from the two palettes${looks.lights ? '; at most one soft light behind the subject' : ''}.`)
   p.push('', 'AVOID THE GENERIC AI LOOK')
-  p.push('- No floating clip-art props pasted around the edges (Santa heads, snowmen, speakers, champagne, money, lightning bolts): a theme object must be part of the scene, lit like it.')
-  p.push(`- ${looks.glitter ? 'Glitter and 3D effects only on the title (as in the references), not on the background.' : '3D, metallic or glitter effects only on the title, never on the background.'} No lens-flare stars, bokeh orbs, particle clouds, neon outlines around objects, fire or explosions.`)
-  p.push('- No plastic or airbrushed skin and no recognisable faces (silhouettes, dancers from behind or in shadow).')
-  p.push('- Full-bleed to the edges, no mock-up frame, no border text.')
+  p.push('- No clip-art props floating around the edges (Santa heads, snowmen, speakers, champagne, money, lightning bolts): a theme object belongs in the scene, lit like it. No lens-flare stars, bokeh orbs, particle clouds, neon outlines, fire or explosions.')
+  p.push(`- ${looks.glitter ? 'Glitter and 3D effects only on the title (as in the references), not on the background.' : '3D, metallic or glitter effects only on the title, never on the background.'} No plastic skin or recognisable faces (silhouettes, dancers from behind). Full-bleed, no mock-up frame or border text.`)
   const nt = clean(note, 140)
   if (nt) p.push('', `ADMIN NOTE (apply it only where it does not break the rules above): ${nt}`)
-  return { prompt: p.join('\n').slice(0, 6500), aspect_ratio: aspect, text_lines: [['title', title]] }
+  return { prompt: p.join('\n').slice(0, 7000), aspect_ratio: aspect, text_lines: [['title', title]] }
 }
 
 // ---- title spelling guard: grok (chat completions with an image, the same call the social import uses) reads the title back.

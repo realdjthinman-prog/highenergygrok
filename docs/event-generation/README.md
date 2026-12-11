@@ -285,3 +285,22 @@ retro 70s/80s, cut-paper collage, painterly brush, high-contrast black + one col
 last two used on that idea (the browser remembers them per idea and sends `avoid`; the server never stores them). It combines with the
 per-run rotation of focal subject, camera, title zone and title treatment and with the two palettes. Every direction keeps the calm rules
 and the banned list. Response `direction: { key, label }`; shown under the flyer. No extra xAI call.
+
+## Stage 3g: labelled references, styled details, house title style (2026-12-11, branch feat/idea-flyer-r6)
+
+User, after 3f: "when you send ref flyers, does the ai need the details so it understand what a title looks like vs the dj lineup vs venue
+date etc?" / "but even the regular fonts sometimes get stylized. depending on the overall look of the flyer. flyer 1 still has the best
+title so far".
+
+- **Labelled references.** Each reference image now has its own prompt line: its title (the lettering to study), the typography note from
+  its stored analysis, and its lineup / venue / date marked as DETAILS to ignore. The data is read-only and fails soft: the title and
+  date come from the idea's style_refs, the venue and lineup from the public REST API (`events` + `event_people`, RLS applies, 3.5 s
+  box, `loadRefDetails`). A reference with no data gets a generic "biggest lettering = title" line; photos (opt-in) get a photo line.
+  The never-copy rule is kept. To stay inside the prompt cap the STYLE block no longer repeats the reference titles, layout notes and
+  summaries (the labels carry the titles).
+- **Styled details** (`flyerDetails.js`, `detail` option): plain clean caps, boxed banner labels (the old bars / pill), bold caps with a
+  dark outline and hard accent shadow, a brush-script weekday accent, and an outlined date. One per flyer, weighted by the art direction
+  (minimal editorial: plain 45%; retro, riso and cut-paper: banner / script / shadow most). Palette colours only, no glow. Response:
+  `details_style: { key, label }`; shown under the flyer next to the style.
+- **House title style.** The 'mixed' treatment (3D gold-glitter first word, white outlined caps, brush-script connector) is described as
+  "the HOUSE TITLE STYLE of High Energy" and is drawn about half of the runs (the rest share the other half equally among the pool).

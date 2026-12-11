@@ -1,12 +1,14 @@
 // Event ideas stage 3: proposed flyer (prompt builder, style picker values, image API errors, /api/admin/ideas?action=flyer).
 // Run: node scripts/ideaFlyer.test.mjs
 import fs from "node:fs"
+import { createHash } from "node:crypto"
+const require_hash = (b) => createHash("md5").update(b).digest("hex")
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import { buildFlyerPrompt, flyerText, flyerDate, makeImageGen, flyerKey, FlyerError, imageModel, mergeStyles, loadRefImages, refHosts } from '../api/_lib/ideaFlyer.js'
 import handler, { parseFlyerBody } from '../api/admin/ideas.js'
-import { pickVariation, treatmentPool, themeImagery, buildPartyPrompt, titleMatches, editDistance, TITLE_TREATMENTS, DIRECTIONS, directionKeys, pickDirection } from '../api/_lib/ideaFlyer.js'
-import { renderDetails, DETAIL_VARIANTS } from '../api/_lib/flyerDetails.js'
+import { pickVariation, treatmentPool, themeImagery, buildPartyPrompt, titleMatches, editDistance, TITLE_TREATMENTS, treatmentWeights, pickTreatment, refLabel, DIRECTIONS, directionKeys, pickDirection } from '../api/_lib/ideaFlyer.js'
+import { renderDetails, DETAIL_VARIANTS, DETAIL_STYLES, detailWeights, pickDetailStyle } from '../api/_lib/flyerDetails.js'
 import { pickScheme, paletteLines, paletteDrift, HARMONIES, hueGap, rgbToHsl } from '../api/_lib/flyerPalette.js'
 const hueOf = (hex) => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255); const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360 }
 import { styleOptions, defaultStyle, parseStyle, PRESET_KEYS, FLYER_TEXT_MODES, DEFAULT_TEXT_MODE } from '../src/lib/ideaFlyerStyles.js'
@@ -341,17 +343,18 @@ assert.equal(okImage.last.images.length, 4, 'blank canvas + 3 references (5 max)
 const dims = await Promise.all(okImage.last.images.map(d => sharp(Buffer.from(d.split(',')[1], 'base64')).metadata().then(m => `${m.width}x${m.height}`)))
 assert.equal(dims[0], '864x1152', 'image 1 is the blank canvas at the flyer shape'); assert.ok(dims.slice(1).every(d => d.startsWith('384x')), 'references shrunk to a small mood board (384px)')
 const pp = okImage.last.prompt
-assert.match(pp, /Image 1: an EMPTY dark canvas/); assert.match(pp, /Images 2–4: past High Energy flyers, a MOOD BOARD only/); assert.match(pp, /Do NOT keep or reproduce their composition, layout, objects, characters/)
+assert.match(pp, /Image 1: an EMPTY dark canvas/); assert.match(pp, /The other images are past High Energy flyers, a MOOD BOARD only/); assert.match(pp, /Image 2: past flyer "[A-Za-z ]+"\. Its TITLE is the big lettering reading/); assert.match(pp, /Never copy their words, names, venue, date, layout, objects, props, logos or badges/)
 assert.match(pp, /Letter exactly this title, spelled letter for letter: "Soca Sunrise Fete"/); assert.match(pp, /NO OTHER TEXT anywhere/); assert.match(pp, /LOWER 30%/)
 assert.ok(!/February|Club Caribbean|High Energy Sound|DJ Cecilia/.test(pp), 'details never go to the image model in party mode')
-assert.match(pp, /ENERGY WITHOUT CLUTTER/); assert.match(pp, /No floating clip-art props/)
+assert.match(pp, /ENERGY WITHOUT CLUTTER/); assert.match(pp, /No clip-art props floating around the edges/)
 assert.ok(Object.keys(TITLE_TREATMENTS).includes(r.body.variation.treatment)); assert.equal(r.body.variation.run, 0)
 assert.ok(DETAIL_VARIANTS.includes(r.body.overlay.details), JSON.stringify(r.body.overlay)); assert.equal(r.body.checks.title, null, 'no grok key in this call: guard skipped')
 // every Regenerate changes every dimension; treatments follow the references
 const sweater = { id: IDEA, title: 'Sexy vs Ugly Sweater Partay', themes: ['dancehall', 'holiday'], vibe: ['christmas'] }
 const glitterRefs = { refs: [{ ref: REF, title: 'Bash', style: { palette: ['#C8102E', '#FFD700', '#111111'], typography: '3D glitter headline with brush script' } }] }
 const v0 = pickVariation(sweater, glitterRefs, 0), v1 = pickVariation(sweater, glitterRefs, 1)
-for (const k of ['treatment', 'focal', 'camera', 'zone', 'lead']) assert.notEqual(v0[k], v1[k], k)
+for (const k of ['focal', 'camera', 'zone', 'lead']) assert.notEqual(v0[k], v1[k], k)
+assert.ok(treatmentPool(glitterRefs).includes(v0.treatment) && treatmentPool(glitterRefs).includes(v1.treatment), 'treatment is drawn from the pool (house style about half of the runs)')
 assert.deepEqual(treatmentPool(glitterRefs), ['mixed', 'glitter3d', 'brush']); assert.deepEqual(treatmentPool({ preset: 'neon' }), ['mixed', 'glitter3d'])
 assert.ok(treatmentPool({ refs: [{ style: { typography: 'neon tube letters' } }] }).includes('neon'), 'neon only when a reference has it')
 assert.ok(themeImagery(sweater).some(t => /sweater/.test(t)) && themeImagery(sweater).some(t => /decorated tree/.test(t)))
@@ -415,7 +418,7 @@ assert.match(pl, /TWO matching palettes/); assert.match(pl, /small natural varia
 // the prompt carries the scheme, the calm-background rules, and no outside colours from the refs
 const p4 = buildPartyPrompt(sweater, refStyle4, { variation: pickVariation(sweater, refStyle4, 0), refs: 2, canvas: true }).prompt
 assert.match(p4, /minimal, editorial, poster-like/); assert.match(p4, /Less is more/); assert.match(p4, /BANNED: string lights, fairy lights, bulbs, bells, baubles/)
-assert.match(p4, /stage beams or light rays crossing the frame/); assert.match(p4, /The ONE focal subject/); assert.match(p4, /NOT their colours/)
+assert.match(p4, /stage beams or light rays crossing the frame/); assert.match(p4, /The ONE focal subject/); assert.match(p4, /NOT their busyness or colours/)
 assert.ok(!/Colour palette: #C8102E/.test(p4), 'the refs\' own palette line is replaced by the scheme'); assert.match(p4, /PALETTE A/); assert.match(p4, /PALETTE B/)
 assert.ok(!/string lights, a decorated tree|ornaments hanging|stage light, spotlights/.test(p4))
 assert.ok(themeImagery(sweater).every(t => !/lights|ornament|bell/i.test(t.replace(/\(.*?\)/g, ''))), 'theme props are calm')
@@ -490,7 +493,7 @@ const vj = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url)
     const v = pickVariation(sweater, refStyle4, 2, { avoid: [], rand: () => directionKeys().indexOf(d.key) / 8 + 0.01 }); assert.equal(v.direction.key, d.key)
     const pr = buildPartyPrompt(sweater, refStyle4, { variation: v, refs: 2, canvas: true }).prompt
     assert.match(pr, new RegExp(`ART DIRECTION: ${d.label.replace(/[+/]/g, '.')}`)); assert.ok(pr.includes(d.words)); assert.ok(pr.includes(d.bg)); assert.match(pr, /BANNED: string lights/); assert.match(pr, /PALETTE A/); assert.match(pr, /Letter exactly this title/)
-    assert.ok(pr.length < 6500, 'prompt stays inside the length cap')
+    assert.ok(pr.length < 7000, 'prompt stays inside the length cap')
   }
   // end to end: direction in the response, `avoid` is honoured and sanitised, no extra image call
   const dirs = []
@@ -504,7 +507,61 @@ const vj = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url)
   const mem = new Map(); const store = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) }
   assert.deepEqual(recentDirections('i1', store), []); rememberDirection('i1', 'swiss-geometric', store); rememberDirection('i1', 'riso-screenprint', store); rememberDirection('i1', 'painterly-brush', store)
   assert.deepEqual(recentDirections('i1', store), ['painterly-brush', 'riso-screenprint']); assert.deepEqual(recentDirections('i2', store), []); assert.deepEqual(rememberDirection('i1', '<script>', store), [])
-  assert.equal(directionLine({ label: 'Risograph screenprint' }), 'Style: Risograph screenprint'); assert.equal(directionLine(null), '')
+  assert.equal(directionLine({ label: 'Risograph screenprint' }), 'Style: Risograph screenprint'); assert.equal(directionLine({ label: 'Retro' }, { label: 'Script weekday accent' }), 'Style: Retro · Details: Script weekday accent'); assert.equal(directionLine(null), '')
+}
+// ---- round 6: labelled references, styled details, the house title style
+{
+  // per-image labels from the data we already have (+ read-only lineup / venue / date), graceful when missing
+  const lab = refLabel(3, { title: 'Afro "Island" Ting', lineup: ['DJ A', 'DJ B'], venue: 'Club X, Detroit', date: '2025-12-20', typography: 'gold 3D glitter caps' })
+  assert.match(lab, /^- Image 3: past flyer "Afro Island Ting"\. Its TITLE is the big lettering reading "Afro Island Ting" \(gold 3D glitter caps\): study how that title is drawn\. The smaller text \(lineup DJ A, DJ B; venue Club X, Detroit; date 2025-12-20\) is DETAILS: ignore its wording\.$/)
+  assert.match(refLabel(2, { title: 'Only Title' }), /Anything smaller is DETAILS/); assert.match(refLabel(2, null), /Its biggest stylized lettering is the TITLE/); assert.match(refLabel(2, { photo: true }), /related photo/)
+  assert.ok(refLabel(2, { title: 'T'.repeat(200), lineup: Array(9).fill('N'.repeat(80)), venue: 'V'.repeat(200) }).length <= 380)
+  const rest = []
+  const restFetch = async (u) => {
+    u = String(u); if (!/\/rest\/v1\/(events|event_people)\?/.test(u)) return null; rest.push(u)
+    const body = /event_people/.test(u) ? [{ event_id: REF, role: 'entertainer', person_id: 'p1', raw_name: 'DJ Traxtion', people: { name: 'DJ Traxtion' } }, { event_id: REF, role: 'promoter', raw_name: 'Promo Co', people: { name: 'Promo Co' } }]
+      : [{ id: REF, event_date: '2025-12-20', venue_info: { name: 'Caribbean Chill and Grill', city: 'Detroit' } }]
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }
+  }
+  r = await callAll({ body: { id: IDEA }, extra: restFetch })
+  assert.equal(r.status, 200); assert.ok(rest.length >= 2, 'read-only REST calls for the refs'); assert.ok(rest.every(u => !/\*|select=\*/.test(u) && u.includes('/rest/v1/')))
+  const pr = okImage.last.prompt
+  assert.match(pr, /Image 2: past flyer "Afro Island Ting"\. Its TITLE is the big lettering reading "Afro Island Ting" \(bold condensed caps\)/, 'first ref, with its typography note')
+  assert.match(pr, /lineup DJ Traxtion; venue Caribbean Chill and Grill, Detroit; date 2025-12-20\) is DETAILS/); assert.ok(!pr.includes('Promo Co'), 'promoters are not part of the lineup')
+  assert.match(pr, /Image 3: past flyer "Bashment"\. Its TITLE is the big lettering reading "Bashment" \(script\): study how that title is drawn\. Anything smaller is DETAILS/, 'a ref with no extra data still gets labelled')
+  assert.ok(pr.length < 7000, 'prompt cap')
+  // the label order follows the images actually sent (the lead ref rotates per run)
+  const order = [...pr.matchAll(/Image \d: past flyer "([^"]+)"/g)].map(m => m[1]); assert.equal(order.length, 3); assert.deepEqual([...order].sort(), ['Afro Island Ting', 'Bashment', 'Plain Black'])
+  // REST down or slow -> still works, titles only
+  r = await callAll({ body: { id: IDEA }, extra: async (u) => (/\/rest\/v1\/(events|event_people)\?/.test(String(u)) ? { ok: false, status: 500, json: async () => null, text: async () => '' } : null) })
+  assert.equal(r.status, 200); assert.match(okImage.last.prompt, /past flyer "[A-Za-z ]+"\. Its TITLE is the big lettering reading/)
+  // overlay / other modes are unaffected (no label block, no REST)
+  rest.length = 0; r = await callAll({ body: { id: IDEA, text: 'overlay' }, extra: restFetch }); assert.equal(rest.length, 0)
+
+  // the house title style: about half of the runs, the rest still rotate
+  assert.deepEqual(treatmentWeights(['mixed', 'glitter3d']), { mixed: 0.5, glitter3d: 0.5 }); assert.deepEqual(treatmentWeights(['mixed', 'glitter3d', 'chrome', 'brush']), { mixed: 0.5, glitter3d: 1 / 6, chrome: 1 / 6, brush: 1 / 6 })
+  assert.deepEqual(treatmentWeights(['mixed']), { mixed: 1 }); assert.match(TITLE_TREATMENTS.mixed.words, /^the HOUSE TITLE STYLE of High Energy/); assert.match(TITLE_TREATMENTS.mixed.words, /gold-glitter/)
+  let sd = 11; const rr = () => (sd = (sd * 48271) % 2147483647) / 2147483647
+  const tally = {}; const pool4 = ['mixed', 'glitter3d', 'chrome', 'brush']
+  for (let i = 0; i < 4000; i++) { const k = pickTreatment(pool4, rr); tally[k] = (tally[k] || 0) + 1 }
+  assert.ok(tally.mixed / 4000 > 0.46 && tally.mixed / 4000 < 0.54, `mixed share ${tally.mixed / 4000}`); assert.ok(pool4.slice(1).every(k => tally[k] > 4000 * 0.12), 'other treatments still rotate')
+  assert.match(buildPartyPrompt(sweater, refStyle4, { variation: { ...pickVariation(sweater, refStyle4, 0), treatment: 'mixed' } }).prompt, /Title treatment: the HOUSE TITLE STYLE of High Energy/)
+
+  // details styles: weighted by direction, all palette-bound, all render
+  for (const k of directionKeys()) { const w = detailWeights(k); assert.equal(Object.values(w).reduce((a, b) => a + b, 0), 100, k); assert.deepEqual(Object.keys(w).sort(), Object.keys(DETAIL_STYLES).sort(), k) }
+  const share = (dk, key) => { let n = 0; let x = 5; const g = () => (x = (x * 48271) % 2147483647) / 2147483647; for (let i = 0; i < 3000; i++) if (pickDetailStyle(dk, g) === key) n++; return n / 3000 }
+  assert.ok(share('minimal-editorial', 'plain') > 0.4 && share('minimal-editorial', 'plain') < 0.5); assert.ok(share('retro-70s-80s', 'plain') < 0.1); assert.ok(share('retro-70s-80s', 'banner') + share('retro-70s-80s', 'script') > 0.55)
+  assert.ok(share('cut-paper-collage', 'banner') > 0.33); assert.equal(pickDetailStyle('unknown-direction', () => 0), 'plain'); assert.ok(Object.hasOwn(DETAIL_STYLES, pickDetailStyle(undefined)))
+  const scN = pickScheme(sweater, refStyle4, { run: 1 }); const outs = {}
+  const words6 = { date: 'Saturday, December 26', venue: 'Caribbean Chill and Grill, Detroit', lineup: ['High Energy Sound', 'DJ Traxtion', 'Mixology Sound'] }
+  for (const k of Object.keys(DETAIL_STYLES)) { const o = await renderDetails(partyArt, words6, { scheme: scN, detail: k, seed: 3 }); assert.equal(o.detail, k); assert.equal(o.width, 864); outs[k] = o.jpg }
+  const uniq = new Set(Object.values(outs).map(b => require_hash(b))); assert.equal(uniq.size, 5, 'each style looks different')
+  assert.equal((await renderDetails(partyArt, words6, { scheme: scN, detail: 'bogus' })).detail, 'banner', 'unknown style -> banner')
+  assert.equal((await renderDetails(partyArt, { date: 'December 26', venue: 'X' }, { scheme: scN, detail: 'script' })).detail, 'script', 'script without a weekday is fine')
+  for (const k of Object.keys(DETAIL_STYLES)) assert.equal((await renderDetails(partyArt, {}, { scheme: scN, detail: k })).width, 864, 'nothing to set is fine')
+  // end to end: the chosen style is in the response next to the direction, and the overlay used it
+  for (let i = 0; i < 4; i++) { r = await callAll({ body: { id: IDEA } }); assert.ok(r.body.details_style.key in DETAIL_STYLES); assert.equal(r.body.details_style.label, DETAIL_STYLES[r.body.details_style.key]); assert.equal(r.body.overlay.style, r.body.details_style.key); assert.ok(r.body.direction.key) }
+  r = await callAll({ body: { id: IDEA, text: 'overlay' } }); assert.equal(r.body.details_style, undefined)
 }
 // UI helpers
 assert.deepEqual(paletteSwatches({ colors: [{ role: 'accent', name: 'gold', hex: '#f9ce1f' }, { role: 'x', hex: 'javascript:1' }] }), [{ role: 'accent', label: 'accent: gold #f9ce1f', hex: '#F9CE1F' }])
