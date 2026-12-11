@@ -13,6 +13,7 @@ import { entertainmentSummary, firstProblemRow, moreSummary, rowsWithProblems, s
 import { SECTION_OF_ROW, accuracyOf, openSections, sectionMarked } from '../lib/editAccuracy'
 import { sectionStartsOpen } from '../lib/formSections'
 import { namesFromText } from '../lib/myEvents'
+import { hasTierQuantities, loadEditTierQuantities } from '../lib/editTierQuantities'
 import { buildLineupMap } from '../lib/lineup'
 import { statusSummaryWithVisibility } from '../lib/eventVisibility'
 import { calmTitle, eventTitle } from '../lib/text'
@@ -55,9 +56,17 @@ const Inline = ({ children, hint }) => (
 // extras: more rows the screen that hosts the editor adds ([{ id, icon, label, value, render() }]): Flyers and Guests on the event page.
 export default function EventEditForm({ ev, onSaved, onCancel, onPatched, extras }) {
   const [people, setPeople] = useState(null)
+  // The per-tier quantities, loaded the same way from every entry point (the feed / ☰ row is public and has none after step 12).
+  const [qtyEv, setQtyEv] = useState(() => (hasTierQuantities(ev) ? ev : null))
   useEffect(() => { let live = true; loadPeople(ev.id).then(p => { if (live) setPeople(p) }); return () => { live = false } }, [ev.id])
-  if (people === null) return <p className="p-4 text-sm text-gray-400" role="status">Loading…</p>
-  return <Form ev={ev} people={people} onSaved={onSaved} onCancel={onCancel} onPatched={onPatched} extras={extras} />
+  useEffect(() => {
+    if (hasTierQuantities(ev)) { setQtyEv(ev); return }
+    let live = true
+    loadEditTierQuantities(ev).then(e => { if (live) setQtyEv(e) }, () => { if (live) setQtyEv(ev) })
+    return () => { live = false }
+  }, [ev])
+  if (people === null || qtyEv === null || qtyEv.id !== ev.id) return <p className="p-4 text-sm text-gray-400" role="status">Loading…</p>
+  return <Form ev={qtyEv} people={people} onSaved={onSaved} onCancel={onCancel} onPatched={onPatched} extras={extras} />
 }
 
 export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) {
