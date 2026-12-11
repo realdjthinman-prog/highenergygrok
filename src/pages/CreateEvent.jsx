@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-do
 import { formInstants } from '../lib/tz'
 import DateRowsEditor from '../components/DateRowsEditor'
 import { addDateRow, datesFromEvent, datesList, effectiveForm, removeDateRow } from '../lib/myEvents'
+import { cardDateLine } from '../lib/eventTime'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
 import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, seriesName } from '../lib/series'
@@ -1128,10 +1129,10 @@ export default function CreateEvent() {
           <div className="bg-surface rounded-card p-5 space-y-2 text-sm">
             <p><span className="text-gray-400">Title:</span> {form.title || '—'}</p>
             <p>
-              <span className="text-gray-400">Date:</span> {eff.event_date || '—'}{eff.end_date ? ` to ${eff.end_date}` : ''}
-              {eff.start_time ? ` ${eff.start_time}` : ''}
-              {eff.end_time ? `–${eff.end_time}` : ''}
-              {dateMeta?.tz ? ` (${dateMeta.tz})` : ''} <DateBadge meta={dateMeta} />
+              <span className="text-gray-400">Date:</span>{' '}
+              {/* Same text and style as the event card's date line (EventSlide -> cardDateLine), so the review reads like the card. */}
+              <span className="font-bold uppercase tracking-wide" data-testid="review-date">{cardDateLine({ ...eff, event_dates: datesList(form.dates) }) || '—'}</span>{' '}
+              <DateBadge meta={dateMeta} />
               {dateMeta?.raw_date_text && <span className="block text-xs text-gray-400">Flyer says: {dateMeta.raw_date_text}</span>}
             </p>
             <ReviewFlagsBanner compact />
