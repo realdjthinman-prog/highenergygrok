@@ -3,14 +3,20 @@
 //   POST /api/admin/ideas?action=seed   admin  { seed: { description?, title?, date? | date_from?+date_to? | weekday?, venue_id?, people?, themes? }, test_label? }
 //        -> { id, idea, warnings, locked, from_description }   one idea filled in by Grok, saved as status 'new'
 //   POST /api/admin/ideas?action=batch  admin  { count: 1-4 } -> { ids, ideas, rejected, topped_up }
-//   (planned, not built: action=flyer, action=publish)
+//   POST /api/admin/ideas?action=flyer  admin  { id, style?: 'ref:<event id>' | 'preset:<key>', text?: 'full' | 'artwork', format?: 'portrait' | 'story' | 'square' }
+//        -> { id, url, key, width, height, style, text, format, model, prompt, saved, idea? }   one proposed flyer (xAI image API -> R2)
+//   (planned, not built: action=publish)
 // Admin = a signed-in Supabase user for whom he_is_admin() is true. Every database call runs AS THAT USER (the admin_* RPCs re-check
-// he_require_admin), so no service role key is needed here. Env (server only): XAI_API_KEY (or GROK_API_KEY), optional GROK_MODEL.
+// he_require_admin), so no service role key is needed here. Env (server only): XAI_API_KEY (or GROK_API_KEY), optional GROK_MODEL,
+// optional XAI_IMAGE_MODEL (default grok-imagine-image-2.0); the flyer action also needs the R2_* storage env (api/_lib/r2.js).
 // No secret is logged or returned.
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { computePatterns, localDate, LEAD_DAYS } from '../_lib/eventIdeas.js'
 import { generateSeeded, generateBatchWeb, normalizeSeed, horizonFor } from '../_lib/ideaSeed.js'
 import { makeGrok, grokKey, grokModel } from '../_lib/grok.js'
+import { buildFlyerPrompt, makeImageGen, imageModel, toJpeg, flyerKey, storeFlyer, FlyerError } from '../_lib/ideaFlyer.js'
+import { r2Config, makeR2 } from '../_lib/r2.js'
+import { parseStyle, defaultStyle, FORMAT_RATIO } from '../../src/lib/ideaFlyerStyles.js'
 
 const BUDGET_MS = 54000   // maxDuration 60 s (vercel.json)
 
@@ -21,7 +27,9 @@ function ctxFor(deps) {
   const fetchImpl = deps.fetch || fetch
   const now = deps.now || (() => Date.now())
   return { env, fetch: fetchImpl, now, log: deps.log || ((o) => console.log(JSON.stringify({ ideas: true, ...o }))),
-    grok: deps.grok || makeGrok({ key: grokKey(env), fetchImpl }), model: grokModel(env), hasKey: !!deps.grok || !!grokKey(env) }
+    grok: deps.grok || makeGrok({ key: grokKey(env), fetchImpl }), model: grokModel(env), hasKey: !!deps.grok || !!grokKey(env),
+    image: deps.image || makeImageGen({ key: grokKey(env), fetchImpl }), imageModel: imageModel(env), hasImageKey: !!deps.image || !!grokKey(env),
+    r2: deps.r2 !== undefined ? deps.r2 : (r2Config(env).ok ? makeR2(r2Config(env), fetchImpl) : null) }
 }
 
 // PostgREST call as the signed-in user; "validation: ..." / "not_found: ..." messages from the RPCs become 400 / 404.
@@ -32,6 +40,7 @@ export function userRpcFor(token, fetchImpl) {
     let json = null; try { json = text ? JSON.parse(text) : null } catch { /* not json */ }
     if (!r.ok) {
       const msg = String(json?.message || json?.error || `HTTP ${r.status}`)
+      if (json?.code === 'PGRST202') throw new ApiError(501, 'missing_rpc', `${fn} is not installed`)
       if (json?.code === '42501' || /admins only|permission denied/i.test(msg)) throw new ApiError(403, 'forbidden', 'Admins only')
       const m = /^(validation|not_found):\s*(.*)$/s.exec(msg)
       if (m) throw new ApiError(m[1] === 'validation' ? 400 : 404, m[1], m[2])
@@ -61,6 +70,37 @@ export async function loadSource(rpc) {
   for (const v of opts?.venues || []) venues.set(v.id, { ...(venues.get(v.id) || {}), id: v.id, name: v.name, city: v.city, aliases: v.aliases || [] })
   const boardTitles = (Array.isArray(board) ? board : []).filter(i => i.status !== 'dismissed').map(i => i.title)
   return { src: { ...src, people: [...people.values()], venues: [...venues.values()] }, boardTitles }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const FLYER_STATUS = { validation: 400, not_configured: 503, storage_not_configured: 503, image_auth: 503, rate_limited: 429, image_rejected: 422,
+  image_timeout: 504, image_unavailable: 502, image_error: 502, storage_error: 502 }
+
+// Validated flyer request -> { id, style, styleValue, text, format } (throws 400)
+export function parseFlyerBody(body) {
+  if (!body || typeof body !== 'object') throw new ApiError(400, 'validation', 'Send JSON')
+  const id = String(body.id || '').trim()
+  if (!UUID.test(id)) throw new ApiError(400, 'validation', 'id must be an idea id')
+  const text = body.text == null ? 'full' : String(body.text)
+  if (!['full', 'artwork'].includes(text)) throw new ApiError(400, 'validation', "text is 'full' or 'artwork'")
+  const format = body.format == null ? 'portrait' : String(body.format)
+  if (!Object.hasOwn(FORMAT_RATIO, format)) throw new ApiError(400, 'validation', 'format is portrait, story or square')
+  let style = null
+  if (body.style != null && body.style !== '') { style = parseStyle(body.style); if (!style) throw new ApiError(400, 'validation', 'unknown style') }
+  return { id: id.toLowerCase(), style, text, format }
+}
+
+// Full flyer_styles for the idea's references (admin_idea_flyer_styles, SQL 20261231230000); before that SQL is applied, the
+// smaller style subset from admin_event_idea_source (palette, layout, mood, themes) is used instead.
+async function refStyle(rpc, ideaId, ref) {
+  try {
+    const rows = await rpc('admin_idea_flyer_styles', { p_id: ideaId })
+    const hit = (Array.isArray(rows) ? rows : []).find(r => String(r.event_id).toLowerCase() === ref.event_id.toLowerCase())
+    if (hit) return { ref: ref.event_id, title: ref.title, style: hit.style || {} }
+  } catch (e) { if (!(e instanceof ApiError && e.code === 'missing_rpc')) throw e }
+  const src = await rpc('admin_event_idea_source', { p_style_years: 2 })
+  const s = (src?.styles || []).find(x => String(x.event_id).toLowerCase() === ref.event_id.toLowerCase())
+  return { ref: ref.event_id, title: ref.title, style: s || {} }
 }
 
 const label = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 20)
@@ -105,6 +145,37 @@ const actions = {
     ctx.log({ action: 'batch', count, accepted: ids.length, topped_up: out.toppedUp })
     return { ids, accepted: ids.length, topped_up: out.toppedUp, rejected: out.rejected.slice(0, 8).map(r => ({ title: r.title, problems: r.problems })) }
   },
+
+  async flyer(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const { user, rpc } = await requireAdmin(req, ctx)
+    const q = parseFlyerBody(await readJson(req))
+    if (!ctx.hasImageKey) throw new ApiError(503, 'not_configured', 'XAI_API_KEY is not set on the server')
+    if (!ctx.r2) throw new ApiError(503, 'storage_not_configured', 'R2 storage is not configured on the server (R2_* env)')
+    const idea = await findIdea(rpc, q.id)
+    if (!idea) throw new ApiError(404, 'not_found', 'Idea not found')
+    const styleValue = q.style ? (q.style.ref ? `ref:${q.style.ref}` : `preset:${q.style.preset}`) : defaultStyle(idea)
+    const chosen = parseStyle(styleValue)
+    let style
+    if (chosen.ref) {
+      const ref = (idea.style_refs || []).find(r => String(r.event_id).toLowerCase() === chosen.ref)
+      if (!ref) throw new ApiError(400, 'validation', 'That style reference is not on this idea')
+      style = await refStyle(rpc, idea.id, ref)
+    } else style = { preset: chosen.preset }
+    const built = buildFlyerPrompt(idea, style, { text: q.text, format: q.format })
+    const t0 = ctx.now()
+    const img = await ctx.image({ prompt: built.prompt, aspect_ratio: built.aspect_ratio, model: ctx.imageModel })
+    const { jpg, width, height } = await toJpeg(img.buf)
+    const key = flyerKey({ userId: user.id, title: idea.title, now: ctx.now() })
+    const url = await storeFlyer(ctx.r2, key, jpg)
+    const meta = { key, style: styleValue, text: q.text, format: q.format, model: ctx.imageModel, width, height }
+    let saved = false, updated = null
+    try { updated = await rpc('admin_set_idea_flyer', { p_id: idea.id, p_url: url, p_meta: meta }); saved = true } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'missing_rpc')) ctx.log({ action: 'flyer', id: idea.id, save_error: String(e?.message || e).slice(0, 200) })
+    }
+    ctx.log({ action: 'flyer', id: idea.id, style: styleValue, text: q.text, format: q.format, bytes: jpg.byteLength, ms: ctx.now() - t0, saved })
+    return { id: idea.id, url, ...meta, prompt: built.prompt, saved, ...(updated ? { idea: updated } : {}) }
+  },
 }
 
 async function findIdea(rpc, id) {
@@ -122,6 +193,11 @@ export default async function handler(req, res, deps = {}) {
     return sendJson(res, 200, await fn(req, ctx))
   } catch (e) {
     if (e instanceof ApiError) return sendJson(res, e.status, { error: e.code, message: e.message, ...(e.extra || {}) })
+    if (e instanceof FlyerError) {
+      const status = FLYER_STATUS[e.code] || 502
+      if (status >= 500) ctx.log({ action, error: e.code, message: String(e.message).slice(0, 200) })
+      return sendJson(res, status, { error: e.code, message: String(e.message).replace(/Bearer\s+\S+/g, 'Bearer ***').slice(0, 240), ...(e.extra || {}) })
+    }
     if (e?.code === 'grok_unavailable' || e?.code === 'grok_error') return sendJson(res, 502, { error: e.code, message: e.message.replace(/Bearer\s+\S+/g, 'Bearer ***').slice(0, 200) })
     if (/admins only|42501/i.test(String(e?.message))) return sendJson(res, 403, { error: 'forbidden', message: 'Admins only' })
     ctx.log({ action, error: String(e?.message || e).slice(0, 300) })
