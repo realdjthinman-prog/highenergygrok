@@ -1,0 +1,58 @@
+Round 5 sample: the same idea, 8 runs, each with a different art direction (prompt excerpts: direction, palettes, focal, treatment)
+
+#1 Minimal editorial poster  [palette monochrome + accent + complementary]
+   Render the whole flyer as a minimal editorial poster: a smooth soft gradient, one precisely placed subject, fine details, generous negative space, the calm confidence of a magazine cover. Keep it simple and clean in that style: one subject, few elements, nothing fussy.
+   - The ONE focal subject: a pair of dancers seen from behind, simple shapes.
+   - Camera: flat graphic poster composition with no perspective.
+   Title treatment: each part of the title in a different treatment, like a real promo flyer: the first word in chunky 3D extruded letters with a gold-glitter face and dark bevelled sides, the middle words in bold white textured caps with a thick dark outline, the connector word ("vs", "and", "&") or last word in a bright fat brush script. Make it big and the hero of the flyer, crisp and legible, sitting in the upper half.
+   BG: A smooth gradient or plain soft texture in the dominant background colour, with ONE soft light source at most.
+
+#2 Bold Swiss geometric shapes  [palette analogous + complementary]
+   Render the whole flyer as a bold Swiss / geometric poster: a few big flat shapes (a circle, an arch, a stripe block, a quarter-circle) with hard clean edges, the subject built from those simple shapes, strong grid-like alignment, zero gradients and zero texture. Keep it simple and clean in that style: one subject, few elements, nothing fussy.
+   - The ONE focal subject: a single DJ silhouette behind the decks, softly back-lit.
+   - Camera: low angle from the dance floor looking up.
+   Title treatment: chunky 3D extruded letters with a glitter face in a palette colour, dark bevelled sides and one hard drop shadow. Make it big and the hero of the flyer, crisp and legible, sitting in the centre (above the lower 30%).
+   BG: Flat, solid colour fields only (no gradient, no texture, no light effects): the dominant background colour with two or three big flat shapes in the other palette colours.
+
+#3 Risograph screenprint  [palette complementary + analogous]
+   Render the whole flyer as a risograph screenprint: two or three flat ink layers in the palette colours, visible halftone grain, slight mis-registration between layers, an uncoated paper texture, handmade and imperfect. Keep it simple and clean in that style: one subject, few elements, nothing fussy.
+   - The ONE focal subject: one dancer mid-move as a clean silhouette.
+   - Camera: straight-on, symmetrical, centred.
+   Title treatment: each part of the title in a different treatment, like a real promo flyer: the first word in chunky 3D extruded letters with a gold-glitter face and dark bevelled sides, the middle words in bold white textured caps with a thick dark outline, the connector word ("vs", "and", "&") or last word in a bright fat brush script. Make it big and the hero of the flyer, crisp and legible, sitting in the upper half.
+   BG: Flat ink colour on textured paper with fine grain; the dominant background colour as a flat fill, nothing glowing.
+
+#4 Duotone photo silhouette  [palette monochrome + accent, bold + complementary]
+   Render the whole flyer as a duotone photographic silhouette: a photo-style subject rendered in just two palette colours (a dark tone and a bright tone) with fine film grain, high contrast, a single clean shape. Keep it simple and clean in that style: one subject, few elements, nothing fussy.
+   - The ONE focal subject: one or two dancers seen from behind in loud knitted sweaters, simple shapes.
+   - Camera: wide and quiet, subject small in a large calm space.
+   Title treatment: chunky 3D extruded letters with a glitter face in a palette colour, dark bevelled sides and one hard drop shadow. Make it big and the hero of the flyer, crisp and legible, sitting in the centre (above the lower 30%).
+   BG: A soft photographic gradient in the two duotone colours with fine film grain, ONE soft light at most.
+
+#5 Retro 70s / 80s  [palette monochrome + accent + complementary]
+   Render the whole flyer as a retro 70s / 80s poster: a big flat sun or moon circle, a few wide smooth colour bands or arches, chunky confident shapes, warm print-like grain (no light rays, no beams, no grid floor). Keep it simple and clean in that style: one subject, few elements, nothing fussy.
+   - The ONE focal subject: a single decorated tree as a simple silhouette (no hanging lights or ornaments around it).
+   - Camera: flat graphic poster composition with no perspective.
+   Title treatment: each part of the title in a different treatment, like a real promo flyer: the first word in chunky 3D extruded letters with a gold-glitter face and dark bevelled sides, the middle words in bold white textured caps with a thick dark outline, the connector word ("vs", "and", "&") or last word in a bright fat brush script. Make it big and the hero of the flyer, crisp and legible, sitting in the upper half.
+   BG: A warm retro print look: flat colour bands and one big flat circle on the dominant background colour, fine print grain, no glow.
+
+#6 Cut-paper collage  [palette analogous + complementary]
+   Render the whole flyer as a cut-paper collage: a handful of big layered paper shapes with torn or cut edges and soft paper shadows, visible paper fibre texture, the subject assembled from a few paper pieces. Keep it simple and clean in that style: one subject, few elements, nothing fussy.
+   - The ONE focal subject: one bold abstract shape (a big circle, arch or stripe block) with a single small dancer silhouette.
+   - Camera: low angle from the dance floor looking up.
+   Title treatment: chunky 3D extruded letters with a glitter face in a palette colour, dark bevelled sides and one hard drop shadow. Make it big and the hero of the flyer, crisp and legible, sitting in the centre (above the lower 30%).
+   BG: A plain textured paper background in the dominant colour with three to five large cut-paper pieces, soft paper shadows, nothing glowing.
+
+#7 Painterly brush  [palette complementary + analogous]
+   Render the whole flyer as a painterly poster: loose gouache brush strokes with visible bristle texture and a hand-painted feel, expressive but disciplined, large calm areas left open. Keep it simple and clean in that style: one subject, few elements, nothing fussy.
+   - The ONE focal subject: a pair of dancers seen from behind, simple shapes.
+   - Camera: straight-on, symmetrical, centred.
+   Title treatment: each part of the title in a different treatment, like a real promo flyer: the first word in chunky 3D extruded letters with a gold-glitter face and dark bevelled sides, the middle words in bold white textured caps with a thick dark outline, the connector word ("vs", "and", "&") or last word in a bright fat brush script. Make it big and the hero of the flyer, crisp and legible, sitting in the upper half.
+   BG: Broad hand-painted brush texture in the dominant background colour with big quiet areas, no glow or light effects.
+
+#8 High-contrast black + one colour  [palette monochrome + accent, bold + complementary]
+   Render the whole flyer as a high-contrast graphic poster: near-black background, the subject in ONE bright palette colour plus warm white, nothing else, stark and striking. Keep it simple and clean in that style: one subject, few elements, nothing fussy.
+   - The ONE focal subject: a single DJ silhouette behind the decks, softly back-lit.
+   - Camera: wide and quiet, subject small in a large calm space.
+   Title treatment: chunky 3D extruded letters with a glitter face in a palette colour, dark bevelled sides and one hard drop shadow. Make it big and the hero of the flyer, crisp and legible, sitting in the centre (above the lower 30%).
+   BG: A near-black background (deep, plain, slightly textured) with only one bright palette colour and warm white; no other hues.
+

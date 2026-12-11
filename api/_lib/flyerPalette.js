@@ -1,11 +1,12 @@
-// One planned colour scheme per generated idea flyer (round 4; user: "flyers should have a color scheme ... matching palettes, not
+// Colour schemes for generated idea flyers (round 4 planned one scheme, round 5 plans two and relaxes the rule; user: "flyers should have a color scheme ... matching palettes, not
 // just random colors thrown together. can get creative sometimes too").
-// pickScheme() runs BEFORE prompting: 1 dominant background colour, 1-2 supporting colours, 1 accent, plus a light and a dark
-// neutral, all as exact hex values. The image prompt says "use ONLY these colours", the details overlay (flyerDetails) paints its
-// bars, bullets and text with the same values, and the response returns them so the admin UI can show swatches.
-// Base hue comes from the reference flyers' merged palette; a harmony (analogous, complementary, split-complementary,
-// monochrome + accent) is picked from the idea's theme and the run number; about 1 in 4 runs (or when an admin asks for
-// "Creative palette") uses a bolder, still coherent scheme with the base hue shifted away from the references.
+// pickScheme() runs BEFORE prompting and returns TWO schemes: a primary one for the background and art and a secondary one for the
+// title and the details bar; each has a dark background tone, 4 supporting colours and one accent (plus shared warm white / near-black),
+// all as exact hex values. The image prompt says to build the flyer from these two palettes (small natural tonal variations are fine),
+// the details overlay (flyerDetails) paints bars, bullets and text with the same values, and the response returns them so the admin
+// UI can show swatches. Base hue comes from the reference flyers' merged palette; harmonies (analogous, complementary,
+// split-complementary, monochrome + accent) come from the idea's theme and the run number; about 1 in 4 runs (or "Creative palette")
+// is bolder, with the base hue shifted away from the references.
 
 import sharp from 'sharp'
 
@@ -46,7 +47,12 @@ export function refHues(palette) {
 }
 
 /**
- * -> { name, harmony, creative, base_hue, bg, support: [c, c?], accent, light, dark, colors: [{ role, name, hex }] }
+ * TWO coherent schemes per generation (round 5; user: "you are too strict on colour choices ... pick 2 color schemes and more supporting
+ * colors and one accent for each"). The primary scheme is for the background and artwork, the secondary one for the title and the
+ * details bar. Each has a dominant dark background tone, 4 supporting colours and one accent; both share the warm white / near-black
+ * neutrals.
+ * -> { name, harmony, creative, base_hue, bg, support[4], accent, light, dark, colors,      (the primary scheme, same shape as round 4)
+ *      secondary: { name, harmony, base_hue, bg, support[4], accent, colors }, pair, schemes: [primary, secondary] }
  * Each colour is { hex, rgb, name }. Deterministic for (idea.id, run).
  */
 export function pickScheme(idea, style, { run = 0, creative = false } = {}) {
@@ -68,48 +74,65 @@ export function pickScheme(idea, style, { run = 0, creative = false } = {}) {
   base = fixMud(base)
   const harmony = HARMONIES[(seed + run + (wantBold ? 1 : 0)) % HARMONIES.length]
   const sat = wantBold ? 0.9 : 0.72
-  const accentHue = fixMud(harmony === 'complementary' ? base + 180 : harmony === 'split-complementary' ? base + 150 : harmony === 'analogous' ? base + 35 : (hueGap(base, 48) < 45 ? base + 180 : 48))
-  const sup2Hue = fixMud(harmony === 'split-complementary' ? base + 210 : harmony === 'complementary' ? base + 25 : harmony === 'analogous' ? base - 35 : base)
   const mk = (h, s, l) => { const hsl = { h: ((h % 360) + 360) % 360, s, l }; const rgb = hslToRgb(hsl); return { hex: toHex(rgb), rgb, name: colorName(hsl) } }
-  const bg = mk(base, sat * 0.85, 0.15)
-  const support = [mk(base, sat, 0.38)]
-  if (harmony !== 'monochrome + accent') support.push(mk(sup2Hue, sat * 0.9, 0.42))
-  else support.push(mk(base, sat * 0.6, 0.55))
-  const accent = mk(accentHue, 0.95, wantBold ? 0.55 : 0.58)
+  // One scheme from a base hue and a harmony: dark background, 4 supporting colours (two hues, each with a lighter tint), 1 accent.
+  const build = (b, harm, sa, accentL) => {
+    const accentHue = fixMud(harm === 'complementary' ? b + 180 : harm === 'split-complementary' ? b + 150 : harm === 'analogous' ? b + 35 : (hueGap(b, 48) < 45 ? b + 180 : 48))
+    const sup2Hue = fixMud(harm === 'split-complementary' ? b + 210 : harm === 'complementary' ? b + 25 : harm === 'analogous' ? b - 35 : b + 12)
+    const bg = mk(b, sa * 0.85, 0.15)
+    const support = [mk(b, sa, 0.38), mk(sup2Hue, sa * 0.9, 0.42), mk(b, sa * 0.5, 0.6), mk(sup2Hue, sa * 0.5, 0.64)]
+    return { harmony: harm, base_hue: Math.round(b), bg, support, accent: mk(accentHue, 0.95, accentL), accentHue }
+  }
+  const prim = build(base, harmony, sat, wantBold ? 0.55 : 0.58)
+  // The secondary scheme (title + details): built around the primary's accent hue with a different, gentler harmony, so the two interlock.
+  const harm2 = harmony === 'monochrome + accent' || harmony === 'analogous' ? 'complementary' : 'analogous'
+  const sec = build(fixMud(prim.accentHue), harm2, Math.min(sat, 0.85), 0.6)
+  // Its accent sits right next to the primary's (a warm step away), so the date bar / title face never clash with the art's accent.
+  sec.accent = mk(fixMud(prim.accentHue + 25), 0.95, 0.6)
   const light = { hex: '#F6F1E7', rgb: [246, 241, 231], name: 'warm white' }, dark = { hex: '#0E0B10', rgb: [14, 11, 16], name: 'near-black' }
-  const colors = [{ role: 'background', ...pick(bg) }, ...support.map((c, i) => ({ role: `support ${i + 1}`, ...pick(c) })), { role: 'accent', ...pick(accent) }, { role: 'light neutral', ...pick(light) }, { role: 'dark neutral', ...pick(dark) }]
-  return { name: `${harmony}${wantBold ? ', bold' : ''}`, harmony, creative: wantBold, base_hue: Math.round(base), bg, support, accent, light, dark, colors }
+  const group = (x) => [{ role: 'background', ...pick(x.bg) }, ...x.support.map((c, i) => ({ role: `support ${i + 1}`, ...pick(c) })), { role: 'accent', ...pick(x.accent) }]
+  const neutrals = [{ role: 'light neutral', ...pick(light) }, { role: 'dark neutral', ...pick(dark) }]
+  const colors = [...group(prim), ...neutrals]
+  const secondary = { name: harm2, harmony: harm2, base_hue: sec.base_hue, bg: sec.bg, support: sec.support, accent: sec.accent, colors: [...group(sec), ...neutrals] }
+  const out = { name: `${harmony}${wantBold ? ', bold' : ''}`, harmony, creative: wantBold, base_hue: Math.round(base), bg: prim.bg, support: prim.support, accent: prim.accent, light, dark, colors, secondary }
+  out.pair = `${out.name} + ${harm2}`
+  out.schemes = [out, secondary]
+  return out
 }
 const pick = (c) => ({ name: c.name, hex: c.hex })
 
-/** Public shape for the response / UI swatches. */
-export const publicScheme = (s) => ({ name: s.name, harmony: s.harmony, creative: s.creative, colors: s.colors })
+/** Public shape for the response / UI swatches: two labelled schemes (+ `colors` = the primary one, as in round 4). */
+export const publicScheme = (s) => ({ name: s.pair || s.name, harmony: s.harmony, creative: s.creative, colors: s.colors,
+  schemes: [{ label: 'Art', name: s.name, colors: s.colors }, { label: 'Title and details', name: s.secondary.name, colors: s.secondary.colors }] })
 
-/** Prompt block: exact hexes and the "only these colours" rule. */
+/** Prompt block: two palettes to build the scheme from; small natural variations in tone are fine. */
 export function paletteLines(s) {
   const c = (x) => `${x.hex} (${x.name})`
-  return [`COLOUR SCHEME (${s.harmony}${s.creative ? ', bold' : ''}) — use ONLY these colours, nothing else:`,
-    `- Dominant background: ${c(s.bg)}, about 60% of the image.`,
-    `- Supporting: ${s.support.map(c).join(' and ')}, about 30%.`,
-    `- Accent: ${c(s.accent)}, about 10%: the title face, one highlight, small touches.`,
-    `- Neutrals: ${c(s.light)} and ${c(s.dark)} only for white and black areas.`,
-    'Any other hue (random rainbow lights, extra neon, off-palette props) is a mistake: recolour it into this scheme. Light and shadow stay within these hues too.']
+  const one = (x, title, use) => [`${title} (${x.harmony}${x === s && s.creative ? ', bold' : ''}) — ${use}:`,
+    `- Dominant dark: ${c(x.bg)}`, `- Supporting: ${x.support.map(c).join(', ')}`, `- Accent: ${c(x.accent)}`]
+  const sec = s.secondary
+  return ['COLOUR SCHEME — build the whole flyer from these TWO matching palettes (an overall scheme, not random colours); small natural variations in tone, shading and highlights are fine:',
+    ...one(s, 'PALETTE A', 'background and artwork, about 70%'),
+    ...one(sec, 'PALETTE B', 'title lettering and small touches, about 30%'),
+    `Neutrals: ${c(s.light)} and ${c(s.dark)} for white and black areas. Keep the picture to these colour families: no extra rainbow hues, no random neon.`]
 }
 
 /** Cheap check on the finished art: share of vivid pixels whose hue is far from every scheme hue (+ neutrals). */
 export async function paletteDrift(buf, scheme) {
   const W = 96, H = 128
   const { data } = await sharp(buf, { failOn: 'none' }).resize(W, H, { fit: 'fill' }).removeAlpha().raw().toBuffer({ resolveWithObject: true })
-  const hues = [scheme.bg, ...scheme.support, scheme.accent].map(c => rgbToHsl(c.rgb)).filter(c => c.s > 0.25).map(c => c.h)
+  const all = (x) => [x.bg, ...x.support, x.accent]
+  const hues = [...all(scheme), ...(scheme.secondary ? all(scheme.secondary) : [])].map(c => rgbToHsl(c.rgb)).filter(c => c.s > 0.25).map(c => c.h)
   hues.push(45)   // metallic gold titles are always allowed
   let vivid = 0, off = 0
   for (let i = 0; i < W * H; i++) {
     const { h, s, l } = rgbToHsl([data[i * 3], data[i * 3 + 1], data[i * 3 + 2]])
     if (s < 0.5 || l < 0.2 || l > 0.85) continue
     vivid++
-    if (!hues.some(x => hueGap(h, x) <= 38)) off++
+    if (!hues.some(x => hueGap(h, x) <= 45)) off++
   }
   const share = vivid ? off / vivid : 0
   return { off: +share.toFixed(3), vivid: +(vivid / (W * H)).toFixed(3), drifted: vivid > W * H * 0.04 && share > DRIFT_LIMIT }
 }
-export const DRIFT_LIMIT = 0.3
+// Warning only since round 5 (the rule is looser now and no retry is made for it).
+export const DRIFT_LIMIT = 0.45

@@ -84,8 +84,9 @@ export function flyerErrorText(e) {
   if (e?.code === 'image_auth') return 'The xAI key was refused for images. Check XAI_API_KEY in Vercel.'
   if (e?.code === 'rate_limited') return `Too many flyer requests right now. Try again in ${e.retryAfter > 0 ? `${Math.min(e.retryAfter, 600)} s` : 'a minute'}.`
   if (e?.code === 'image_rejected') return with_(String(e.message || '').trim() || 'The image generator refused this one. Try another style or edit the idea.')
-  if (e?.code === 'network') return 'Network problem. Try again.'
-  if (e?.status === 504 || e?.code === 'image_timeout') return with_('The image generator took too long. Try again.')
+  if (e?.code === 'client_timeout' || (e?.status === 504 && e?.code !== 'image_timeout')) return with_('This is taking longer than expected. The flyer may still finish and be saved on the idea, so wait a minute and reopen this card before generating again.')
+  if (e?.code === 'network') return 'Network problem. The flyer may still have been saved: wait a minute and reopen this card before trying again.'
+  if (e?.code === 'image_timeout') return with_('The image generator took too long. Nothing was lost: try Generate flyer again.')
   if (e?.code === 'storage_error') return detail('The flyer was made but could not be saved.')
   if (e?.status === 502) return detail('The image generator had a problem.')
   if (e?.message && (e.status === 400 || e.status === 404)) return e.message
@@ -110,9 +111,13 @@ export function refsNote(refs) {
 }
 
 // Swatches for the colour scheme a flyer was made with (response.palette): [{ role, label, hex }] in display order, hex checked.
-export function paletteSwatches(palette) {
-  const cs = (palette?.colors || []).filter(c => /^#[0-9a-f]{6}$/i.test(c?.hex || ''))
-  return cs.map(c => ({ role: c.role, label: `${c.role}: ${c.name || ''} ${c.hex}`.replace(/\s+/g, ' ').trim(), hex: c.hex.toUpperCase() }))
+const swatchRow = (colors) => (colors || []).filter(c => /^#[0-9a-f]{6}$/i.test(c?.hex || ''))
+  .map(c => ({ role: c.role, label: `${c.role}: ${c.name || ''} ${c.hex}`.replace(/\s+/g, ' ').trim(), hex: c.hex.toUpperCase() }))
+export function paletteSwatches(palette) { return swatchRow(palette?.colors) }
+/** Round 5: the two schemes -> [{ label, name, swatches }] (falls back to the single round-4 colour list). */
+export function paletteGroups(palette) {
+  const groups = (palette?.schemes || []).map(g => ({ label: g.label || '', name: g.name || '', swatches: swatchRow(g.colors) })).filter(g => g.swatches.length)
+  return groups.length ? groups : (swatchRow(palette?.colors).length ? [{ label: '', name: palette?.name || '', swatches: swatchRow(palette.colors) }] : [])
 }
 export const paletteTitle = (palette) => (palette?.name ? `Palette: ${palette.name}` : '')
 
@@ -144,3 +149,16 @@ export function publishState(idea, flyerUrl, flyerSaved = true) {
   if (!idea?.idea_date) return { show: true, disabled: true, hint: 'Add a date to the idea first (Edit).' }
   return { show: true, disabled: false }
 }
+
+// Art directions already used on an idea (most recent first, max 2), kept in this browser so Regenerate never repeats the last two looks.
+const dirKey = (id) => `he-idea-dirs:${id}`
+export function recentDirections(id, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  try { const v = JSON.parse(storage?.getItem(dirKey(id)) || '[]'); return Array.isArray(v) ? v.filter(k => typeof k === 'string' && /^[a-z0-9-]{1,30}$/.test(k)).slice(0, 2) : [] } catch { return [] }
+}
+export function rememberDirection(id, key, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  if (!key || !/^[a-z0-9-]{1,30}$/.test(key)) return []
+  const next = [key, ...recentDirections(id, storage).filter(k => k !== key)].slice(0, 2)
+  try { storage?.setItem(dirKey(id), JSON.stringify(next)) } catch { /* private mode: fine */ }
+  return next
+}
+export const directionLine = (direction) => (direction?.label ? `Style: ${direction.label}` : '')

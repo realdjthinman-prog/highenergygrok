@@ -256,3 +256,32 @@ treatment, edits vs fallback) is not stored on the idea (admin_set_idea_flyer ke
 
 No SQL, env or edge-function change. Samples: /workspace/high-energy/flyer-overlay-samples/round4-*.png (box), copies and 360 px
 screenshots in `docs/event-generation/screenshots/idea-palette/`.
+
+## Stage 3f: timeout fix, two colour schemes, art directions (2026-12-11, branch feat/idea-flyer-r5)
+
+User test of 3e: "the generator took too long and timed out. you are toostrict on colour choices tho. pick 2 color schemes and more
+supporting colors and one accent for each. I like this most recent one. its actually different, simple and clean." Then: "we dont want
+the same flyer everytime for the same input. so probably try several different styles. and be creative".
+
+**Timeout.** Vercel runtime logs were not readable (connector not signed in), so this is from the code. The old flow: setup (admin check,
+list 200 ideas, style RPCs, ref downloads, 512 px resizes, ref glow scores; ~3-8 s) + ONE xAI edit with canvas + 4 refs, hard-capped at
+42 s and the whole function at 60 s (budget 54 s) + read-back + retry. An edit with 5 input images routinely needs more than 42 s, so
+the call was aborted (HTTP 504 "took too long") before any check or retry could matter; when it did finish, a slow first image left no
+room and any retry risked the 60 s kill. Now: `api/admin/ideas.js` has `maxDuration` 120 (a preview build accepted it, so the plan
+allows it) with a 105 s budget (15 s margin); one image call is capped at 80 s; canvas + at most 3 refs at 384 px; the title read-back
+(8 s max) and glow check run in parallel with the details overlay; at most ONE retry in total, only when more than 45% of the budget is
+left, and a retry that fails keeps the first picture; palette drift is a warning only. The response has `timing` (setup / image / total
+ms). The browser waits up to 125 s, shows a "may still finish and be saved" line on a timeout (the server saves the flyer to R2 and the
+idea even if the browser has left), and the loading text says up to two minutes.
+
+**Two schemes.** `pickScheme` returns a primary scheme (art) and a secondary one (title + details), each a dark background tone, 4
+supporting colours and one accent, sharing warm white / near-black; the secondary is built around the primary's accent with a gentler
+harmony and its accent sits a warm step from the primary's. The prompt says to build from these two palettes and that small natural
+tonal variations are fine. The overlay uses palette B's accent for the date bar and palette A's accent for bullets. The UI shows both as
+swatch rows; Creative palette and the ~1-in-4 bold pick stay.
+
+**Art directions** (`DIRECTIONS` in ideaFlyer.js): minimal editorial, Swiss geometric, risograph screenprint, duotone photo silhouette,
+retro 70s/80s, cut-paper collage, painterly brush, high-contrast black + one colour. Each run picks one at random that is not one of the
+last two used on that idea (the browser remembers them per idea and sends `avoid`; the server never stores them). It combines with the
+per-run rotation of focal subject, camera, title zone and title treatment and with the two palettes. Every direction keeps the calm rules
+and the banned list. Response `direction: { key, label }`; shown under the flyer. No extra xAI call.
