@@ -3,8 +3,11 @@
 //   POST /api/admin/ideas?action=seed   admin  { seed: { description?, title?, date? | date_from?+date_to? | weekday?, venue_id?, people?, themes? }, test_label? }
 //        -> { id, idea, warnings, locked, from_description }   one idea filled in by Grok, saved as status 'new'
 //   POST /api/admin/ideas?action=batch  admin  { count: 1-4 } -> { ids, ideas, rejected, topped_up }
-//   POST /api/admin/ideas?action=flyer  admin  { id, style?: 'refs:all' (default with 2+ references) | 'ref:<event id>' | 'preset:<key>', text?: 'full' | 'artwork', format?: 'portrait' | 'story' | 'square', note?: short tweak (<= 140) }
-//        -> { id, url, key, width, height, style, text, format, model, prompt, refs: { mode, sent, total, failed?, fallback? }, saved, idea? }
+//   POST /api/admin/ideas?action=flyer  admin  { id, style?: 'refs:all' (default with 2+ references) | 'ref:<event id>' | 'preset:<key>', text?: 'overlay' (default: art only + our real fonts) | 'full' (AI lettering) | 'artwork', format?: 'portrait' | 'story' | 'square',
+//                                                 note?: short tweak (<= 140), photos?: false to skip the related Openverse photos }
+//        -> { id, url, key, width, height, style, text, format, model, prompt, refs: { mode, sent, total, photos, posters, failed?, fallback? },
+//             sources: [{ role, title, creator, license, license_url, url }] (attribution of the open images used), overlay: { layout, type, fonts } | null,
+//             checks: { glow: { neon, peaks }, glowy, retried }, saved, idea? }
 //           one proposed flyer (xAI image API -> R2). With references, their pictures are fetched server-side and sent to /v1/images/edits as style references;
 //           if that call is refused (HTTP 4xx) the same prompt goes to /v1/images/generations with the merged style notes instead (refs.mode 'text').
 //           Calling it again is "Regenerate": every result is kept in the idea's flyers history (last 12, admin_set_idea_flyer) and becomes the current flyer.
@@ -20,7 +23,10 @@ import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } fro
 import { computePatterns, localDate, LEAD_DAYS } from '../_lib/eventIdeas.js'
 import { generateSeeded, generateBatchWeb, normalizeSeed, horizonFor } from '../_lib/ideaSeed.js'
 import { makeGrok, grokKey, grokModel } from '../_lib/grok.js'
-import { buildFlyerPrompt, makeImageGen, imageModel, toJpeg, flyerKey, storeFlyer, loadRefImages, refHosts, FlyerError } from '../_lib/ideaFlyer.js'
+import { buildFlyerPrompt, makeImageGen, imageModel, toJpeg, flyerKey, storeFlyer, loadRefImages, refHosts, FlyerError, mergeStyles, flyerWords,
+  loadOpenImages, shrinkDataUri, orderImages, glowScore, GLOW_RETRY_LINE } from '../_lib/ideaFlyer.js'
+import { renderOverlay, pickLayout } from '../_lib/flyerOverlay.js'
+import { findOpenImages, attribution } from '../_lib/openImages.js'
 import { r2Config, makeR2 } from '../_lib/r2.js'
 import { parseStyle, defaultStyle, FORMAT_RATIO, MAX_REF_IMAGES } from '../../src/lib/ideaFlyerStyles.js'
 
@@ -92,15 +98,15 @@ export function parseFlyerBody(body) {
   if (!body || typeof body !== 'object') throw new ApiError(400, 'validation', 'Send JSON')
   const id = String(body.id || '').trim()
   if (!UUID.test(id)) throw new ApiError(400, 'validation', 'id must be an idea id')
-  const text = body.text == null ? 'full' : String(body.text)
-  if (!['full', 'artwork'].includes(text)) throw new ApiError(400, 'validation', "text is 'full' or 'artwork'")
+  const text = body.text == null ? 'overlay' : String(body.text)
+  if (!['overlay', 'full', 'artwork'].includes(text)) throw new ApiError(400, 'validation', "text is 'overlay', 'full' or 'artwork'")
   const format = body.format == null ? 'portrait' : String(body.format)
   if (!Object.hasOwn(FORMAT_RATIO, format)) throw new ApiError(400, 'validation', 'format is portrait, story or square')
   let style = null
   if (body.style != null && body.style !== '') { style = parseStyle(body.style); if (!style) throw new ApiError(400, 'validation', 'unknown style') }
   const note = body.note == null ? '' : String(body.note).replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim()
   if (note.length > 140) throw new ApiError(400, 'validation', 'The tweak note is at most 140 characters')
-  return { id: id.toLowerCase(), style, text, format, note }
+  return { id: id.toLowerCase(), style, text, format, note, photos: body.photos !== false }
 }
 
 // Full flyer_styles for the idea's references (admin_idea_flyer_styles, SQL 20261231230000); before that SQL is applied, the
@@ -175,6 +181,7 @@ const actions = {
 
   async flyer(req, ctx) {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const start = ctx.now(), deadline = start + BUDGET_MS
     const { user, rpc } = await requireAdmin(req, ctx)
     const q = parseFlyerBody(await readJson(req))
     if (!ctx.hasImageKey) throw new ApiError(503, 'not_configured', 'XAI_API_KEY is not set on the server')
@@ -195,25 +202,62 @@ const actions = {
       refList = [ref]
       style = await refStyle(rpc, idea.id, ref)
     } else style = { preset: chosen.preset }
-    // The references' own pictures go to the image API as style references (xAI image edits); a reference that cannot be fetched is skipped.
-    const loaded = refList.length ? await loadRefImages(refList, { fetchImpl: ctx.fetch, allowHosts: refHosts(ctx.env) }) : { images: [], failed: [] }
-    const refs = { mode: loaded.images.length ? 'images' : 'text', sent: loaded.images.length, total: refList.length, ...(loaded.failed.length ? { failed: loaded.failed.length } : {}) }
-    const build = (n) => buildFlyerPrompt(idea, style, { text: q.text, format: q.format, images: n, note: q.note })
-    let built = build(loaded.images.length)
-    const t0 = ctx.now()
-    let img
-    try {
-      img = await ctx.image({ prompt: built.prompt, aspect_ratio: built.aspect_ratio, model: ctx.imageModel, images: loaded.images.map(i => i.dataUri) })
-    } catch (e) {
-      // The image-edit call was refused as a bad request (a 4xx other than auth / rate limit / moderation): make the flyer from the merged
-      // style notes alone instead of failing, and say so.
-      if (!(loaded.images.length && e instanceof FlyerError && e.code === 'image_error' && /^Image API 4\d\d/.test(e.message))) throw e
-      built = build(0)
-      refs.mode = 'text'; refs.fallback = String(e.message).slice(0, 160)
-      ctx.log({ action: 'flyer', id: idea.id, refs_fallback: refs.fallback })
-      img = await ctx.image({ prompt: built.prompt, aspect_ratio: built.aspect_ratio, model: ctx.imageModel, images: [] })
+    const merged = style.preset ? {} : mergeStyles((style.refs || [style]).map(r => r.style))
+    const layout = pickLayout(merged.layouts)
+    // In parallel: the references' own pictures (style tips) and, unless turned off, 1-2 related openly licensed photos plus, with
+    // fewer than 3 references, one public gig poster as an extra style tip (Openverse; every one fails soft).
+    const wantPosters = refList.length < 3 ? 1 : 0
+    const [loaded, open] = await Promise.all([
+      refList.length ? loadRefImages(refList, { fetchImpl: ctx.fetch, allowHosts: refHosts(ctx.env) }) : { images: [], failed: [] },
+      q.photos ? findOpenImages(idea, { fetchImpl: ctx.fetch, photos: 2, posters: wantPosters, seed: `${idea.id}:${(idea.flyers || []).length}` })
+        .then(async (f) => ({ photos: await loadOpenImages(f.photos, { fetchImpl: ctx.fetch }), posters: await loadOpenImages(f.posters, { fetchImpl: ctx.fetch, maxSide: 512 }) }))
+        .catch(() => ({ photos: [], posters: [] })) : { photos: [], posters: [] },
+    ])
+    const refUris = await Promise.all(loaded.images.map(i => shrinkDataUri(i.dataUri, 512)))
+    const order = orderImages({ photos: open.photos.map(p => p.dataUri), refs: refUris, posters: open.posters.map(p => p.dataUri) })
+    const usedPhotos = open.photos.slice(0, order.counts.photos), usedPosters = open.posters.slice(0, order.counts.posters)
+    const sources = [...usedPhotos.map(p => attribution(p, 'photo')), ...usedPosters.map(p => attribution(p, 'style poster'))]
+    const refs = { mode: order.images.length ? 'images' : 'text', sent: order.counts.refs, total: refList.length, photos: order.counts.photos, posters: order.counts.posters,
+      ...(loaded.failed.length ? { failed: loaded.failed.length } : {}) }
+    const counts = { ...order.counts, photoTopics: [...new Set(usedPhotos.map(p => p.query))] }
+    const build = (imgs, retry) => {
+      const b = buildFlyerPrompt(idea, style, { text: q.text, format: q.format, images: imgs ? counts : 0, note: q.note, layout })
+      return retry ? { ...b, prompt: `${b.prompt}\n${GLOW_RETRY_LINE}` } : b
     }
-    const { jpg, width, height } = await toJpeg(img.buf)
+    const timeLeft = () => Math.min(42000, deadline - ctx.now() - 5000)
+    let built = build(true)
+    const t0 = ctx.now()
+    let img, images = order.images
+    const gen = async (retry) => {
+      built = build(images.length > 0, retry)
+      try {
+        return await ctx.image({ prompt: built.prompt, aspect_ratio: built.aspect_ratio, model: ctx.imageModel, images, timeoutMs: timeLeft() })
+      } catch (e) {
+        // The image-edit call was refused as a bad request (a 4xx other than auth / rate limit / moderation): make the flyer from the merged
+        // style notes alone instead of failing, and say so.
+        if (!(images.length && e instanceof FlyerError && e.code === 'image_error' && /^Image API 4\d\d/.test(e.message))) throw e
+        images = []; built = build(false, retry)
+        refs.mode = 'text'; refs.fallback = String(e.message).slice(0, 160); sources.length = 0
+        ctx.log({ action: 'flyer', id: idea.id, refs_fallback: refs.fallback })
+        return ctx.image({ prompt: built.prompt, aspect_ratio: built.aspect_ratio, model: ctx.imageModel, images: [], timeoutMs: timeLeft() })
+      }
+    }
+    img = await gen(false)
+    let art = await toJpeg(img.buf)
+    // Cheap glow / particle check (no vision call); one retry with a flat-light instruction when there is time for it.
+    let glow = await glowScore(art.jpg), retried = false
+    if (glow.glowy && deadline - ctx.now() > 30000) {
+      retried = true
+      const again = await toJpeg((await gen(true)).buf)
+      const g2 = await glowScore(again.jpg)
+      if (!g2.glowy || g2.neon + g2.peaks < glow.neon + glow.peaks) { art = again; glow = g2 }
+    }
+    let { jpg, width, height } = art, overlay = null
+    if (q.text === 'overlay') {
+      const o = await renderOverlay(art.jpg, flyerWords(idea), { palette: merged.palette, typography: merged.typography, layouts: merged.layouts }, { layout })
+      jpg = o.jpg; width = o.width; height = o.height
+      overlay = { layout: o.layout, type: o.type, fonts: o.fonts }
+    }
     const key = flyerKey({ userId: user.id, title: idea.title, now: ctx.now() })
     const url = await storeFlyer(ctx.r2, key, jpg)
     const meta = { key, style: styleValue, text: q.text, format: q.format, model: ctx.imageModel, width, height }
@@ -221,8 +265,10 @@ const actions = {
     try { updated = await rpc('admin_set_idea_flyer', { p_id: idea.id, p_url: url, p_meta: meta }); saved = true } catch (e) {
       if (!(e instanceof ApiError && e.code === 'missing_rpc')) ctx.log({ action: 'flyer', id: idea.id, save_error: String(e?.message || e).slice(0, 200) })
     }
-    ctx.log({ action: 'flyer', id: idea.id, style: styleValue, text: q.text, format: q.format, refs: refs.mode, refs_sent: refs.sent, note: !!q.note, bytes: jpg.byteLength, ms: ctx.now() - t0, saved })
-    return { id: idea.id, url, ...meta, prompt: built.prompt, refs, saved, ...(updated ? { idea: updated } : {}) }
+    ctx.log({ action: 'flyer', id: idea.id, style: styleValue, text: q.text, format: q.format, refs: refs.mode, refs_sent: refs.sent, photos: refs.photos, posters: refs.posters,
+      glow: glow.neon + '/' + glow.peaks, retried, note: !!q.note, bytes: jpg.byteLength, ms: ctx.now() - t0, saved })
+    return { id: idea.id, url, ...meta, prompt: built.prompt, refs, sources, overlay, checks: { glow: { neon: glow.neon, peaks: glow.peaks }, glowy: glow.glowy, retried },
+      saved, ...(updated ? { idea: updated } : {}) }
   },
 
   // Idea + its flyer -> a hidden draft event through the normal create path (submit_flyer), all inside admin_publish_event_idea.

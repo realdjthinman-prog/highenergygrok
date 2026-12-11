@@ -94,10 +94,27 @@ export function flyerErrorText(e) {
 
 // One line under a new flyer: how the reference flyers were used (refs from /api/admin/ideas?action=flyer).
 export function refsNote(refs) {
-  if (!refs || !(refs.total > 0)) return ''
-  if (refs.mode === 'images') return `Style taken from ${refs.sent} reference flyer${refs.sent === 1 ? '' : 's'} (their pictures)${refs.failed ? `; ${refs.failed} could not be loaded` : ''}.`
-  if (refs.fallback) return 'The image service did not accept the reference pictures, so their style was described in words instead.'
+  if (!refs) return ''
+  const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+  if (refs.mode === 'images') {
+    const parts = []
+    if (refs.sent) parts.push(`${pl(refs.sent, 'reference flyer')} as style tips`)
+    if (refs.photos) parts.push(pl(refs.photos, 'related public photo'))
+    if (refs.posters) parts.push(`${pl(refs.posters, 'public poster')} as a style tip`)
+    if (!parts.length) return ''
+    return `Made from ${parts.join(' + ')}${refs.failed ? `; ${pl(refs.failed, 'reference')} could not be loaded` : ''}.`
+  }
+  if (!(refs.total > 0)) return ''
+  if (refs.fallback) return 'The image service did not accept the pictures, so the reference style was described in words instead.'
   return 'The reference pictures could not be loaded, so their style was described in words instead.'
+}
+
+// Credit line for the openly licensed pictures a flyer used (sources from /api/admin/ideas?action=flyer): [{ text, url }].
+export function sourceCredits(sources) {
+  return (sources || []).filter(s => s?.title).slice(0, 4).map(s => ({
+    text: `${s.role === 'photo' ? 'Photo' : 'Style poster'}: “${s.title}” by ${s.creator || 'unknown'} (${s.license})`,
+    url: /^https:\/\//.test(s.url || '') ? s.url : '',
+  }))
 }
 
 // Error line for "Publish as draft" (codes from /api/admin/ideas?action=publish and the create path's gates).

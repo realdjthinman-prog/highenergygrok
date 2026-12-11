@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import { buildFlyerPrompt, flyerText, flyerDate, makeImageGen, flyerKey, FlyerError, imageModel, mergeStyles, loadRefImages, refHosts } from '../api/_lib/ideaFlyer.js'
 import handler, { parseFlyerBody } from '../api/admin/ideas.js'
-import { styleOptions, defaultStyle, parseStyle, PRESET_KEYS } from '../src/lib/ideaFlyerStyles.js'
-import { flyerErrorText, refsNote } from '../src/lib/eventIdeas.js'
+import { styleOptions, defaultStyle, parseStyle, PRESET_KEYS, FLYER_TEXT_MODES, DEFAULT_TEXT_MODE } from '../src/lib/ideaFlyerStyles.js'
+import { flyerErrorText, refsNote, sourceCredits } from '../src/lib/eventIdeas.js'
 import { isOwnUploadKey } from '../src/lib/mediaKeys.js'
 
 const u = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -58,8 +58,8 @@ assert.deepEqual(parseStyle(`ref:${REF.toUpperCase()}`), { ref: REF }); assert.d
 assert.equal(parseStyle('preset:evil'), null); assert.equal(parseStyle('ref:123'), null); assert.equal(parseStyle(''), null)
 
 // ---- body validation
-assert.deepEqual(parseFlyerBody({ id: IDEA }), { id: IDEA, style: null, text: 'full', format: 'portrait', note: '' })
-assert.deepEqual(parseFlyerBody({ id: IDEA.toUpperCase(), style: 'preset:retro', text: 'artwork', format: 'story' }), { id: IDEA, style: { preset: 'retro' }, text: 'artwork', format: 'story', note: '' })
+assert.deepEqual(parseFlyerBody({ id: IDEA }), { id: IDEA, style: null, text: 'overlay', format: 'portrait', note: '', photos: true })
+assert.deepEqual(parseFlyerBody({ id: IDEA.toUpperCase(), style: 'preset:retro', text: 'artwork', format: 'story' }), { id: IDEA, style: { preset: 'retro' }, text: 'artwork', format: 'story', note: '', photos: true })
 for (const bad of [null, {}, { id: 'x' }, { id: IDEA, text: 'big' }, { id: IDEA, format: '4:5' }, { id: IDEA, style: 'preset:evil' }, { id: IDEA, style: 'https://x' }]) {
   assert.throws(() => parseFlyerBody(bad), (e) => e.status === 400 && e.code === 'validation', JSON.stringify(bad))
 }
@@ -70,7 +70,7 @@ assert.equal(k, `u/${ADMIN}/1-abcd-idea-flyer-soca-sunrise-fete.jpg`); assert.ok
 assert.equal(imageModel({}), 'grok-imagine-image-2.0'); assert.equal(imageModel({ XAI_IMAGE_MODEL: 'grok-imagine-image' }), 'grok-imagine-image')
 
 // ---- image API call + error mapping
-const png = await sharp({ create: { width: 30, height: 40, channels: 3, background: '#e11d48' } }).png().toBuffer()
+const png = await sharp({ create: { width: 30, height: 40, channels: 3, background: '#334155' } }).png().toBuffer()
 const resp = (status, body, headers = {}) => ({ ok: status < 300, status, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), headers: { get: (h) => headers[h.toLowerCase()] ?? null } })
 let seen
 const gen = (r) => makeImageGen({ key: 'k-test', fetchImpl: async (url, init) => { seen = { url, init }; if (r instanceof Error) throw r; return r } })
@@ -137,7 +137,7 @@ r = await call({ body: { id: IDEA, style: `ref:${u(777)}` } }); assert.equal(r.s
 // success before the SQL: default style = All references (fallback style subset), stored in R2, saved: false
 r = await call()
 assert.equal(r.status, 200, JSON.stringify(r.body))
-assert.equal(r.body.saved, false); assert.equal(r.body.style, 'refs:all'); assert.equal(r.body.format, 'portrait'); assert.equal(r.body.text, 'full')
+assert.equal(r.body.saved, false); assert.equal(r.body.style, 'refs:all'); assert.equal(r.body.format, 'portrait'); assert.equal(r.body.text, 'overlay')
 assert.equal(r.body.model, 'grok-imagine-image-2.0'); assert.equal(r.body.width, 30); assert.equal(r.body.height, 40)
 assert.match(r.body.key, new RegExp(`^u/${ADMIN}/1765000000000-[0-9a-f]{16}-idea-flyer-soca-sunrise-fete\\.jpg$`))
 assert.equal(r.body.url, `https://pub-0123456789abcdef0123456789abcdef.r2.dev/${r.body.key}`)
@@ -182,9 +182,10 @@ const style3 = [
   { event_id: REF2, style: { palette: ['#FF0000', '#111111'], layout: 'collage_of_photos', typography: 'script', background: 'solid', mood: 'dark' } },
   { event_id: u(103), style: { palette: ['#111111'], layout: 'text_heavy', background: 'gradient', imagery: 'none' } }]
 // the handler needs these through its injected fetch: wrap mockFetch
-async function callAll({ body = { id: IDEA }, image = okImage, fail = [], noEdit4xx = false } = {}) {
+async function callAll({ body = { id: IDEA }, image = okImage, fail = [], noEdit4xx = false, extra = null, now = () => 1765000000000 } = {}) {
   const base = mockFetch({ haveSetRpc: true, haveStylesRpc: true })
   const f = async (url, opts) => {
+    if (extra) { const x = await extra(String(url), opts); if (x) return x }
     const path = new URL(url).pathname.split('/').pop()
     if (path === 'admin_list_event_ideas') return { ok: true, status: 200, json: async () => [idea3], text: async () => JSON.stringify([idea3]) }
     if (path === 'admin_idea_flyer_styles') base.calls.push({ fn: path })
@@ -196,7 +197,7 @@ async function callAll({ body = { id: IDEA }, image = okImage, fail = [], noEdit
   const logs = []
   mf.served = []
   await handler({ method: 'POST', url: '/api/admin/ideas?action=flyer', headers: { authorization: 'Bearer good' }, body }, res,
-    { fetch: withRefs(f, { fail }), image, r2: r2Mock(), env: { R2_PUBLIC_BASE: R2H }, now: () => 1765000000000, log: (o) => logs.push(o) })
+    { fetch: withRefs(f, { fail }), image, r2: r2Mock(), env: { R2_PUBLIC_BASE: R2H }, now, log: (o) => logs.push(o) })
   return { status: res.statusCode, body: res.body, logs, calls: base.calls }
 }
 // the picker: All references first and the default; singles and presets stay
@@ -214,11 +215,11 @@ assert.deepEqual(mg.layouts, ['collage_of_photos', 'text_heavy']); assert.equal(
 const mp = buildFlyerPrompt(idea3, { refs: style3.map((s, i) => ({ ref: s.event_id, title: idea3.style_refs[i].title, style: s.style })) }, { images: 3 }).prompt
 assert.match(mp, /combined visual style of these 3 past High Energy flyers/); assert.match(mp, /"Afro Island Ting", "Bashment", "Plain Black"/)
 assert.match(mp, /Colour palette: #FF0000/); assert.match(mp, /collage of photos or text heavy/)
-assert.match(mp, /REFERENCE IMAGES\nThe 3 attached images are real past High Energy flyers/); assert.match(mp, /Do NOT copy their words/)
-assert.match(mp, /NO glossy 3D renders, glowing particles or sparkles, dreamy fantasy lighting, bokeh, lens flares/); assert.match(mp, /unless the references clearly have them/)
+assert.match(mp, /INPUT IMAGES \(in this order\)\n- Images 1–3: past High Energy flyers\. STYLE TIPS ONLY/); assert.match(mp, /Do NOT reproduce any of their objects, characters, props/); assert.match(mp, /must not look like an edited copy/)
+assert.match(mp, /STRICT: the image FAILS if it has any of these: 3D, extruded/); assert.match(mp, /bokeh circles, lens flares/); assert.match(mp, /clip-art \(Santa, snowmen, speakers/); assert.match(mp, /No 3D, bevel, glitter, chrome or glow on letters/)
 assert.match(mp, /Background: a plain solid-colour background/); assert.match(mp, /as low in detail as the references/)
-assert.ok(!/REFERENCE IMAGES/.test(buildFlyerPrompt(idea3, { refs: [] }, {}).prompt), 'no picture block without pictures')
-assert.match(buildFlyerPrompt(idea, { preset: 'neon' }, {}).prompt, /unless the chosen look above asks for it/)
+assert.ok(!/INPUT IMAGES/.test(buildFlyerPrompt(idea3, { refs: [] }, {}).prompt), 'no picture block without pictures')
+assert.match(buildFlyerPrompt(idea, { preset: 'neon' }, {}).prompt, /STRICT: the image FAILS/, 'the strict rules apply to every look')
 assert.match(buildFlyerPrompt(idea, { preset: 'vibrant' }, {}).prompt, /Background: keep it simple/)
 assert.match(buildFlyerPrompt(idea, { preset: 'vibrant' }, { note: 'darker background\n"quoted"' }).prompt, /ADMIN NOTE \(apply it only where it does not break the rules above\): darker background quoted/)
 assert.ok(!/ADMIN NOTE/.test(buildFlyerPrompt(idea, { preset: 'vibrant' }, {}).prompt))
@@ -250,17 +251,17 @@ assert.deepEqual(refHosts({ R2_PUBLIC_BASE: 'https://pub-abc.r2.dev/' }).slice(-
 // end to end: default = All references, 3 pictures go to the image call, merged style notes in the prompt
 r = await callAll()
 assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.style, 'refs:all')
-assert.deepEqual(r.body.refs, { mode: 'images', sent: 3, total: 3 })
+assert.deepEqual(r.body.refs, { mode: 'images', sent: 3, total: 3, photos: 0, posters: 0 })
 assert.equal(okImage.last.images.length, 3); assert.ok(okImage.last.images.every(x => x.startsWith('data:image/jpeg;base64,')))
 assert.match(okImage.last.prompt, /combined visual style of these 3/); assert.equal(r.calls.filter(c => c.fn === 'admin_idea_flyer_styles').length, 1, 'one styles call for all references')
 assert.ok(r.logs.some(l => l.refs === 'images' && l.refs_sent === 3)); assert.ok(!JSON.stringify(r.logs).includes('data:image'), 'pictures are never logged')
 // a reference that cannot be fetched is skipped
-r = await callAll({ fail: ['/u/x/c.jpg'] }); assert.deepEqual(r.body.refs, { mode: 'images', sent: 2, total: 3, failed: 1 }); assert.equal(okImage.last.images.length, 2)
-r = await callAll({ fail: ['.jpg'] }); assert.deepEqual(r.body.refs, { mode: 'text', sent: 0, total: 3, failed: 3 }); assert.equal(okImage.last.images.length, 0); assert.ok(!/REFERENCE IMAGES/.test(okImage.last.prompt))
+r = await callAll({ fail: ['/u/x/c.jpg'] }); assert.deepEqual(r.body.refs, { mode: 'images', sent: 2, total: 3, photos: 0, posters: 0, failed: 1 }); assert.equal(okImage.last.images.length, 2)
+r = await callAll({ fail: ['.jpg'] }); assert.deepEqual(r.body.refs, { mode: 'text', sent: 0, total: 3, photos: 0, posters: 0, failed: 3 }); assert.equal(okImage.last.images.length, 0); assert.ok(!/INPUT IMAGES/.test(okImage.last.prompt))
 // single reference: its own picture, one `image`
-r = await callAll({ body: { id: IDEA, style: `ref:${REF2}` } }); assert.deepEqual(r.body.refs, { mode: 'images', sent: 1, total: 1 }); assert.equal(okImage.last.images.length, 1)
+r = await callAll({ body: { id: IDEA, style: `ref:${REF2}` } }); assert.deepEqual(r.body.refs, { mode: 'images', sent: 1, total: 1, photos: 0, posters: 0 }); assert.equal(okImage.last.images.length, 1)
 // preset: no pictures
-r = await callAll({ body: { id: IDEA, style: 'preset:neon' } }); assert.deepEqual(r.body.refs, { mode: 'text', sent: 0, total: 0 }); assert.equal(okImage.last.images.length, 0)
+r = await callAll({ body: { id: IDEA, style: 'preset:neon' } }); assert.deepEqual(r.body.refs, { mode: 'text', sent: 0, total: 0, photos: 0, posters: 0 }); assert.equal(okImage.last.images.length, 0)
 // Regenerate: same call again with the tweak note; each result is saved to the idea (history) and is the current flyer
 r = await callAll({ body: { id: IDEA, style: 'refs:all', text: 'full', format: 'portrait', note: 'darker background' } })
 assert.equal(r.status, 200); assert.match(okImage.last.prompt, /ADMIN NOTE.*: darker background/); assert.equal(r.body.saved, true); assert.equal(r.body.idea.flyer_url, r.body.url)
@@ -268,12 +269,59 @@ assert.equal(r.calls.filter(c => c.fn === 'admin_set_idea_flyer').length, 1); as
 // the edit call refused as a bad request -> same flyer from the merged notes, and it says so
 let n = 0
 r = await callAll({ image: async (a) => { n++; if (a.images?.length) throw new FlyerError('image_error', 'Image API 422: images not supported here'); return { buf: png, model: a.model } } })
-assert.equal(r.status, 200); assert.equal(n, 2); assert.equal(r.body.refs.mode, 'text'); assert.match(r.body.refs.fallback, /^Image API 422/); assert.ok(!/REFERENCE IMAGES/.test(r.body.prompt))
+assert.equal(r.status, 200); assert.equal(n, 2); assert.equal(r.body.refs.mode, 'text'); assert.match(r.body.refs.fallback, /^Image API 422/); assert.ok(!/INPUT IMAGES/.test(r.body.prompt))
 // but moderation, auth, rate limit and server errors are not hidden by a fallback
 n = 0; r = await callAll({ image: async (a) => { n++; throw new FlyerError('image_rejected', 'filtered') } }); assert.equal(r.status, 422); assert.equal(n, 1)
 n = 0; r = await callAll({ image: async (a) => { n++; throw new FlyerError('image_error', 'Image API 500: boom') } }); assert.equal(r.status, 502); assert.equal(n, 1)
 n = 0; r = await callAll({ image: async (a) => { n++; throw new FlyerError('image_auth', 'key refused') } }); assert.equal(r.status, 503); assert.equal(n, 1)
 r = await callAll({ body: { id: IDEA, note: 'x'.repeat(200) } }); assert.equal(r.status, 400)
+
+// ---- round 2: related open photos first, references shrunk to style tips, attribution returned, overlay lettering, glow retry
+const PHOTO = await sharp({ create: { width: 1600, height: 1067, channels: 3, background: '#3b3026' } }).jpeg().toBuffer()
+const ovRes = (id, q) => ({ id, title: `${q} ${id}`, creator: 'Jo Photo', license: 'by', license_version: '2.0', license_url: 'https://creativecommons.org/licenses/by/2.0/',
+  foreign_landing_url: `https://www.flickr.com/photos/jo/${id}`, url: `https://live.staticflickr.com/65535/${id}_b.jpg`, thumbnail: `https://api.openverse.org/v1/images/${id}/thumb/`, width: 1024, height: 683, source: 'flickr' })
+const openverse = (log = []) => async (url) => {
+  if (url.startsWith('https://api.openverse.org/v1/images/?')) { log.push(url); const q = new URL(url).searchParams.get('q'); return { ok: true, status: 200, json: async () => ({ results: [ovRes(`${q.replace(/\W/g, '')}1`, q), ovRes(`${q.replace(/\W/g, '')}2`, q)] }) } }
+  if (url.startsWith('https://live.staticflickr.com/') || url.startsWith('https://api.openverse.org/v1/images/')) return { ok: true, status: 200, arrayBuffer: async () => PHOTO.buffer.slice(PHOTO.byteOffset, PHOTO.byteOffset + PHOTO.byteLength) }
+  return null
+}
+let ovLog = []
+r = await callAll({ extra: openverse(ovLog) })
+assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.text, 'overlay')
+assert.deepEqual(r.body.refs, { mode: 'images', sent: 3, total: 3, photos: 2, posters: 0 }, '3 references -> no extra poster')
+assert.equal(okImage.last.images.length, 5)
+const sizes = await Promise.all(okImage.last.images.map(d => sharp(Buffer.from(d.split(',')[1], 'base64')).metadata().then(m => m.width)))
+assert.deepEqual(sizes, [1024, 1024, 512, 512, 512], 'photos first at full size, then references shrunk to style tips')
+assert.match(okImage.last.prompt, /Images 1–2: real, openly licensed photos/); assert.match(okImage.last.prompt, /Images 3–5: past High Energy flyers\. STYLE TIPS ONLY/)
+assert.match(okImage.last.prompt, /NO TEXT AT ALL/); assert.ok(!okImage.last.prompt.includes('"Soca Sunrise Fete"'))
+assert.equal(r.body.sources.length, 2); assert.deepEqual(Object.keys(r.body.sources[0]).sort(), ['creator', 'license', 'license_url', 'query', 'role', 'source', 'title', 'url'])
+assert.equal(r.body.sources[0].license, 'CC BY 2.0'); assert.equal(r.body.sources[0].role, 'photo'); assert.match(r.body.sources[0].url, /^https:\/\/www\.flickr\.com\//)
+assert.ok(r.body.overlay && r.body.overlay.layout && r.body.overlay.type); assert.equal(r.body.checks.retried, false)
+const savedMeta = r.calls.find(c => c.fn === 'admin_set_idea_flyer').body.p_meta
+assert.deepEqual(Object.keys(savedMeta).sort(), ['format', 'height', 'key', 'model', 'style', 'text', 'width'], 'only the fields the SQL keeps; attribution is in the response')
+assert.ok(ovLog.every(u => /license=cc0%2Cpdm%2Cby/.test(u) && /license_type=commercial/.test(u)))
+assert.ok(!JSON.stringify(r.logs).includes('data:image'))
+// one reference -> one public poster as an extra style tip (smallest), photos still first
+ovLog = []
+r = await callAll({ body: { id: IDEA, style: `ref:${REF2}` }, extra: openverse(ovLog) })
+assert.deepEqual(r.body.refs, { mode: 'images', sent: 1, total: 1, photos: 2, posters: 1 }); assert.equal(okImage.last.images.length, 4)
+assert.match(okImage.last.prompt, /Image 4: other openly licensed gig poster/); assert.equal(r.body.sources.filter(s => s.role === 'style poster').length, 1)
+// photos: false -> no Openverse call at all
+ovLog = []
+r = await callAll({ body: { id: IDEA, photos: false }, extra: openverse(ovLog) }); assert.equal(ovLog.length, 0); assert.equal(r.body.refs.photos, 0); assert.deepEqual(r.body.sources, [])
+// AI lettering mode keeps the model's own text and adds no overlay
+r = await callAll({ body: { id: IDEA, text: 'full' }, extra: openverse() }); assert.equal(r.body.overlay, null); assert.match(okImage.last.prompt, /Title, largest and most prominent: "Soca Sunrise Fete"/)
+// glow check: a neon result is retried once with the flat-light line; the calmer one is kept
+const NEON = await sharp({ create: { width: 300, height: 400, channels: 3, background: '#ff10f0' } }).png().toBuffer()
+let prompts = []
+r = await callAll({ image: async (a) => { prompts.push(a.prompt); return { buf: prompts.length === 1 ? NEON : png, model: a.model } } })
+assert.equal(prompts.length, 2); assert.match(prompts[1], /RETRY: the previous attempt had neon glow/); assert.equal(r.body.checks.retried, true); assert.equal(r.body.checks.glowy, false)
+// no time left for a retry -> keep the first result, say it was glowy
+prompts = []; let t = 1765000000000
+r = await callAll({ now: () => (t += 9000), image: async (a) => { prompts.push(a.prompt); return { buf: NEON, model: a.model } } })
+assert.equal(r.status, 200); assert.equal(prompts.length, 1); assert.equal(r.body.checks.glowy, true); assert.equal(r.body.checks.retried, false)
+// the image timeout follows the remaining budget
+assert.ok(okImage.last.timeoutMs <= 42000)
 
 // ---- UI error text
 assert.match(flyerErrorText({ status: 429, code: 'rate_limited', retryAfter: 20 }), /20 s/)
@@ -297,9 +345,14 @@ assert.match(flyerErrorText({ status: 500, code: 'server_error', message: 'Somet
 assert.match(flyerErrorText({ status: 422, code: 'image_rejected', message: 'The image generator filtered this image' }), /filtered this image \(image_rejected, HTTP 422\)/)
 
 assert.equal(refsNote(null), ''); assert.equal(refsNote({ mode: 'text', sent: 0, total: 0 }), '')
-assert.equal(refsNote({ mode: 'images', sent: 3, total: 3 }), 'Style taken from 3 reference flyers (their pictures).')
-assert.match(refsNote({ mode: 'images', sent: 1, total: 2, failed: 1 }), /1 reference flyer \(their pictures\); 1 could not be loaded/)
-assert.match(refsNote({ mode: 'text', sent: 0, total: 3, fallback: 'Image API 422: x' }), /did not accept the reference pictures/)
+assert.equal(refsNote({ mode: 'images', sent: 3, total: 3 }), 'Made from 3 reference flyers as style tips.')
+assert.equal(refsNote({ mode: 'images', sent: 3, total: 3, photos: 2, posters: 0 }), 'Made from 3 reference flyers as style tips + 2 related public photos.')
+assert.equal(refsNote({ mode: 'images', sent: 0, total: 0, photos: 1, posters: 1 }), 'Made from 1 related public photo + 1 public poster as a style tip.')
+assert.match(refsNote({ mode: 'images', sent: 1, total: 2, failed: 1 }), /1 reference flyer as style tips; 1 reference could not be loaded/)
+assert.match(refsNote({ mode: 'text', sent: 0, total: 3, fallback: 'Image API 422: x' }), /did not accept the pictures/)
 assert.match(refsNote({ mode: 'text', sent: 0, total: 3, failed: 3 }), /could not be loaded/)
+assert.deepEqual(sourceCredits([{ role: 'photo', title: 'Crowd', creator: 'Jo', license: 'CC BY 2.0', url: 'https://www.flickr.com/photos/jo/1' }, { role: 'style poster', title: 'Gig', creator: 'Al', license: 'CC0', url: 'javascript:alert(1)' }]),
+  [{ text: 'Photo: “Crowd” by Jo (CC BY 2.0)', url: 'https://www.flickr.com/photos/jo/1' }, { text: 'Style poster: “Gig” by Al (CC0)', url: '' }])
+assert.deepEqual(FLYER_TEXT_MODES.map(m => m[0]), ['overlay', 'full', 'artwork']); assert.equal(DEFAULT_TEXT_MODE, 'overlay')
 
 console.log('ideaFlyer tests ok')

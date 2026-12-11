@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft } from '../lib/eventIdeasApi'
-import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, publishErrorText, publishState } from '../lib/eventIdeas'
-import { styleOptions, defaultStyle, FLYER_FORMATS, FLYER_TEXT_MODES } from '../lib/ideaFlyerStyles'
+import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, sourceCredits, publishErrorText, publishState } from '../lib/eventIdeas'
+import { styleOptions, defaultStyle, FLYER_FORMATS, FLYER_TEXT_MODES, DEFAULT_TEXT_MODE } from '../lib/ideaFlyerStyles'
 import { flyerSrc } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
 import { CheckIcon, CloseIcon, PencilIcon, SparkleIcon, RefreshIcon, DownloadIcon, WarnIcon } from '../components/Icons'
@@ -159,11 +159,13 @@ function IdeaFlyer({ idea }) {
   const [open, setOpen] = useState(!!idea.flyer_url)
   const [style, setStyle] = useState(() => defaultStyle(idea))
   const [format, setFormat] = useState('portrait')
-  const [text, setText] = useState('full')
+  const [text, setText] = useState(DEFAULT_TEXT_MODE)
+  const [photos, setPhotos] = useState(true)   // 1-2 related openly licensed photos (Openverse) as the scene
   const [note, setNote] = useState('')          // optional tweak for the next run, e.g. "darker background"
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [lastRefs, setLastRefs] = useState(null)
+  const [lastSources, setLastSources] = useState([])
   const [made, setMade] = useState([])          // this session's results, newest first
   const [shown, setShown] = useState(null)      // url being previewed
   const history = [...made, ...saved.filter(f => !made.some(m => m.url === f.url))].slice(0, 12)
@@ -174,9 +176,9 @@ function IdeaFlyer({ idea }) {
   async function run() {
     setBusy(true); setError('')
     try {
-      const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(note.trim() ? { note: note.trim() } : {}) })
+      const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(photos ? {} : { photos: false }), ...(note.trim() ? { note: note.trim() } : {}) })
       setMade(m => [{ url: r.url, style: r.style, format: r.format, text: r.text, width: r.width, height: r.height, saved: r.saved, local: true }, ...m])
-      setShown(r.url); setLastRefs(r.refs || null)
+      setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || [])
     } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
   }
   if (!open) {
@@ -207,8 +209,13 @@ function IdeaFlyer({ idea }) {
         {FLYER_FORMATS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={format === k} disabled={busy} onClick={() => setFormat(k)} className={seg(format === k)}>{l}</button>)}
       </div>
       <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Flyer text">
-        {FLYER_TEXT_MODES.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={text === k} disabled={busy} onClick={() => setText(k)} className={seg(text === k)}>{l}</button>)}
+        {FLYER_TEXT_MODES.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={text === k} disabled={busy} onClick={() => setText(k)} className={seg(text === k)} data-testid={`idea-flyer-text-${k}`}>{l}</button>)}
       </div>
+      <button type="button" role="switch" aria-checked={photos} disabled={busy} onClick={() => setPhotos(v => !v)} data-testid="idea-flyer-photos"
+        className="flex min-h-[40px] w-full items-center justify-between rounded-full bg-raised px-3 text-[13px] font-semibold text-gray-200 disabled:opacity-60">
+        <span>Use related public photos</span>
+        <span className={`relative h-5 w-9 rounded-full ${photos ? 'bg-primary' : 'bg-gray-600'}`} aria-hidden="true"><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${photos ? 'left-[18px]' : 'left-0.5'}`} /></span>
+      </button>
       <input type="text" value={note} onChange={e => setNote(e.target.value.slice(0, 140))} disabled={busy} maxLength={140} aria-label="Optional tweak for the next flyer"
         placeholder={current ? 'Tweak (optional): darker background' : 'Note (optional): plain background'} className={input} data-testid="idea-flyer-note" />
       {busy ? (
@@ -216,7 +223,7 @@ function IdeaFlyer({ idea }) {
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
             <SparkleIcon width="28" height="28" className="text-primary" />
             <p className="text-sm font-semibold">Making the flyer…</p>
-            <p className="text-[12px] text-gray-400">Usually 10–30 seconds</p>
+            <p className="text-[12px] text-gray-400">Usually 15–40 seconds</p>
           </div>
         </div>
       ) : current ? (
@@ -225,6 +232,11 @@ function IdeaFlyer({ idea }) {
         </a>
       ) : null}
       {current && !busy && lastRefs && refsNote(lastRefs) && <p className="text-[11px] text-gray-500" data-testid="idea-flyer-refs">{refsNote(lastRefs)}</p>}
+      {current && !busy && current === made[0]?.url && sourceCredits(lastSources).length > 0 && (
+        <ul className="space-y-0.5 text-[11px] text-gray-500" aria-label="Picture credits" data-testid="idea-flyer-credits">
+          {sourceCredits(lastSources).map(c => <li key={c.text} className="break-words">{c.url ? <a href={c.url} target="_blank" rel="noreferrer" className="underline">{c.text}</a> : c.text}</li>)}
+        </ul>
+      )}
       {history.length > 1 && !busy && (
         <div className="flex gap-1.5 overflow-x-auto" aria-label="Earlier flyers" data-testid="idea-flyer-history">
           {history.map(h => (

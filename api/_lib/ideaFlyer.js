@@ -11,6 +11,8 @@
 import sharp from 'sharp'
 import { FLYER_PRESETS, FORMAT_RATIO, MAX_REF_IMAGES } from '../../src/lib/ideaFlyerStyles.js'
 import { uploadKey } from '../../src/lib/mediaKeys.js'
+import { layoutSpaceText as layoutSpace } from './flyerOverlay.js'
+import { OPEN_HOSTS } from './openImages.js'
 
 export const IMAGE_URL = 'https://api.x.ai/v1/images/generations'
 export const IMAGE_EDIT_URL = 'https://api.x.ai/v1/images/edits'   // reference images: 1 as `image`, 2-5 as `images` (docs.x.ai multi-image editing)
@@ -30,6 +32,12 @@ export function flyerDate(idea) {
   const d = idea?.idea_date
   if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) return new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
   return ''
+}
+
+// The same real idea data for the server-side lettering (flyerOverlay.renderOverlay): nothing invented, '' when missing.
+export function flyerWords(idea) {
+  const t = Object.fromEntries(flyerText(idea))
+  return { title: t.title || '', date: t.date || '', venue: t.venue || '', lineup: (idea?.lineup || []).map(p => clean(p?.name, 50)).filter(Boolean).slice(0, 8) }
 }
 
 // The words that may appear on the flyer, in order. Only real idea data: no prices, times or labels are invented.
@@ -98,50 +106,77 @@ function styleLines(style) {
   return out
 }
 
-// Steering away from the generic AI look. Background wording follows the references' own background type when there is one.
-export function antiAiLines(style) {
+// Hard rules against the generic AI-flyer look (after the user's test: "background and font selection still screams AI").
+// They apply to every mode; an ADMIN NOTE can only ask for something these do not forbid.
+export const STRICT_RULES = [
+  'STRICT: the image FAILS if it has any of these: 3D, extruded, beveled, chrome, metallic, gold-foil or glitter effects; neon outer glow or halo around anything; glowing particles, sparkles, light orbs, bokeh circles, lens flares, light leaks, god rays or laser beams; fire, explosions, smoke bursts or lightning bolts; floating cut-out props or clip-art (Santa, snowmen, speakers, champagne, money, flames) pasted around the edges; plastic or airbrushed skin; HDR over-sharpening; over-saturated rainbow colour; a busy collage filling every corner.',
+  'Make it look like a real designer made it: either one real photograph (as if shot on a camera, natural or venue lighting, real grain, slight imperfection) with simple flat colour shapes, or a flat 2–3 colour screen-print / risograph style graphic. Use a limited palette of 3–4 colours taken from STYLE. Leave real empty space; restraint over decoration.',
+]
+
+// Background wording per reference background type (flyer_styles.style.background); photos given as inputs win.
+export function backgroundLine(style, { photos = 0 } = {}) {
   const refs = style && !style.preset ? (style.refs || [style]) : []
-  const bg = mergeStyles(refs.map(r => r.style)).background
-  const out = []
-  out.push('- It must look like a real designer-made nightlife flyer (graphic design or photographic), not an AI image: NO glossy 3D renders, glowing particles or sparkles, dreamy fantasy lighting, bokeh, lens flares, airbrushed plastic skin or hyper-saturated "AI sheen"' + (style?.preset ? ' unless the chosen look above asks for it.' : ' unless the references clearly have them.'))
-  if (BG_WORDS[bg]) out.push(`- Background: ${BG_WORDS[bg]}. Keep it as plain and as low in detail as the references; add no extra scene elements, floating objects or decorative clutter.`)
-  else out.push('- Background: keep it simple (flat colour, light texture or a plain real photo). Add no busy rendered scene, floating objects or decorative clutter. Match the level of detail and minimalism of the references.')
-  out.push('- Use real-looking textures (paper, print grain, fabric, concrete) rather than perfectly smooth digital surfaces.')
-  return out
+  const bg = photos > 0 ? 'photo' : mergeStyles(refs.map(r => r.style)).background
+  if (BG_WORDS[bg]) return `- Background: ${BG_WORDS[bg]}. Keep it as plain and as low in detail as the references; add no extra scene elements, floating objects or decorative clutter.`
+  return '- Background: keep it simple (one real photo, flat colour or light texture). Add no busy rendered scene, floating objects or decorative clutter.'
 }
 
+// Kept for callers/tests of the earlier version: the background line plus the old texture rule, now behind the STRICT rules.
+export function antiAiLines(style, opts = {}) {
+  return [...STRICT_RULES.map(r => `- ${r}`), backgroundLine(style, opts), '- Use real-looking textures (paper, print grain, fabric, concrete) rather than perfectly smooth digital surfaces.']
+}
+
+const imageCounts = (images) => (typeof images === 'number' ? { photos: 0, refs: images, posters: 0, photoTopics: [] } : { photos: 0, refs: 0, posters: 0, photoTopics: [], ...(images || {}) })
+
 /**
- * idea: an admin_list_event_ideas row; style: see styleLines; opts: { text: 'full' | 'artwork', format: 'portrait' | 'story' | 'square',
- * images: how many reference flyer pictures are attached to the request, note: optional short admin tweak }.
+ * idea: an admin_list_event_ideas row; style: see styleLines; opts:
+ *   text: 'overlay' (art only, real fonts are added by the server) | 'full' (the model letters the words) | 'artwork' (no words at all)
+ *   format: 'portrait' | 'story' | 'square'; layout: where the words go in overlay mode (flyerOverlay.pickLayout)
+ *   images: number of reference flyers attached, or { photos, refs, posters, photoTopics } in request order (photos, refs, posters)
+ *   note: optional short admin tweak
  * -> { prompt, aspect_ratio, text_lines }
  */
-export function buildFlyerPrompt(idea, style, { text = 'full', format = 'portrait', images = 0, note = '' } = {}) {
+export function buildFlyerPrompt(idea, style, { text = 'full', format = 'portrait', images = 0, note = '', layout = 'top' } = {}) {
   if (!idea || !clean(idea.title)) throw new FlyerError('validation', 'The idea needs a title')
   const aspect = FORMAT_RATIO[format] || FORMAT_RATIO.portrait
-  const shape = { '3:4': 'portrait (3:4) event flyer', '9:16': 'tall 9:16 Instagram story flyer', '1:1': 'square (1:1) social media flyer' }[aspect]
+  const shape = { '3:4': 'portrait (3:4)', '9:16': 'tall 9:16 Instagram story', '1:1': 'square (1:1) social media' }[aspect]
   const lines = flyerText(idea)
   const mood = [...new Set([...(idea.themes || []), ...(idea.vibe || [])].map(t => clean(t, 30)).filter(Boolean))].slice(0, 8)
+  const n = imageCounts(images)
   const p = []
-  p.push(`Design a bold, eye-catching ${shape} for a Detroit African and Caribbean nightlife event (dancehall, afrobeats, soca, reggae, amapiano).`)
+  p.push(text === 'full'
+    ? `Design a ${shape} event flyer for a Detroit African and Caribbean nightlife event (dancehall, afrobeats, soca, reggae, amapiano).`
+    : `Create the background artwork for a ${shape} event flyer for a Detroit African and Caribbean nightlife event (dancehall, afrobeats, soca, reggae, amapiano). The event text is set later by a designer in real fonts.`)
   if (mood.length) p.push(`Vibe and themes: ${mood.join(', ')}.`)
-  if (images > 0) p.push('', 'REFERENCE IMAGES', `The ${images} attached image${images > 1 ? 's are' : ' is a'} real past High Energy flyer${images > 1 ? 's' : ''}. Use ${images > 1 ? 'them' : 'it'} ONLY as style reference: copy how they are designed (background treatment, texture, colour palette, typography feel, layout density, level of detail). Do NOT copy their words, names, logos, dates or people. Make a brand-new flyer for this one event.`)
+  const total = n.photos + n.refs + n.posters
+  if (total > 0) {
+    p.push('', 'INPUT IMAGES (in this order)')
+    let i = 1
+    const span = (k) => (k === 1 ? `Image ${i}` : `Images ${i}–${i + k - 1}`)
+    if (n.photos) { p.push(`- ${span(n.photos)}: real, openly licensed photo${n.photos > 1 ? 's' : ''}${n.photoTopics.length ? ` (${n.photoTopics.map(t => clean(t, 40)).join('; ')})` : ''}. Use this kind of real photograph as the scene/background: you may crop, re-light, recolour and combine, but keep it photographic. No recognisable faces.`); i += n.photos }
+    if (n.refs) { p.push(`- ${span(n.refs)}: past High Energy flyers. STYLE TIPS ONLY: take their colour palette, contrast and energy level. Do NOT reproduce any of their objects, characters, props, icons, layout, logos, badges, stickers, price tags, dates, names or text. The result must not look like an edited copy of any of them.`); i += n.refs }
+    if (n.posters) p.push(`- ${span(n.posters)}: other openly licensed gig poster${n.posters > 1 ? 's' : ''}. Style tips only (composition restraint, print feel); never copy their text, names, logos or images.`)
+  }
   p.push('', 'STYLE', ...styleLines(style))
   p.push('', 'TEXT')
-  if (text === 'artwork') {
+  if (text === 'overlay') {
+    p.push('NO TEXT AT ALL: no words, letters, numbers, logos, signage, watermarks, badges, price tags or stickers anywhere, including on clothing, banners, screens and walls.')
+    const space = layoutSpace(layout); if (space) p.push(space)
+  } else if (text === 'artwork') {
     p.push('Artwork only: NO words, letters, numbers, logos or watermarks anywhere. Leave a calm, uncluttered band across the top third for a title and across the bottom fifth for details; keep the focal artwork in the middle.')
   } else {
     p.push('Letter ONLY these words, spelled exactly as written (keep capitalisation choices stylistic but never change spelling):')
     for (const [k, v] of lines) p.push(`- ${k === 'title' ? 'Title, largest and most prominent' : k === 'date' ? 'Date' : k === 'venue' ? 'Venue' : 'Lineup, smaller, one clean row or column'}: "${v}"`)
     p.push('Do not add any other text: no prices, ticket or tier labels, times, phone numbers, websites, hashtags, sponsor names, logos, QR codes or "presents" lines. Text must be crisp, legible and high-contrast.')
+    p.push('Lettering: flat, solid-colour type like a real typeface (condensed sans, grotesk or serif), at most one simple drop shadow. No 3D, bevel, glitter, chrome or glow on letters.')
   }
   p.push('', 'RULES')
   p.push('- No photographs or likenesses of real people and no recognisable faces; if people appear, use silhouettes, dancers seen from behind, or stylised illustration.')
   p.push('- Full-bleed design to the edges, no mock-up frame, no hands holding a poster, no border text.')
-  p.push('- High quality, print-ready event flyer design suitable for Instagram and Facebook.')
-  p.push(...antiAiLines(style))
-  const n = clean(note, 140)
-  if (n) p.push('', `ADMIN NOTE (apply it only where it does not break the rules above): ${n}`)
-  return { prompt: p.join('\n').slice(0, 6000), aspect_ratio: aspect, text_lines: text === 'artwork' ? [] : lines }
+  p.push(...antiAiLines(style, { photos: n.photos }))
+  const nt = clean(note, 140)
+  if (nt) p.push('', `ADMIN NOTE (apply it only where it does not break the rules above): ${nt}`)
+  return { prompt: p.join('\n').slice(0, 6000), aspect_ratio: aspect, text_lines: text === 'full' ? lines : [] }
 }
 
 // ---- reference flyer pictures -> xAI /v1/images/edits
@@ -256,3 +291,69 @@ export async function storeFlyer(r2, key, jpg) {
   }
   return r2.publicUrl(key)
 }
+
+// ---- openly licensed pictures (Openverse, api/_lib/openImages.js) -> extra /v1/images/edits inputs
+// Same safety as reference flyers: https only, fixed host list, manual redirects, size limits, re-encoded by sharp.
+export async function loadOpenImages(items, { fetchImpl = fetch, allowHosts = OPEN_HOSTS, maxSide = 1024, timeoutMs = 5000 } = {}) {
+  const done = await Promise.all((items || []).map(async (x) => {
+    for (const raw of [x.url, x.thumb].filter(Boolean)) {
+      try {
+        const u = new URL(raw)
+        if (u.protocol !== 'https:' || !allowHosts.includes(u.hostname)) continue
+        const res = await fetchImpl(u.href, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs), headers: { 'user-agent': 'HighEnergyIdeaFlyer/1.0 (+https://highenergy.app)' } })
+        if (!res?.ok) continue
+        const buf = Buffer.from(await res.arrayBuffer())
+        if (buf.byteLength < 100 || buf.byteLength > MAX_REF_BYTES) continue
+        const jpg = await sharp(buf, { failOn: 'none' }).rotate().resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true })
+          .flatten({ background: '#000' }).jpeg({ quality: 82 }).toBuffer()
+        return { ...x, dataUri: `data:image/jpeg;base64,${jpg.toString('base64')}`, bytes: jpg.byteLength }
+      } catch { /* try the thumbnail */ }
+    }
+    return null
+  }))
+  return done.filter(Boolean)
+}
+
+// Smaller copy of a data-URI image (reference flyers go in at ~512px so they steer colour and energy, not the composition).
+export async function shrinkDataUri(dataUri, maxSide = 512) {
+  try {
+    const buf = Buffer.from(String(dataUri).split(',')[1] || '', 'base64')
+    const jpg = await sharp(buf, { failOn: 'none' }).resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer()
+    return `data:image/jpeg;base64,${jpg.toString('base64')}`
+  } catch { return dataUri }
+}
+
+// Request order for /v1/images/edits (max 5): related photos first (the first image is what the endpoint edits, so a real photo,
+// never a past flyer, sets the scene), then reference flyers, then public posters. -> { images: [dataUri], counts }
+export function orderImages({ photos = [], refs = [], posters = [] }, max = MAX_REF_IMAGES) {
+  const p = photos.slice(0, Math.min(2, max))
+  const r = refs.slice(0, Math.max(0, max - p.length))
+  const s = posters.slice(0, Math.max(0, max - p.length - r.length))
+  return { images: [...p, ...r, ...s], counts: { photos: p.length, refs: r.length, posters: s.length } }
+}
+
+// Cheap "AI glow" check on the generated art (no vision call): share of saturated near-white-bright pixels (neon) and of
+// tiny bright points brighter than their neighbours (particles, sparkles, bokeh). Calibrated on the Dec 11 generated flyers
+// (neon .097/.102, peaks .057/.070) against the plain reference flyers (neon .013-.021, peaks .010-.025).
+export const GLOW_LIMITS = { neon: 0.09, peaks: 0.05 }
+export async function glowScore(buf) {
+  const W = 96, H = 128
+  const { data } = await sharp(buf, { failOn: 'none' }).resize(W, H, { fit: 'fill' }).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  const L = new Float32Array(W * H); let neon = 0
+  for (let i = 0; i < W * H; i++) {
+    const r = data[i * 3], g = data[i * 3 + 1], b = data[i * 3 + 2]
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b)
+    L[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    if (mx > 215 && (mx - mn) / mx > 0.55) neon++
+  }
+  let peaks = 0
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x; let s = 0
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) s += L[i + dy * W + dx]
+    if (L[i] - s / 8 > 45 && L[i] > 150) peaks++
+  }
+  const n = W * H
+  const out = { neon: +(neon / n).toFixed(3), peaks: +(peaks / n).toFixed(3) }
+  return { ...out, glowy: out.neon >= GLOW_LIMITS.neon || out.peaks >= GLOW_LIMITS.peaks }
+}
+export const GLOW_RETRY_LINE = 'RETRY: the previous attempt had neon glow, sparkles or bokeh. This time use flat, matte colour and plain natural or venue lighting only: zero glow, zero particles, zero light effects.'

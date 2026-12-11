@@ -26,7 +26,8 @@
       "memory": 1024
     },
     "api/admin/ideas.js": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "api/_lib/fonts/**"
     }
   },
   "crons": [
