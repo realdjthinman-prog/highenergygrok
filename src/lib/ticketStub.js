@@ -70,6 +70,35 @@ export function createStub() {
       actions: { pay: true, send: false, revoke: false, show_qr: true, cancel: true }, receipt_no: 'HE-7F3K2R' }),
   ]
   const offers = {}
+  // ?tixMine=many : several upcoming tickets across real events (paid, reserved, pay-at-door, pending) plus two past ones, for the
+  // My Tickets list screenshots. ?tixMine=one : a single upcoming ticket. ?tixMine=none : nothing. Dev stub only.
+  const mineMode = q().get('tixMine')
+  const R2 = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/'
+  const evOf = (id, title, venue, date, time, flyer, extra = {}) => ({ ...EV, id, title, venue, event_date: date, start_time: time, flyer_url: R2 + flyer, ended: false, ends_at: null, ...extra })
+  const EVS = {
+    jeans: evOf('c0d6f0ca-6d25-4b95-9a76-852880eebfab', 'JEANS & BLAZERS', '876 Community Center', '2026-12-12', null, 'u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/1796652446347-heiuius3.jpeg', { sell_tickets: false }),
+    dominoes: evOf('71505914-f515-4ecc-ae56-cc159355706b', 'DOMINOES GAME and OLDIES MUSIC', 'CLUB CARIBBEAN', '2026-12-13', '15:00', 'u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/1796981341673-7wi8bqg5.jpeg'),
+    ugly: evOf('260d8f04-5b91-42c2-b026-50285667d775', 'UGLY SWEATER DANCEHALL PARTY', '', '2026-12-19', '21:00', 'u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/1796678065371-fbe8hrgc.jpeg'),
+    leslie: evOf('001a7f06-9bc9-45c6-aec9-358ca6a4c984', "LESLIE'S 60TH BIRTHDAY CELEBRATION", 'Club Caribbean', '2027-01-16', '22:00', 'u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/1796884679418-cdxrlgp8.jpeg'),
+    afro: evOf('6d0f3f9b-aaf0-4c01-96ab-1207a1be5fac', 'AFRO Plus Dancehall CHRISTMAS BASH', 'The Office Ultra Lounge', '2026-12-03', '21:00', 'legacy/objects/uploads/a4412a3c-5c00-4fa0-96f3-c302d55c6012.jpeg', { ended: true }),
+    gvo: evOf('5c8d8c09-9926-486a-8f32-1b057f5f346d', 'GOOD VYBZ ONLY OLD SKOOL VS NEW SKOOL', 'Club Caribbean', '2026-11-14', '20:00', 'legacy/objects/uploads/275e5a49-4624-47f2-9d2f-9e8027425cde.jpeg', { ended: true }),
+  }
+  const many = {
+    upcoming: [
+      seats[0],
+      seat({ seat_id: 'seat-2', view_id: '8Gr3Mn0yLq1AbCdEfGhIjK', seat_no: 2, seat_label: '2 of 2', status: 'reserved', paid_cents: 0, owes_cents: 1500, paid_via: null, paid_at: null, actions: { pay: true, send: false, revoke: false, show_qr: true, cancel: true } }),
+      seat({ seat_id: 'seat-j', view_id: 'Jq2Lm9xKp0ZaBcDeFgHiJ1', seat_no: 1, seat_count: 1, seat_label: '1 of 1', status: 'reserved', price_cents: 2000, discount_cents: 0, due_cents: 2000, paid_cents: 0, owes_cents: 2000, paid_via: null, paid_at: null, tier: { id: 't85eefc', name: 'ADM', notes: null }, pay_at_door: true, actions: { pay: false, send: false, revoke: false, show_qr: true, cancel: true }, event: EVS.jeans }),
+      seat({ seat_id: 'seat-d', view_id: 'Dq2Lm9xKp0ZaBcDeFgHiJ2', seat_no: 1, seat_count: 1, seat_label: '1 of 1', status: 'pending', paid_cents: 0, owes_cents: 0, paid_via: null, paid_at: null, tier: { id: null, name: null }, actions: { pay: false, send: false, revoke: false, show_qr: true, cancel: true }, event: EVS.dominoes }),
+      seat({ seat_id: 'seat-u', view_id: 'Uq2Lm9xKp0ZaBcDeFgHiJ3', seat_no: 1, seat_count: 1, seat_label: '1 of 1', status: 'paid', price_cents: 500, discount_cents: 0, due_cents: 500, paid_cents: 500, tier: { id: null, name: null }, event: EVS.ugly }),
+      seat({ seat_id: 'seat-l', view_id: 'Lq2Lm9xKp0ZaBcDeFgHiJ4', seat_no: 2, seat_count: 2, seat_label: '2 of 2', status: 'paid', price_cents: 3000, discount_cents: 0, due_cents: 3000, paid_cents: 3000, tier: { id: null, name: null }, event: EVS.leslie }),
+    ],
+    past: [
+      seat({ seat_id: 'seat-a', view_id: 'Aq2Lm9xKp0ZaBcDeFgHiJ5', seat_no: 1, seat_count: 1, seat_label: '1 of 1', status: 'paid', price_cents: 500, discount_cents: 0, due_cents: 500, paid_cents: 500, tier: { id: null, name: null }, actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false }, event: EVS.afro }),
+      seat({ seat_id: 'seat-g', view_id: 'Gq2Lm9xKp0ZaBcDeFgHiJ6', seat_no: 1, seat_count: 2, seat_label: '1 of 2', status: 'reserved', paid_cents: 0, owes_cents: 1500, paid_via: null, paid_at: null, actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false }, event: EVS.gvo }),
+    ],
+  }
+  // view / code-key look seats up by id: include the extra tixMine seats so their /t/ pages open in the stub.
+  if (mineMode === 'many') for (const s of [...many.upcoming, ...many.past]) if (!seats.some(x => x.seat_id === s.seat_id)) seats.push(s)
   const links = [
     { id: 'link-1', slug: 'vip-table', title: 'VIP table deposit', description: 'Bottle service for 4 at Best of the Best. Balance due at the venue.', price_cents: 5000, quantity_total: 20, quantity_left: 8, max_per_payer: 2, date: '2026-12-12', admits_entry: false, status: 'open', url: 'https://highenergy.app/pay/vip-table', paid_count: 12, paid_cents: 60000 },
     { id: 'link-2', slug: 'booking-fee', title: 'Artist booking fee', description: '', price_cents: 5000, quantity_total: 10, quantity_left: 0, max_per_payer: 1, date: null, admits_entry: false, status: 'sold_out', url: 'https://highenergy.app/pay/booking-fee', paid_count: 10, paid_cents: 50000 },
@@ -116,7 +145,7 @@ export function createStub() {
       { id: 'p2', status: 'new', guests: 12, note: 'Birthday, a cake at 11', name: 'Kim M.', email: 'kim@example.com', created_at: '2026-12-10T04:30:00Z', event: { id: EV.id, title: EV.title, event_date: EV.event_date, start_time: EV.start_time } },
       { id: 'p3', status: 'quoted', guests: 6, note: '', name: 'Tre R.', email: 'tre@example.com', admin_note: '$420 for 6', created_at: '2026-12-09T22:00:00Z', event: { id: EV.id, title: EV.title, event_date: EV.event_date, start_time: EV.start_time } }] }),
     'party-request-set': ({ body }) => ({ ok: true, id: body.id, status: body.status, admin_note: body.admin_note || null }),
-    mine: () => q().get('tixHeld') === 'none' ? { seats: [], orders: [] } : ({ seats: seats.map(variant).map(s => (offers[s.seat_id] ? { ...s, transfer: offers[s.seat_id], actions: { ...s.actions, send: false, revoke: true, show_qr: false } } : s)), orders: [{ order_id: 'order-1', kind: 'event', status: 'mixed', created_at: '2026-12-09T19:10:00Z', seat_ids: seats.map(s => s.seat_id) }] }),
+    mine: ({ query } = {}) => mineMode === 'many' ? { seats: query?.when === 'past' ? many.past : many.upcoming, orders: [] } : mineMode === 'one' ? { seats: [seats[0]], orders: [] } : mineMode === 'none' || q().get('tixHeld') === 'none' ? { seats: [], orders: [] } : ({ seats: seats.map(variant).map(s => (offers[s.seat_id] ? { ...s, transfer: offers[s.seat_id], actions: { ...s.actions, send: false, revoke: true, show_qr: false } } : s)), orders: [{ order_id: 'order-1', kind: 'event', status: 'mixed', created_at: '2026-12-09T19:10:00Z', seat_ids: seats.map(s => s.seat_id) }] }),
     view: ({ query }) => {
       const s = find(query.view_id)
       if (!s) err(404, 'not_found', 'Ticket not found')
