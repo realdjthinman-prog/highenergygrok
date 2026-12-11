@@ -133,7 +133,31 @@ export function makeTicketActions(h) {
       const card = p?.latest_charge?.payment_method_details?.card
       if (card?.last4) await maybe(svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'card', p_session_id: s.id, p_card_brand: card.brand || null, p_card_last4: card.last4 }))
     }
+    if (out?.status === 'applied' && s.payment_status === 'paid' && ids.length) await saveToCalendar(ctx, svc, ids)
     return out
+  }
+  // A paid event ticket also goes into the signed-in buyer's My Calendar (user_calendar_entries), so it is there even if they never come
+  // back to the site. Same row the app's own save writes: (user_id, event_id), a duplicate is ignored, so the app's save and this one
+  // can run in either order. Runs only after the seats are marked paid; never throws, never changes the payment result (a failure is logged).
+  async function saveToCalendar(ctx, svc, seatIds) {
+    try {
+      const key = ctx.env?.SUPABASE_SERVICE_ROLE_KEY
+      if (!key || !ctx.fetch) return
+      const seats = await svc('tkt_seats_lookup', { p_seat_ids: seatIds })
+      const rows = new Map()
+      for (const t of Array.isArray(seats) ? seats : []) {
+        if (t?.raw_status === 'paid' && t.kind === 'event' && UUID.test(String(t.holder_id || '')) && UUID.test(String(t.event_id || ''))) rows.set(`${t.holder_id}|${t.event_id}`, { user_id: t.holder_id, event_id: t.event_id })
+      }
+      if (!rows.size) return                                    // a guest (no account) or a pay link: nothing to save
+      const r = await ctx.fetch(`${SUPABASE_URL}/rest/v1/user_calendar_entries?on_conflict=user_id,event_id`, {
+        method: 'POST', signal: AbortSignal.timeout(4000),
+        headers: { apikey: key, Authorization: `Bearer ${key}`, 'content-type': 'application/json', Prefer: 'resolution=ignore-duplicates,return=minimal' },
+        body: JSON.stringify([...rows.values()]),
+      })
+      if (!r.ok) ctx.log({ action: 'paid_calendar_save', error: `status ${r.status}` })
+    } catch (e) {
+      try { ctx.log({ action: 'paid_calendar_save', error: String(e?.message || e).slice(0, 200) }) } catch { /* logging must not fail the payment */ }
+    }
   }
 
   // book / link-pay / pay: the seats are pending -> a Stripe page (or the one already open). Stripe failing releases them.
