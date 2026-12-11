@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { buildAnalyseResponse, printedTiers } from "./flyerResponse.ts";
+import { buildAnalyseResponse, printedTiers, withRecurrenceNote } from "./flyerResponse.ts";
 import { processDateInfo } from "./dateTz.ts";
 
 Deno.test("printedTiers: no tiers stay no tiers; nothing is invented", () => {
@@ -49,4 +49,24 @@ Deno.test("buildAnalyseResponse: a single date has no end_date and no event_date
     { refDate: new Date("2026-12-02T12:00:00Z") });
   const r = buildAnalyseResponse({ title: "Night" }, dates);
   assertEquals([r.event_date, r.start_time, r.end_date, r.event_dates], ["2026-12-11", "22:00", "", []]);
+});
+
+Deno.test("buildAnalyseResponse: 'December 13 and every Sunday' fills event_date and keeps the repeat wording as a description line", async () => {
+  const di = { raw_date_text: "DECEMBER 13 AND EVERY SUNDAY", dates: [], is_range: false, year_explicit: false, recurring: "December 13 and every Sunday", start_time: "21:00", end_time: null };
+  const dates = await processDateInfo({ date_info: di, city: "Detroit", state: "MI" }, { refDate: new Date("2026-12-11T09:00:00Z") });
+  const r = buildAnalyseResponse({ title: "Sunday Service", venue: "Club", description: "Island vibes", date_info: di }, dates);
+  assertEquals(r.event_date, "2026-12-13");
+  assertEquals(r.start_time, "21:00");
+  assertEquals(r.end_date, "");
+  assertEquals(r.event_dates, []);
+  assertEquals(r._partial, false);
+  assertEquals(r.needs_review, true);
+  assertEquals(r.description, "Island vibes\nDecember 13 and every Sunday");
+});
+
+Deno.test("withRecurrenceNote: only when the date came from the text; never twice; a pure pattern adds nothing", async () => {
+  const mk = (extra: object) => ({ rawDateText: null, isRange: false, recurring: "and every Sunday", tz: "America/Detroit", tzSource: "default", occurrences: [], needsReview: false, warnings: [], ...extra }) as never;
+  assertEquals(withRecurrenceNote("Hi", mk({})), "Hi");
+  assertEquals(withRecurrenceNote("", mk({ dateFromText: true })), "and every Sunday");
+  assertEquals(withRecurrenceNote("Join us AND EVERY SUNDAY!", mk({ dateFromText: true })), "Join us AND EVERY SUNDAY!");
 });

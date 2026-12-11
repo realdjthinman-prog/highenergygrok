@@ -147,6 +147,8 @@ export interface ProcessedDateInfo {
   dateList?: DatePart[];
   isRange: boolean;
   recurring: string | null;
+  /** The model returned no dates list; the first date was read from its printed date / recurrence text ("December 13 and every Sunday"). */
+  dateFromText?: boolean;
   tz: string;
   tzSource: TzSource;
   occurrences: DateOccurrence[];
@@ -703,6 +705,58 @@ const toInt = (v: unknown): number | null => {
   return Number.isInteger(n) ? n : null;
 };
 
+/* ============================================================================
+ * First concrete date printed inside date / recurrence text
+ * ========================================================================== */
+
+const MONTH_RE = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+const WEEKDAY_RE = "(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)";
+const monthNum = (m: string) => ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(m.slice(0, 3).toLowerCase()) + 1;
+
+export interface PrintedDate { month: number; day: number; year: number | null; weekday: string | null; text: string }
+
+/**
+ * The first concrete month + day in a piece of printed text such as "December 13 and every Sunday", "Dec 13th", "SAT DEC 13",
+ * "13 December" or "12/13". Used only when the model returned an empty dates list: a flyer that prints a start date next to a repeat phrase
+ * has a real first date, which is not the same as inventing dates for a pure pattern ("every Friday", "first Saturday of the month" -> null).
+ * A month NAME is required for the word forms, so "every 1st Friday" never matches. Numeric forms are month/day (US), or day/month when the first number is above 12.
+ */
+export function firstDateInText(text: string | null | undefined): PrintedDate | null {
+  if (typeof text !== "string" || !text.trim()) return null;
+  const t = text.replace(/\s+/g, " ");
+  type Hit = PrintedDate & { at: number };
+  const hits: Hit[] = [];
+  const valid = (month: number, day: number) => month >= 1 && month <= 12 && day >= 1 && isValidDate(2024, month, day); // 2024: Feb 29 is allowed when no year is printed
+  const yr = (y: string | undefined) => (y ? (y.length === 2 ? 2000 + Number(y) : Number(y)) : null);
+  const wd = (w: string | undefined) => (w ? w : null);
+
+  // "[Sunday,] December 13[th][, 2026]"
+  const monthFirst = new RegExp(`(?:\\b${WEEKDAY_RE}\\.?,?\\s+)?\\b${MONTH_RE}\\.?\\s*(\\d{1,2})(?!\\d|\\s*(?::|am\\b|pm\\b))(?:st|nd|rd|th)?(?:\\s*,?\\s*((?:20)?\\d{2})(?!\\d))?`, "i");
+  let m = monthFirst.exec(t);
+  if (m && valid(monthNum(m[2]), Number(m[3]))) {
+    const year = m[4] && m[4].length === 4 ? Number(m[4]) : null; // a bare 2-digit tail ("Dec 13 22") is more likely a time or noise than a year
+    hits.push({ month: monthNum(m[2]), day: Number(m[3]), year, weekday: wd(m[1]), text: m[0].trim(), at: m.index });
+  }
+  // "[Sunday,] 13[th] [of] December[, 2026]"
+  const dayFirst = new RegExp(`(?:\\b${WEEKDAY_RE}\\.?,?\\s+)?(?<![\\d:])(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_RE}\\b(?:\\s*,?\\s*((?:20)\\d{2})(?!\\d))?`, "i");
+  m = dayFirst.exec(t);
+  if (m && valid(monthNum(m[3]), Number(m[2]))) {
+    hits.push({ month: monthNum(m[3]), day: Number(m[2]), year: yr(m[4]), weekday: wd(m[1]), text: m[0].trim(), at: m.index });
+  }
+  // "12/13", "12.13", "12/13/2026"
+  const numeric = /(?<![\d$.:\/])(\d{1,2})[\/.](\d{1,2})(?:[\/.](\d{4}|\d{2}))?(?![\d:])/;
+  m = numeric.exec(t);
+  if (m) {
+    const a = Number(m[1]), b = Number(m[2]);
+    const [month, day] = a > 12 ? [b, a] : [a, b];
+    if (valid(month, day)) hits.push({ month, day, year: yr(m[3]), weekday: null, text: m[0], at: m.index });
+  }
+  if (hits.length === 0) return null;
+  hits.sort((x, y) => x.at - y.at);
+  const { at: _at, ...first } = hits[0];
+  return first;
+}
+
 /**
  * Normalise the model's `date_info` + location into UTC-ready occurrences.
  * Never throws on bad model data: problems become warnings and `needsReview`.
@@ -710,7 +764,8 @@ const toInt = (v: unknown): number | null => {
 export async function processDateInfo(modelOutput: FlyerModelOutput, opts: ProcessOptions = {}): Promise<ProcessedDateInfo> {
   const ref = opts.refDate ?? detroitTodayRef();
   const grace = opts.graceDays ?? 30;
-  const di = modelOutput?.date_info ?? null;
+  let di = modelOutput?.date_info ?? null;
+  let dateFromText = false;
   const globalWarnings: string[] = [];
 
   const base = {
@@ -745,6 +800,20 @@ export async function processDateInfo(modelOutput: FlyerModelOutput, opts: Proce
   });
 
   if (!di) return fail("No date_info in model output.");
+  if (!Array.isArray(di.dates) || di.dates.length === 0) {
+    // The model left the dates list empty. If the printed date text or the recurrence wording holds a concrete month and day
+    // ("December 13 and every Sunday"), that is the event's FIRST date: use it, and keep the recurrence as a note (not weekly copies).
+    const printed = firstDateInText(di.raw_date_text) ?? firstDateInText(di.recurring);
+    if (printed) {
+      di = {
+        ...di,
+        dates: [{ month: printed.month, day: printed.day, year: printed.year, weekday: printed.weekday, start_time: null, end_time: null, label: null }],
+        ...(printed.year != null ? { year_explicit: true } : {}),
+      };
+      dateFromText = true;
+      globalWarnings.push(`No dates list was returned; the first date was read from the printed text "${printed.text}". Check it.`);
+    }
+  }
   if (!Array.isArray(di.dates) || di.dates.length === 0) {
     return fail(di.recurring ? "Only a recurring pattern was found; no concrete dates." : "No dates found on flyer.");
   }
@@ -949,13 +1018,14 @@ export async function processDateInfo(modelOutput: FlyerModelOutput, opts: Proce
 
   return {
     ...base,
+    ...(dateFromText ? { dateFromText: true } : {}),
     isRange,
     endDate,
     dateList: dateList.length > 1 ? dateList : [],
     tz: tzRes.tz,
     tzSource: tzRes.source,
     occurrences,
-    needsReview: occurrences.some((o) => o.needsReview),
+    needsReview: dateFromText || occurrences.some((o) => o.needsReview),
     warnings: globalWarnings,
   };
 }

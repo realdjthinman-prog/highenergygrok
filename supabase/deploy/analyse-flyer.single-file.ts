@@ -132,7 +132,7 @@ DATES AND TIMES (most important section, follow exactly):
 3. Date format disambiguation: month names/abbreviations are unambiguous. For all-numeric dates like "6/12" or "12.06", decide month vs day using the flyer's own context (a number above 12 must be the day; US venue/addresses imply month-first; a non-US venue address implies day-first). If it is still genuinely ambiguous, use your best reading of the venue country's convention and lower the date_info confidence to 0.5 or below.
 4. is_range: true only when the flyer advertises one continuous span such as "Dec 5-7" or "Dec 30 - Jan 2". In that case dates contains exactly two objects: the first and last day. A list of separate dates ("Dec 5, Dec 12 & Dec 19") is NOT a range: is_range=false and every date gets its own object.
 5. year_explicit: true only if at least one printed year belongs to the event date(s); otherwise false. If year_explicit is false, every year field in dates MUST be null.
-6. recurring: if the flyer describes a repeating schedule ("every Friday", "first Saturday of the month", "Thursdays"), copy that wording verbatim; otherwise null. Do not invent concrete dates for a recurring pattern. If only a recurring pattern is printed, dates may be an empty array.
+6. recurring: if the flyer describes a repeating schedule ("every Friday", "first Saturday of the month", "Thursdays", "and every Sunday"), copy that wording verbatim; otherwise null. Do not invent concrete dates for a recurring pattern: never add the later repeats ("every Sunday" does not become Dec 20, Dec 27 ...). If only a recurring pattern is printed with NO month and day anywhere on the flyer, dates may be an empty array. BUT a month and day that IS printed next to a repeat phrase ("DECEMBER 13 AND EVERY SUNDAY", "Starting Dec 13, every Sunday", "Dec 13 & every Sunday after") is a real printed date, not an invented one: it is the first date, so it MUST appear as ONE object in dates (month and day as printed, the weekday only if printed with it) and the repeat wording goes in recurring (and in raw_date_text as printed). An empty dates array is only correct when no month and day is printed at all.
 7. start_time / end_time: the event's start or end as printed on the flyer, converted to 24-hour "HH:mm" (e.g. "10PM" -> "22:00", "9:30 pm" -> "21:30", "12AM" -> "00:00", "noon" -> "12:00"). Use a printed "starts at", "showtime", or "doors" time as start_time (if it was doors, mention "Doors" in description). If no start, show, or doors time is printed, start_time MUST be null: never guess, and never default to 9 PM, 10 PM, or midnight. Ticket windows, cover charges, and entry deals are NOT start or end times \u2014 "free before 10pm", "$5 after 11", "RSVP by 9", "last entry 1am", "happy hour 5-8" belong in description (and in ticket fields if they are prices), never in start_time or end_time. end_time may be null ("till late", "TIL", or nothing printed means null). If a single start/show/doors time is printed, it is start_time and end_time is null. If different start times are printed for different dates, each date entry in dates carries its own times, and the top-level start_time / end_time are the times of the EARLIEST date's entry (they must match that entry exactly; never mix one date's time with another date). If ONE time is printed for the whole flyer and it applies to every date ("Dec 5, 12 & 19 at 10PM"), put it on every date entry and at the top level. Do NOT attach a timezone, UTC offset, or "Z". Do NOT shift times. Do NOT change an end time to the next day, just copy it.
 8. TIMEZONE: never infer, guess, convert, or output a timezone for any field. The application determines it from the venue address later.
 
@@ -777,10 +777,44 @@ var toInt = (v) => {
   const n = typeof v === "number" ? v : Number(String(v).trim());
   return Number.isInteger(n) ? n : null;
 };
+var MONTH_RE = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+var WEEKDAY_RE = "(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)";
+var monthNum = (m) => ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(m.slice(0, 3).toLowerCase()) + 1;
+function firstDateInText(text) {
+  if (typeof text !== "string" || !text.trim()) return null;
+  const t = text.replace(/\s+/g, " ");
+  const hits = [];
+  const valid = (month, day) => month >= 1 && month <= 12 && day >= 1 && isValidDate(2024, month, day);
+  const yr = (y) => y ? y.length === 2 ? 2e3 + Number(y) : Number(y) : null;
+  const wd = (w) => w ? w : null;
+  const monthFirst = new RegExp(`(?:\\b${WEEKDAY_RE}\\.?,?\\s+)?\\b${MONTH_RE}\\.?\\s*(\\d{1,2})(?!\\d|\\s*(?::|am\\b|pm\\b))(?:st|nd|rd|th)?(?:\\s*,?\\s*((?:20)?\\d{2})(?!\\d))?`, "i");
+  let m = monthFirst.exec(t);
+  if (m && valid(monthNum(m[2]), Number(m[3]))) {
+    const year = m[4] && m[4].length === 4 ? Number(m[4]) : null;
+    hits.push({ month: monthNum(m[2]), day: Number(m[3]), year, weekday: wd(m[1]), text: m[0].trim(), at: m.index });
+  }
+  const dayFirst = new RegExp(`(?:\\b${WEEKDAY_RE}\\.?,?\\s+)?(?<![\\d:])(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_RE}\\b(?:\\s*,?\\s*((?:20)\\d{2})(?!\\d))?`, "i");
+  m = dayFirst.exec(t);
+  if (m && valid(monthNum(m[3]), Number(m[2]))) {
+    hits.push({ month: monthNum(m[3]), day: Number(m[2]), year: yr(m[4]), weekday: wd(m[1]), text: m[0].trim(), at: m.index });
+  }
+  const numeric = /(?<![\d$.:\/])(\d{1,2})[\/.](\d{1,2})(?:[\/.](\d{4}|\d{2}))?(?![\d:])/;
+  m = numeric.exec(t);
+  if (m) {
+    const a = Number(m[1]), b = Number(m[2]);
+    const [month, day] = a > 12 ? [b, a] : [a, b];
+    if (valid(month, day)) hits.push({ month, day, year: yr(m[3]), weekday: null, text: m[0], at: m.index });
+  }
+  if (hits.length === 0) return null;
+  hits.sort((x, y) => x.at - y.at);
+  const { at: _at, ...first } = hits[0];
+  return first;
+}
 async function processDateInfo(modelOutput, opts = {}) {
   const ref = opts.refDate ?? detroitTodayRef();
   const grace = opts.graceDays ?? 30;
-  const di = modelOutput?.date_info ?? null;
+  let di = modelOutput?.date_info ?? null;
+  let dateFromText = false;
   const globalWarnings = [];
   const base = {
     rawDateText: di?.raw_date_text ?? null,
@@ -810,6 +844,18 @@ async function processDateInfo(modelOutput, opts = {}) {
     warnings: [...globalWarnings, msg]
   });
   if (!di) return fail("No date_info in model output.");
+  if (!Array.isArray(di.dates) || di.dates.length === 0) {
+    const printed = firstDateInText(di.raw_date_text) ?? firstDateInText(di.recurring);
+    if (printed) {
+      di = {
+        ...di,
+        dates: [{ month: printed.month, day: printed.day, year: printed.year, weekday: printed.weekday, start_time: null, end_time: null, label: null }],
+        ...printed.year != null ? { year_explicit: true } : {}
+      };
+      dateFromText = true;
+      globalWarnings.push(`No dates list was returned; the first date was read from the printed text "${printed.text}". Check it.`);
+    }
+  }
   if (!Array.isArray(di.dates) || di.dates.length === 0) {
     return fail(di.recurring ? "Only a recurring pattern was found; no concrete dates." : "No dates found on flyer.");
   }
@@ -982,13 +1028,14 @@ async function processDateInfo(modelOutput, opts = {}) {
   const endDate = lastDay > firstDay ? lastDay : null;
   return {
     ...base,
+    ...dateFromText ? { dateFromText: true } : {},
     isRange,
     endDate,
     dateList: dateList.length > 1 ? dateList : [],
     tz: tzRes.tz,
     tzSource: tzRes.source,
     occurrences,
-    needsReview: occurrences.some((o) => o.needsReview),
+    needsReview: dateFromText || occurrences.some((o) => o.needsReview),
     warnings: globalWarnings
   };
 }
@@ -1022,6 +1069,13 @@ function capConfidence(conf2, max) {
   }
   return out;
 }
+function withRecurrenceNote(description, dates) {
+  const note = dates.dateFromText ? (dates.recurring ?? "").trim() : "";
+  if (!note) return description;
+  if (description.toLowerCase().includes(note.toLowerCase())) return description;
+  return description.trim() ? `${description.trim()}
+${note}` : note;
+}
 function buildAnalyseResponse(flyer, dates, people, media) {
   const noEventInfo = hasNoEventInfo(flyer, dates);
   const multi = (media?.frames ?? 1) > 1;
@@ -1044,7 +1098,7 @@ function buildAnalyseResponse(flyer, dates, people, media) {
     venue_address: flyer.address ?? "",
     city: flyer.city ?? "",
     state: flyer.state ?? "",
-    description: flyer.description ?? "",
+    description: withRecurrenceNote(flyer.description ?? "", dates),
     ticket_url: flyer.ticket_url ?? "",
     age_restriction: flyer.age_restriction ?? "",
     dress_code: flyer.dress_code ?? "",

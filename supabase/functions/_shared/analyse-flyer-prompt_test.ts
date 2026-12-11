@@ -104,3 +104,10 @@ Deno.test("frames request body: N image parts, addendum only for several frames"
     assert(!/(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+20\d\d/i.test(t));
   }
 });
+
+Deno.test("prompt: a printed first date next to 'and every Sunday' is a real date (listed once); a pure pattern still gets no invented dates", () => {
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("Do not invent concrete dates for a recurring pattern"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("DECEMBER 13 AND EVERY SUNDAY"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("MUST appear as ONE object in dates"));
+  assert(ANALYSE_FLYER_SYSTEM_PROMPT.includes("never add the later repeats"));
+});

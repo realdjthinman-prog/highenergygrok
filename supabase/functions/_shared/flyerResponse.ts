@@ -55,6 +55,17 @@ export interface MediaInfo {
   mediaKind: string;
 }
 
+/**
+ * When the first date had to be read from the printed text ("December 13 and every Sunday"), the repeat wording is kept as a line in the
+ * description (a note for the host and the readers), never as weekly copies of the event. No-op when the model's description already says it.
+ */
+export function withRecurrenceNote(description: string, dates: ProcessedDateInfo): string {
+  const note = dates.dateFromText ? (dates.recurring ?? "").trim() : "";
+  if (!note) return description;
+  if (description.toLowerCase().includes(note.toLowerCase())) return description;
+  return description.trim() ? `${description.trim()}\n${note}` : note;
+}
+
 export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo, people?: PeopleResult, media?: MediaInfo) {
   const noEventInfo = hasNoEventInfo(flyer, dates);
   const multi = (media?.frames ?? 1) > 1;
@@ -76,7 +87,7 @@ export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo, peo
     venue_address: flyer.address ?? "",
     city: flyer.city ?? "",
     state: flyer.state ?? "",
-    description: flyer.description ?? "",
+    description: withRecurrenceNote(flyer.description ?? "", dates),
     ticket_url: flyer.ticket_url ?? "",
     age_restriction: flyer.age_restriction ?? "",
     dress_code: flyer.dress_code ?? "",

@@ -23,6 +23,7 @@ import { useImportStatus, useConnections } from '../lib/useSocialImport'
 import ImportSourcePanel, { ImportSourceBanner, ImportEntry } from '../components/ImportSource'
 import { fpForSubmit, precheckDuplicate, precheckMessage, serverFingerprint, sha256OfBlob } from '../lib/fingerprintClient'
 import { friendlyCreateError, missingRequired, missingSummary } from '../lib/createErrors'
+import { withFirstDateFromText } from '../lib/flyerDateFallback'
 import { callAnalyseFlyer } from '../lib/analyseFlyerApi'
 import { aiMetaFromAnalysis, withAiMeta } from '../lib/aiMeta'
 import { BackIcon, CalendarIcon, CloseIcon, FilterIcon, MapPinIcon, MusicIcon, RefreshIcon, PencilIcon, TicketIcon } from '../components/Icons'
@@ -385,6 +386,8 @@ export default function CreateEvent() {
     if (stale()) return
     modRef.current = moderationOf(data)
     if (modRef.current.level === 'high') { setFlagSheet({ kind: 'blocked', strikes: modRef.current.strikes }); return }
+    // "December 13 and every Sunday": the reader sometimes returns no date at all. The first printed date is the event's date; the repeat wording stays a description line.
+    data = withFirstDateFromText(data)
     const nextForm = {
       title: data.title || '',
       event_date: data.event_date || '',
