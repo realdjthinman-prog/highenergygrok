@@ -50,7 +50,7 @@ function DateBadge({ meta }) {
   if (!meta || (!meta.needs_review && !meta.year_inferred)) return null
   const check = meta.needs_review
   return (
-    <span title={(meta.warnings || []).join('\n')} className={`text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-raised text-gray-300'}`}>
+    <span title={(meta.warnings || []).join('\n')} className={`whitespace-nowrap text-xs px-2 py-0.5 rounded-full ${check ? 'bg-amber-500/20 text-amber-400' : 'bg-raised text-gray-300'}`}>
       {check ? 'Check date' : 'Year inferred'}
     </span>
   )
