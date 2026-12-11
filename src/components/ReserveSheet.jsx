@@ -10,6 +10,7 @@ import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { useSheetPresence } from '../lib/sheetPresence'
 import { TicketIcon, UserIcon, CloseIcon, CheckIcon, PlusIcon, CardIcon } from './Icons'
 import QrCode from './QrCode'
+import AddToCalendarButton from './tix/AddToCalendarButton'
 import SoldOutChip from './SoldOutChip'
 
 const mine = (id) => `he-rsvp:${id}`
@@ -119,10 +120,14 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
               <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm font-semibold text-white/90" data-testid="confirmed-guests" aria-label={done.party_size === 1 ? '1 guest' : `${done.party_size} guests`}><UserIcon width="16" height="16" />{done.party_size}</span>
             </div>
             {done.tier_notes && <p className="mt-2 max-w-[18rem] text-xs leading-snug text-white/55" data-testid="confirmed-fineprint">{done.tier_notes}</p>}
-            <button type="button" onClick={() => { setDone(null); setError('') }} aria-label="Add another ticket" data-testid="reserve-another"
-              className="mt-4 inline-flex h-11 items-center gap-1.5 rounded-full border border-white/20 bg-white/5 px-4 text-white/90 active:scale-[0.97]">
-              <PlusIcon width="18" height="18" /><TicketIcon width="20" height="20" />
-            </button>
+            <div className="mt-4 flex items-center gap-2.5">
+              {/* Add to calendar lives here, after reserving (in-app My Calendar + the phone's .ics), not on the card. */}
+              <AddToCalendarButton ev={ev} className="!h-11 !w-14 !rounded-full" />
+              <button type="button" onClick={() => { setDone(null); setError('') }} aria-label="Add another ticket" data-testid="reserve-another"
+                className="inline-flex h-11 items-center gap-1.5 rounded-full border border-white/20 bg-white/5 px-4 text-white/90 active:scale-[0.97]">
+                <PlusIcon width="18" height="18" /><TicketIcon width="20" height="20" />
+              </button>
+            </div>
           </div>
         ) : (
           <form onSubmit={submit} noValidate data-testid="reserve-form" className="pb-1">

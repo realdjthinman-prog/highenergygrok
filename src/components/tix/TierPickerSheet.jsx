@@ -14,6 +14,7 @@ import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
 import LiveQr from './LiveQr'
 import QrCode from '../QrCode'
+import AddToCalendarButton from './AddToCalendarButton'
 
 // "Already have n" for a tier: the booked mint (same as the card's booked pill and the old reserve sheet's ✓ chip), check + count.
 function HeldBadge({ n, className = '' }) {
@@ -42,11 +43,12 @@ function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = t
   const ok = useRef(onOk)
   ok.current = onOk
   const hasQr = !!((seat?.seat_id && seat?.view_id) || path)
+  const [held, setHeld] = useState(false)   // the guest tapped something here (Add to calendar): stay open until OK / outside
   useEffect(() => {
-    if (!auto) return undefined
+    if (!auto || held) return undefined
     const t = setTimeout(() => ok.current?.(), hasQr ? CONFIRM_QR_AUTO_CLOSE_MS : CONFIRM_AUTO_CLOSE_MS)
     return () => clearTimeout(t)
-  }, [hasQr, auto])
+  }, [hasQr, auto, held])
   const chip = 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-semibold'
   return (
     <div className="flex flex-col items-center pb-1 pt-2 text-center" role="status" data-testid="reserved-confirmation">
@@ -60,6 +62,7 @@ function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = t
       </div>
       <div className={`flex w-full gap-2.5 ${hasQr ? 'mt-4' : 'mt-5'}`}>
         {onTickets && <GhostButton icon={TicketIcon} onClick={onTickets} aria-label="My Tickets" data-testid="reserved-tickets" className="!w-16 shrink-0 !gap-0" />}
+        <AddToCalendarButton ev={ev} onUse={() => setHeld(true)} />
         <GoldButton onClick={onOk} data-testid="reserved-ok" className="!text-[16px]">OK</GoldButton>
       </div>
     </div>

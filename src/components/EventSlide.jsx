@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { eventStatus, minPriceLabel, cardDateLine, proximityTone, dateLines } from '../lib/eventTime'
 import { directionsUrl } from '../lib/maps'
-import { knownFlyerSize, rememberFlyerSize } from '../lib/flyerRatio'
+import { rememberFlyerSize } from '../lib/flyerRatio'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { entertainersOf } from '../lib/follow'
@@ -15,6 +15,7 @@ import { normalizeName } from '../lib/entertainers'
 import VerifiedMark from './VerifiedMark'
 import { MapPinIcon, CalendarIcon, MoreIcon } from './Icons'
 import EventMoreSheet from './EventMoreSheet'
+import CardActionsStatic from './CardActionsStatic'
 import { isOwnEvent } from '../lib/eventPerms'
 import { useOwnedIds } from '../lib/ownedEvents'
 import { eventApprovalBadge } from '../lib/moderation'
@@ -32,19 +33,21 @@ const TONE = {
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
-// The WHOLE flyer at its natural proportions and the full card width: the box reserves exactly the flyer's own aspect
-// ratio (from the blur preview's header, a ratio remembered from an earlier load, else 4:5 until it loads - see
-// lib/flyerRatio.js), so nothing moves while images load and nothing is cropped. Slides within 1 of the one on screen
+// The WHOLE flyer, uncropped (object-contain), in whatever height the card has left after the details and the bottom row: the
+// card is exactly one screen tall, so a tall flyer scales down instead of pushing the details below the fold (never less than
+// 40% of the card). Slides within 1 of the one on screen
 // load eagerly with high priority; two to three away are lazy; the rest do not request an image at all (hundreds exist).
 // sizes = real box width: 100vw - 8px container - 8px slide gutters - 8px = 100vw - 24px on phones; 528px max.
 const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 
-// Flyer-first card (a deliberate change from the original's flyer + 48px side rail), on its own blurred copy of the flyer:
-// byline, full uncropped flyer, title, venue, address (tap = directions), date/time + price, entertainers, age / dress
-// code, and the description LAST. The actions (Share, Calendar or Recap, Tickets) are not in the card: they float above
-// the tab bar for the card on screen (EventSwiper), and the page scrolls until the description clears them.
+// Flyer-first card, ONE full-screen surface with no inner scroll (user, 2026-12-11), on its own blurred copy of the flyer: full
+// uncropped flyer, title, byline, venue, address (tap = directions), date/time + price, age / dress code, then the bottom row:
+// "..." (lineup + description sheet) on the LEFT, Share and Tickets/Reserve (or Recap) on the right. The card on screen gets the
+// live buttons from EventSwiper (`actions`); its neighbours show the same buttons, inert (CardActionsStatic), so nothing pops in
+// mid-swipe. No Calendar button on the card: it lives in the reserve confirmation.
+const DATE_LIST_MAX = 2   // a long multi-date list shows 2 dates and "+N"; tapping it opens the rest (the flyer shrinks, down to 40% of the card)
 function EventSlide({
-  ev: baseEv, matchNote = null, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false,
+  ev: baseEv, matchNote = null, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, actions = null,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -82,15 +85,13 @@ function EventSlide({
   const orgIds = new Map((ev.organizer_people || []).map(p => [normalizeName(p.name), p.id]))
   const byline = organizersOf(ev).map(name => ({ name, verified: !!verified?.people?.has(orgIds.get(normalizeName(name))) }))
   const [loaded, setLoaded] = useState(false)
-  const [size, setSize] = useState(() => knownFlyerSize(ev))
-  useEffect(() => { const k = knownFlyerSize(ev); setSize(prev => (Math.abs(prev.ratio - k.ratio) > 0.002 ? k : prev)) }, [ev.flyer_url]) // eslint-disable-line react-hooks/exhaustive-deps -- a series card can switch to another date's flyer
-  // Once the image is in, its real proportions replace the estimate (exact for the next visit too).
+  const [datesOpen, setDatesOpen] = useState(false)
   const noteLoaded = (el) => {
     setLoaded(true)
     // Decode now, off the main thread, so the first paint of a neighbour card during a swipe does not pay for it.
     if (eager && typeof el.decode === 'function') el.decode().catch(() => {})
     const w = el.naturalWidth, h = el.naturalHeight
-    if (w > 0 && h > 0) { rememberFlyerSize(ev.flyer_url, w, h); const k = knownFlyerSize(ev); setSize(prev => (Math.abs(prev.ratio - k.ratio) > 0.002 ? k : prev)) }
+    if (w > 0 && h > 0) rememberFlyerSize(ev.flyer_url, w, h) // the viewer and the share images still use the remembered ratio
   }
   const [broken, setBroken] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -117,7 +118,7 @@ function EventSlide({
       data-status={status}
       data-testid="event-slide"
       style={{ '--accent': `${accent.h} ${accent.s}% ${accent.l}%` }}
-      className="relative isolate overflow-hidden rounded-[20px] px-1 pb-3.5 pt-1 sm:px-3 sm:pt-2.5"
+      className="relative isolate flex h-full flex-col overflow-hidden rounded-[24px] px-2 pb-2 pt-2 ring-1 ring-white/15"
     >
       {eager && (ev.blur_data_url ? (
         <span aria-hidden="true" data-testid="card-backdrop" className="absolute -inset-[15%] -z-20 bg-cover bg-center" style={{ backgroundImage: `url("${ev.blur_data_url}")` }} />
@@ -140,8 +141,7 @@ function EventSlide({
           if (flyerPress.current?.moved) return
           ev.flyer_url && onOpenFlyer(ev, e.currentTarget.querySelector('img')?.currentSrc || '')
         }}
-        style={{ aspectRatio: size.ratio }}
-        className="no-press flyer-hit relative mx-auto block w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted"
+        className="no-press flyer-hit relative mx-auto block min-h-[40%] w-full flex-1 cursor-zoom-in overflow-hidden rounded-xl"
         aria-label={`View flyer for ${title}`}
       >
         {!src || broken ? (
@@ -167,7 +167,7 @@ function EventSlide({
                 onLoad={(e) => noteLoaded(e.currentTarget)}
                 onError={() => setBroken(true)}
                 ref={(el) => { if (el?.complete && el.naturalWidth && !loaded) noteLoaded(el) }}
-                className={`h-full w-full rounded-xl object-cover transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'} ${status === 'past' ? 'brightness-90' : ''}`}
+                className={`h-full w-full rounded-xl object-contain transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'} ${status === 'past' ? 'brightness-90' : ''}`}
               />
             )}
             {withImage && <FlyerMotion ev={ev} active={!!selected} />}
@@ -190,8 +190,8 @@ function EventSlide({
       </button>
 
       {/* Key info sits directly under the flyer, in priority order: title, venue name, address (tap = directions), date and
-          time, price. The action row follows it (slim, so it never pushes the info down); lineup and description come last. */}
-      <div className="mt-1 px-1 sm:mt-2">
+          time, price. It never shrinks; the flyer above gives up the height instead. */}
+      <div className="mt-1.5 shrink-0 px-1">
         <h2 className="line-clamp-2 rounded bg-muted/30 px-2 py-0.5 font-display text-lg font-bold uppercase tracking-wide" data-testid="slide-title">{title}</h2>
         {byline.length > 0 && (
           <p className="mt-0.5 truncate px-2 text-[10px] text-muted-foreground/70" data-testid="slide-byline">
@@ -231,27 +231,33 @@ function EventSlide({
           {!series.isSeries && <RecurrenceChip label={recurrenceLabel(ev)} className="mt-0.5" testid="slide-recurrence" />}
           {partLines.length > 0 && (
             <ul className="mt-1 space-y-0.5 text-xs leading-4 text-muted-foreground" data-testid="slide-date-list">
-              {partLines.map((l, i) => (
+              {(datesOpen ? partLines : partLines.slice(0, DATE_LIST_MAX)).map((l, i) => (
                 <li key={`${l.date}-${i}`}><span className="font-semibold text-foreground/80">{l.day}</span>{l.label ? ` · ${l.label}` : ''}{l.time ? ` · ${l.time}` : ''}</li>
               ))}
+              {partLines.length > DATE_LIST_MAX && (
+                <li>
+                  <button type="button" onClick={() => setDatesOpen(o => !o)} aria-expanded={datesOpen} data-testid="slide-date-more"
+                    aria-label={datesOpen ? 'Show fewer dates' : `Show ${partLines.length - DATE_LIST_MAX} more dates`}
+                    className="-my-2 inline-flex min-h-[40px] items-center font-semibold text-primary">{datesOpen ? '−' : `+${partLines.length - DATE_LIST_MAX}`}</button>
+                </li>
+              )}
             </ul>
           )}
         </div>
       </div>
 
-      {/* Age / dress code stay on the card (one line). The lineup and the description moved into the "more" sheet, so the
-          floating action buttons no longer cover any text. */}
-      {(fine || hasMore) && (
-        <div className="mt-0.5 flex items-center gap-2 px-3 sm:mt-1.5">
-          {fine && <p className="min-w-0 flex-1 text-[11px] text-muted-foreground" data-testid="slide-fine">{fine}</p>}
-          {hasMore && (
-            <button type="button" onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-label={`More about ${title}: lineup and details`} data-testid="slide-more"
-              className="relative ml-auto flex h-7 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/15 transition active:scale-95 before:absolute before:-inset-2 before:content-['']">
-              <MoreIcon width="18" height="18" />
-            </button>
-          )}
-        </div>
-      )}
+      {/* Age / dress code stay on the card (one line). Bottom row: the "..." sits just below the details on the LEFT; Share and
+          Tickets/Reserve are on the right of the same row, so they scroll away with the card (the sticky bar takes over below). */}
+      {fine && <p className="mt-0.5 shrink-0 px-3 text-[12px] text-muted-foreground" data-testid="slide-fine">{fine}</p>}
+      <div className="mt-2.5 flex h-12 shrink-0 items-center gap-2 px-1" data-testid="card-bottom-row">
+        {hasMore && (
+          <button type="button" onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-label={`More about ${title}: lineup and details`} data-testid="slide-more"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/15 transition active:scale-95">
+            <MoreIcon width="20" height="20" />
+          </button>
+        )}
+        {actions || <CardActionsStatic ev={ev} now={now} />}
+      </div>
       {moreOpen && (
         <EventMoreSheet title={title} entertainers={entertainers} follows={follows} verified={verified} onToggleFollow={onToggleFollow}
           onToggleAll={() => onToggleAll(ev, entertainers)} allFollowed={allFollowed} followedN={followedN} followLabel={followLabel}
