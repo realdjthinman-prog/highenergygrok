@@ -346,7 +346,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     if (!actEv) return null
     const pill = 'pointer-events-auto relative flex h-9 min-w-0 flex-1 sm:h-12 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
     const solid = 'border-white/15 bg-[#1f1f23] text-white shadow-[0_6px_16px_rgb(0_0_0/0.35)]'
-    const ticketWrap = 'relative flex min-w-0 flex-1'
+    const ticketWrap = 'relative order-3 flex min-w-0 flex-1 sm:order-none'
     const ticket = () => {
       const isRsvp = actTicket.mode === 'rsvp'
       // Booked: I hold n tickets for this event. A check with a soft glow; tapping still opens the reserve sheet (adds another).
@@ -406,14 +406,14 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       <div className="flex min-w-0 flex-1 items-center gap-2" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
         onClickCapture={(e) => { if (ticketOpen && !e.target.closest?.('[data-ticket-wrap]')) closeTickets() }} data-testid="card-actions">
         <button ref={shareBtnRef} type="button" onClick={openShare} aria-haspopup="dialog" aria-expanded={shareOpen} aria-label="Share" data-testid="share-bar"
-          className={`${pill} border-brand bg-brand text-brand-fg shadow-[0_6px_16px_rgb(0_0_0/0.35)] ${!cueSeen ? 'anim-share-cue' : ''}`}>
+          className={`order-2 sm:order-none ${pill} border-brand bg-brand text-brand-fg shadow-[0_6px_16px_rgb(0_0_0/0.35)] ${!cueSeen ? 'anim-share-cue' : ''}`}>
           <ShareIcon width="24" height="24" />
         </button>
-        <Link to="/calendar" aria-label="Calendar" data-testid="rail-calendar" className={`${pill} ${solid}`}>
+        <Link to="/calendar" aria-label="Calendar" data-testid="rail-calendar" className={`order-1 sm:order-none ${pill} ${solid}`}>
           <CalendarIcon width="24" height="24" />
         </Link>
         {actUpcoming ? (actTicket.show && ticket()) : (
-          <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`${pill} ${solid} action-side`}>
+          <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`order-3 sm:order-none ${pill} ${solid} action-side`}>
             <ClapperboardIcon width="26" height="26" />
           </Link>
         )}
