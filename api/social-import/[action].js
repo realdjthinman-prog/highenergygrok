@@ -12,7 +12,8 @@
 //   POST /api/social-import/webhook         Meta      X-Hub-Signature-256 checked; queues + starts a sync of the Page
 //   GET  /api/social-import/tick            cron      Authorization: Bearer CRON_SECRET (vercel.json, daily on Hobby)
 //   POST /api/social-import/data-deletion   Meta      signed_request -> deletes that user's connections + items, {url, confirmation_code}
-//   POST /api/social-import/deauthorize     Meta      signed_request -> same deletion (app removed)
+//                                           GET/HEAD  200 check page for Meta's dashboard URL check (nothing is deleted)
+//   POST /api/social-import/deauthorize     Meta      signed_request -> same deletion (app removed); GET/HEAD 200 as above
 //   GET  /api/social-import/deletion-status ?code=    public HTML status page for a confirmation code
 // "creator" = signed-in Supabase user for whom he_can_create() is true (admin / approved promoter / venue); every RPC re-checks.
 // META_IMPORT_ENABLED unset = the feature is dark: connect / sync / draft / tick answer 503 import_disabled, the webhook
@@ -339,8 +340,8 @@ const actions = {
     return { synced: results.length, new: results.reduce((n, r) => n + (r.new || 0), 0), results: results.map(publicResult), ...(ctx.cfg.dryRun ? { dry_run: true } : {}) }
   },
 
-  async 'data-deletion'(req, ctx) { return deletion(req, ctx, 'data_deletion') },
-  async deauthorize(req, ctx) { return deletion(req, ctx, 'deauthorize') },
+  async 'data-deletion'(req, ctx, res) { return deletion(req, ctx, 'data_deletion', res) },
+  async deauthorize(req, ctx, res) { return deletion(req, ctx, 'deauthorize', res) },
 
   async 'deletion-status'(req, ctx, res) {
     method(req, 'GET')
@@ -358,7 +359,14 @@ const actions = {
   },
 }
 
-async function deletion(req, ctx, source) {
+// Meta checks the Data Deletion / Deauthorize callback URLs when they are saved in the dashboard; a GET / HEAD that answered 405
+// made it report "callback URL not valid". GET / HEAD now answer 200 (nothing is deleted); the real callback is the signed POST.
+async function deletion(req, ctx, source, res) {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    res.statusCode = 200; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store')
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: true, callback: source, method: 'POST signed_request' }))
+    return undefined
+  }
   method(req, 'POST')
   const form = await formBody(req)
   const data = parseSignedRequest(form?.signed_request, [ctx.cfg.appSecret, ctx.cfg.igAppSecret])
