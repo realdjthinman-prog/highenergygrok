@@ -32,6 +32,8 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
   const [edited, setEdited] = useState(Boolean(roundup?.caption_edited))
   const [hashtags, setHashtags] = useState(roundup?.include_hashtags || false)
   const [capLoading, setCapLoading] = useState(false)
+  const [capStale, setCapStale] = useState(false) // the flyers or their order changed under a caption the admin typed (or a rebuild failed)
+  const [capError, setCapError] = useState('')
   const [slides, setSlides] = useState({})
   const [setId, setSetId] = useState(roundup?.id || null)
   const [setStatus, setSetStatus] = useState(roundup?.status || 'draft')
@@ -44,16 +46,19 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
   const [zipNote, setZipNote] = useState('')
   const capReq = useRef(0)
 
-  // Caption from the backend builder whenever the flyers or the hashtag switch change (unless the admin edited it).
+  // Caption from the backend builder whenever the flyers, their order or the hashtag switch change. A caption the admin typed is
+  // kept as is, but flagged stale so the rebuild icon lights up. A failed build is shown at the caption (not only far below).
+  const capIds = useRef(ids.join(','))
   async function rebuild(force = false) {
-    if (!ids.length) { setCaption(''); setEdited(false); return }
-    if (edited && !force) return
+    if (!ids.length) { setCaption(''); setEdited(false); setCapStale(false); setCapError(''); return }
+    if (edited && !force) { if (capIds.current !== ids.join(',')) setCapStale(true); capIds.current = ids.join(','); return }
+    capIds.current = ids.join(',')
     const n = ++capReq.current
-    setCapLoading(true)
+    setCapLoading(true); setCapError('')
     try {
       const { caption: c } = await api.buildCaption(ids, hashtags)
-      if (n === capReq.current) { setCaption(c || ''); setEdited(false) }
-    } catch (e) { if (n === capReq.current) setError(e.message) } finally { if (n === capReq.current) setCapLoading(false) }
+      if (n === capReq.current) { setCaption(c || ''); setEdited(false); setCapStale(false) }
+    } catch (e) { if (n === capReq.current) { setCapError(e.message || 'Couldn’t build the caption.'); setCapStale(true) } } finally { if (n === capReq.current) setCapLoading(false) }
   }
   useEffect(() => { const t = setTimeout(() => rebuild(false), 250); return () => clearTimeout(t) }, [ids.join(','), hashtags]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -179,7 +184,7 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
             <PostPreview items={items} caption={caption} platform={previewPlatform} accountName={previewPlatform === 'instagram' ? igName.replace('@', '') : fbName} size={size} onSize={setSize} />
           </Section>
           <Section title="Caption">
-            <CaptionEditor value={caption} onChange={(v) => { setCaption(v); setEdited(true) }} edited={edited} hashtags={hashtags} onHashtags={(v) => { setHashtags(v); setEdited(false) }} onRebuild={() => rebuild(true)} loading={capLoading} />
+            <CaptionEditor value={caption} onChange={(v) => { setCaption(v); setEdited(true) }} edited={edited} stale={capStale} error={capError} hashtags={hashtags} onHashtags={(v) => { setHashtags(v); setEdited(false) }} onRebuild={() => rebuild(true)} loading={capLoading} />
           </Section>
         </div>
 

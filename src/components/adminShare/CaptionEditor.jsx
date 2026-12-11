@@ -1,20 +1,22 @@
 // Caption box: prefilled by the backend caption builder (flyer fields only), editable, hashtags toggle (off by
-// default), Rebuild, and Copy.
+// default), a rebuild icon (lit when the flyers or their order changed under a hand-edited caption, or a build failed), and Copy.
 import { copyText } from '../../lib/clipboard'
+import { RefreshIcon } from '../Icons'
 import { useCopied } from './bits'
 
 const IG_MAX = 2200
 
-export default function CaptionEditor({ value, onChange, edited, hashtags, onHashtags, onRebuild, loading }) {
+export default function CaptionEditor({ value, onChange, edited, hashtags, onHashtags, onRebuild, loading, stale = false, error = '' }) {
   const [copied, flash] = useCopied()
   const over = value.length > IG_MAX
   return (
     <div data-testid="as-caption">
-      <textarea value={value} onChange={e => onChange(e.target.value)} rows={8} aria-label="Caption"
-        placeholder={loading ? 'Building the caption from the flyers…' : 'Pick flyers to build a caption.'}
-        className="w-full resize-y rounded-control bg-black/30 p-3 text-base leading-snug text-white ring-1 ring-white/10 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand/60 sm:text-sm" />
+      <textarea value={value} onChange={e => onChange(e.target.value)} rows={8} aria-label="Caption" aria-busy={loading}
+        placeholder={loading ? 'Building the caption from the flyers…' : error ? 'The caption didn’t build. Tap the refresh icon to retry.' : 'Pick flyers to build a caption.'}
+        className={`${loading ? 'opacity-60 ' : ''}w-full resize-y rounded-control bg-black/30 p-3 text-base leading-snug text-white ring-1 ring-white/10 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand/60 sm:text-sm`} />
+      {error && <p className="mt-1 text-xs text-red-300" role="alert" data-testid="as-caption-error">{error}</p>}
       <div className="mt-1 flex items-center justify-between text-[11px] text-gray-500">
-        <span>{edited ? 'Edited by you' : 'Built from the flyers only'}</span>
+        <span className={stale ? 'text-amber-300' : ''}>{edited ? (stale ? 'Edited by you · flyers changed' : 'Edited by you') : stale ? 'Out of date' : 'Built from the flyers only'}</span>
         <span className={over ? 'text-red-300' : ''}>{value.length}/{IG_MAX}{over ? ' (too long for Instagram)' : ''}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -26,7 +28,11 @@ export default function CaptionEditor({ value, onChange, edited, hashtags, onHas
           </span>
           <span title="Built from the venue and lineup names on the flyers">Hashtags</span>
         </label>
-        <button type="button" onClick={onRebuild} className="touch rounded-control bg-raised px-3 text-sm">Rebuild</button>
+        <button type="button" onClick={onRebuild} aria-label="Rebuild the caption from the flyers" title="Rebuild the caption from the flyers" data-testid="as-caption-rebuild" data-stale={stale ? '1' : '0'}
+          className={`touch relative rounded-control px-3 ${stale ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60' : 'bg-raised'}`}>
+          <RefreshIcon className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {stale && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />}
+        </button>
         <button type="button" disabled={!value} onClick={async () => { if (await copyText(value)) flash() }} className="touch rounded-control bg-raised px-3 text-sm disabled:opacity-40">{copied ? 'Copied' : 'Copy'}</button>
       </div>
     </div>
