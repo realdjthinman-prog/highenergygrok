@@ -41,10 +41,9 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').tr
 const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 
 // Flyer-first card, ONE full-screen surface with no inner scroll (user, 2026-12-11), on its own blurred copy of the flyer: full
-// uncropped flyer, title, byline, venue, address (tap = directions), date/time + price, age / dress code, then the bottom row:
-// "..." (lineup + description sheet) on the LEFT, Share and Tickets/Reserve (or Recap) on the right. The card on screen gets the
-// live buttons from EventSwiper (`actions`); its neighbours show the same buttons, inert (CardActionsStatic), so nothing pops in
-// mid-swipe. No Calendar button on the card: it lives in the reserve confirmation.
+// uncropped flyer, title, byline, venue, address (tap = directions), date/time + price, then the small "..." with age / dress code,
+// then the bottom row: Share, Calendar (opens the calendar view), Tickets/Reserve (or Recap). The card on screen gets the live
+// buttons from EventSwiper (`actions`); its neighbours show the same buttons, inert (CardActionsStatic), so nothing pops in mid-swipe.
 const DATE_LIST_MAX = 2   // a long multi-date list shows 2 dates and "+N"; tapping it opens the rest (the flyer shrinks, down to 40% of the card)
 function EventSlide({
   ev: baseEv, matchNote = null, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, actions = null,
@@ -246,16 +245,20 @@ function EventSlide({
         </div>
       </div>
 
-      {/* Age / dress code stay on the card (one line). Bottom row: the "..." sits just below the details on the LEFT; Share and
-          Tickets/Reserve are on the right of the same row, so they scroll away with the card (the sticky bar takes over below). */}
-      {fine && <p className="mt-0.5 shrink-0 px-3 text-[12px] text-muted-foreground" data-testid="slide-fine">{fine}</p>}
-      <div className="mt-2.5 flex h-12 shrink-0 items-center gap-2 px-1" data-testid="card-bottom-row">
-        {hasMore && (
-          <button type="button" onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-label={`More about ${title}: lineup and details`} data-testid="slide-more"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/15 transition active:scale-95">
-            <MoreIcon width="20" height="20" />
-          </button>
-        )}
+      {/* Just below the date / time: age / dress code (one line) and the small "..." (lineup + description sheet), the size it
+          always was. Then the bottom row: Share, Calendar, Tickets/Reserve. */}
+      {(fine || hasMore) && (
+        <div className="mt-1 flex shrink-0 items-center gap-2 px-3">
+          {hasMore && (
+            <button type="button" onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-label={`More about ${title}: lineup and details`} data-testid="slide-more"
+              className="relative flex h-7 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/15 transition active:scale-95 before:absolute before:-inset-2 before:content-['']">
+              <MoreIcon width="18" height="18" />
+            </button>
+          )}
+          {fine && <p className="min-w-0 flex-1 text-[11px] text-muted-foreground" data-testid="slide-fine">{fine}</p>}
+        </div>
+      )}
+      <div className="mt-2.5 flex h-12 shrink-0 items-center px-1" data-testid="card-bottom-row">
         {actions || <CardActionsStatic ev={ev} now={now} />}
       </div>
       {moreOpen && (

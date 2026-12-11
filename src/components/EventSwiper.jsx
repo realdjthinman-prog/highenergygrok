@@ -4,8 +4,6 @@ import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
-import RelatedEvents from './RelatedEvents'
-import { relatedRails } from '../lib/related'
 import { initialIndex, eventStatus, cardDateLine } from '../lib/eventTime'
 import { useFollows } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
@@ -34,7 +32,7 @@ import { useMyTickets } from '../lib/myTicketsStore'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
 import SignInSheet from './SignInSheet'
-import { ChevronDownIcon, ShareIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardIcon } from './Icons'
+import { ShareIcon, CalendarIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { shareOnWhatsApp } from '../lib/whatsappShare'
 import MediaViewer from './MediaViewer'
@@ -53,7 +51,7 @@ import { FEED_SNAP_DURATION as SNAP_DURATION, FEED_RELEASE_DURATION as RELEASE_D
 
 const NO_VERIFIED = { people: new Set() }
 
-export default function EventSwiper({ events, focusId, onEventChanged, matchNotes = null }) {
+export default function EventSwiper({ events, focusId, onEventChanged, matchNotes = null, jumpTo = null }) {
   const [now, setNow] = useState(() => new Date())
   const [home] = useState(() => {
     const f = focusId ? events.findIndex(e => e.id === focusId) : -1
@@ -334,32 +332,21 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     else if (actTicket.mode === 'link') goTicketLink(actTicket.link)
   }, [actTicket, goTicketLink])
 
-  // Past the card (more than about half of it scrolled away): the sticky bar takes over the card's own action row.
-  const [pastCard, setPastCard] = useState(false)
+  // Search result picked (Events passes { id, n }): jump the carousel to that event.
   useEffect(() => {
-    const sc = scrollRef.current
-    if (!sc) return undefined
-    const on = () => setPastCard(sc.scrollTop > sc.clientHeight * 0.55)
-    on()
-    sc.addEventListener('scroll', on, { passive: true })
-    return () => sc.removeEventListener('scroll', on)
-  }, [])
-  const rails = useMemo(() => (actEv ? relatedRails(events, actEv) : []), [events, actEv])
-  // A related card: jump the carousel to that event and back up to its full card.
-  const pickRelated = useCallback((id) => {
-    const i = events.findIndex(e => e.id === id)
+    if (!jumpTo?.id || !embla) return
+    const i = events.findIndex(e => e.id === jumpTo.id)
     if (i < 0) return
-    embla?.scrollTo(i, true)
-    scrollRef.current?.scrollTo({ top: 0 })
-  }, [events, embla])
-  // Share + Tickets/Reserve for the event on screen: in the card's own bottom row (compact = false, scrolls away with the card) and,
-  // once the page has scrolled past the card into the related rails, in the slim sticky bar (compact = true). No Calendar here:
-  // adding to the calendar happens in the reserve confirmation. The fill is fixed (--fill: 1, gold Share) now that the pills no
-  // longer float over a scrolling card.
-  const renderActions = (compact) => {
+    embla.scrollTo(i, true)      // an instant jump emits no 'settle', so commit the selection here
+    setSelected(i)
+  }, [jumpTo, embla, events])
+  // The card's bottom row for the event on screen: Share, Calendar (opens the calendar view), Tickets/Reserve (or Recap for a past
+  // event). SOLID buttons now that nothing scrolls behind them (user, 2026-12-11). Reserving saves the event to My Calendar on its own.
+  const renderActions = () => {
     if (!actEv) return null
-    const pill = `fill-pill pointer-events-auto relative flex ${compact ? 'h-11' : 'h-12'} min-w-0 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]`
-    const ticketWrap = `relative flex min-w-0 ${compact ? 'w-[96px] shrink-0' : 'min-w-[88px] max-w-[200px] flex-1'}`
+    const pill = 'pointer-events-auto relative flex h-12 min-w-0 flex-1 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
+    const solid = 'border-white/15 bg-[#1f1f23] text-white shadow-[0_6px_16px_rgb(0_0_0/0.35)]'
+    const ticketWrap = 'relative flex min-w-0 flex-1'
     const ticket = () => {
       const isRsvp = actTicket.mode === 'rsvp'
       // Booked: I hold n tickets for this event. A check with a soft glow; tapping still opens the reserve sheet (adds another).
@@ -369,7 +356,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
         return (
           <div className={ticketWrap} data-ticket-wrap="">
             <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={`${booked === 1 ? 'Booked, 1 ticket' : `Booked, ${booked} tickets`}${paid ? ', paid' : ''}. Add another`}
-              data-testid="rail-rsvp" data-booked={booked} className={`${pill} action-side fill-pill-booked w-full px-1.5 ${pillAnimOff ? '' : 'anim-booked'}`}>
+              data-testid="rail-rsvp" data-booked={booked} className={`${pill} ${solid} action-side fill-pill-booked w-full px-1.5 ${pillAnimOff ? '' : 'anim-booked'}`}>
               <span className="booked-check" aria-hidden="true"><CheckIcon width="20" height="20" /></span>
               {booked > 1 && <span className="ml-1.5 text-base font-semibold tabular-nums" aria-hidden="true" data-testid="booked-count">{booked}</span>}
               {paid && <span className="booked-paid ml-1.5" aria-hidden="true" data-testid="booked-paid"><CardIcon width="16" height="16" /></span>}
@@ -382,7 +369,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       const pillAnim = pillAnimFor({ deal: actTicket.dealFace, canFlip: actTicket.canFlip }, { disabled: pillAnimOff })
       const ariaText = pillAnim === 'flip' ? `${actTicket.dealFace}, ${actTicket.priceFace}` : pillText
       const aria = isRsvp ? ['Reserve', ariaText].filter(Boolean).join(', ') : (ariaText ? `Tickets, ${ariaText}` : 'Tickets')
-      const cls = `${pill} action-side w-full px-1.5 ${ticketOpen ? 'fill-pill-open' : ''}`
+      const cls = `${pill} ${solid} action-side w-full px-1.5 ${ticketOpen ? '!border-primary/60' : ''}`
       const textCls = 'min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight'
       const inner = <>
         {pillAnim === 'flip' ? (
@@ -416,31 +403,30 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       )
     }
     return (
-      <div className={`flex min-w-0 items-center justify-end gap-2 ${compact ? 'shrink-0' : 'flex-1'}`} style={{ '--fill': 1 }} role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
-        onClickCapture={(e) => { if (ticketOpen && !e.target.closest?.('[data-ticket-wrap]')) closeTickets() }} data-testid={compact ? 'bar-actions' : 'card-actions'}>
-        <div className="relative flex w-14 shrink-0" data-share-wrap="">
-          <button ref={shareBtnRef} type="button" onClick={openShare} aria-haspopup="dialog" aria-expanded={shareOpen} aria-label="Share" data-testid="share-bar"
-            className={`${pill} fill-pill-gold w-full ${!cueSeen ? 'anim-share-cue' : ''}`}>
-            <ShareIcon width="24" height="24" />
-          </button>
-        </div>
+      <div className="flex min-w-0 flex-1 items-center gap-2" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
+        onClickCapture={(e) => { if (ticketOpen && !e.target.closest?.('[data-ticket-wrap]')) closeTickets() }} data-testid="card-actions">
+        <button ref={shareBtnRef} type="button" onClick={openShare} aria-haspopup="dialog" aria-expanded={shareOpen} aria-label="Share" data-testid="share-bar"
+          className={`${pill} border-brand bg-brand text-brand-fg shadow-[0_6px_16px_rgb(0_0_0/0.35)] ${!cueSeen ? 'anim-share-cue' : ''}`}>
+          <ShareIcon width="24" height="24" />
+        </button>
+        <Link to="/calendar" aria-label="Calendar" data-testid="rail-calendar" className={`${pill} ${solid}`}>
+          <CalendarIcon width="24" height="24" />
+        </Link>
         {actUpcoming ? (actTicket.show && ticket()) : (
-          <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`${pill} action-side w-14 shrink-0`}>
+          <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`${pill} ${solid} action-side`}>
             <ClapperboardIcon width="26" height="26" />
           </Link>
         )}
       </div>
     )
   }
-  const cardActions = renderActions(false)
+  const cardActions = renderActions()
 
   return (
     <section aria-roledescription="carousel" aria-label="Events in date order" className="relative flex h-full min-h-0 flex-col">
-      {/* Heading title + chevrons float over the flyer (no reserved bar). Vertical scroll is this page
-          scroller; the Embla viewport is overflow-hidden only; the track is flex. A swipe still moves one
-          flyer; the arrows jump a whole heading. */}
-      {/* Phones: the date-group label and its heading arrows are gone; the groups live in the filter sheet (top-left). Desktop keeps the heading bar. */}
-      <div className="hidden md:contents">
+      {/* The date-group heading ("Tonight", "Tomorrow", "This Weekend", "Next Weekend", "Jan 12–14", month ...: lib/timelineTabs, the
+          original site's tab buckets) at the top of the screen, between the search and menu buttons on phones. It follows the card on
+          screen as you swipe (the original's tab strip highlighted the tab holding the visible event); its arrows jump a whole heading. */}
       <StickyHeadingBar
         ref={headingRef}
         ev={actEv}
@@ -450,11 +436,10 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
         onPrev={(t) => embla?.scrollTo(t.first)}
         onNext={(t) => embla?.scrollTo(t.first)}
       />
-      </div>
-      <div ref={scrollRef} className="card-scroll min-h-0 flex-1 snap-y snap-mandatory overflow-y-auto" data-testid="card-scroll">
+      <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
-        {/* Section 1: the full-screen card. Exactly the scroller's height, so the card never scrolls inside itself. */}
-        <div className="flex h-full snap-start snap-always flex-col" data-testid="card-scroll-content">
+        {/* The full-screen card: exactly the scroller's height (under the heading row on phones), so nothing scrolls inside it. */}
+        <div className="flex h-full flex-col pb-2 pt-11 sm:pt-0" data-testid="card-scroll-content">
           {/* Desktop-only earlier/later chevrons (hidden on phones so the card keeps the whole height). */}
           <div className="mx-auto hidden w-full max-w-xl shrink-0 items-center justify-end gap-2 px-4 pb-3 sm:flex">
             <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
@@ -477,29 +462,11 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
               </div>
             </div>
           </div>
-          {/* Under the card: a chevron to the related rails below (tap = scroll there; a swipe up snaps there too). */}
-          <button type="button" onClick={() => scrollRef.current?.scrollTo({ top: scrollRef.current.clientHeight, behavior: 'smooth' })} aria-label="Related events" data-testid="to-related"
-            className="mx-auto flex h-11 w-20 shrink-0 items-center justify-center text-white/55 active:text-white"><ChevronDownIcon width="26" height="26" /></button>
-        </div>
-        {/* Section 2: related events (same venue / promoter / weekend, within 14 days either side), small cards in horizontal rails.
-            Bottom padding keeps the last rail clear of the sticky bar. */}
-        <div className="snap-start pb-[84px]" style={{ minHeight: '100%' }} data-testid="related-section">
-          <RelatedEvents rails={rails} now={now} onPick={pickRelated} />
         </div>
       </div>
 
-      {/* Slim sticky bar: only once the page has scrolled past the card into the related carousel. Title, Share, Tickets/Reserve. */}
-      {actEv && pastCard && (
-        <div className={`absolute inset-x-0 bottom-0 border-t border-white/10 bg-[#0e0e10]/92 backdrop-blur-xl animate-sheet-in ${ticketOpen ? 'z-50' : 'z-30'}`} data-testid="sticky-bar">
-          <div className="mx-auto flex h-16 w-full max-w-xl items-center gap-2 px-3">
-            <p className="min-w-0 flex-1 truncate text-base font-semibold" data-testid="sticky-title">{eventTitle(actEv)}</p>
-            {renderActions(true)}
-          </div>
-        </div>
-      )}
-
       {notice && createPortal(
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar)+76px+0.5rem)] z-40 flex justify-center px-4" role="status" data-testid="notice">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar)+5.5rem)] z-40 flex justify-center px-4" role="status" data-testid="notice">
           <span className="animate-sheet-in rounded-full bg-surface/95 px-4 py-2 text-sm ring-1 ring-white/15 backdrop-blur-xl">{notice}</span>
         </div>,
         document.body,

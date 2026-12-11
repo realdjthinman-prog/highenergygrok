@@ -3,7 +3,9 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { loadEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
 import MemorialBanner from '../components/MemorialBanner'
-import { closeSearch, useEventSearch } from '../lib/eventSearch'
+import { closeSearch, openSearch, useEventSearch } from '../lib/eventSearch'
+import { sortSearchResults } from '../lib/searchSheetSort'
+import SearchResultsSheet from '../components/SearchResultsSheet'
 import { matches, matchNote } from '../lib/searchMatch'
 import { chipLabel, matchesChip } from '../lib/searchDates'
 import PullToRefresh from '../components/PullToRefresh'
@@ -22,19 +24,34 @@ export default function Events() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [params] = useSearchParams()
-  const { query, chip } = useEventSearch()
+  const { query, chip, results } = useEventSearch()
+  // Phones: typing no longer filters the carousel; submitting opens the results sheet (SearchResultsSheet). Desktop keeps the
+  // header search filtering the feed as you type.
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 768px)').matches)
+  useEffect(() => {
+    const mq = window.matchMedia?.('(min-width: 768px)')
+    if (!mq) return undefined
+    const on = () => setWide(mq.matches)
+    mq.addEventListener?.('change', on)
+    return () => mq.removeEventListener?.('change', on)
+  }, [])
+  const [jump, setJump] = useState(null)   // { id, n }: a search result picked, the carousel jumps to it
   useEffect(() => closeSearch, []) // leaving the page leaves search; coming back starts clean
   const [q, setQ] = useState('')
   useEffect(() => { const t = setTimeout(() => setQ(query.trim().toLowerCase()), 200); return () => clearTimeout(t) }, [query])
   // Typed text and the quick date chip combine (both must match). `now` is read when the filter runs, so Tonight / This weekend
   // follow the real clock in America/Detroit.
-  const shown = useMemo(() => (q || chip ? events.filter(e => (!q || matches(e, q)) && (!chip || matchesChip(e, chip))) : events), [events, q, chip])
+  const fq = wide ? q : ''   // the text filter on the feed itself (desktop only)
+  const shown = useMemo(() => (fq || chip ? events.filter(e => (!fq || matches(e, fq)) && (!chip || matchesChip(e, chip))) : events), [events, fq, chip])
+  const rq = query.trim().toLowerCase()
+  const hits = useMemo(() => (results && rq ? sortSearchResults(events.filter(e => matches(e, rq) && (!chip || matchesChip(e, chip)))) : []), [events, rq, chip, results])
+  const pickResult = useCallback((id) => { closeSearch(); setJump({ id, n: Date.now() }) }, [])
   // Why a result matched when the card does not show it (lineup / description): "Matched: Mixology Sound".
   const matchNotes = useMemo(() => {
     const m = {}
-    if (q) for (const e of shown) { const n = matchNote(e, q); if (n) m[e.id] = n }
+    if (fq) for (const e of shown) { const n = matchNote(e, fq); if (n) m[e.id] = n }
     return m
-  }, [shown, q])
+  }, [shown, fq])
 
   const filtered = shown
 
@@ -125,7 +142,7 @@ export default function Events() {
     <div className={SHELL}>
       <PullToRefresh onRefresh={pullRefresh} />
       <h1 className="sr-only">Events</h1>
-      {!q && !chip && memorials.length > 0 && (
+      {!fq && !chip && memorials.length > 0 && (
         <div className="px-4 pt-2">{memorials.map(g => <MemorialBanner key={g.id} group={g} />)}</div>
       )}
       {/* Phones: the floating search + menu buttons live here, NOT inside EventSwiper. The swiper is remounted whenever the
@@ -135,12 +152,13 @@ export default function Events() {
         <EventsTopControls />
         {shown.length === 0 ? (
           <p className="px-4 py-10 pt-48 text-center text-sm text-muted-foreground md:pt-10" data-testid="no-match">
-            {q && chip ? <>No events match “{query.trim()}” for {chipLabel(chip).toLowerCase()}.</> : chip ? <>No events {chipLabel(chip).toLowerCase()}.</> : <>No events match “{query.trim()}”.</>}
+            {fq && chip ? <>No events match “{query.trim()}” for {chipLabel(chip).toLowerCase()}.</> : chip ? <>No events {chipLabel(chip).toLowerCase()}.</> : <>No events match “{query.trim()}”.</>}
           </p>
         ) : (
-          <EventSwiper key={`${epoch}:${q}:${chip || ''}`} events={filtered} matchNotes={matchNotes} focusId={q || chip ? null : focusId} onEventChanged={onEventChanged} />
+          <EventSwiper key={`${epoch}:${fq}:${chip || ''}`} events={filtered} matchNotes={matchNotes} focusId={fq || chip ? null : (jump?.id || focusId)} jumpTo={jump} onEventChanged={onEventChanged} />
         )}
       </div>
+      {results && !wide && <SearchResultsSheet query={query.trim()} hits={hits} onPick={pickResult} onEdit={openSearch} onClose={closeSearch} />}
     </div>
   )
 }

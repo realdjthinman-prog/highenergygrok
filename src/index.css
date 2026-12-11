@@ -614,3 +614,5 @@
    bounce carried the flyer past the top and sprang it back, which read as a jump ("when I scroll all the way up, the
    flyer jumps"). Pull-to-refresh is our own touch handler (it calls preventDefault), so it still works. */
 .card-scroll { overscroll-behavior: none; }
+/* Events-screen search results (phones): taller than the other pages' search sheet, the list scrolls inside it. */
+.results-sheet { height: min(78dvh, calc(100dvh - 24px - env(safe-area-inset-top))); max-height: none; bottom: calc(10px + env(safe-area-inset-bottom)); }
