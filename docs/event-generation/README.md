@@ -55,8 +55,17 @@ Grok (`grok-4.3`, strict JSON schema) gets the patterns with ids and must copy i
 unknown people / venues / style refs are dropped (a concept needs a real venue and 2+ real people), the date must be in the horizon and on a night the venue uses (or the holiday itself), no summer-only venue in winter, holiday words and years in the title must fit the date, no one but High Energy Sound in more than 3 concepts, and every "A and B have shared N lineups, M at Venue" in the why is recounted from the data (a wrong number rejects the concept). Up to 3 Grok calls fill the count; each follow-up is told what was accepted and why the others were rejected. About 1-3 minutes for 12.
 No /api route: a 12-idea run takes 1-3 minutes of Grok time, longer than the 60 s the other functions get on the Hobby plan, and it would use one of the 12 function slots (9 are in use). A "Refresh ideas" button can be added later as a small route that generates 3-4 at a time.
 
-## Stage 3 (not started): flyer generation
-Per idea: take the 2-5 `style_refs` flyers (and their `flyer_styles` palette / layout / typography), generate wordless artwork with image generation in that style, then lay the real title, date, venue and lineup over it with our own template (so names are always spelled right). Save to storage and show on the idea card. Hidden events are already excluded from style refs (trigger + list RPC).
+## Stage 3: proposed flyer per idea (branch feat/idea-flyer, 2026-12-11)
+**Generate flyer** on each idea card (/admin/ideas) -> `POST /api/admin/ideas?action=flyer` (same function, no new Vercel slot).
+- Body: `{ id, style?: 'ref:<event id>' | 'preset:<key>', text?: 'full' | 'artwork', format?: 'portrait' | 'story' | 'square' }`. Default style = the idea's first style reference.
+- Prompt (`api/_lib/ideaFlyer.js` `buildFlyerPrompt`): the reference flyer's stored `flyer_styles` (palette hex, layout, typography, background, imagery, mood, summary) or a preset look; the exact title / date / venue / lineup in quotes and nothing else lettered (no prices, ticket labels, times, sponsors, logos, QR codes); no likeness of real people; "Artwork only" = wordless with clear space for our own text later.
+- Image: xAI `POST https://api.x.ai/v1/images/generations`, model `XAI_IMAGE_MODEL` (default `grok-imagine-image-2.0`), `n: 1`, `aspect_ratio` 3:4 / 9:16 / 1:1 (the API has no 4:5), `response_format: b64_json`. Re-encoded to JPEG with sharp.
+- Storage: R2 at `u/<admin id>/<stamp>-<rand>-idea-flyer-<slug>.jpg` (the admin's own upload path, so `/api/flyer` serves it and publish can use it as a normal `flyer_url`; the storage sweep only deletes files an event stopped using).
+- Errors: 503 `not_configured` (no XAI key) / `storage_not_configured` (no R2 env) / `image_auth` (key refused), 429 `rate_limited` (+ `retry_after`), 422 `image_rejected` (moderation), 504 `image_timeout`, 502 `image_error` / `storage_error`. Checks run before xAI is called, so a missing R2 setup costs nothing.
+- Saving on the idea needs SQL `supabase/migrations/20261231230000_event_idea_flyers.sql` (same file `supabase/deploy/event-generation/event_idea_flyers.sql`; check `check_event_idea_flyers.sql`; undo `event_idea_flyers_undo.sql`). **Not applied.** It adds `event_ideas.flyer_url` + `flyers` (last 12), `admin_set_idea_flyer`, `admin_idea_flyer_styles` (full style rows), and returns both new fields from `admin_list_event_ideas`. Until it runs, the route answers `saved: false` and the page keeps the flyer for the visit only; the reference look uses the smaller style subset from `admin_event_idea_source`.
+- Copied from the original app: `grok-imagine-image` via `/v1/images/generations` (`server/grok.ts` `generateFlyerImage`, `scripts/test-flyer-gen.ts`), the preset style words (`server/routes/flyers.ts` `/api/generate-flyer`, `server/routes/admin.ts` `/api/admin/generate-flyer`), the "style inspiration + exact requirements" prompt shape (`scripts/test-flyer-gen.ts`), and saving the result to our own storage instead of the temporary xAI URL.
+- Screenshots (360 px, mocked API): `docs/event-generation/screenshots/idea-flyer/`.
+- Tests: `scripts/ideaFlyer.test.mjs`.
 
 ## Stage 2b: more varied ideas (2026-12-09)
 - `admin_event_idea_source` now also returns each event's `promoters` (migration `20261226000000_event_idea_source_promoters.sql`).
@@ -108,6 +117,8 @@ Each returns one of three statuses:
 - No database step: every migration on this branch is already applied to prod. The ideas tables and RPCs are admin-only.
 
 ## Vercel env (Production)
-- `XAI_API_KEY` (or `GROK_API_KEY`): required for New idea and Generate 3. Without it the route answers 503 `not_configured`. The social import already reads the same name, so it may be set already.
+- `XAI_API_KEY` (or `GROK_API_KEY`): required for New idea, Generate 3 and Generate flyer (the key needs image access). Without it the route answers 503 `not_configured`. The social import already reads the same name, so it may be set already.
 - `GROK_MODEL` (optional; default `grok-4.3`).
+- `XAI_IMAGE_MODEL` (optional; default `grok-imagine-image-2.0`; `grok-imagine-image` is the cheaper v1).
+- `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE`: required for Generate flyer (already used by uploads and social slides).
 - `SUPABASE_URL` and the anon key: already used by the other functions. No service role key.

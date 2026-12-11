@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue } from '../lib/eventIdeasApi'
-import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText } from '../lib/eventIdeas'
+import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer } from '../lib/eventIdeasApi'
+import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText } from '../lib/eventIdeas'
+import { styleOptions, defaultStyle, FLYER_FORMATS, FLYER_TEXT_MODES } from '../lib/ideaFlyerStyles'
 import { flyerSrc } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
-import { CheckIcon, CloseIcon, PencilIcon } from '../components/Icons'
+import { CheckIcon, CloseIcon, PencilIcon, SparkleIcon, RefreshIcon, DownloadIcon, WarnIcon } from '../components/Icons'
 
 // Admin "Ideas": concept events suggested from the event history (lineups, venues, recurring nights, seasons), each with real
 // style-reference flyers. A pitch tool only: nothing here is published. Admins only (the database refuses everyone else).
 // New ideas: "New idea" (seed any or no details; Grok fills the rest via /api/admin/ideas?action=seed), "Generate 3" (action=batch),
-// or scripts/generate_event_ideas.mjs (docs/event-generation/README.md).
+// or scripts/generate_event_ideas.mjs (docs/event-generation/README.md). Each card can make a proposed flyer (IdeaFlyer ->
+// /api/admin/ideas?action=flyer): pick a look (one of the idea's reference flyers or a preset), shape and text mode; preview, Regenerate.
 export default function AdminIdeas() {
   const auth = useAuth()
   const [tab, setTab] = useState('new')
@@ -123,6 +125,7 @@ function IdeaCard({ idea, onChanged, options, needOptions, addOption, startEditi
           </div>
         </div>
       )}
+      <IdeaFlyer idea={idea} />
       {editing ? <EditIdea idea={idea} options={options} addOption={addOption} onDone={(changed) => { setEditing(false); if (changed) onChanged() }} />
         : (
           <div className="mt-3 flex gap-2">
@@ -145,6 +148,107 @@ function IdeaCard({ idea, onChanged, options, needOptions, addOption, startEditi
         )}
       {error && <p className="mt-2 text-sm text-red-400" role="alert">{error}</p>}
     </li>
+  )
+}
+
+// "Generate flyer": style picker, shape + text mode, preview, Regenerate, loading and error-with-retry. Until the flyer SQL is applied
+// the result is not saved on the idea (saved: false), so it lives in this component's state for the session.
+function IdeaFlyer({ idea }) {
+  const saved = (idea.flyers || []).filter(f => f?.url)
+  const [open, setOpen] = useState(!!idea.flyer_url)
+  const [style, setStyle] = useState(() => defaultStyle(idea))
+  const [format, setFormat] = useState('portrait')
+  const [text, setText] = useState('full')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [made, setMade] = useState([])          // this session's results, newest first
+  const [shown, setShown] = useState(null)      // url being previewed
+  const history = [...made, ...saved.filter(f => !made.some(m => m.url === f.url))].slice(0, 8)
+  const current = shown || history[0]?.url || idea.flyer_url || ''
+  const cur = history.find(h => h.url === current)
+  const opts = styleOptions(idea)
+  const ratio = { portrait: '3 / 4', story: '9 / 16', square: '1 / 1' }
+  async function run() {
+    setBusy(true); setError('')
+    try {
+      const r = await generateIdeaFlyer({ id: idea.id, style, text, format })
+      setMade(m => [{ url: r.url, style: r.style, format: r.format, text: r.text, width: r.width, height: r.height, saved: r.saved, local: true }, ...m])
+      setShown(r.url)
+    } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
+  }
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-control bg-primary/15 text-sm font-bold text-primary ring-1 ring-primary/30" data-testid="idea-flyer-open">
+        <SparkleIcon width="16" height="16" /> Generate flyer
+      </button>
+    )
+  }
+  const seg = (on) => `min-h-[36px] flex-1 rounded-full px-2 text-[13px] font-semibold ${on ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`
+  return (
+    <div className="mt-3 space-y-2 rounded-control bg-black/20 p-3" data-testid="idea-flyer">
+      <div className="flex items-center justify-between">
+        <p className="text-[11px] uppercase tracking-wide text-gray-500">Proposed flyer</p>
+        {!current && !busy && <button type="button" onClick={() => setOpen(false)} className="text-[12px] text-gray-400" aria-label="Close flyer panel">Close</button>}
+      </div>
+      <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="radiogroup" aria-label="Flyer style" data-testid="idea-flyer-styles">
+        {opts.map(o => (
+          <button key={o.value} type="button" role="radio" aria-checked={style === o.value} onClick={() => setStyle(o.value)} disabled={busy}
+            className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-[12px] font-semibold disabled:opacity-60 ${style === o.value ? 'bg-primary text-primary-foreground' : 'bg-raised text-gray-200'} ${o.ref ? '' : 'pl-3'}`}>
+            {o.ref && <img src={flyerSrc(o.ref.flyer_url, { w: 320 })} alt="" className="h-8 w-6 rounded object-cover" loading="lazy" />}
+            <span className="max-w-[150px] truncate">{o.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Flyer shape">
+        {FLYER_FORMATS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={format === k} disabled={busy} onClick={() => setFormat(k)} className={seg(format === k)}>{l}</button>)}
+      </div>
+      <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Flyer text">
+        {FLYER_TEXT_MODES.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={text === k} disabled={busy} onClick={() => setText(k)} className={seg(text === k)}>{l}</button>)}
+      </div>
+      {busy ? (
+        <div className="relative mx-auto w-full max-w-[320px] animate-pulse overflow-hidden rounded-md bg-raised" style={{ aspectRatio: ratio[format] }} role="status" data-testid="idea-flyer-loading">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
+            <SparkleIcon width="28" height="28" className="text-primary" />
+            <p className="text-sm font-semibold">Making the flyer…</p>
+            <p className="text-[12px] text-gray-400">Usually 10–30 seconds</p>
+          </div>
+        </div>
+      ) : current ? (
+        <a href={current} target="_blank" rel="noreferrer" className="mx-auto block w-full max-w-[320px]" data-testid="idea-flyer-preview">
+          <img src={current} alt={`Proposed flyer for ${idea.title}`} className="w-full rounded-md bg-raised object-contain" style={{ aspectRatio: cur?.width && cur?.height ? `${cur.width} / ${cur.height}` : ratio[cur?.format || format] }} />
+        </a>
+      ) : null}
+      {history.length > 1 && !busy && (
+        <div className="flex gap-1.5 overflow-x-auto" aria-label="Earlier flyers">
+          {history.map(h => (
+            <button key={h.url} type="button" onClick={() => setShown(h.url)} aria-label="Show this version" className={`shrink-0 rounded ring-2 ${h.url === current ? 'ring-primary' : 'ring-transparent'}`}>
+              <img src={h.url} alt="" className="h-14 w-10 rounded object-cover" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+      {current && !busy && cur?.local && cur.saved === false && (
+        <p className="text-[11px] text-gray-500" data-testid="idea-flyer-unsaved">Kept for this visit only (the database step that saves flyers on ideas is not on yet). Open it to download.</p>
+      )}
+      {error && (
+        <div className="flex items-start gap-2 rounded-control bg-red-500/10 p-2 text-[13px] text-red-300" role="alert" data-testid="idea-flyer-error">
+          <WarnIcon width="16" height="16" className="mt-0.5 shrink-0" />
+          <span className="flex-1">{error}</span>
+          <button type="button" onClick={run} className="shrink-0 font-semibold text-foreground underline">Retry</button>
+        </div>
+      )}
+      <div className="flex gap-2">
+        {current && !busy && (
+          <a href={current} target="_blank" rel="noreferrer" download className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-control bg-raised text-sm font-semibold">
+            <DownloadIcon width="16" height="16" /> Open
+          </a>
+        )}
+        <button type="button" onClick={run} disabled={busy} className="flex min-h-[44px] flex-[1.6] items-center justify-center gap-1.5 rounded-control bg-brand text-sm font-bold text-brand-fg disabled:opacity-60" data-testid="idea-flyer-go">
+          {current ? <RefreshIcon width="16" height="16" /> : <SparkleIcon width="16" height="16" />}
+          {busy ? 'Generating…' : current ? 'Regenerate' : 'Generate flyer'}
+        </button>
+      </div>
+    </div>
   )
 }
 

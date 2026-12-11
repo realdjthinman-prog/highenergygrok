@@ -69,3 +69,20 @@ export function seedErrorText(e) {
 
 // Human text for the add-person / add-venue result.
 export const nearText = (cands) => (cands || []).slice(0, 3).map(c => c.name + (c.city ? ` (${c.city})` : '')).join(', ')
+
+// Error line for the Generate flyer step (codes from /api/admin/ideas?action=flyer).
+export function flyerErrorText(e) {
+  if (e?.status === 401) return 'Sign in again, then retry.'
+  if (e?.status === 403) return 'Only an admin can do that.'
+  if (e?.code === 'not_configured') return 'Flyer generation is not set up on the server yet (XAI_API_KEY).'
+  if (e?.code === 'storage_not_configured') return 'Flyer storage is not set up on the server yet (R2).'
+  if (e?.code === 'image_auth') return 'The xAI key was refused for images. Check XAI_API_KEY in Vercel.'
+  if (e?.code === 'rate_limited') return `Too many flyer requests right now. Try again in ${e.retryAfter > 0 ? `${Math.min(e.retryAfter, 600)} s` : 'a minute'}.`
+  if (e?.code === 'image_rejected') return 'The image generator refused this one. Try another style or edit the idea.'
+  if (e?.code === 'storage_error') return 'The flyer was made but could not be saved. Try again.'
+  if (e?.code === 'network') return 'Network problem. Try again.'
+  if (e?.status === 504 || e?.code === 'image_timeout') return 'The image generator took too long. Try again.'
+  if (e?.status === 502) return 'The image generator had a problem. Try again.'
+  if (e?.message && (e.status === 400 || e.status === 404)) return e.message
+  return 'Something went wrong. Try again.'
+}
