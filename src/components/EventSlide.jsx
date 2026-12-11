@@ -8,6 +8,8 @@ import { entertainersOf } from '../lib/follow'
 import { useFlyerAccent } from '../lib/useAccent'
 import FlyerMotion from './FlyerMotion'
 import SeriesNav, { useSeriesOccurrence } from './SeriesNav'
+import RecurrenceChip from './RecurrenceChip'
+import { recurrenceLabel } from '../lib/recurrence'
 import { organizersOf } from '../lib/organizer'
 import { normalizeName } from '../lib/entertainers'
 import VerifiedMark from './VerifiedMark'
@@ -224,6 +226,9 @@ function EventSlide({
               {minPrice && <span className="font-semibold text-foreground/80" data-testid="slide-price">{minPrice}</span>}
             </p>
           )}
+          {/* "Every Sunday": only when the event really repeats (stored cadence or the flyer's own words) and it is not a linked
+              series, whose SeriesNav above already says "Every Friday · N dates". */}
+          {!series.isSeries && <RecurrenceChip label={recurrenceLabel(ev)} className="mt-0.5" testid="slide-recurrence" />}
           {partLines.length > 0 && (
             <ul className="mt-1 space-y-0.5 text-xs leading-4 text-muted-foreground" data-testid="slide-date-list">
               {partLines.map((l, i) => (
