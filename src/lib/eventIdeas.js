@@ -1,5 +1,5 @@
 // Pure helpers for the admin "Ideas" page (concept events, stage 2 of event generation). No React, no Supabase.
-export const IDEA_TABS = [['new', 'New'], ['saved', 'Saved'], ['dismissed', 'Dismissed']]
+export const IDEA_TABS = [['new', 'New'], ['saved', 'Saved'], ['published', 'Drafted'], ['dismissed', 'Dismissed']]
 export const SOURCE_LABEL = { lineup_pair: 'Lineup pair', venue_fit: 'Venue fit', recurring: 'Due again', seasonal: 'Season', mixed: 'Mixed' }
 export const DOW_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -85,4 +85,25 @@ export function flyerErrorText(e) {
   if (e?.status === 502) return 'The image generator had a problem. Try again.'
   if (e?.message && (e.status === 400 || e.status === 404)) return e.message
   return 'Something went wrong. Try again.'
+}
+
+// Error line for "Publish as draft" (codes from /api/admin/ideas?action=publish and the create path's gates).
+export function publishErrorText(e) {
+  if (e?.status === 401) return 'Sign in again, then retry.'
+  if (e?.code === 'not_installed') return 'Publish is not switched on yet (its database step still needs applying).'
+  if (e?.code === 'match') return e.message || 'An event that looks the same is already posted.'
+  if (e?.code === 'he_cannot_create') return 'Your account cannot create events right now.'
+  if (e?.code === 'network') return 'Network problem. Try again.'
+  if (e?.status === 403) return e?.message && e.code !== 'forbidden' ? e.message : 'Only an admin can do that.'
+  if (e?.message && [400, 404, 409, 429].includes(e.status)) return e.message
+  return 'Something went wrong. Try again.'
+}
+
+// Publish as draft is offered once the idea has a saved flyer and a date, and is not drafted yet.
+export function publishState(idea, flyerUrl, flyerSaved = true) {
+  if (idea?.published_event_id) return { show: false, drafted: true }
+  if (!flyerUrl) return { show: false }
+  if (!flyerSaved) return { show: true, disabled: true, hint: 'Saving this flyer on the idea failed, so it cannot be published. Generate it again.' }
+  if (!idea?.idea_date) return { show: true, disabled: true, hint: 'Add a date to the idea first (Edit).' }
+  return { show: true, disabled: false }
 }

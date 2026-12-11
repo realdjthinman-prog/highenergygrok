@@ -5,7 +5,10 @@
 //   POST /api/admin/ideas?action=batch  admin  { count: 1-4 } -> { ids, ideas, rejected, topped_up }
 //   POST /api/admin/ideas?action=flyer  admin  { id, style?: 'ref:<event id>' | 'preset:<key>', text?: 'full' | 'artwork', format?: 'portrait' | 'story' | 'square' }
 //        -> { id, url, key, width, height, style, text, format, model, prompt, saved, idea? }   one proposed flyer (xAI image API -> R2)
-//   (planned, not built: action=publish)
+//   POST /api/admin/ideas?action=publish admin { id, flyer_url?, force? }
+//        -> 200 { action: 'drafted' | 'already', event_id, hidden, idea? }   a HIDDEN event made through submit_flyer (admin_publish_event_idea)
+//        -> 409 { error: 'match', event_id, event }   an event that looks the same exists; resend with force: true for a separate draft
+//        -> 501 not_installed until supabase/migrations/20261231240000_event_idea_publish.sql is applied
 // Admin = a signed-in Supabase user for whom he_is_admin() is true. Every database call runs AS THAT USER (the admin_* RPCs re-check
 // he_require_admin), so no service role key is needed here. Env (server only): XAI_API_KEY (or GROK_API_KEY), optional GROK_MODEL,
 // optional XAI_IMAGE_MODEL (default grok-imagine-image-2.0); the flyer action also needs the R2_* storage env (api/_lib/r2.js).
@@ -41,6 +44,11 @@ export function userRpcFor(token, fetchImpl) {
     if (!r.ok) {
       const msg = String(json?.message || json?.error || `HTTP ${r.status}`)
       if (json?.code === 'PGRST202') throw new ApiError(501, 'missing_rpc', `${fn} is not installed`)
+      // create-path gates (abuse protection, content rules, creator role) keep their own code and message
+      const detail = String(json?.details || '')
+      if (/^(he_[a-z_]+|posting_suspended|rules_not_accepted|content_blocked)$/.test(detail)) throw new ApiError(detail === 'he_post_cap' ? 429 : 403, detail, msg.slice(0, 200))
+      const pe = /^(publish_event|submit_flyer): (.*)$/s.exec(msg)
+      if (pe) throw new ApiError(400, 'validation', pe[2].slice(0, 200))
       if (json?.code === '42501' || /admins only|permission denied/i.test(msg)) throw new ApiError(403, 'forbidden', 'Admins only')
       const m = /^(validation|not_found):\s*(.*)$/s.exec(msg)
       if (m) throw new ApiError(m[1] === 'validation' ? 400 : 404, m[1], m[2])
@@ -176,6 +184,35 @@ const actions = {
     ctx.log({ action: 'flyer', id: idea.id, style: styleValue, text: q.text, format: q.format, bytes: jpg.byteLength, ms: ctx.now() - t0, saved })
     return { id: idea.id, url, ...meta, prompt: built.prompt, saved, ...(updated ? { idea: updated } : {}) }
   },
+
+  // Idea + its flyer -> a hidden draft event through the normal create path (submit_flyer), all inside admin_publish_event_idea.
+  async publish(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const { rpc } = await requireAdmin(req, ctx)
+    const q = parsePublishBody(await readJson(req))
+    let r
+    try {
+      r = await rpc('admin_publish_event_idea', { p_id: q.id, p_flyer_url: q.flyer_url, p_force: q.force })
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'missing_rpc') throw new ApiError(501, 'not_installed', 'Publish needs its database step, which is not applied yet.')
+      throw e
+    }
+    const action = String(r?.action || '')
+    ctx.log({ action: 'publish', id: q.id, result: action, force: q.force, event_id: r?.event_id || null })
+    if (action === 'drafted' || action === 'already') return { action, event_id: r.event_id, hidden: true, ...(r.idea ? { idea: r.idea } : {}), message: r.message }
+    if (action === 'match') throw new ApiError(409, 'match', r.message || 'An event that looks the same is already posted.', { event_id: r.event_id, event: r.event || null })
+    throw new ApiError(409, action || 'not_created', r?.message || 'The event was not created.', { event_id: r?.event_id || null })
+  },
+}
+
+export function parsePublishBody(body) {
+  if (!body || typeof body !== 'object') throw new ApiError(400, 'validation', 'Send JSON')
+  const id = String(body.id || '').trim()
+  if (!UUID.test(id)) throw new ApiError(400, 'validation', 'id must be an idea id')
+  let flyer = body.flyer_url == null || body.flyer_url === '' ? null : String(body.flyer_url).trim()
+  if (flyer && (!/^https:\/\/[A-Za-z0-9.-]+\//.test(flyer) || flyer.length > 600)) throw new ApiError(400, 'validation', 'flyer_url must be an https URL')
+  if (body.force != null && typeof body.force !== 'boolean') throw new ApiError(400, 'validation', 'force is true or false')
+  return { id: id.toLowerCase(), flyer_url: flyer, force: body.force === true }
 }
 
 async function findIdea(rpc, id) {
