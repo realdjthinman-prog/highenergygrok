@@ -7,6 +7,7 @@
 //   u/<user id>/<stamp>-<rand>-<name>      everything uploaded in this app (flyers, video flyers + posters, promo).
 //                                          Same path as in the Supabase `flyers` bucket, so copied files keep their
 //                                          path and the existing ownership / cleanup rules keep working.
+//                                          Admin idea flyers (api/_lib/ideaFlyer.js) use this path too: <name> = idea-flyer-<slug>.jpg.
 //   events/<event id>/recap/video/...      reserved: attendee recap videos (not enabled yet)
 //   events/<event id>/recap/photo/...      reserved: attendee recap photos (not enabled yet)
 //   events/<event id>/audio/...            reserved: event audio / mixes (not enabled yet)

@@ -1,5 +1,5 @@
 // RPC wrappers for the admin concept ideas (supabase/migrations/20261225000000_event_ideas.sql, 20261227000000_event_ideas_seed.sql)
-// and the one admin route /api/admin/ideas?action=... (seed, batch; later flyer, publish). Admins only: the database refuses others.
+// and the one admin route /api/admin/ideas?action=... (seed, batch, flyer; later publish). Admins only: the database refuses others.
 import { supabase } from './supabase'
 
 async function rpc(name, args) {
@@ -29,10 +29,13 @@ async function ideasAction(action, body) {
     })
   } catch (e) { throw new IdeasApiError(0, 'network', e?.message) }
   const j = await res.json().catch(() => null)
-  if (!res.ok) throw new IdeasApiError(res.status, j?.error || 'error', j?.message)
+  if (!res.ok) { const e = new IdeasApiError(res.status, j?.error || 'error', j?.message); if (j?.retry_after) e.retryAfter = j.retry_after; throw e }
   return j
 }
 /** -> { id, idea, warnings, locked, from_description } */
 export const seedIdea = (seed) => ideasAction('seed', { seed })
 /** -> { ids, accepted, topped_up, rejected } */
 export const generateIdeaBatch = (count = 3) => ideasAction('batch', { count })
+/** { id, style?: 'ref:<event id>' | 'preset:<key>', text?: 'full' | 'artwork', format?: 'portrait' | 'story' | 'square' }
+ *  -> { id, url, key, width, height, style, text, format, model, prompt, saved, idea? } */
+export const generateIdeaFlyer = (args) => ideasAction('flyer', args)
