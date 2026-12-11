@@ -22,6 +22,10 @@ export const CSRF_COOKIE = 'he_si_csrf'
 export const FB_SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'instagram_basic', 'business_management']
 export const IG_SCOPES = ['instagram_business_basic']
 export const PROVIDERS = ['facebook', 'instagram']
+// Admin posting (POST /api/social-import/connect {purpose: 'posting'}): the import scopes plus the two publish permissions.
+// Same list as POSTING_REQUEST_SCOPES in socialTargets.js. Admin-only; the callback then returns to POSTING_RETURN_PATH.
+export const POSTING_SCOPES = ['pages_manage_posts', 'instagram_content_publish']
+export const POSTING_RETURN_PATH = '/admin/social'
 
 const t = (env, k) => (env[k] == null ? '' : String(env[k]).trim())
 const on = (v) => /^(1|true|yes|on)$/i.test(v)
@@ -34,6 +38,8 @@ export function importEnv(env = process.env) {
     // META_IMPORT_APP_* = a separate Meta app for import; falls back to the admin-posting app's META_APP_*
     appId: t(env, 'META_IMPORT_APP_ID') || t(env, 'META_APP_ID'), appSecret: t(env, 'META_IMPORT_APP_SECRET') || t(env, 'META_APP_SECRET'),
     configId: t(env, 'META_IMPORT_CONFIG_ID'),
+    // Facebook Login for Business only: a configuration that includes the publish permissions (falls back to configId)
+    postingConfigId: t(env, 'META_POSTING_CONFIG_ID'),
     igAppId: t(env, 'META_IG_APP_ID'), igAppSecret: t(env, 'META_IG_APP_SECRET'),
     stateSecret: t(env, 'META_IMPORT_STATE_SECRET'), tokenKey: t(env, 'META_IMPORT_TOKEN_KEY'),
     verifyToken: t(env, 'META_IMPORT_VERIFY_TOKEN'),
@@ -67,13 +73,13 @@ export function safeEqual(a, b) {
 // ── OAuth state + CSRF nonce ──
 export function newNonce() { return b64u(randomBytes(18)) }
 
-export function signState({ userId, provider, nonce, now = Date.now() }, secret) {
+export function signState({ userId, provider, nonce, now = Date.now(), purpose = null }, secret) {
   if (!secret || secret.length < 32) throw new Error('META_IMPORT_STATE_SECRET must be at least 32 characters')
-  const payload = b64u(JSON.stringify({ u: userId, p: provider, n: nonce, t: now }))
+  const payload = b64u(JSON.stringify({ u: userId, p: provider, n: nonce, t: now, ...(purpose === 'posting' ? { k: 'post' } : {}) }))
   return `${payload}.${b64u(createHmac('sha256', secret).update(payload).digest())}`
 }
 
-// -> { ok: true, userId, provider, nonce } | { ok: false, code }
+// -> { ok: true, userId, provider, nonce, purpose? } | { ok: false, code }. purpose: 'posting' (admin posting connect) or absent.
 export function verifyState(state, { secret, cookieNonce, now = Date.now(), ttl = STATE_TTL_MS } = {}) {
   if (typeof state !== 'string' || state.length > 600 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(state)) return { ok: false, code: 'bad_state' }
   const [payload, sig] = state.split('.')
@@ -83,7 +89,8 @@ export function verifyState(state, { secret, cookieNonce, now = Date.now(), ttl 
   if (!p || !/^[0-9a-f-]{36}$/i.test(p.u || '') || !PROVIDERS.includes(p.p) || typeof p.n !== 'string' || !Number.isFinite(p.t)) return { ok: false, code: 'bad_state' }
   if (now - p.t > ttl || p.t - now > 60_000) return { ok: false, code: 'state_expired' }
   if (!safeEqual(p.n, cookieNonce)) return { ok: false, code: 'csrf' }
-  return { ok: true, userId: p.u, provider: p.p, nonce: p.n }
+  if (p.k != null && p.k !== 'post') return { ok: false, code: 'bad_state' }
+  return { ok: true, userId: p.u, provider: p.p, nonce: p.n, ...(p.k === 'post' ? { purpose: 'posting' } : {}) }
 }
 
 export function readCookie(req, name) {
@@ -99,7 +106,7 @@ export function csrfCookie(nonce, { maxAge = STATE_TTL_MS / 1000 } = {}) {
   return `${CSRF_COOKIE}=${nonce ? encodeURIComponent(nonce) : ''}; Path=/api/social-import; HttpOnly; Secure; SameSite=Lax; Max-Age=${nonce ? maxAge : 0}`
 }
 
-export function authorizeUrl(cfg, { provider, state }) {
+export function authorizeUrl(cfg, { provider, state, purpose = null }) {
   if (provider === 'instagram') {
     const u = new URL('https://www.instagram.com/oauth/authorize')
     u.searchParams.set('client_id', cfg.igAppId); u.searchParams.set('redirect_uri', cfg.redirectUri)
@@ -110,8 +117,11 @@ export function authorizeUrl(cfg, { provider, state }) {
   u.searchParams.set('client_id', cfg.appId); u.searchParams.set('redirect_uri', cfg.redirectUri)
   u.searchParams.set('response_type', 'code'); u.searchParams.set('state', state)
   // Facebook Login for Business: the configuration (config_id) carries the permissions; classic scope otherwise.
-  if (cfg.configId) u.searchParams.set('config_id', cfg.configId)
-  else u.searchParams.set('scope', FB_SCOPES.join(','))
+  // Posting: the publish permissions on top (or the posting configuration when Login for Business is used).
+  const posting = purpose === 'posting'
+  const configId = posting ? (cfg.postingConfigId || cfg.configId) : cfg.configId
+  if (configId) u.searchParams.set('config_id', configId)
+  else u.searchParams.set('scope', (posting ? [...FB_SCOPES, ...POSTING_SCOPES] : FB_SCOPES).join(','))
   // As the original site did: show the permission + Page / Instagram selection screens again on every connect, so a Page that
   // was not granted to this app before can be granted now (without it Facebook may reuse the earlier, empty selection).
   u.searchParams.set('auth_type', 'rerequest')

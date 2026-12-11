@@ -5,8 +5,10 @@ import { TiersSheet } from './EditSheets'
 import { useAuth } from '../lib/auth'
 import { getPayConfig } from '../lib/rsvpApi'
 import { ticketMode } from '../lib/editRows'
+import ReserveDefault from './ReserveDefault'
+import { DEFAULT_SPOTS } from '../lib/reserveDefault'
 
-// The Tickets section of Create: the same editor the Edit event screen uses (EditTickets), so Link / Sell or Reserve / Prices, the
+// The Tickets section of Create: the same editor the Edit event screen uses (EditTickets), so Add Link / RSVP/Sell / Price Only, the
 // High Energy code, Reserve only (pay at the door) and the per-tier discounts look and work the same in both places.
 // Create's own state stays in CreateEvent (ticket_url, tiers, tix); nothing is saved here. The booking choices and Sell tickets are applied
 // right after the event is posted (lib/createTickets.js), because the event has no id until then. Sell tickets is admin-only, as in Edit:
@@ -16,7 +18,8 @@ export default function CreateTickets({ ticketUrl, setTicketUrl, tiers, setTiers
   const [cfg, setCfg] = useState(null)
   const [picked, setPicked] = useState(null)
   const [sheet, setSheet] = useState(false)
-  const stash = useRef('') // the link the flyer gave, kept while Sell or Reserve / Prices is picked, so going back to Link brings it back
+  const [done, setDone] = useState(false)   // OK tapped on the RSVP / Sell card
+  const stash = useRef('') // the link the flyer gave, kept while RSVP/Sell / Price Only is picked, so going back to Add Link brings it back
   useEffect(() => { if (isAdmin) getPayConfig().then(setCfg, () => setCfg({ payments: false })) }, [isAdmin])
 
   const url = String(ticketUrl ?? '').trim()
@@ -27,6 +30,17 @@ export default function CreateTickets({ ticketUrl, setTicketUrl, tiers, setTiers
     else if (k === 'ticket_url') setTicketUrl(v)
     else setTix(t => ({ ...t, [k]: v }))
   }
+  // No outside ticket link read from the flyer: the RSVP / Sell card. RSVP is the starting choice (a reservation, pay at the door, 30 spots:
+  // rsvp_enabled + reserve_pay_later on, Sell off). Seeded once and never over a choice the promoter already made.
+  const noLink = !url && !picked
+  const seeded = useRef(false)
+  useEffect(() => {
+    if (!noLink || seeded.current) return
+    seeded.current = true
+    setTix(t => (t.rsvp_enabled ? t : { ...t, rsvp_enabled: true, reserve_pay_later: true, rsvp_capacity: t.rsvp_capacity || DEFAULT_SPOTS }))
+  }, [noLink, setTix])
+  // Sell is admin-only (the server's sell action); everyone else sees it greyed with a tiny note.
+  const sellNote = !isAdmin ? 'Admin sets this up' : cfg && !cfg.payments ? 'Stripe keys not set' : ''
   const mode = ticketMode({ sell: sell.on, ticket_url: ticketUrl, picked, reserve: tix.rsvp_enabled === true })
 
   const pickMode = (m) => {
@@ -50,7 +64,8 @@ export default function CreateTickets({ ticketUrl, setTicketUrl, tiers, setTiers
 
   return (
     <div className="overflow-hidden rounded-[1.4rem] bg-white/[0.045] ring-1 ring-white/10" data-testid="create-tickets">
-      <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setSheet(true)} readLink={readLink} readTiers={readTiers} />
+      {noLink ? <ReserveDefault tiers={tiers} spots={tix.rsvp_capacity ?? ''} setSpots={v => set('rsvp_capacity', v)} sell={sell.on} setSell={v => sell.flip(v)} canSell={sell.ready && sell.cfg?.payments === true} sellNote={sellNote}
+        done={done} onOk={() => setDone(d => !d)} onTiers={() => setSheet(true)} onLink={() => pickMode('link')} /> : <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setSheet(true)} readLink={readLink} readTiers={readTiers} />}
       {sheet && (
         <FloatSheet label="Ticket tiers" onClose={() => setSheet(false)} testid="create-sheet-tiers">
           <TiersSheet form={{ tiers }} setForm={setForm} setTier={setTier} errors={errors} />

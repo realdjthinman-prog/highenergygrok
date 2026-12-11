@@ -54,7 +54,7 @@ for (const p of ['$5 off', '10% off', '$7.50 off']) { const q = parsePerk(p); as
 const f = { title: 'Night', event_date: '2026-12-12', start_time: '21:00', venue: 'Club', city: '', state: '', dates: [], entertainers: 'A\nB\nC', tiers: [{ name: 'VIP', price: 40 }, { name: 'Door', price: '' }], ticket_url: '', rsvp_enabled: true, rsvp_perk: '$5 off', description: '', status: 'cancelled' }
 assert.match(detailsSectionSummary(f), /Dec 12.*Club/)
 assert.equal(ticketsSectionSummary(f, { mode: 'prices' }), '2 tiers · $5 off')
-assert.equal(ticketsSectionSummary({ ...f, rsvp_enabled: false }, { mode: 'sell' }), 'Sell or Reserve · 2 tiers')
+assert.equal(ticketsSectionSummary({ ...f, rsvp_enabled: false }, { mode: 'sell' }), 'RSVP/Sell · 2 tiers')
 assert.equal(ticketMode({ reserve: true }), 'sell', 'booking on = Sell or Reserve')
 assert.equal(ticketMode({ reserve: true, picked: 'prices' }), 'prices')
 assert.equal(ticketMode({ reserve: true, ticket_url: 'https://x.co' }), 'link', 'a link wins')

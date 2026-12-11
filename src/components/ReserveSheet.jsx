@@ -10,6 +10,7 @@ import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { useSheetPresence } from '../lib/sheetPresence'
 import { TicketIcon, UserIcon, CloseIcon, CheckIcon, PlusIcon, CardIcon } from './Icons'
 import QrCode from './QrCode'
+import SoldOutChip from './SoldOutChip'
 
 const mine = (id) => `he-rsvp:${id}`
 
@@ -144,9 +145,9 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
                     const { name, price } = tierChip(t)
                     return (
                       <li key={t.key}>
-                        <button type="button" role="radio" aria-checked={on} onClick={() => { setTierKey(t.key); setError('') }} data-testid="reserve-tier"
-                          className={`flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border px-4 text-left transition-colors ${on ? 'border-primary bg-primary/15' : 'border-white/12 bg-white/5'}`}>
-                          <span className="min-w-0 break-words text-[15px] font-semibold text-white">{name || price}</span>
+                        <button type="button" role="radio" aria-checked={on} disabled={!!t.sold_out} onClick={() => { setTierKey(t.key); setError('') }} data-testid="reserve-tier"
+                          className={`flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border px-4 text-left transition-colors disabled:opacity-55 ${on ? 'border-primary bg-primary/15' : 'border-white/12 bg-white/5'}`}>
+                          <span className="flex min-w-0 items-center gap-2"><span className="break-words text-[15px] font-semibold text-white">{name || price}</span>{t.sold_out && <SoldOutChip />}</span>
                           <span className="flex shrink-0 items-center gap-2">
                             {name && price && <span className="text-[15px] font-bold tabular-nums tracking-tight text-primary">{price}</span>}
                             <span className={`flex h-5 w-5 items-center justify-center rounded-full border ${on ? 'border-primary bg-primary text-[#17120a]' : 'border-white/30'}`} aria-hidden="true">{on && <CheckIcon width="13" height="13" />}</span>

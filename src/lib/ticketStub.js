@@ -99,11 +99,12 @@ export function createStub() {
   const admitKeys = new Map()
   const h = {
     config: () => ({ payments: true, mode: 'test' }),
-    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: !jeans, payments: true, capacity: jeans ? null : 100, spots_left: jeans ? null : 37, tiers: TIERS }),
+    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: !jeans, payments: true, capacity: jeans ? null : 100, spots_left: jeans ? null : 37, tiers: q().get('tixSoldOut') ? TIERS.map((t, i) => (i === TIERS.length - 1 ? { ...t, sold_out: true } : t)) : TIERS }),
     book: ({ body }) => {
       const items = (body.items || []).filter(i => i.qty > 0)
       if (jeans && body.mode === 'pay') err(409, 'closed', 'Ticket sales are off for this event')   // what the engine does today when sell_tickets is off
       if (!items.length) err(400, 'validation', 'Pick at least one ticket')
+      if (q().get('tixSoldOut') === 'book') err(409, 'tier_sold_out', 'That ticket is sold out')
       const total = items.reduce((n, i) => n + (TIERS.find(t => t.id === i.tier_id)?.due_cents || 0) * i.qty, 0)
       return { ok: true, order_id: 'order-2', mode: body.mode, seats: [seats[seats.length - 1]], total_due_cents: total, checkout_url: null, ticket_path: seats[seats.length - 1].view_path }
     },

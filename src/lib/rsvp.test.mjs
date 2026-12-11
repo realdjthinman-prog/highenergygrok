@@ -201,3 +201,11 @@ assert.equal(reserveErrorText('unauthorized', 'Sign in first'), 'Sign in first')
   assert.equal(reserveErrorText('payments_off', 'Card payments are not set up yet'), 'Card payments are not set up yet')
 }
 console.log('rsvp paid-ticket tests passed')
+
+// --- the name a signed-in booking is sent under (no prompt) ---
+{
+  const { accountBookingName } = await import('./rsvp.js')
+  assert.equal(accountBookingName({ email: 'ada@example.com', user_metadata: { full_name: 'Ada L' } }), 'Ada L')
+  assert.equal(accountBookingName({ email: 'dj.thinman@example.com' }), 'dj.thinman', 'no name on the account: the part of the email before the @')
+  assert.equal(accountBookingName(null), '')
+}

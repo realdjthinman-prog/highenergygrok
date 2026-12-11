@@ -1,6 +1,8 @@
 // Import events from your Instagram / Facebook: one Vercel function for every /api/social-import/* action (Hobby allows 12
 // functions; the actions share one file like /api/social/*). Contract: docs/social-import/CONTRACT.md.
-//   POST /api/social-import/connect         creator   {provider: facebook|instagram} -> {url}; sets the CSRF cookie
+//   POST /api/social-import/connect         creator   {provider: facebook|instagram, purpose?: 'posting'} -> {url}; sets the CSRF cookie.
+//                                                     purpose 'posting' (admins, Facebook only) also asks for pages_manage_posts +
+//                                                     instagram_content_publish and returns to /admin/social (admin posting targets)
 //   GET  /api/social-import/callback        Meta      ?code&state -> 302 to META_IMPORT_RETURN_PATH?connected=n | ?error=code
 //   POST /api/social-import/disconnect      owner     {connection_id} -> revokes what Meta allows, deletes token + unused items
 //   POST /api/social-import/sync            owner     {connection_id?} -> sync now (at most once per 2 minutes per connection)
@@ -10,7 +12,8 @@
 //   POST /api/social-import/webhook         Meta      X-Hub-Signature-256 checked; queues + starts a sync of the Page
 //   GET  /api/social-import/tick            cron      Authorization: Bearer CRON_SECRET (vercel.json, daily on Hobby)
 //   POST /api/social-import/data-deletion   Meta      signed_request -> deletes that user's connections + items, {url, confirmation_code}
-//   POST /api/social-import/deauthorize     Meta      signed_request -> same deletion (app removed)
+//                                           GET/HEAD  200 check page for Meta's dashboard URL check (nothing is deleted)
+//   POST /api/social-import/deauthorize     Meta      signed_request -> same deletion (app removed); GET/HEAD 200 as above
 //   GET  /api/social-import/deletion-status ?code=    public HTML status page for a confirmation code
 // "creator" = signed-in Supabase user for whom he_can_create() is true (admin / approved promoter / venue); every RPC re-checks.
 // META_IMPORT_ENABLED unset = the feature is dark: connect / sync / draft / tick answer 503 import_disabled, the webhook
@@ -19,7 +22,7 @@ import { waitUntil } from '@vercel/functions'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { redact } from '../_lib/meta.js'
 import {
-  authorizeUrl, checkSignature, confirmationCode, csrfCookie, importEnv, newNonce, parseSignedRequest, readCookie, CSRF_COOKIE,
+  authorizeUrl, checkSignature, confirmationCode, csrfCookie, importEnv, newNonce, parseSignedRequest, readCookie, CSRF_COOKIE, POSTING_RETURN_PATH,
   safeEqual, sealToken, signState, verifyState, webhookTargets,
 } from '../_lib/socialImport.js'
 import { exchangeFacebook, exchangeInstagram, makeStore, revokeConnection, subscribePage, syncConnection } from '../_lib/socialImportSync.js'
@@ -152,28 +155,40 @@ const actions = {
     const provider = b.provider == null ? 'facebook' : String(b.provider)
     if (provider !== 'facebook' && provider !== 'instagram') throw new ApiError(400, 'validation', 'provider is facebook or instagram')
     if (provider === 'instagram' && !ctx.cfg.igLogin) throw new ApiError(400, 'provider_unavailable', 'Instagram Login is not set up; connect through Facebook')
+    const purpose = b.purpose == null || b.purpose === 'import' ? null : String(b.purpose)
+    if (purpose !== null && purpose !== 'posting') throw new ApiError(400, 'validation', 'purpose is import or posting')
+    if (purpose === 'posting') {
+      // Publish permissions are for the brand accounts admins post to; Instagram Login tokens cannot post through graph.facebook.com.
+      if (provider !== 'facebook') throw new ApiError(400, 'validation', 'Posting connects through Facebook (Pages and their linked Instagram accounts)')
+      const isAdmin = await makeRpc(bearer(req), ctx.fetch, true)('he_is_admin').catch(() => false)
+      if (isAdmin !== true) throw new ApiError(403, 'forbidden', 'Admins only')
+    }
     const nonce = newNonce()
-    const state = signState({ userId: user.id, provider, nonce, now: ctx.now() }, ctx.cfg.stateSecret)
-    const url = ctx.cfg.dryRun ? `${ctx.cfg.redirectUri}?code=DRYRUN&state=${encodeURIComponent(state)}` : authorizeUrl(ctx.cfg, { provider, state })
+    const state = signState({ userId: user.id, provider, nonce, now: ctx.now(), purpose }, ctx.cfg.stateSecret)
+    const url = ctx.cfg.dryRun ? `${ctx.cfg.redirectUri}?code=DRYRUN&state=${encodeURIComponent(state)}` : authorizeUrl(ctx.cfg, { provider, state, purpose })
     res.setHeader('set-cookie', csrfCookie(nonce))
-    return { url, provider, expires_in: 600, ...(ctx.cfg.dryRun ? { dry_run: true } : {}) }
+    return { url, provider, expires_in: 600, ...(purpose ? { purpose } : {}), ...(ctx.cfg.dryRun ? { dry_run: true } : {}) }
   },
 
   async callback(req, ctx, res) {
     method(req, 'GET')
-    const back = (q) => redirect(res, `${ctx.cfg.origin}${ctx.cfg.returnPath}?${new URLSearchParams(q)}`, csrfCookie(''))
+    let returnPath = ctx.cfg.returnPath
+    const back = (q) => redirect(res, `${ctx.cfg.origin}${returnPath}?${new URLSearchParams(q)}`, csrfCookie(''))
     if (!ctx.cfg.enabled) return back({ error: 'import_disabled' })
     if (!ctx.cfg.configured) return back({ error: 'meta_not_configured' })
     const q = new URL(req.url, 'http://local').searchParams
+    // a posting connect goes back to the posting page, also on errors (the state is signed, so this cannot be steered)
+    const peek = verifyState(q.get('state') || '', { secret: ctx.cfg.stateSecret, cookieNonce: readCookie(req, CSRF_COOKIE), now: ctx.now() })
+    if (peek.ok && peek.purpose === 'posting') returnPath = POSTING_RETURN_PATH
     if (q.get('error')) return back({ error: q.get('error') === 'access_denied' ? 'access_denied' : 'meta_error' })
-    const v = verifyState(q.get('state') || '', { secret: ctx.cfg.stateSecret, cookieNonce: readCookie(req, CSRF_COOKIE), now: ctx.now() })
+    const v = peek
     if (!v.ok) return back({ error: v.code })
     const code = q.get('code') || ''
     if (!code || code.length > 2000) return back({ error: 'no_code' })
     const svc = needSvc(ctx)
     let got
     try {
-      const opts = { fetch: ctx.fetch, dryRun: ctx.cfg.dryRun, seed: v.userId }
+      const opts = { fetch: ctx.fetch, dryRun: ctx.cfg.dryRun, seed: v.userId, posting: v.purpose === 'posting' }
       got = v.provider === 'instagram' ? await exchangeInstagram(code, ctx.cfg, opts) : await exchangeFacebook(code, ctx.cfg, opts)
     } catch (e) {
       ctx.log({ callback_failed: v.userId, error: redact(String(e?.message || e)).slice(0, 200) })
@@ -325,8 +340,8 @@ const actions = {
     return { synced: results.length, new: results.reduce((n, r) => n + (r.new || 0), 0), results: results.map(publicResult), ...(ctx.cfg.dryRun ? { dry_run: true } : {}) }
   },
 
-  async 'data-deletion'(req, ctx) { return deletion(req, ctx, 'data_deletion') },
-  async deauthorize(req, ctx) { return deletion(req, ctx, 'deauthorize') },
+  async 'data-deletion'(req, ctx, res) { return deletion(req, ctx, 'data_deletion', res) },
+  async deauthorize(req, ctx, res) { return deletion(req, ctx, 'deauthorize', res) },
 
   async 'deletion-status'(req, ctx, res) {
     method(req, 'GET')
@@ -344,7 +359,14 @@ const actions = {
   },
 }
 
-async function deletion(req, ctx, source) {
+// Meta checks the Data Deletion / Deauthorize callback URLs when they are saved in the dashboard; a GET / HEAD that answered 405
+// made it report "callback URL not valid". GET / HEAD now answer 200 (nothing is deleted); the real callback is the signed POST.
+async function deletion(req, ctx, source, res) {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    res.statusCode = 200; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store')
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: true, callback: source, method: 'POST signed_request' }))
+    return undefined
+  }
   method(req, 'POST')
   const form = await formBody(req)
   const data = parseSignedRequest(form?.signed_request, [ctx.cfg.appSecret, ctx.cfg.igAppSecret])

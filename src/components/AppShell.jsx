@@ -1,7 +1,7 @@
 import { NavLink, Link, useLocation } from 'react-router-dom'
 import { useEffect, useRef } from 'react'
 import { clearTicketKeys } from '../lib/ticketKeys'
-import { PlusIcon, UserIcon, CalendarCheckIcon } from './Icons'
+import { PlusIcon, UserIcon, CalendarCheckIcon, PencilIcon } from './Icons'
 import { supabase } from '../lib/supabase'
 import { savedStore } from '../lib/savedStore'
 import { followStore } from '../lib/follow'
@@ -16,6 +16,9 @@ import ShareHost from './share/ShareHost'
 import { SearchButton, SearchField } from './HeaderSearch'
 import { useEventSearch } from '../lib/eventSearch'
 import { PageTopControls } from './EventsTopControls'
+import { useCurrentEvent } from '../lib/currentEvent'
+import { useOwnedIds } from '../lib/ownedEvents'
+import { canManageEvent } from '../lib/eventPerms'
 
 // Menu rule: the bottom bar is the app (universal features), the top bar is personal.
 // Bottom: Events, the Event calendar (every event, public), My Tickets, Profile. Create Event is not in the main menu
@@ -30,9 +33,25 @@ const TABS = [
 
 // Personal, top-right: My calendar (saved events) for everyone, no count badge (undecided); + Create for people who can post (phones; desktop has the
 // labelled Create Event button in the same bar).
+// Desktop only: the events screen has no ☰ menu, so "Edit event" sits in the top bar as a pencil icon, only for the
+// event's creator or an admin, and only while one event is in view. Phones use the ☰ menu instead.
+function DesktopEditEvent() {
+  const { user, isAdmin } = useAuth()
+  const owned = useOwnedIds()
+  const { ev, openEdit } = useCurrentEvent()
+  if (!ev || !openEdit || !canManageEvent(ev, { userId: user?.id || null, isAdmin, owned })) return null
+  return (
+    <button type="button" onClick={() => openEdit(ev)} aria-label="Edit event" title="Edit event" data-testid="top-edit-event"
+      className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-md text-foreground md:flex">
+      <PencilIcon width="20" height="20" />
+    </button>
+  )
+}
+
 function PersonalActions({ canCreate }) {
   return (
     <div className="-mr-2 flex items-center md:mr-0">
+      <DesktopEditEvent />
       <NavLink to="/me/calendar" aria-label="My calendar" data-testid="top-my-calendar"
         className={({ isActive }) => `relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md ${isActive ? 'text-brand' : 'text-foreground'}`}>
         <CalendarCheckIcon width="22" height="22" />

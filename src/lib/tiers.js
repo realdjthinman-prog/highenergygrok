@@ -76,3 +76,52 @@ export function formatTier(t) {
   const price = tierPriceText(t)
   return name ? `${name} (${price})` : price
 }
+
+// Per-tier quantity, before and after privacy step 12 (12_tier_quantity_private.sql). After 12 the numbers live in the private column
+// events.ticket_tier_quantities ({ "<tier id>": n }), returned to the owner / admin by my_events() and edit_event's answer; the public
+// ticket_pricing_tiers no longer carries `quantity`. Before 12 they are still in ticket_pricing_tiers[i].quantity.
+// -> Map(tier id -> n), or null when the event has no private map (before 12, or not the owner).
+export function privateTierQuantities(ev) {
+  let q = ev?.ticket_tier_quantities
+  if (typeof q === 'string') { try { q = JSON.parse(q) } catch { q = null } }
+  if (!q || typeof q !== 'object' || Array.isArray(q)) return null
+  const m = new Map()
+  for (const [k, v] of Object.entries(q)) { const n = Number(v); if (Number.isFinite(n) && n > 0) m.set(k, n) }
+  return m
+}
+
+// The event's tiers as saved, with each tier's quantity filled from the private map when the event has one (else the tier's own).
+export function tiersWithQuantities(ev, tiers) {
+  const priv = privateTierQuantities(ev)
+  const list = Array.isArray(tiers) ? tiers : []
+  if (!priv) return list
+  return list.map((t, i) => {
+    const id = (typeof t?.id === 'string' && t.id.trim()) || `i${i + 1}`
+    return priv.has(id) ? { ...t, quantity: priv.get(id) } : t   // private value wins; otherwise the tier's own quantity (before 12)
+  })
+}
+
+// What Edit sends for the tiers. Same as cleanTiers, except a tier that HAD a quantity and whose field the owner cleared is sent with
+// `quantity: null` (the database clears the limit only for an explicit null; a missing key keeps the old number).
+// before = the tiers as they were when the form opened (tiersOf(ev)).
+export function tiersForSave(formTiers, before = []) {
+  const had = new Map()
+  ;(Array.isArray(before) ? before : []).forEach((t, i) => {
+    const q = Number(t?.quantity)
+    if (t?.quantity !== '' && t?.quantity !== null && t?.quantity !== undefined && Number.isFinite(q) && q > 0) had.set((typeof t.id === 'string' && t.id.trim()) || `i${i + 1}`, true)
+  })
+  const out = []
+  let pos = 0
+  for (const t of Array.isArray(formTiers) ? formTiers : []) {
+    if (!t || typeof t !== 'object') { pos++; continue }
+    const clean = cleanTiers([t])[0]
+    const rawPos = pos
+    pos++
+    if (!clean) continue
+    const id = (typeof t.id === 'string' && t.id.trim()) || `i${rawPos + 1}`
+    const blank = t.quantity === '' || t.quantity === null || t.quantity === undefined
+    if (blank && !('quantity' in clean) && had.has(id)) clean.quantity = null
+    out.push(clean)
+  }
+  return out
+}

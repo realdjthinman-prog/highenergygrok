@@ -1,5 +1,5 @@
 import { formInstants } from './tz.js'
-import { cleanTiers, withTierIds, TIER_NOTES_MAX, TIER_MAX } from './tiers.js'
+import { cleanTiers, tiersForSave, tiersWithQuantities, withTierIds, TIER_NOTES_MAX, TIER_MAX } from './tiers.js'
 import { parseNames } from './lineup.js'
 import { externalUrl } from './url.js'
 import { dateParts } from './eventTime.js'
@@ -152,7 +152,7 @@ const namesKey = (list) => list.map(n => n.toLowerCase().replace(/[^a-z0-9]+/g, 
 export function tiersOf(ev) {
   let t = ev?.ticket_pricing_tiers
   if (typeof t === 'string') { try { t = JSON.parse(t) } catch { t = [] } }
-  return cleanTiers(t)
+  return tiersWithQuantities(ev, cleanTiers(t))
 }
 // One editable tier row. id / currency ride along unchanged so an untouched list saves as it was; notes = the "fine print".
 const tierRow = (t) => ({ ...(t.id ? { id: t.id } : {}), name: t.name || '', price: t.price ?? '', ...(t.currency ? { currency: t.currency } : {}), notes: t.notes || '', quantity: t.quantity ?? '', ...(t.discount != null && t.discount !== '' ? { discount: t.discount } : {}), ...(t.max_per_person != null && t.max_per_person !== '' ? { max_per_person: t.max_per_person } : {}) })
@@ -223,7 +223,11 @@ export function validateEventForm(rawForm) {
   if (tierRows.length > TIER_MAX) e.tiers = `Up to ${TIER_MAX} tiers`
   for (const t of e.tiers ? [] : tierRows) {
     const named = String(t?.name ?? '').trim() !== ''
-    if (!named && (t?._new || String(t?.notes ?? '').trim()) && (String(t?.price ?? '').trim() !== '' || String(t?.notes ?? '').trim())) { e.tiers = 'Give each tier a name'; break }
+    // A tier with a price and no name is a door price the flyer printed (e.g. "$5 AT THE DOOR"): it is valid, whether or not it has fine print.
+    // Only a tier the owner added in this session ("+ Tier") and left without a name, or fine print with neither name nor price, asks for a name.
+    const hasPrice = String(t?.price ?? '').trim() !== ''
+    if (!named && !hasPrice && (t?._new || String(t?.notes ?? '').trim())) { e.tiers = 'Give each tier a name'; break }
+    if (!named && hasPrice && t?._new) { e.tiers = 'Give each tier a name'; break }
     if (String(t?.name ?? '').trim().length > 200) { e.tiers = 'A tier name can be up to 200 characters'; break }
     if (String(t?.notes ?? '').trim().length > TIER_NOTES_MAX) { e.tiers = `Fine print can be up to ${TIER_NOTES_MAX} characters`; break }
     const p = t?.price
@@ -241,7 +245,7 @@ export function validateEventForm(rawForm) {
 // in the event's timezone (lib/tz.js); a cleared start time sends null for both.
 export function editRequest(ev, form, people = {}, opts = {}) {
   const patch = editPatch(ev, form)
-  const after = cleanTiers(form.tiers), before = tiersOf(ev)
+  const after = tiersForSave(form.tiers, tiersOf(ev)), before = tiersOf(ev)
   // a changed list: every tier gets an id (kept from then on), so a reservation keeps pointing at the same tier after a reorder
   if (JSON.stringify(after) !== JSON.stringify(before)) patch.ticket_pricing_tiers = withTierIds(after, opts.rand)
   const was = currentLineup(ev, people)
@@ -278,6 +282,8 @@ export function analysedValues(ev) {
 export function applySaved(ev, row, patch, lineup) {
   const next = { ...ev }
   for (const k of Object.keys(patch || {})) next[k] = row && k in row ? row[k] : patch[k]
+  // privacy step 12: the saved row carries the private per-tier quantities; keep them so Edit shows the numbers again
+  if (row && typeof row === 'object' && 'ticket_tier_quantities' in row) next.ticket_tier_quantities = row.ticket_tier_quantities
   if (lineup?.entertainers) next.performers = lineup.entertainers.map(name => ({ name }))
   if (lineup?.promoters) { next.organizers = lineup.promoters; next.promoter = lineup.promoters[0] ?? null }
   return next

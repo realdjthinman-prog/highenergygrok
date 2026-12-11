@@ -195,10 +195,10 @@ export default function TicketsBody({ form, set, errors, mode, onMode, sell, mar
   const paste = async () => { try { const x = await navigator.clipboard.readText(); if (x) set('ticket_url', x.trim()) } catch { /* no permission */ } }
   const noLinkRead = !readLink
   const options = [
-    { id: 'link', icon: LinkIcon, label: 'Link' },
+    { id: 'link', icon: LinkIcon, label: 'Add Link' },
     // Sell or Reserve: every owner (creators set tiers, discounts and pay-later); the card-checkout switch inside it is admin-only.
-    { id: 'sell', icon: SellReserveIcon, label: 'Sell or Reserve', suggested: noLinkRead, busy: sell.busy },
-    { id: 'prices', icon: TagIcon, label: 'Prices', suggested: noLinkRead },
+    { id: 'sell', icon: SellReserveIcon, label: 'RSVP/Sell', suggested: noLinkRead, busy: sell.busy },
+    { id: 'prices', icon: TagIcon, label: 'Price Only', suggested: noLinkRead },
   ]
   const hasTiers = cleanTiers(form.tiers).length > 0
   return (

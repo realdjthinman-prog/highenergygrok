@@ -1,3 +1,4 @@
+import { fullErrorText } from './tierStock.js'
 import { classifyTicketHref } from './ticketLink.js'
 import { priceOf, TIER_NOTES_MAX } from './tiers.js'
 
@@ -57,7 +58,10 @@ export const capacityLine = (cap, guests) => (cap ? `${guests} of ${cap} spots t
 
 // Error -> text for the guest. The API's own message is already plain; the rest are network / server problems.
 export function reserveErrorText(code, message) {
-  if (['validation', 'conflict', 'closed', 'full', 'not_found', 'unauthorized', 'rate_limited', 'payments_off', 'stripe_error'].includes(code) && message) return message
+  if (code === 'tier_sold_out') return 'That ticket just sold out. Pick another.'
+  // the server's "Only N spots left" / "This event is full": buyers never see a spots count (user, 2026-12-10)
+  if (code === 'full') return fullErrorText(message)
+  if (['validation', 'conflict', 'closed', 'not_found', 'unauthorized', 'rate_limited', 'payments_off', 'stripe_error'].includes(code) && message) return message
   return 'Could not reserve right now. Please try again.'
 }
 
@@ -69,6 +73,14 @@ export const validatePerk = (v) => (String(v ?? '').trim().length > PERK_MAX ? `
 
 // What to put in the reserve form from the signed-in account: the name only when the account has a real one (full_name / name in
 // user_metadata; never the email), and the account email.
+// The name a SIGNED-IN reservation is booked under, with no prompt: the account's own name, else the part of its email before the @.
+// (The database needs a non-empty name. accountPrefill stays as it is for the old form, which leaves the field empty.)
+export function accountBookingName(user) {
+  const own = accountPrefill(user).name
+  if (own) return own
+  const local = String(user?.email || '').trim().split('@')[0].trim()
+  return local ? local.slice(0, 120) : ''
+}
 export function accountPrefill(user) {
   const meta = user?.user_metadata || {}
   const name = String(meta.full_name || meta.name || '').trim()

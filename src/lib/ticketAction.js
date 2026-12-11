@@ -34,3 +34,4 @@ export function ticketAction(ev, siteOrigin = '') {
   const faces = pillFaces({ rsvp, perk, label })
   return { show, label, mode, codeChip, tiers, link, rsvp, rsvpPath: rsvp ? reservePath(ev.id) : '', pillText, priceFace: faces.price, dealFace: faces.deal, canFlip: faces.canFlip }
 }
+

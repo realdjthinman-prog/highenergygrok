@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { BuildingIcon, CalendarIcon, CheckIcon, CloseIcon, FilterIcon, FlagIcon, ImageIcon, MapPinIcon, MusicIcon, NoteIcon, PencilIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
+import { CalendarIcon, CloseIcon, FilterIcon, FlagIcon, ImageIcon, MapPinIcon, MusicIcon, NoteIcon, PencilIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
 import TicketsBody, { useSellTickets } from './EditTickets'
+import ReserveDefault from './ReserveDefault'
+import { DEFAULT_SPOTS } from '../lib/reserveDefault'
 import FloatSheet from './FloatSheet'
-import { Row, Section, SheetHead } from './EditUi'
+import { InlineContext, Row, Section, SheetHead } from './EditUi'
+import FloatingActions from './FloatingActions'
+import { FlyerSays, TableReservations } from './TicketsNotes'
 import { DescriptionSheet, DetailsSheet, LineupSheet, PromoterSheet, StatusSheet, TiersSheet, TitleSheet, VenueSheet, WhenSheet } from './EditSheets'
-import { detailsSectionSummary, entertainmentSummary, firstProblemRow, moreSummary, rowsWithProblems, summaries, ticketMode, ticketsSectionSummary } from '../lib/editRows'
-import { accuracyOf, openSections, sectionMarked } from '../lib/editAccuracy'
+import { entertainmentSummary, firstProblemRow, moreSummary, rowsWithProblems, summaries, ticketMode, ticketsSectionSummary } from '../lib/editRows'
+import { SECTION_OF_ROW, accuracyOf, openSections, sectionMarked } from '../lib/editAccuracy'
+import { sectionStartsOpen } from '../lib/formSections'
 import { namesFromText } from '../lib/myEvents'
+import { hasTierQuantities, loadEditTierQuantities } from '../lib/editTierQuantities'
 import { buildLineupMap } from '../lib/lineup'
 import { statusSummaryWithVisibility } from '../lib/eventVisibility'
 import { calmTitle, eventTitle } from '../lib/text'
@@ -29,8 +35,8 @@ async function loadPeople(eventId) {
   } catch { return {} }
 }
 
-// The app-like editor for every owner / admin edit of an event. A flyer header, then four accordion sections (Details, Tickets,
-// Entertainment, More). A section whose fields were read with high accuracy starts collapsed and shows one line; one with a doubtful field
+// The app-like editor for every owner / admin edit of an event. A flyer header, then the same six accordion sections as Create, in the same order (Title, Date & time,
+// Venue, Lineup, Tickets, Details); the short ones (title, date & time, venue) are typed straight into their section. A section whose fields were read with high accuracy starts collapsed and shows one line; one with a doubtful field
 // starts open with a subtle amber dot on exactly the rows to check (see lib/editAccuracy.js). A row opens a focused sheet that floats over
 // the screen with just that field's controls. Same fields as before, pre-filled from what is saved, the analysed value beside any field
 // that has since been changed, a clear "No start time". The form state lives here, so a closed sheet loses nothing.
@@ -41,12 +47,26 @@ async function loadPeople(eventId) {
 // saved. Reservations (rsvp_enabled / rsvp_capacity / rsvp_perk) are independent of it. Sell here is ADMINS ONLY, saved at once on its own
 // (not part of edit_event, which owners use), disabled when the Stripe keys are not set on the server.
 
+// Short fields typed straight into their section (title, date & time, venue): the sheet's own controls, without the sheet.
+const INLINE = new Set(['title', 'when', 'venue'])
+const Inline = ({ children, hint }) => (
+  <InlineContext.Provider value><div className="px-3.5 py-3">{children}{hint ? <p className="mt-2 px-1 text-xs text-amber-300/80">{hint}</p> : null}</div></InlineContext.Provider>
+)
+
 // extras: more rows the screen that hosts the editor adds ([{ id, icon, label, value, render() }]): Flyers and Guests on the event page.
 export default function EventEditForm({ ev, onSaved, onCancel, onPatched, extras }) {
   const [people, setPeople] = useState(null)
+  // The per-tier quantities, loaded the same way from every entry point (the feed / ☰ row is public and has none after step 12).
+  const [qtyEv, setQtyEv] = useState(() => (hasTierQuantities(ev) ? ev : null))
   useEffect(() => { let live = true; loadPeople(ev.id).then(p => { if (live) setPeople(p) }); return () => { live = false } }, [ev.id])
-  if (people === null) return <p className="p-4 text-sm text-gray-400" role="status">Loading…</p>
-  return <Form ev={ev} people={people} onSaved={onSaved} onCancel={onCancel} onPatched={onPatched} extras={extras} />
+  useEffect(() => {
+    if (hasTierQuantities(ev)) { setQtyEv(ev); return }
+    let live = true
+    loadEditTierQuantities(ev).then(e => { if (live) setQtyEv(e) }, () => { if (live) setQtyEv(ev) })
+    return () => { live = false }
+  }, [ev])
+  if (people === null || qtyEv === null || qtyEv.id !== ev.id) return <p className="p-4 text-sm text-gray-400" role="status">Loading…</p>
+  return <Form ev={qtyEv} people={people} onSaved={onSaved} onCancel={onCancel} onPatched={onPatched} extras={extras} />
 }
 
 export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) {
@@ -61,8 +81,8 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   const [openRow, setOpenRow] = useState(null)
   const [confirmClose, setConfirmClose] = useState(false)
   const [reviewed, setReviewed] = useState(() => new Set())   // rows the person has opened since: their amber mark goes away
-  // Tickets starts open when the event has no outside ticket link (so the way tickets are sold is easy to find), or when a field in it is marked.
-  const [open, setOpen] = useState(() => { const o = openSections({ marks: accuracy.marks }); return String(ev.ticket_url ?? '').trim() ? o : { ...o, tickets: true } })
+  // The same sections start open as on Create (Lineup and Tickets); any other one opens when a field in it is marked.
+  const [open, setOpen] = useState(() => { const o = openSections({ marks: accuracy.marks }); return { ...o, lineup: o.lineup || sectionStartsOpen('lineup'), tickets: o.tickets || sectionStartsOpen('tickets') } })
   const [picked, setPicked] = useState(null)
   const sell = useSellTickets(ev, (v) => {
     // Sell tickets on opens booking (database trigger 09_sell_opens_booking does the same on save): show it in the form now, so the
@@ -86,6 +106,27 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   const bad = useMemo(() => rowsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {}), [errors, reasonErr])
   const marks = useMemo(() => Object.fromEntries(Object.entries(accuracy.marks).filter(([r]) => !reviewed.has(r))), [accuracy, reviewed])
   const mode = ticketMode({ sell: sell.on, ticket_url: form.ticket_url, picked, reserve: form.rsvp_enabled === true })
+  // Tickets with NO outside ticket link: the same RSVP / Sell card as Create (ReserveDefault). The tiles start on the event's own state:
+  // Sell when card checkout is on; RSVP when reservations are on with "Reserve, pay on use"; RSVP with 30 spots when neither is on
+  // (e.g. an older event with rsvp_enabled but no pay-at-door reserve). The card only changes the form; the check button saves it
+  // through edit_event (rsvp_enabled, reserve_pay_later, rsvp_capacity). Sell tickets itself stays the admin-only sell call.
+  const [cardDone, setCardDone] = useState(false)
+  const [cardChoice, setCardChoice] = useState(null)   // 'rsvp' | 'sell' once a tile is tapped
+  const [cardSpots, setCardSpots] = useState(null)
+  const cardLink = !!String(form.ticket_url ?? '').trim() || picked === 'link' || picked === 'prices'
+  const reserveOn = form.rsvp_enabled === true && form.reserve_pay_later === true
+  const cardSell = cardChoice ? cardChoice === 'sell' : sell.on
+  const cardSpotsValue = cardSpots ?? (reserveOn || sell.on ? (form.rsvp_capacity ?? '') : (form.rsvp_capacity || DEFAULT_SPOTS))
+  const sellNote = !sell.isAdmin ? 'Admin sets this up' : sell.cfg && !sell.cfg.payments ? 'Stripe keys not set' : ''
+  const applyCard = (wantSell, spots) => {
+    if (wantSell) {
+      if (sell.isAdmin && sell.cfg?.payments && !sell.on) sell.flip(true)
+      if (!form.rsvp_enabled) set('rsvp_enabled', true)
+      return
+    }
+    if (sell.on && sell.isAdmin) sell.flip(false)
+    setForm(f => ({ ...f, rsvp_enabled: true, reserve_pay_later: true, rsvp_capacity: spots }))
+  }
   // Three ways (tix-01): Link (outside site, no reservations) / Sell or Reserve (booking here: rsvp_enabled on, tiers + per-tier discount,
   // "Reserve · pay on use"; admins also get the card-checkout switch) / Prices (display only, "from $XX"). Link and Sell or Reserve never
   // coexist: Sell or Reserve clears the outside link (saved with the check); Link or Prices turn booking off. Sell tickets itself is saved
@@ -114,7 +155,8 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
       setError(noReason ? `Say why the event is ${form.status}.` : 'Fix the highlighted fields first.')
       const rows = rowsWithProblems(problems, noReason ? { status_reason: 'Say why' } : {})
       setOpen(o => { const n = openSections({ problems: rows }); return Object.fromEntries(Object.keys(o).map(k => [k, o[k] || n[k]])) })
-      setOpenRow(firstProblemRow(rows))
+      const first1 = firstProblemRow(rows)
+      setOpenRow(sheets[first1] && !INLINE.has(first1) ? first1 : null)
       return
     }
     setReasonErr(false)
@@ -142,7 +184,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   const row = (id, icon, label, value, extra = {}) => (
     <Row key={id} testid={`row-${id}`} icon={icon} label={label} value={value} muted={/^(Not set|None listed|Off)$/.test(value)} problem={bad.has(id)} check={!!marks[id]} hint={hintFor(id)} onClick={() => setOpenRow(id)} {...extra} />
   )
-  const secBad = (id) => [...bad].some(r => (id === 'more' ? !['title', 'when', 'venue', 'promoter', 'lineup', 'tiers', 'link', 'rsvp', 'sell'].includes(r) : openSections({ problems: new Set([r]) })[id]))
+  const secBad = (id) => [...bad].some(r => (SECTION_OF_ROW[r] || 'details') === id)
   const djs = namesFromText(form.entertainers)
 
   const sheets = {
@@ -161,7 +203,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
 
   return (
     <form onSubmit={save} className="relative px-3 pb-24 pt-3" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-form" noValidate>
-      {/* header: the flyer and the title (rename it in Details), close */}
+      {/* header: the flyer and the title (rename it in Title), close */}
       <div className="flex items-center gap-3.5 px-1 pb-4 pt-1">
         {thumb ? <img src={thumb} alt="" className="h-[88px] w-[66px] shrink-0 rounded-xl object-cover ring-1 ring-white/15" /> : <span className="flex h-[88px] w-[66px] shrink-0 items-center justify-center rounded-xl bg-white/10 text-brand"><ImageIcon width="24" height="24" /></span>}
         <div className="min-w-0 flex-1">
@@ -172,18 +214,19 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
       </div>
 
       <div className="space-y-3">
-        <Section id="details" icon={BuildingIcon} title="Details" summary={detailsSectionSummary(form)} open={!!open.details} onToggle={() => toggle('details')} marked={sectionMarked(marks, 'details')} problem={secBad('details')}>
-          {row('title', PencilIcon, 'Name', sum.title)}
-          {row('when', CalendarIcon, 'Date & time', sum.when)}
-          {row('venue', MapPinIcon, 'Venue', sum.venue)}
-          {row('promoter', UsersIcon, 'Promoter', namesFromText(form.promoters).join(', ') || 'Not set')}
+        {/* The same six sections, in the same order, as Create. Short fields are typed straight into the section; longer ones keep their sheet. */}
+        <Section id="title" icon={PencilIcon} title="Title" summary={sum.title} open={!!open.title} onToggle={() => toggle('title')} marked={sectionMarked(marks, 'title')} problem={secBad('title')}>
+          <Inline>{sheets.title}</Inline>
+        </Section>
+        <Section id="when" icon={CalendarIcon} title="Date & time" summary={sum.when} open={!!open.when} onToggle={() => toggle('when')} marked={sectionMarked(marks, 'when')} problem={secBad('when')}>
+          <Inline hint={hintFor('when')}>{sheets.when}</Inline>
+        </Section>
+        <Section id="venue" icon={MapPinIcon} title="Venue" summary={sum.venue} open={!!open.venue} onToggle={() => toggle('venue')} marked={sectionMarked(marks, 'venue')} problem={secBad('venue')}>
+          <Inline>{sheets.venue}</Inline>
         </Section>
 
-        <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets')}>
-          <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setOpenRow('tiers')} readLink={!!ev.ticket_url} analysed={analysed} readTiers={Array.isArray(ev.primary_extracted?.ai?.ticket_pricing_tiers) && ev.primary_extracted.ai.ticket_pricing_tiers.length > 0} />
-        </Section>
-
-        <Section id="entertainment" icon={MusicIcon} title="Entertainment" summary={entertainmentSummary(form)} open={!!open.entertainment} onToggle={() => toggle('entertainment')} marked={sectionMarked(marks, 'entertainment')} problem={secBad('entertainment')}>
+        <Section id="lineup" icon={MusicIcon} title="Lineup" summary={entertainmentSummary(form)} open={!!open.lineup} onToggle={() => toggle('lineup')} marked={sectionMarked(marks, 'lineup')} problem={secBad('lineup')}>
+          {row('promoter', UsersIcon, 'Main promoter', namesFromText(form.promoters).join(', ') || 'Not set')}
           {row('lineup', MusicIcon, 'Lineup', djs.length ? `${djs.length} on the lineup` : 'Not set')}
           {djs.length > 0 && (
             <ul className="flex flex-wrap gap-2 px-3.5 py-3" aria-label="Lineup">
@@ -193,7 +236,18 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
           )}
         </Section>
 
-        <Section id="more" icon={FilterIcon} title="More" summary={moreSummary(form)} open={!!open.more} onToggle={() => toggle('more')} problem={secBad('more')}>
+        <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets')}>
+          {String(ev.ticket_price_raw ?? '').trim() && <div className="px-3.5 py-3"><FlyerSays value={ev.ticket_price_raw} /></div>}
+          {!cardLink ? (
+            <ReserveDefault tiers={form.tiers} spots={cardSpotsValue} setSpots={v => setCardSpots(v)} sell={cardSell} setSell={v => setCardChoice(v ? 'sell' : 'rsvp')}
+              canSell={sell.ready && sell.cfg?.payments === true} sellNote={sellNote} done={cardDone}
+              onOk={() => { if (!cardDone) applyCard(cardSell, cardSpotsValue); setCardDone(d => !d) }}
+              onTiers={() => setOpenRow('tiers')} onLink={() => pickMode('link')} />
+          ) : <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setOpenRow('tiers')} readLink={!!ev.ticket_url} analysed={analysed} readTiers={Array.isArray(ev.primary_extracted?.ai?.ticket_pricing_tiers) && ev.primary_extracted.ai.ticket_pricing_tiers.length > 0} />}
+          {ev.table_reservation_info && (ev.table_reservation_info.text || ev.table_reservation_info.contact || ev.table_reservation_info.url) && <div className="px-3.5 py-3"><TableReservations info={ev.table_reservation_info} /></div>}
+        </Section>
+
+        <Section id="details" icon={FilterIcon} title="Details" summary={moreSummary(form)} open={!!open.details} onToggle={() => toggle('details')} problem={secBad('details')}>
           {row('description', NoteIcon, 'Description', sum.description)}
           {row('details', FilterIcon, 'Age, dress, category', sum.details)}
           {row('status', FlagIcon, 'Status', statusSummaryWithVisibility(statusLabel, ev), { muted: false })}
@@ -203,15 +257,8 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
 
       {error && <p className="mt-3 px-2 text-sm text-red-400" role="alert">{error}</p>}
 
-      {/* the only save: a round check, shown once something changed */}
-      {dirty && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] mx-auto flex max-w-md justify-end px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-          <button type="submit" disabled={busy} aria-label="Save changes" data-testid="edit-save"
-            className="pointer-events-auto flex h-16 w-16 animate-sheet-in items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_10px_30px_rgb(0_0_0/0.55),0_0_0_1px_rgb(255_255_255/0.25)_inset] disabled:opacity-70">
-            {busy ? <span className="inline-block h-6 w-6 animate-spin rounded-full border-[3px] border-black/20 border-t-black" aria-label="Saving" /> : <CheckIcon width="30" height="30" />}
-          </button>
-        </div>
-      )}
+      {/* the only save: the round check, shown once something changed (the same button, same place as Create's) */}
+      {dirty && <FloatingActions type="submit" busy={busy} label="Save changes" testid="edit-save" />}
 
       {openRow && (sheets[openRow] || extra(openRow)) && (
         <FloatSheet label={extra(openRow)?.label || openRow} onClose={closeSheet} testid={`edit-sheet-${openRow}`}>
