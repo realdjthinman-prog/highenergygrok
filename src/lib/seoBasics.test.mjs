@@ -93,7 +93,12 @@ const calls = []
 globalThis.fetch = async (url, init) => {
   const u = String(url); calls.push(u)
   if (u.includes('slug=eq.22nd-annual')) return new Response(JSON.stringify([{ id: 'eefd64e3-8222-4b97-b7d4-db95bd53ad08' }]), { status: 200 })
+  if (u.includes('/rpc/resolve_legacy_event_id')) {
+    const legacy = JSON.parse(init.body).p_legacy_id
+    return new Response(JSON.stringify(legacy === '4a00f584-1f4e-4f49-a3bd-ea5b743ea769' ? 'eccc7f75-b621-4c88-8459-018da262defa' : null), { status: 200 })
+  }
   if (u.includes('/rpc/resolve_event_id')) return new Response(JSON.stringify(JSON.parse(init.body).p_id), { status: 200 })
+  if (u.includes('/rest/v1/events?id=eq.') && !u.includes('id=eq.' + ev.id)) return new Response('[]', { status: 200 })
   if (u.includes('/rest/v1/events?select=') || u.includes('/rest/v1/events?id=eq.')) return new Response(JSON.stringify([ev]), { status: 200 })
   return new Response('[]', { status: 200 })
 }
@@ -102,6 +107,10 @@ const G = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.ht
 let r = await middleware(req('/events/22nd-annual-african-cultural-picnic-2023-07-04'))
 assert.equal(r.status, 301); assert.equal(r.headers.get('location'), 'https://highenergy.app/e/eefd64e3-8222-4b97-b7d4-db95bd53ad08', 'old event links redirect for everyone')
 r = await middleware(req('/events/no-such-event', G)); assert.equal(r.status, 404)
+r = await middleware(req('/events/4a00f584-1f4e-4f49-a3bd-ea5b743ea769', G))
+assert.equal(r.status, 301); assert.equal(r.headers.get('location'), 'https://highenergy.app/e/eccc7f75-b621-4c88-8459-018da262defa', 'old-site uuid links redirect through resolve_legacy_event_id')
+r = await middleware(req('/events/11111111-2222-3333-4444-555555555555', G)); assert.equal(r.status, 404, 'unknown old-site uuid is a 404')
+assert.ok(calls.every(u => !/legacy_id=eq/.test(u)), 'never filters on the private legacy_id column')
 r = await middleware(req('/about')); assert.equal(r.status, 301); assert.equal(r.headers.get('location'), 'https://highenergy.app/')
 r = await middleware(req('/users/abc', G)); assert.equal(r.status, 410)
 r = await middleware(req('/some/unknown/page', G)); assert.equal(r.status, 404, 'unknown paths are a real 404 for crawlers')

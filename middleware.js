@@ -221,6 +221,22 @@ function passThrough(url) {
   return next({ headers: { link: `<${canonicalUrl(url.pathname)}>; rel="canonical"` } })
 }
 
+// public.resolve_legacy_event_id(text) -> event id or null. Fails soft (null).
+async function resolveLegacyId(legacy, fetchImpl = fetch) {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 2500)
+  try {
+    const res = await fetchImpl(`${SUPABASE_URL}/rest/v1/rpc/resolve_legacy_event_id`, {
+      method: 'POST', signal: ctl.signal,
+      headers: anonHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ p_legacy_id: legacy }),
+    })
+    if (!res.ok) return null
+    const id = await res.json()
+    return typeof id === 'string' && UUID.test(id) ? id : null
+  } catch { return null } finally { clearTimeout(timer) }
+}
+
 // Old-site /events/<slug> -> the event's id: by slug, then (uuid-shaped) by id. Fails soft (null).
 export async function findEventIdBySlug(slug, fetchImpl = fetch) {
   const bySlug = await restGet(`events?slug=eq.${encodeURIComponent(slug)}&select=id&limit=1`, { fetchImpl, timeout: 2500 })
@@ -228,9 +244,10 @@ export async function findEventIdBySlug(slug, fetchImpl = fetch) {
   if (UUID.test(slug)) {
     const byId = await restGet(`events?id=eq.${slug}&select=id&limit=1`, { fetchImpl, timeout: 2500 })
     if (Array.isArray(byId) && byId[0]?.id) return byId[0].id
-    // old-site uuid; legacy_id may not be readable with the public key (then this simply finds nothing)
-    const byLegacy = await restGet(`events?legacy_id=eq.${slug}&select=id&limit=1`, { fetchImpl, timeout: 2500 })
-    if (Array.isArray(byLegacy) && byLegacy[0]?.id) return byLegacy[0].id
+    // old-site uuid. legacy_id is private since the data lockdown, so ask public.resolve_legacy_event_id(text): it returns
+    // only the id, and only for an event the public can see.
+    const byLegacy = await resolveLegacyId(slug, fetchImpl)
+    if (byLegacy) return byLegacy
   }
   return null
 }
