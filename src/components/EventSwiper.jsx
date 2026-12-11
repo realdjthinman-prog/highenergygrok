@@ -439,7 +439,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         {/* The full-screen card: exactly the scroller's height (under the heading row on phones), so nothing scrolls inside it. */}
-        <div className="flex h-full flex-col pb-1 pt-10 sm:pb-2 sm:pt-0" data-testid="card-scroll-content">
+        <div className="flex h-full flex-col pb-1 pt-7 sm:pb-2 sm:pt-0" data-testid="card-scroll-content">
           {/* Desktop-only earlier/later chevrons (hidden on phones so the card keeps the whole height). */}
           <div className="mx-auto hidden w-full max-w-xl shrink-0 items-center justify-end gap-2 px-4 pb-3 sm:flex">
             <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>

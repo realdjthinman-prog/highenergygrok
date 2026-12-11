@@ -1,10 +1,12 @@
 import { memo, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { eventStatus, minPriceLabel, cardDateLine, proximityTone, dateLines } from '../lib/eventTime'
 import { directionsUrl } from '../lib/maps'
 import { rememberFlyerSize } from '../lib/flyerRatio'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
-import { entertainersOf } from '../lib/follow'
+import { entertainersOf, useFollows } from '../lib/follow'
+import { promoterPath } from '../lib/pageUrls'
 import { useFlyerAccent } from '../lib/useAccent'
 import FlyerMotion from './FlyerMotion'
 import SeriesNav, { useSeriesOccurrence } from './SeriesNav'
@@ -13,7 +15,7 @@ import { recurrenceLabel } from '../lib/recurrence'
 import { organizersOf } from '../lib/organizer'
 import { normalizeName } from '../lib/entertainers'
 import VerifiedMark from './VerifiedMark'
-import { MapPinIcon, CalendarIcon, MoreIcon } from './Icons'
+import { MapPinIcon, CalendarIcon, MoreIcon, PlusIcon, CheckIcon } from './Icons'
 import EventMoreSheet from './EventMoreSheet'
 import CardActionsStatic from './CardActionsStatic'
 import { isOwnEvent } from '../lib/eventPerms'
@@ -90,9 +92,23 @@ function EventSlide({
     // Decode now, off the main thread, so the first paint of a neighbour card during a swipe does not pay for it.
     if (eager && typeof el.decode === 'function') el.decode().catch(() => {})
     const w = el.naturalWidth, h = el.naturalHeight
-    if (w > 0 && h > 0) rememberFlyerSize(ev.flyer_url, w, h) // the viewer and the share images still use the remembered ratio
+    if (w > 0 && h > 0) { rememberFlyerSize(ev.flyer_url, w, h); setNatRatio(r => (r && Math.abs(r - w / h) < 0.002 ? r : w / h)) } // the viewer and the share images still use the remembered ratio
   }
   const [broken, setBroken] = useState(false)
+  // Phones: the flyer box takes the picture's own aspect ratio, capped by the space left above the details, so the details sit
+  // right under the visible flyer and any leftover height falls below the details (user, 2026-12-11). Ratio from the stored
+  // flyer size, corrected from the loaded image.
+  const [natRatio, setNatRatio] = useState(() => (ev.flyer_width > 0 && ev.flyer_height > 0 ? ev.flyer_width / ev.flyer_height : null))
+  const flyerBoxRef = useRef(null)
+  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 767px)').matches)
+  useEffect(() => {
+    const mq = window.matchMedia?.('(max-width: 767px)')
+    if (!mq) return undefined
+    const on = () => setPhone(mq.matches)
+    mq.addEventListener?.('change', on)
+    return () => mq.removeEventListener?.('change', on)
+  }, [])
+  const sized = phone && !!natRatio && !!src && !broken
   const [moreOpen, setMoreOpen] = useState(false)
   // A drag that starts on the flyer is a scroll, not a tap: don't open full screen.
   const flyerPress = useRef(null)
@@ -140,7 +156,9 @@ function EventSlide({
           if (flyerPress.current?.moved) return
           ev.flyer_url && onOpenFlyer(ev, e.currentTarget.querySelector('img')?.currentSrc || '')
         }}
-        className="no-press flyer-hit relative mx-auto block min-h-[40%] w-full flex-1 cursor-zoom-in overflow-hidden rounded-xl"
+        ref={flyerBoxRef}
+        style={sized ? { aspectRatio: String(natRatio) } : undefined}
+        className={`no-press flyer-hit relative mx-auto block min-h-[40%] w-full cursor-zoom-in overflow-hidden rounded-xl ${sized ? 'min-h-0 shrink grow-0' : 'flex-1'}`}
         aria-label={`View flyer for ${title}`}
       >
         {!src || broken ? (
@@ -190,22 +208,24 @@ function EventSlide({
 
       {/* Key info sits directly under the flyer, in priority order: title, venue name, address (tap = directions), date and
           time, price. It never shrinks; the flyer above gives up the height instead. */}
-      <div className="mt-1.5 shrink-0 px-1">
-        <h2 className="line-clamp-2 rounded bg-muted/30 px-2 py-0.5 font-display text-lg font-bold uppercase tracking-wide" data-testid="slide-title">{title}</h2>
+      <div className="mt-1 shrink-0 px-1 sm:mt-1.5">
+        <h2 className="line-clamp-2 rounded bg-muted/30 px-2 font-display text-lg font-bold uppercase leading-tight tracking-wide sm:py-0.5 sm:leading-normal" data-testid="slide-title">{title}</h2>
         {byline.length > 0 && (
-          <p className="mt-0.5 truncate px-2 text-[10px] text-muted-foreground/70" data-testid="slide-byline">
-            Presented by {byline.map((o, i) => (
-              <span key={o.name}>{i > 0 && (i === byline.length - 1 ? ' & ' : ', ')}{o.name}{o.verified && <VerifiedMark size={10} className="ml-0.5" />}</span>
-            ))}
+          <p className="mt-[2px] flex min-w-0 items-center truncate px-2 text-[10px] leading-4 text-muted-foreground/70 sm:mt-0.5" data-testid="slide-byline">
+            <span className="shrink-0">Presented by&nbsp;</span>{byline.map((o, i) => { const sep = i > 0 ? (i === byline.length - 1 ? ' & ' : ', ') : ''
+              return phone
+                ? <PromoterLink key={o.name} name={o.name} verified={o.verified} sep={sep} />
+                : <span key={o.name}>{sep}{o.name}{o.verified && <VerifiedMark size={10} className="ml-0.5" />}</span>
+            })}
           </p>
         )}
         {matchNote && <p className="mt-0.5 truncate px-2 text-[11px] text-brand/80" data-testid="slide-match-note">{matchNote}</p>}
         {series.isSeries && <div className="mt-1 px-2"><SeriesNav ev={ev} list={series.list} prev={series.prev} next={series.next} go={series.go} info={series.info} now={now} /></div>}
-        <div className="px-2 pt-1" data-testid="info-panel">
-          {showName && <p className="text-base font-semibold leading-snug text-foreground" data-testid="slide-venue">{venueName}</p>}
+        <div className="px-2 pt-0.5 sm:pt-1" data-testid="info-panel">
+          {showName && <p className="text-base font-semibold leading-tight text-foreground sm:leading-snug" data-testid="slide-venue">{venueName}</p>}
           {addressText && (
             <a href={mapHref} target="_blank" rel="noopener noreferrer" data-testid="venue-address"
-              className="-mb-2.5 flex items-center gap-1 break-words pb-3 pt-1 text-xs leading-4 text-muted-foreground active:text-foreground"
+              className="-mb-1.5 flex items-center gap-1 break-words pb-1.5 pt-0.5 text-xs leading-4 text-muted-foreground active:text-foreground sm:-mb-2.5 sm:pb-3 sm:pt-1"
               aria-label={`Directions to ${[showName ? venueName : '', addressText].filter(Boolean).join(', ')}`}>
               <MapPinIcon className="h-3 w-3 shrink-0 opacity-60" width="12" height="12" />
               <span className="min-w-0 underline decoration-muted-foreground/30 underline-offset-2">{addressText}</span>
@@ -248,7 +268,7 @@ function EventSlide({
       {/* Just below the date / time: age / dress code (one line) and the small "..." (lineup + description sheet), the size it
           always was. Then the bottom row: Share, Calendar, Tickets/Reserve. */}
       {(fine || hasMore) && (
-        <div className="mt-0.5 flex shrink-0 items-center gap-2 px-3">
+        <div className="mt-0 flex shrink-0 items-center gap-2 px-3 sm:mt-0.5">
           {hasMore && (
             <button type="button" onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-label={`More about ${title}: lineup and details`} data-testid="slide-more"
               className="relative flex h-5 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/15 transition active:scale-95 before:absolute before:-inset-x-1.5 before:-inset-y-3 before:content-['']">
@@ -258,7 +278,9 @@ function EventSlide({
           {fine && <p className="min-w-0 flex-1 text-[11px] text-muted-foreground" data-testid="slide-fine">{fine}</p>}
         </div>
       )}
-      <div className="mt-2 flex h-9 shrink-0 items-center px-1 sm:mt-2.5 sm:h-12" data-testid="card-bottom-row">
+      {/* Phones: the leftover height goes here, after the details, so Share / Calendar / Tickets stay at the bottom. */}
+      <div className="min-h-0 flex-1 sm:hidden" aria-hidden="true" data-testid="card-spacer" />
+      <div className="mt-1.5 flex h-9 shrink-0 items-center px-1 sm:mt-2.5 sm:h-12" data-testid="card-bottom-row">
         {actions || <CardActionsStatic ev={ev} now={now} />}
       </div>
       {moreOpen && (
@@ -273,3 +295,30 @@ function EventSlide({
 }
 
 export default memo(EventSlide)
+
+// "Presented by <name>": the name opens the promoter's public page (/p/<slug>, Landing), with a small follow toggle beside it
+// (follow kind 'promoter', the same store the promoter page's Follow button uses). The tap areas extend vertically with
+// pseudo-elements so the line stays one tight row.
+function PromoterLink({ name, verified, sep }) {
+  const f = useFollows()
+  const key = normalizeName(name)
+  const on = !!f.has?.(key, 'promoter')
+  const to = promoterPath(name)
+  return (
+    <>
+      {sep && <span className="shrink-0">{sep}</span>}
+      {to ? (
+        <Link to={to} data-testid="slide-promoter-link" aria-label={`${name}, promoter page`}
+          className="relative min-w-0 truncate underline decoration-muted-foreground/40 underline-offset-2 active:text-foreground before:absolute before:-inset-x-1 before:-inset-y-3 before:content-['']">
+          {name}
+        </Link>
+      ) : <span className="min-w-0 truncate">{name}</span>}
+      {verified && <VerifiedMark size={10} className="ml-0.5 shrink-0" />}
+      <button type="button" onClick={() => (on ? f.unfollow(key, 'promoter') : f.follow({ key, name }, 'promoter'))} aria-pressed={on}
+        aria-label={on ? `Following ${name}. Tap to unfollow` : `Follow ${name}`} data-testid="slide-promoter-follow"
+        className={`relative ml-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-1 transition active:scale-95 before:absolute before:-inset-3 before:content-[''] ${on ? 'bg-brand/20 text-brand ring-brand/40' : 'bg-white/10 text-white/70 ring-white/15'}`}>
+        {on ? <CheckIcon width="10" height="10" /> : <PlusIcon width="10" height="10" />}
+      </button>
+    </>
+  )
+}
