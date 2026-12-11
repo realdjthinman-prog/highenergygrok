@@ -191,3 +191,35 @@ What changed:
 
 No SQL, env or edge-function change. Tests: `scripts/flyerOverlay.test.mjs` and the round-2 block in `scripts/ideaFlyer.test.mjs`.
 Overlay samples: /workspace/high-energy/flyer-overlay-samples/ (box). Screenshots: `docs/event-generation/screenshots/idea-overlay/`.
+
+## Stage 3d: "Party title" default, no public photos by default, fresh compositions (2026-12-11, branch feat/idea-flyer-party-title)
+
+The user rejected 3c's plain overlay over a public photo: "font text needs to be stylized, maybe not all the time. but title should be
+stylized. like the first flyer's title was good. this boring and not a party flyer. dont use public images for background then ...
+tough job because you have to be like the existing flyers but still very unique".
+
+- **Party title (new default text mode)**: the model letters the TITLE ONLY (exact string, nothing else) as stylized party lettering
+  and keeps the lower 30% clear; `api/_lib/flyerDetails.js` then sets date, venue + city and lineup in real fonts: a slanted
+  paint-stroke (or pill) date bar in the art's own brightest colour, a dark venue bar with a location pin, the lineup in bold condensed
+  caps with coloured bullets, hard offset shadows, no glow. "Real fonts" (every word ours), "AI lettering" and "Artwork only" remain.
+- **Title treatments** (`TITLE_TREATMENTS`): mixed (3D gold glitter + white outlined caps + brush script, like the first Dec 11 flyer
+  the user liked), 3D glitter, metallic, brush script, outlined block caps, neon (only when a reference has neon). The pool is mixed +
+  3D glitter + whatever the references' typography notes show; it rotates per Regenerate.
+- **Variation per generation** (`pickVariation`, run = flyers already on the idea): title treatment, focal element (DJ silhouette,
+  crowd, the idea's own theme props, abstract shapes), camera, title zone and colour lead all move on every Regenerate.
+- **Theme imagery** from the idea's title / themes / vibe (sweaters, Christmas décor, palms, carnival...), not outside photos.
+- **Composition**: still `/v1/images/edits` (it is what makes the result look like our flyers), but image 1 is now a blank dark canvas
+  in the flyer's shape, because the endpoint edits image 1 (3b put a past flyer there and got a near copy). References follow at
+  512 px as a mood board, lead reference rotated per run, with "create a NEW flyer; do not keep their composition, objects,
+  characters, text". 4 references + canvas = 5 inputs max. On a 4xx it falls back to `/v1/images/generations` with the merged notes.
+- **Party energy with the AI tells still banned**: club lighting required; clip-art props pasted around the edges, confetti storms,
+  lens-flare stars, bokeh orbs, particle clouds, plastic skin and faces stay banned; 3D / glitter only on the title; neon, light beams
+  and fire are loosened only when the references have them. The glow check is relative to the references' own glow (+0.03).
+- **Title spelling guard**: grok (`GROK_MODEL`, default grok-4.3, chat completions with the image at 512 px, `detail: low`, same call
+  shape as the social import) reads the title back; letters-only compare allowing 1 slip per 12 letters; a clear misspelling gets one
+  retry with the exact spelling when > 30 s of budget remain. Fails soft (no key / timeout -> `checks.title: null`). One retry per run
+  at most (spelling first, then glow).
+- **Public photos**: off by default ("Add related public photos" switch, body `photos: true`); public posters removed.
+
+No SQL, env or edge-function change. Samples: /workspace/high-energy/flyer-overlay-samples/round3-*.png (box), copies and 360 px
+screenshots in `docs/event-generation/screenshots/idea-party/`.

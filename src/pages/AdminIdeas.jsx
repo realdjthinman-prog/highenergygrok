@@ -160,7 +160,7 @@ function IdeaFlyer({ idea }) {
   const [style, setStyle] = useState(() => defaultStyle(idea))
   const [format, setFormat] = useState('portrait')
   const [text, setText] = useState(DEFAULT_TEXT_MODE)
-  const [photos, setPhotos] = useState(true)   // 1-2 related openly licensed photos (Openverse) as the scene
+  const [photos, setPhotos] = useState(false)  // optional: 1-2 related openly licensed photos (Openverse); off unless an admin turns it on
   const [note, setNote] = useState('')          // optional tweak for the next run, e.g. "darker background"
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -177,7 +177,7 @@ function IdeaFlyer({ idea }) {
   async function run() {
     setBusy(true); setError('')
     try {
-      const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(photos ? {} : { photos: false }), ...(note.trim() ? { note: note.trim() } : {}) })
+      const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(photos ? { photos: true } : {}), ...(note.trim() ? { note: note.trim() } : {}) })
       setMade(m => [{ url: r.url, style: r.style, format: r.format, text: r.text, width: r.width, height: r.height, saved: r.saved, local: true }, ...m])
       setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || []); setOverlayFailed(!!r.overlay?.error)
     } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
@@ -209,12 +209,12 @@ function IdeaFlyer({ idea }) {
       <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Flyer shape">
         {FLYER_FORMATS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={format === k} disabled={busy} onClick={() => setFormat(k)} className={seg(format === k)}>{l}</button>)}
       </div>
-      <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Flyer text">
+      <div className="grid grid-cols-2 gap-1 rounded-[22px] bg-raised p-1" role="radiogroup" aria-label="Flyer text">
         {FLYER_TEXT_MODES.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={text === k} disabled={busy} onClick={() => setText(k)} className={seg(text === k)} data-testid={`idea-flyer-text-${k}`}>{l}</button>)}
       </div>
       <button type="button" role="switch" aria-checked={photos} disabled={busy} onClick={() => setPhotos(v => !v)} data-testid="idea-flyer-photos"
         className="flex min-h-[40px] w-full items-center justify-between rounded-full bg-raised px-3 text-[13px] font-semibold text-gray-200 disabled:opacity-60">
-        <span>Use related public photos</span>
+        <span>Add related public photos</span>
         <span className={`relative h-5 w-9 rounded-full ${photos ? 'bg-primary' : 'bg-gray-600'}`} aria-hidden="true"><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${photos ? 'left-[18px]' : 'left-0.5'}`} /></span>
       </button>
       <input type="text" value={note} onChange={e => setNote(e.target.value.slice(0, 140))} disabled={busy} maxLength={140} aria-label="Optional tweak for the next flyer"
