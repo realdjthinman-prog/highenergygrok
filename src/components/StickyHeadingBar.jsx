@@ -25,7 +25,7 @@ const StickyHeadingBar = forwardRef(function StickyHeadingBar({ ev, now, tabs, s
 
   return (
     <div ref={ref} className="sticky-day" data-testid="sticky-heading" aria-label="Event headings">
-      <div className="sticky-day-row mx-auto flex h-11 max-w-xl items-center px-[62px] sm:px-8">
+      <div className="sticky-day-row mx-auto flex h-10 sm:h-11 max-w-xl items-center px-[62px] sm:px-8">
         <button
           type="button"
           className="sticky-heading-arrow"

@@ -117,7 +117,7 @@ function EventSlide({
       data-status={status}
       data-testid="event-slide"
       style={{ '--accent': `${accent.h} ${accent.s}% ${accent.l}%` }}
-      className="relative isolate flex h-full flex-col overflow-hidden rounded-[24px] px-2 pb-2 pt-2 ring-1 ring-white/15"
+      className="relative isolate flex h-full flex-col overflow-hidden rounded-[24px] px-2 pb-1.5 pt-1 ring-1 ring-white/15 sm:pb-2 sm:pt-2"
     >
       {eager && (ev.blur_data_url ? (
         <span aria-hidden="true" data-testid="card-backdrop" className="absolute -inset-[15%] -z-20 bg-cover bg-center" style={{ backgroundImage: `url("${ev.blur_data_url}")` }} />
@@ -166,7 +166,7 @@ function EventSlide({
                 onLoad={(e) => noteLoaded(e.currentTarget)}
                 onError={() => setBroken(true)}
                 ref={(el) => { if (el?.complete && el.naturalWidth && !loaded) noteLoaded(el) }}
-                className={`h-full w-full rounded-xl object-contain transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'} ${status === 'past' ? 'brightness-90' : ''}`}
+                className={`h-full w-full rounded-xl object-contain object-top transition-opacity sm:object-center duration-300 ${loaded ? 'opacity-100' : 'opacity-0'} ${status === 'past' ? 'brightness-90' : ''}`}
               />
             )}
             {withImage && <FlyerMotion ev={ev} active={!!selected} />}
@@ -248,17 +248,17 @@ function EventSlide({
       {/* Just below the date / time: age / dress code (one line) and the small "..." (lineup + description sheet), the size it
           always was. Then the bottom row: Share, Calendar, Tickets/Reserve. */}
       {(fine || hasMore) && (
-        <div className="mt-1 flex shrink-0 items-center gap-2 px-3">
+        <div className="mt-0.5 flex shrink-0 items-center gap-2 px-3">
           {hasMore && (
             <button type="button" onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-label={`More about ${title}: lineup and details`} data-testid="slide-more"
-              className="relative flex h-7 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/15 transition active:scale-95 before:absolute before:-inset-2 before:content-['']">
-              <MoreIcon width="18" height="18" />
+              className="relative flex h-5 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/15 transition active:scale-95 before:absolute before:-inset-x-1.5 before:-inset-y-3 before:content-['']">
+              <MoreIcon width="15" height="15" />
             </button>
           )}
           {fine && <p className="min-w-0 flex-1 text-[11px] text-muted-foreground" data-testid="slide-fine">{fine}</p>}
         </div>
       )}
-      <div className="mt-2.5 flex h-12 shrink-0 items-center px-1" data-testid="card-bottom-row">
+      <div className="mt-2 flex h-9 shrink-0 items-center px-1 sm:mt-2.5 sm:h-12" data-testid="card-bottom-row">
         {actions || <CardActionsStatic ev={ev} now={now} />}
       </div>
       {moreOpen && (

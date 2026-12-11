@@ -9,7 +9,7 @@ import { ShareIcon, CalendarIcon, TicketIcon, ClapperboardIcon } from './Icons'
 export default function CardActionsStatic({ ev, now }) {
   const upcoming = eventStatus(ev, now) !== 'past'
   const t = upcoming ? ticketAction(ev, typeof window !== 'undefined' ? window.location.origin : '') : null
-  const pill = 'flex h-12 min-w-0 flex-1 items-center justify-center rounded-2xl border shadow-[0_6px_16px_rgb(0_0_0/0.35)]'
+  const pill = 'flex h-9 min-w-0 flex-1 sm:h-12 items-center justify-center rounded-2xl border shadow-[0_6px_16px_rgb(0_0_0/0.35)]'
   const solid = 'border-white/15 bg-[#1f1f23] text-white'
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2" aria-hidden="true" data-testid="card-actions-static">

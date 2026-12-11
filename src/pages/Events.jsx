@@ -15,7 +15,7 @@ import { pullFocusId } from '../lib/pullRefresh'
 // The original's page shell: fixed inset-0 with 64px (+ notch) above for the header and the bottom tab bar below,
 // overflow hidden, a flex column of [tab strip + scrolling card]. (Deviations: the compact search bar is gone, search is
 // an icon in the top bar; and the bottom reserve is the tab bar's real height including the home-indicator inset.)
-const SHELL = 'fixed inset-0 z-30 flex flex-col overflow-hidden pt-[calc(env(safe-area-inset-top)+16px)] pb-[var(--tabbar)] md:pt-[calc(4rem+env(safe-area-inset-top))]'
+const SHELL = 'fixed inset-0 z-30 flex flex-col overflow-hidden pt-[calc(env(safe-area-inset-top)+4px)] pb-[var(--tabbar)] md:pt-[calc(4rem+env(safe-area-inset-top))]'
 
 export default function Events() {
   const [events, setEvents] = useState([])

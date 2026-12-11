@@ -344,7 +344,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // event). SOLID buttons now that nothing scrolls behind them (user, 2026-12-11). Reserving saves the event to My Calendar on its own.
   const renderActions = () => {
     if (!actEv) return null
-    const pill = 'pointer-events-auto relative flex h-12 min-w-0 flex-1 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
+    const pill = 'pointer-events-auto relative flex h-9 min-w-0 flex-1 sm:h-12 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
     const solid = 'border-white/15 bg-[#1f1f23] text-white shadow-[0_6px_16px_rgb(0_0_0/0.35)]'
     const ticketWrap = 'relative flex min-w-0 flex-1'
     const ticket = () => {
@@ -439,7 +439,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       <div ref={scrollRef} className="card-scroll min-h-0 flex-1 overflow-y-auto" data-testid="card-scroll">
         <p className="sr-only" aria-live="polite">{curStatus === 'past' ? 'Earlier' : curStatus === 'live' ? 'Happening now' : 'Coming up'}, event {selected + 1} of {events.length}</p>
         {/* The full-screen card: exactly the scroller's height (under the heading row on phones), so nothing scrolls inside it. */}
-        <div className="flex h-full flex-col pb-2 pt-11 sm:pt-0" data-testid="card-scroll-content">
+        <div className="flex h-full flex-col pb-1 pt-10 sm:pb-2 sm:pt-0" data-testid="card-scroll-content">
           {/* Desktop-only earlier/later chevrons (hidden on phones so the card keeps the whole height). */}
           <div className="mx-auto hidden w-full max-w-xl shrink-0 items-center justify-end gap-2 px-4 pb-3 sm:flex">
             <button type="button" className={arrow} onClick={prev} disabled={selected === 0} aria-label="Earlier event">‹</button>
