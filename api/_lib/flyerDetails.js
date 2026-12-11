@@ -60,6 +60,13 @@ function strokeBar(x, y, w, h, skew, seed) {
 // Location pin (for the venue bar).
 const pin = (cx, top, h) => { const r = h * 0.32; const cy = top + r; return `M${cx},${top + h}C${cx - r * 0.2},${top + h * 0.78} ${cx - r},${cy + r * 0.55} ${cx - r},${cy}A${r},${r} 0 1 1 ${cx + r},${cy}C${cx + r},${cy + r * 0.55} ${cx + r * 0.2},${top + h * 0.78} ${cx},${top + h}ZM${cx},${cy - r * 0.42}A${r * 0.42},${r * 0.42} 0 1 0 ${cx},${cy + r * 0.42}A${r * 0.42},${r * 0.42} 0 1 0 ${cx},${cy - r * 0.42}Z` }
 
+// Scheme -> detail colours: accent bar with a neutral on top, accent bullets.
+export function schemeDetailColors(sc) {
+  const main = sc.accent.rgb
+  const onMain = contrast(sc.dark.rgb, main) >= contrast(sc.light.rgb, main) ? sc.dark.rgb : sc.light.rgb
+  return { main, second: sc.accent.rgb, onMain }   // bullets in the accent too: supporting colours are often too dark to read on the art
+}
+
 export const DETAIL_VARIANTS = ['bars', 'pill']
 
 /**
@@ -67,12 +74,14 @@ export const DETAIL_VARIANTS = ['bars', 'pill']
  * opts: { palette (reference hex colours), variant: 'bars' | 'pill', seed, zoneTop (fraction, default 0.70) }
  * -> { jpg, width, height, variant, colors: { main, second, text }, scrim }
  */
-export async function renderDetails(art, words = {}, { palette = [], variant = 'bars', seed = 7, zoneTop = 0.7 } = {}) {
+export async function renderDetails(art, words = {}, { palette = [], variant = 'bars', seed = 7, zoneTop = 0.7, scheme = null } = {}) {
   const meta = await sharp(art).metadata()
   const W = meta.width, H = meta.height
   const m = Math.round(W * 0.06), colW = W - 2 * m
   const [colsAll, zone] = await Promise.all([artColors(art), regionStats(art, { left: 0, top: Math.round(H * zoneTop), width: W, height: H - Math.round(H * zoneTop) })])
-  const c = pickDetailColors(colsAll, palette)
+  // With a planned colour scheme (flyerPalette.pickScheme) the bars, bullets and text use its exact hex values, not colours sampled from the art.
+  const c = scheme ? schemeDetailColors(scheme) : pickDetailColors(colsAll, palette)
+  const inkLight = scheme ? scheme.light.rgb : [250, 248, 240], barDark = scheme ? scheme.bg.rgb.map(v => v * 0.6) : null
   const anton = font('anton'), barlow = font('barlowBold'), barlowSemi = font('barlowSemi')
   const date = String(words.date || '').toUpperCase()
   const venue = String(words.venue || '').toUpperCase()
@@ -95,8 +104,9 @@ export async function renderDetails(art, words = {}, { palette = [], variant = '
 
   // legibility: a bottom fade when the zone is bright or busy (party art usually is dark there already)
   const scrim = luminance(zone.rgb) > 0.12 || zone.sd > 40
+  const fadeC = scheme ? toHex(scheme.dark.rgb) : '#000000'
   const svg = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
-    `<defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="0.45" stop-color="#000" stop-opacity="0.5"/><stop offset="1" stop-color="#000" stop-opacity="0.82"/></linearGradient></defs>`]
+    `<defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${fadeC}" stop-opacity="0"/><stop offset="0.45" stop-color="${fadeC}" stop-opacity="0.5"/><stop offset="1" stop-color="${fadeC}" stop-opacity="0.82"/></linearGradient></defs>`]
   if (scrim) { const y0 = Math.max(0, y - m * 2.2); svg.push(`<rect x="0" y="${y0.toFixed(0)}" width="${W}" height="${(H - y0).toFixed(0)}" fill="url(#fade)"/>`) }
   const sh = Math.max(2, W * 0.006)   // hard offset shadow distance
   const shadowed = (d, fill, op = 0.6) => `<path d="${d}" fill="#000" fill-opacity="${op}" transform="translate(${sh.toFixed(1)},${sh.toFixed(1)})"/><path d="${d}" fill="${fill}"/>`
@@ -117,17 +127,17 @@ export async function renderDetails(art, words = {}, { palette = [], variant = '
       const ph = ch * 1.25, gap = r.size * 0.3, padX = r.size * 0.55, bh = ch * 1.9
       const bw = ph * 0.8 + gap + w + padX * 2
       const bx = (W - bw) / 2, by = y + (rowH(r) - bh) / 2
-      const barFill = c.second && variant === 'bars' ? toHex(c.second.map(v => v * 0.28)) : '#111014'
+      const barFill = barDark ? toHex(barDark) : (c.second && variant === 'bars' ? toHex(c.second.map(v => v * 0.28)) : '#111014')
       svg.push(`<path d="${variant === 'pill' ? `M${bx},${by}H${bx + bw}V${by + bh}H${bx}Z` : strokeBar(bx, by, bw, bh, skew * 0.6, seed + 3)}" fill="${barFill}" fill-opacity="0.88"/>`)
       const px = bx + padX + ph * 0.4
       svg.push(`<path d="${pin(px, by + (bh - ph) / 2, ph)}" fill="${toHex(c.main)}"/>`)
-      svg.push(shadowed(textPath(r.f, r.text, px + ph * 0.4 + gap, by + bh / 2 + ch / 2, r.size, r.tr), '#FAF8F0', 0.5))
+      svg.push(shadowed(textPath(r.f, r.text, px + ph * 0.4 + gap, by + bh / 2 + ch / 2, r.size, r.tr), toHex(inkLight), 0.5))
     } else {
       // lineup: names in off-white, bullets in the bar colour
       const parts = []; let x = (W - w) / 2; const base = y + rowH(r) / 2 + ch / 2
       r.parts.forEach((n, i) => {
         if (i) { const bw = measure(r.f, '  •  ', r.size, r.tr); parts.push(`<path d="${textPath(r.f, '  •  ', x, base, r.size, r.tr)}" fill="${toHex(c.second || c.main)}"/>`); x += bw }
-        parts.push(shadowed(textPath(r.f, n, x, base, r.size, r.tr), '#FAF8F0', 0.55)); x += measure(r.f, n, r.size, r.tr)
+        parts.push(shadowed(textPath(r.f, n, x, base, r.size, r.tr), toHex(inkLight), 0.55)); x += measure(r.f, n, r.size, r.tr)
       })
       svg.push(parts.join(''))
     }

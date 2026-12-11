@@ -13,6 +13,7 @@ import { FLYER_PRESETS, FORMAT_RATIO, MAX_REF_IMAGES } from '../../src/lib/ideaF
 import { uploadKey } from '../../src/lib/mediaKeys.js'
 import { layoutSpaceText as layoutSpace } from './flyerOverlay.js'
 import { OPEN_HOSTS } from './openImages.js'
+import { pickScheme, paletteLines, rgbToHsl } from './flyerPalette.js'
 
 export const IMAGE_URL = 'https://api.x.ai/v1/images/generations'
 export const IMAGE_EDIT_URL = 'https://api.x.ai/v1/images/edits'   // reference images: 1 as `image`, 2-5 as `images` (docs.x.ai multi-image editing)
@@ -384,33 +385,31 @@ const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.im
 
 // Imagery from the idea's own theme (title, themes, vibe) instead of outside photos.
 const THEME_PROPS = [
-  [/sweater/i, 'people dancing in loud, ugly knitted Christmas sweaters'],
-  [/christmas|holiday|xmas|santa|winter/i, 'Christmas décor built into the club: string lights, a decorated tree on the stage, ornaments hanging over the dance floor'],
-  [/tropical|island|caribbean|beach|summer/i, 'tropical leaves and palm silhouettes framing the dance floor'],
-  [/halloween/i, 'Halloween costumes and pumpkins in the club'],
-  [/valentine|love|lovers/i, 'red roses and heart-shaped stage lights'],
-  [/new year|nye|countdown/i, 'champagne toasts and a countdown-night stage'],
-  [/brunch|day party|daytime|rooftop/i, 'a sunny rooftop day party'],
-  [/carnival|soca|mas\b/i, 'carnival feathers and flags in motion'],
+  [/sweater/i, 'one or two dancers seen from behind in loud knitted sweaters, simple shapes'],
+  [/christmas|holiday|xmas|santa|winter/i, 'a single decorated tree as a simple silhouette (no hanging lights or ornaments around it)'],
+  [/tropical|island|caribbean|beach|summer/i, 'one or two large palm leaves as flat graphic shapes'],
+  [/halloween/i, 'one carved pumpkin or a single costume silhouette'],
+  [/valentine|love|lovers/i, 'a few red roses as simple shapes'],
+  [/new year|nye|countdown/i, 'one oversized clock face or a single champagne toast silhouette'],
+  [/brunch|day party|daytime|rooftop/i, 'a sunny rooftop skyline as flat shapes'],
+  [/carnival|soca|mas\b/i, 'one large carnival feather fan in flat colour'],
 ]
 export function themeImagery(idea) {
   const text = [idea?.title, ...(idea?.themes || []), ...(idea?.vibe || [])].filter(Boolean).join(' ')
   return THEME_PROPS.filter(([re]) => re.test(text)).map(([, w]) => w).slice(0, 2)
 }
 
-/** Per-generation variation (run = how many flyers the idea already has): every dimension moves on each Regenerate. */
-export function pickVariation(idea, style, run = 0) {
+/** Per-generation variation (run = how many flyers the idea already has): every dimension moves on each Regenerate, and ONE colour scheme is chosen first. */
+export function pickVariation(idea, style, run = 0, { creative = false } = {}) {
   const props = themeImagery(idea)
-  const focal = ['a DJ silhouette behind the decks, back-lit by the stage lights', 'a crowd of silhouettes with hands up toward the lights',
-    ...props.map(p => p), 'bold abstract shapes and paint strokes in the palette with one dancer mid-move']
-  const camera = ['low angle from the dance floor looking up at the stage', 'straight-on stage view, symmetrical', 'wide view from the back of the club over the crowd', 'flat graphic poster composition with no perspective']
+  const focal = ['a single DJ silhouette behind the decks, softly back-lit', 'one dancer mid-move as a clean silhouette',
+    ...props, 'one bold abstract shape (a big circle, arch or stripe block) with a single small dancer silhouette', 'a pair of dancers seen from behind, simple shapes']
+  const camera = ['low angle from the dance floor looking up', 'straight-on, symmetrical, centred', 'wide and quiet, subject small in a large calm space', 'flat graphic poster composition with no perspective']
   const zone = ['upper half', 'centre (above the lower 30%)']
-  const refs = style && !style.preset ? (style.refs || [style]) : []
-  const palette = mergeStyles(refs.map(r => r.style)).palette.filter(h => !/^#(0|1)[0-9a-f](0|1)[0-9a-f](0|1)[0-9a-f]$/i.test(h))   // skip near-blacks
+  const scheme = pickScheme(idea, style, { run, creative })
   const pool = treatmentPool(style)
   const at = (list, dim) => list[(hash(`${idea?.id}:${dim}`) + run) % list.length]
-  return { run, treatment: pool[run % pool.length], focal: at(focal, 'focal'), camera: at(camera, 'camera'), zone: at(zone, 'zone'),
-    lead: palette.length ? palette[(hash(`${idea?.id}:lead`) + run) % Math.min(3, palette.length)] : null, props }
+  return { run, treatment: pool[run % pool.length], focal: at(focal, 'focal'), camera: at(camera, 'camera'), zone: at(zone, 'zone'), scheme, lead: scheme.bg.hex, props: props.slice(0, 2) }
 }
 
 // What the references themselves do may stay (loosening the strict list only where they use that look).
@@ -429,43 +428,50 @@ export async function canvasImage(format = 'portrait', lead = null) {
   return `data:image/jpeg;base64,${jpg.toString('base64')}`
 }
 
-/** Party-title prompt. opts: { format, variation (pickVariation), refs: number of reference images after the canvas, canvas: bool, note } */
+/** Party-title prompt. opts: { format, variation (pickVariation, has .scheme), refs: number of reference images after the canvas, canvas: bool, note } */
 export function buildPartyPrompt(idea, style, { format = 'portrait', variation, refs = 0, canvas = false, note = '' } = {}) {
   if (!idea || !clean(idea.title)) throw new FlyerError('validation', 'The idea needs a title')
   const aspect = FORMAT_RATIO[format] || FORMAT_RATIO.portrait
   const shape = { '3:4': 'portrait (3:4)', '9:16': 'tall 9:16 Instagram story', '1:1': 'square (1:1) social media' }[aspect]
   const v = variation || pickVariation(idea, style, 0)
+  const sc = v.scheme
   const title = clean(idea.title)
   const mood = [...new Set([...(idea.themes || []), ...(idea.vibe || [])].map(t => clean(t, 30)).filter(Boolean))].slice(0, 8)
   const looks = refLooks(style)
+  const warm = sc ? [sc.accent, ...sc.support].some(c => { const h = rgbToHsl(c.rgb).h; return h >= 20 && h <= 60 }) : true
   const p = []
-  p.push(`Design a brand-new ${shape} PARTY FLYER for a Detroit African and Caribbean nightlife event (dancehall, afrobeats, soca, reggae, amapiano): full of party energy, the kind promoters post on Instagram.`)
+  p.push(`Design a brand-new ${shape} PARTY FLYER for a Detroit African and Caribbean nightlife event (dancehall, afrobeats, soca, reggae, amapiano). Style: minimal, editorial, poster-like. Less is more: one strong idea, one strong subject, lots of calm negative space. The party energy comes from the title, the colour and the single subject, NOT from clutter.`)
   p.push(`Event: "${title}"${mood.length ? `; vibe and themes: ${mood.join(', ')}` : ''}.`)
-  if (v.props.length) p.push(`Imagery from the theme: ${v.props.join('; ')}.`)
+  if (v.props.length) p.push(`Theme (use at most ${v.props.length === 1 ? 'one' : 'two or three'} deliberate hints, placed with intent and never scattered): ${v.props.join('; ')}.`)
   if (canvas || refs) {
     p.push('', 'INPUT IMAGES')
     if (canvas) p.push('- Image 1: an EMPTY dark canvas. It has no content to keep: paint the whole new flyer over it, edge to edge.')
-    if (refs) p.push(`- ${refs === 1 ? `Image ${canvas ? 2 : 1}` : `Images ${canvas ? 2 : 1}–${(canvas ? 1 : 0) + refs}`}: past High Energy flyers, a MOOD BOARD only. Match their party energy, colour, lighting and title craft, so the new flyer clearly belongs to the same brand. Do NOT keep or reproduce their composition, layout, objects, characters, props, icons, logos, badges, price tags, names or text. Create a NEW flyer that could sit next to them in a feed without looking like a copy of any of them.`)
+    if (refs) p.push(`- ${refs === 1 ? `Image ${canvas ? 2 : 1}` : `Images ${canvas ? 2 : 1}–${(canvas ? 1 : 0) + refs}`}: past High Energy flyers, a MOOD BOARD only. Take their party energy and title craft so the new flyer clearly belongs to the same brand, but NOT their busyness, and NOT their colours (the colour scheme below replaces theirs). Do NOT keep or reproduce their composition, layout, objects, characters, props, icons, logos, badges, price tags, names or text. Create a NEW, calmer flyer that could sit next to them in a feed without looking like a copy of any of them.`)
   }
-  p.push('', 'STYLE (from the reference flyers)', ...styleLines(style))
+  p.push('', 'STYLE (from the reference flyers; the colour scheme below overrides any colours mentioned here)', ...styleLines(style).filter(l => !/Colour palette/.test(l)))
+  if (sc) p.push('', ...paletteLines(sc))
   p.push('', 'THIS VERSION (make it different from earlier versions)')
-  p.push(`- Focal element: ${v.focal}.`, `- Camera: ${v.camera}.`, `- Title placement: ${v.zone}.`)
-  if (v.lead) p.push(`- Colour lead: ${v.lead}, with the other palette colours as accents.`)
+  p.push(`- The ONE focal subject: ${v.focal}.`, `- Camera: ${v.camera}.`, `- Title placement: ${v.zone}.`)
+  p.push('', 'BACKGROUND (calm, simple)')
+  p.push('- A smooth gradient or a plain soft texture in the dominant background colour, with ONE soft light source at most (a gentle glow behind the subject or a single soft spotlight).')
+  p.push('- Big areas of empty space around the subject and the title. At most one subject and two or three props in total, each placed deliberately.')
+  p.push('- BANNED: string lights, fairy lights, bulbs, bells, baubles or ornaments scattered or hanging, rows of lights, stage beams or light rays crossing the frame, laser lines, disco-ball sparkle, snow or confetti, crowds of tiny people, stacked decorations, any pattern that fills the background.')
   p.push('', 'TITLE (the only text)')
   p.push(`Letter exactly this title, spelled letter for letter: "${title}". Do not change, shorten, translate or add any letter.`)
   p.push(`Title treatment: ${TITLE_TREATMENTS[v.treatment]?.words || TITLE_TREATMENTS.mixed.words}. Make it big and the hero of the flyer, crisp and legible, sitting in the ${v.zone}.`)
+  if (sc) p.push(`Title colours come from the scheme: ${warm ? 'the face may be gold or the accent' : `the face in the accent ${sc.accent.hex}`}, extrusions and outlines in ${sc.bg.hex} or ${sc.dark.hex}, white words in ${sc.light.hex}, script in a supporting colour.`)
   p.push('NO OTHER TEXT anywhere: no date, venue, names, lineup, prices, times, "presents" lines, logos, hashtags, websites, badges, stickers or price tags, and no writing on clothing, signs or screens.')
-  p.push('Keep the LOWER 30% of the image free of the title and of important detail: darker and simpler there (dance floor, crowd silhouettes, shadow), because the date, venue and lineup are added there afterwards.')
-  p.push('', 'PARTY ENERGY')
-  p.push(`- Club or party lighting: coloured stage light, spotlights${looks.lights ? ', light beams and haze like the references' : ' and a little haze'}; lively, high contrast, saturated palette colours.`)
+  p.push('Keep the LOWER 30% of the image free of the title and of important detail: darker and simpler there (plain dark gradient or shadow), because the date, venue and lineup are added there afterwards.')
+  p.push('', 'ENERGY WITHOUT CLUTTER')
+  p.push(`- One strong, confident focal subject, high contrast against the calm background; saturated colour only from the scheme${looks.lights ? '; at most one soft light behind the subject' : ''}.`)
   p.push('', 'AVOID THE GENERIC AI LOOK')
-  p.push('- No floating clip-art props pasted around the edges (Santa heads, snowmen, speakers, champagne, money, lightning bolts): theme objects must be part of the scene, lit like it.')
-  p.push(`- ${looks.glitter ? 'Glitter and 3D effects only on the title (as in the references), not sprayed over the background.' : '3D, metallic or glitter effects only on the title, never on the background.'} No confetti storms, ${looks.neon ? '' : 'no neon outlines around objects, '}no lens-flare stars, bokeh orbs or particle clouds${looks.fire ? '' : ', no fire or explosions'}.`)
-  p.push('- No plastic or airbrushed skin and no recognisable faces (silhouettes, dancers from behind or in shadow). Not every corner filled: leave breathing room around the title.')
+  p.push('- No floating clip-art props pasted around the edges (Santa heads, snowmen, speakers, champagne, money, lightning bolts): a theme object must be part of the scene, lit like it.')
+  p.push(`- ${looks.glitter ? 'Glitter and 3D effects only on the title (as in the references), not on the background.' : '3D, metallic or glitter effects only on the title, never on the background.'} No lens-flare stars, bokeh orbs, particle clouds, neon outlines around objects, fire or explosions.`)
+  p.push('- No plastic or airbrushed skin and no recognisable faces (silhouettes, dancers from behind or in shadow).')
   p.push('- Full-bleed to the edges, no mock-up frame, no border text.')
   const nt = clean(note, 140)
   if (nt) p.push('', `ADMIN NOTE (apply it only where it does not break the rules above): ${nt}`)
-  return { prompt: p.join('\n').slice(0, 6000), aspect_ratio: aspect, text_lines: [['title', title]] }
+  return { prompt: p.join('\n').slice(0, 6500), aspect_ratio: aspect, text_lines: [['title', title]] }
 }
 
 // ---- title spelling guard: grok (chat completions with an image, the same call the social import uses) reads the title back.
@@ -498,3 +504,4 @@ export async function readTitle(callGrok, { jpg, model, expected, timeoutMs = 90
 }
 export const titleRetryLine = (title, read) => `RETRY: the previous attempt misspelled the title as "${clean(read, 80)}". Letter it exactly: "${clean(title)}" (${lettersOf(title).toUpperCase().split('').join('-')}).`
 export const PARTY_GLOW_RETRY_LINE = 'RETRY: the previous attempt had too much glow and sparkle. Keep the party lighting and the title treatment, but make the scene cleaner: no sparkles, bokeh orbs, lens flares, particle clouds or glow halos around objects.'
+export const PALETTE_RETRY_LINE = 'RETRY: the previous attempt used colours outside the scheme and was too busy. Redo it calmer: one focal subject, a plain gradient background, and ONLY the exact hex colours listed above.'

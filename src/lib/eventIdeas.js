@@ -109,6 +109,13 @@ export function refsNote(refs) {
   return 'The reference pictures could not be loaded, so their style was described in words instead.'
 }
 
+// Swatches for the colour scheme a flyer was made with (response.palette): [{ role, label, hex }] in display order, hex checked.
+export function paletteSwatches(palette) {
+  const cs = (palette?.colors || []).filter(c => /^#[0-9a-f]{6}$/i.test(c?.hex || ''))
+  return cs.map(c => ({ role: c.role, label: `${c.role}: ${c.name || ''} ${c.hex}`.replace(/\s+/g, ' ').trim(), hex: c.hex.toUpperCase() }))
+}
+export const paletteTitle = (palette) => (palette?.name ? `Palette: ${palette.name}` : '')
+
 // Credit line for the openly licensed pictures a flyer used (sources from /api/admin/ideas?action=flyer): [{ text, url }].
 export function sourceCredits(sources) {
   return (sources || []).filter(s => s?.title).slice(0, 4).map(s => ({
