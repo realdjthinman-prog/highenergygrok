@@ -9,10 +9,11 @@
 //   an "artwork only" mode leaves clear space for our own text (docs/event-generation/README.md stage 3).
 // The key (XAI_API_KEY or GROK_API_KEY) comes from env and is never logged or returned.
 import sharp from 'sharp'
-import { FLYER_PRESETS, FORMAT_RATIO } from '../../src/lib/ideaFlyerStyles.js'
+import { FLYER_PRESETS, FORMAT_RATIO, MAX_REF_IMAGES } from '../../src/lib/ideaFlyerStyles.js'
 import { uploadKey } from '../../src/lib/mediaKeys.js'
 
 export const IMAGE_URL = 'https://api.x.ai/v1/images/generations'
+export const IMAGE_EDIT_URL = 'https://api.x.ai/v1/images/edits'   // reference images: 1 as `image`, 2-5 as `images` (docs.x.ai multi-image editing)
 export const imageModel = (env = process.env) => String(env.XAI_IMAGE_MODEL || 'grok-imagine-image-2.0').trim()
 const PRESET = Object.fromEntries(FLYER_PRESETS.map(([k, l, d]) => [k, { label: l, words: d }]))
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -45,32 +46,76 @@ export function flyerText(idea) {
   return lines
 }
 
+const BG_WORDS = {
+  photo: 'a real photographic background (an actual venue, street or crowd scene as a camera would capture it: natural light, real texture and grain, no recognisable faces)',
+  illustration: 'flat, hand-made 2D illustration with visible line work and a limited palette, like the references, never a 3D render',
+  solid: 'a plain solid-colour background with nothing busy behind the text',
+  gradient: 'a simple smooth colour gradient with nothing busy behind the text',
+  pattern_texture: 'a simple printed pattern or paper/fabric texture',
+}
+const top = (arr, n) => {
+  const c = new Map(); for (const v of arr.filter(Boolean)) c.set(v, (c.get(v) || 0) + 1)
+  return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(e => e[0])
+}
+
+// Merge the stored flyer_styles of several reference flyers into one description (most common values win).
+export function mergeStyles(styles) {
+  const list = (styles || []).filter(Boolean)
+  const hex = (s) => (s.palette || []).filter(h => /^#[0-9a-f]{6}$/i.test(h))
+  const one = (k) => top(list.map(s => s[k]).filter(v => v && v !== 'other'), 1)[0]
+  return {
+    palette: top(list.flatMap(hex), 6),
+    layouts: top(list.map(s => s.layout).filter(v => v && v !== 'other'), 2),
+    layout_notes: top(list.map(s => s.layout_notes).filter(Boolean), 2),
+    typography: top(list.map(s => s.typography).filter(Boolean), 3),
+    backgrounds: top(list.map(s => s.background).filter(v => v && v !== 'other'), 2),
+    imagery: top(list.map(s => s.imagery).filter(v => v && !/^none$/i.test(v)), 3),
+    moods: top(list.map(s => s.mood).filter(Boolean), 3),
+    summaries: list.map(s => s.summary).filter(Boolean).slice(0, 3),
+    background: one('background'),
+  }
+}
+
+// style: { preset } | { ref, title, style } | { refs: [{ ref, title, style }, ...] }.  -> prompt lines
 function styleLines(style) {
   if (!style) return []
   if (style.preset) {
     const p = PRESET[style.preset] || PRESET.vibrant
     return [`Look: ${p.words}.`]
   }
-  const s = style.style || {}
+  const refs = style.refs || [style]
+  const m = mergeStyles(refs.map(r => r.style))
+  const titles = refs.map(r => clean(r.title, 60)).filter(Boolean)
   const out = []
-  if (style.title) out.push(`Match the visual style of the past High Energy flyer "${clean(style.title, 80)}" (do not copy its words):`)
-  const palette = (s.palette || []).filter(h => /^#[0-9a-f]{6}$/i.test(h)).slice(0, 6)
-  if (palette.length) out.push(`- Colour palette: ${palette.join(', ')} (most dominant first).`)
-  if (s.layout && s.layout !== 'other') out.push(`- Layout: ${String(s.layout).replace(/_/g, ' ')}${s.layout_notes ? `; ${clean(s.layout_notes, 200)}` : ''}.`)
-  if (s.typography) out.push(`- Typography: ${clean(s.typography, 160)}.`)
-  if (s.background && s.background !== 'other') out.push(`- Background: ${String(s.background).replace(/_/g, ' ')}.`)
-  if (s.imagery && !/^none$/i.test(s.imagery)) out.push(`- Imagery: ${clean(s.imagery, 160)}.`)
-  if (s.mood) out.push(`- Mood: ${clean(s.mood, 60)}.`)
-  if (s.summary) out.push(`- Overall: ${clean(s.summary, 240)}`)
+  if (titles.length) out.push(refs.length > 1 ? `Match the combined visual style of these ${refs.length} past High Energy flyers (do not copy their words): ${titles.map(t => `"${t}"`).join(', ')}.` : `Match the visual style of the past High Energy flyer "${titles[0]}" (do not copy its words):`)
+  if (m.palette.length) out.push(`- Colour palette: ${m.palette.join(', ')} (most dominant first).`)
+  if (m.layouts.length) out.push(`- Layout: ${m.layouts.map(l => String(l).replace(/_/g, ' ')).join(' or ')}${m.layout_notes[0] ? `; ${clean(m.layout_notes[0], 200)}` : ''}.`)
+  if (m.typography.length) out.push(`- Typography: ${m.typography.map(t => clean(t, 120)).join('; ')}.`)
+  if (m.backgrounds.length) out.push(`- Background: ${m.backgrounds.map(b => String(b).replace(/_/g, ' ')).join(' / ')}.`)
+  if (m.imagery.length) out.push(`- Imagery: ${m.imagery.map(t => clean(t, 120)).join('; ')}.`)
+  if (m.moods.length) out.push(`- Mood: ${m.moods.map(t => clean(t, 60)).join('; ')}.`)
+  if (m.summaries.length) out.push(`- Overall: ${m.summaries.map(t => clean(t, 200)).join(' ')}`)
+  return out
+}
+
+// Steering away from the generic AI look. Background wording follows the references' own background type when there is one.
+export function antiAiLines(style) {
+  const refs = style && !style.preset ? (style.refs || [style]) : []
+  const bg = mergeStyles(refs.map(r => r.style)).background
+  const out = []
+  out.push('- It must look like a real designer-made nightlife flyer (graphic design or photographic), not an AI image: NO glossy 3D renders, glowing particles or sparkles, dreamy fantasy lighting, bokeh, lens flares, airbrushed plastic skin or hyper-saturated "AI sheen"' + (style?.preset ? ' unless the chosen look above asks for it.' : ' unless the references clearly have them.'))
+  if (BG_WORDS[bg]) out.push(`- Background: ${BG_WORDS[bg]}. Keep it as plain and as low in detail as the references; add no extra scene elements, floating objects or decorative clutter.`)
+  else out.push('- Background: keep it simple (flat colour, light texture or a plain real photo). Add no busy rendered scene, floating objects or decorative clutter. Match the level of detail and minimalism of the references.')
+  out.push('- Use real-looking textures (paper, print grain, fabric, concrete) rather than perfectly smooth digital surfaces.')
   return out
 }
 
 /**
- * idea: an admin_list_event_ideas row; style: { preset } or { ref, title, style } (style = flyer_styles.style or the subset from
- * admin_event_idea_source); opts: { text: 'full' | 'artwork', format: 'portrait' | 'story' | 'square' }.
+ * idea: an admin_list_event_ideas row; style: see styleLines; opts: { text: 'full' | 'artwork', format: 'portrait' | 'story' | 'square',
+ * images: how many reference flyer pictures are attached to the request, note: optional short admin tweak }.
  * -> { prompt, aspect_ratio, text_lines }
  */
-export function buildFlyerPrompt(idea, style, { text = 'full', format = 'portrait' } = {}) {
+export function buildFlyerPrompt(idea, style, { text = 'full', format = 'portrait', images = 0, note = '' } = {}) {
   if (!idea || !clean(idea.title)) throw new FlyerError('validation', 'The idea needs a title')
   const aspect = FORMAT_RATIO[format] || FORMAT_RATIO.portrait
   const shape = { '3:4': 'portrait (3:4) event flyer', '9:16': 'tall 9:16 Instagram story flyer', '1:1': 'square (1:1) social media flyer' }[aspect]
@@ -79,6 +124,7 @@ export function buildFlyerPrompt(idea, style, { text = 'full', format = 'portrai
   const p = []
   p.push(`Design a bold, eye-catching ${shape} for a Detroit African and Caribbean nightlife event (dancehall, afrobeats, soca, reggae, amapiano).`)
   if (mood.length) p.push(`Vibe and themes: ${mood.join(', ')}.`)
+  if (images > 0) p.push('', 'REFERENCE IMAGES', `The ${images} attached image${images > 1 ? 's are' : ' is a'} real past High Energy flyer${images > 1 ? 's' : ''}. Use ${images > 1 ? 'them' : 'it'} ONLY as style reference: copy how they are designed (background treatment, texture, colour palette, typography feel, layout density, level of detail). Do NOT copy their words, names, logos, dates or people. Make a brand-new flyer for this one event.`)
   p.push('', 'STYLE', ...styleLines(style))
   p.push('', 'TEXT')
   if (text === 'artwork') {
@@ -92,17 +138,58 @@ export function buildFlyerPrompt(idea, style, { text = 'full', format = 'portrai
   p.push('- No photographs or likenesses of real people and no recognisable faces; if people appear, use silhouettes, dancers seen from behind, or stylised illustration.')
   p.push('- Full-bleed design to the edges, no mock-up frame, no hands holding a poster, no border text.')
   p.push('- High quality, print-ready event flyer design suitable for Instagram and Facebook.')
+  p.push(...antiAiLines(style))
+  const n = clean(note, 140)
+  if (n) p.push('', `ADMIN NOTE (apply it only where it does not break the rules above): ${n}`)
   return { prompt: p.join('\n').slice(0, 6000), aspect_ratio: aspect, text_lines: text === 'artwork' ? [] : lines }
 }
 
-// xAI image generation. -> async ({ prompt, aspect_ratio, model, timeoutMs }) => { buf, model, revised_prompt }
+// ---- reference flyer pictures -> xAI /v1/images/edits
+// Only our own storage hosts are fetched (no open proxy / SSRF): the R2 public host, the Supabase flyers host, and the old site.
+const LEGACY_HOSTS = ['amcigukirevotwxzjlxq.supabase.co', 'highenergy.app', 'www.highenergy.app']
+export function refHosts(env = process.env) {
+  const hosts = [...LEGACY_HOSTS]
+  try { const h = new URL(String(env.R2_PUBLIC_BASE || '').trim()).hostname; if (h) hosts.push(h) } catch { /* no R2 base */ }
+  return hosts
+}
+const MAX_REF_BYTES = 15 * 1024 * 1024
+
+/** refs: [{ event_id, title, flyer_url }] -> { images: [{ event_id, title, dataUri, bytes }], failed: [{ event_id, why }] }
+ * Each picture is fetched server-side, shrunk to <= maxSide px on its long edge and re-encoded as JPEG (small request, any source format). */
+export async function loadRefImages(refs, { fetchImpl = fetch, allowHosts = refHosts(), max = MAX_REF_IMAGES, maxSide = 1024, timeoutMs = 6000 } = {}) {
+  const list = (refs || []).filter(r => r?.flyer_url).slice(0, max)
+  const done = await Promise.all(list.map(async (r) => {
+    try {
+      let raw = String(r.flyer_url).trim()
+      if (raw.startsWith('/') && !raw.startsWith('//')) raw = `https://highenergy.app${raw}`
+      const u = new URL(raw)
+      if (u.protocol !== 'https:' || !allowHosts.includes(u.hostname)) return { event_id: r.event_id, why: 'host not allowed' }
+      const res = await fetchImpl(u.href, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs), headers: { 'user-agent': 'HighEnergyIdeaFlyer/1.0' } })
+      if (!res.ok) return { event_id: r.event_id, why: `HTTP ${res.status}` }
+      const buf = Buffer.from(await res.arrayBuffer())
+      if (buf.byteLength < 100 || buf.byteLength > MAX_REF_BYTES) return { event_id: r.event_id, why: 'bad size' }
+      const jpg = await sharp(buf, { failOn: 'none' }).rotate().resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true })
+        .flatten({ background: '#000' }).jpeg({ quality: 82 }).toBuffer()
+      return { event_id: r.event_id, title: r.title, dataUri: `data:image/jpeg;base64,${jpg.toString('base64')}`, bytes: jpg.byteLength }
+    } catch (e) { return { event_id: r.event_id, why: snip(e?.name || e?.message || 'failed', 60) } }
+  }))
+  return { images: done.filter(d => d.dataUri), failed: done.filter(d => !d.dataUri).map(d => ({ event_id: d.event_id, why: d.why })) }
+}
+
+// xAI image generation. -> async ({ prompt, aspect_ratio, model, images?: [data URI], timeoutMs }) => { buf, model, revised_prompt }
+// With `images` it calls /v1/images/edits (the pictures are style references); without, /v1/images/generations.
 export function makeImageGen({ key, fetchImpl = fetch } = {}) {
-  return async function generateImage({ prompt, aspect_ratio = '3:4', model, timeoutMs = 45000 }) {
+  return async function generateImage({ prompt, aspect_ratio = '3:4', model, images = [], timeoutMs }) {
+    const edit = images.length > 0
+    timeoutMs = timeoutMs || (edit ? 42000 : 45000)
     if (!key) throw new FlyerError('not_configured', 'XAI_API_KEY is not set on the server')
     let res
     try {
-      res = await fetchImpl(IMAGE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model, prompt, n: 1, aspect_ratio, response_format: 'b64_json' }), signal: AbortSignal.timeout(Math.max(1000, timeoutMs)) })
+      const payload = edit
+        ? { model, prompt, n: 1, aspect_ratio, ...(images.length === 1 ? { image: { url: images[0], type: 'image_url' } } : { images: images.map(url => ({ url, type: 'image_url' })) }) }
+        : { model, prompt, n: 1, aspect_ratio, response_format: 'b64_json' }
+      res = await fetchImpl(edit ? IMAGE_EDIT_URL : IMAGE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify(payload), signal: AbortSignal.timeout(Math.max(1000, timeoutMs)) })
     } catch (e) {
       if (/abort|timeout/i.test(String(e?.name || e?.message))) throw new FlyerError('image_timeout', 'The image generator took too long. Try again.')
       throw new FlyerError('image_unavailable', `The image generator could not be reached (${snip(e?.cause?.code || e?.code || e?.name || 'network error', 60)}). Try again.`)
@@ -114,7 +201,7 @@ export function makeImageGen({ key, fetchImpl = fetch } = {}) {
         const ra = Number.parseInt(res.headers?.get?.('retry-after') || '', 10)
         throw new FlyerError('rate_limited', 'Too many flyer requests right now. Wait a minute and try again.', Number.isFinite(ra) ? { retry_after: ra } : undefined)
       }
-      if (res.status === 401 || res.status === 403) throw new FlyerError('image_auth', 'The xAI key was refused by the image API (check XAI_API_KEY and its image permission).')
+      if (res.status === 401 || res.status === 403 || /incorrect api key|invalid api key/i.test(text)) throw new FlyerError('image_auth', 'The xAI key was refused by the image API (check XAI_API_KEY and its image permission).')
       if ((res.status === 400 || res.status === 422) && /moderat|safety|policy|content|reject/i.test(text)) throw new FlyerError('image_rejected', 'The image generator refused this prompt. Edit the idea or try another style.')
       throw new FlyerError('image_error', `Image API ${res.status}: ${snippet}`)
     }
