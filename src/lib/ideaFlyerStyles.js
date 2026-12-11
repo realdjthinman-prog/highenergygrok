@@ -22,9 +22,10 @@ export const PRESET_KEYS = FLYER_PRESETS.map(p => p[0])
 export const FLYER_FORMATS = [['portrait', 'Portrait', '3:4'], ['story', 'Story', '9:16'], ['square', 'Square', '1:1']]
 export const FORMAT_RATIO = Object.fromEntries(FLYER_FORMATS.map(([k, , r]) => [k, r]))
 
-// Text modes: 'full' = the model letters the real title / date / venue / lineup; 'artwork' = wordless background with clear space
-// for our own text later (the stage-3 plan in docs/event-generation/README.md).
-export const FLYER_TEXT_MODES = [['full', 'With text'], ['artwork', 'Artwork only']]
+// Text modes: 'overlay' (default) = the model paints art only and the server sets the real title / date / venue / lineup in bundled
+// fonts (api/_lib/flyerOverlay.js); 'full' = the model letters the words itself; 'artwork' = wordless background, nothing added.
+export const FLYER_TEXT_MODES = [['overlay', 'Real fonts'], ['full', 'AI lettering'], ['artwork', 'Artwork only']]
+export const DEFAULT_TEXT_MODE = 'overlay'
 
 // Picker options for one idea: "All references" first when there are two or more (the default: every reference flyer counts,
 // as pictures and as merged style notes), then each reference on its own ("Like <title>"), then the presets.

@@ -145,3 +145,49 @@ Screenshots (360px, mocked API): `screenshots/idea-publish/`.
 - **Less AI look:** every prompt now says it must look like a real designer-made or photographic flyer, with no glossy 3D renders, glowing particles, fantasy lighting, bokeh or lens flares (unless the references or the chosen preset have them), a background that follows the references' own type (photo, flat illustration, solid, gradient, texture) kept as plain as theirs, and real print textures.
 - **Regenerate flyer** calls the same `action=flyer` again with the current style (default All references), shape and text mode, plus an optional tweak note (<= 140 characters, appended as an "ADMIN NOTE" that cannot override the rules). Each run is saved by `admin_set_idea_flyer`, which puts it first in `flyers` (last 12 kept) and makes it the idea's `flyer_url`. That RPC cannot re-select an older entry without adding a duplicate, so older versions are viewed (tap the thumbnail) and **Publish as draft uses the one being viewed**; no SQL change was made.
 - Screenshots (360px, mocked API): `screenshots/idea-refs/`.
+
+## Stage 3c: real fonts, related public photos, strict anti-AI rules (2026-12-11, branch feat/idea-flyer-overlay)
+
+User test of 3b: "ai flyer is better but background and font selection still screams AI. stricter enforcements. grab some public
+images that relates. dont just copy from ref flyers. just use as style tips."
+
+Diagnosis (latest generated flyers, read-only):
+- The All-references flyer was close to a copy of reference #1 (same Santa, LED wall, flamethrower, speakers, snowman, lightning) and
+  invented a "DOOR OPEN 9:00PM $5 Eventbrite" tag and misspelled "Caribbiean": `/v1/images/edits` treats the first input as the image
+  to edit, and that was a past flyer at full size.
+- The single-reference flyer had 3D extruded glitter-gold lettering, neon outlines, confetti and glitter particles: typical AI lettering.
+
+What changed:
+- **Real fonts (default text mode `overlay`, chip "Real fonts")**: the model paints art only (the prompt forbids every letter, number,
+  logo, badge and price tag and does not even receive the words); `api/_lib/flyerOverlay.js` then sets the idea's own title, date,
+  venue + city and lineup in bundled OFL fonts (Anton, Bebas Neue, Barlow Condensed, Archivo Black, Abril Fatface, DM Serif Display,
+  Kaushan Script; licenses in `api/_lib/fonts/OFL-*.txt`). Glyphs become SVG paths with opentype.js and are rasterised by sharp, so no
+  system fonts are needed on Vercel (`includeFiles: api/_lib/fonts/**` in vercel.json).
+  - Type system from the references' typography notes (condensed caps / heavy grotesk / editorial serif / script accent).
+  - Layout from the references' layout (text heavy -> centred, centred portrait -> bottom, split panels -> left column, else top); the
+    art prompt asks for calm space in that same area.
+  - Poster stack (each caps line fills the column), "A vs B" titles get a script "vs", 7% safe margins, ink chosen by WCAG contrast
+    against the area under it, accent = most saturated reference colour that still reads (>= 3:1), a soft gradient scrim only when the
+    area is busy or low contrast, one offset shadow (no glow), light print grain.
+  - Only real idea fields: no prices, times or tier labels; a missing date stays missing.
+  - "AI lettering" (`full`) and "Artwork only" are still there.
+- **Strict rules in every prompt**: fails on 3D/extruded/chrome/glitter, neon glow, particles, bokeh, lens flares, light leaks, fire,
+  lightning, floating clip-art props (Santa, speakers, champagne...), plastic skin, HDR, busy collage; asks for one real photo with
+  flat shapes or a flat 2–3 colour screen-print look, 3–4 palette colours, real empty space.
+- **Glow check** (`glowScore`, no vision call): share of saturated very bright pixels and of tiny bright points on a 96x128 copy.
+  Calibrated on the two AI flyers (neon .097/.102, peaks .057/.070) vs plain reference flyers (.013–.021 / .010–.025). Limit: neon
+  >= .09 or peaks >= .05 -> one retry with a flat-light line, only when more than 30 s of the 54 s budget remain; the calmer result
+  is kept. Response: `checks: { glow: { neon, peaks }, glowy, retried }`.
+- **Related public photos** (`api/_lib/openImages.js`): Openverse API (no key), `license=cc0,pdm,by&license_type=commercial&mature=false`,
+  photos only, titles about shootings/police/protests/funerals/AI art etc. dropped, hosts limited to api.openverse.org,
+  live.staticflickr.com and upload.wikimedia.org (https, manual redirects, 15 MB cap, re-encoded). Queries from the idea: season/theme
+  ("christmas lights night"), genre ("dancehall party"), "nightclub crowd", "detroit night"; 2 photos, picked per idea + run so
+  Regenerate varies. Toggle "Use related public photos" (body `photos: false`).
+- **References are style tips only**: input order is photos (1024 px, first = the image being edited), then reference flyers shrunk to
+  512 px, then (with fewer than 3 references) one openly licensed gig poster at 512 px; 5 at most. The prompt names each image's role
+  and forbids reproducing any reference object, character, prop, icon, layout, badge, price tag, date, name or text.
+- **Attribution**: `sources: [{ role, title, creator, license, license_url, url, source, query }]` in the response, shown under the
+  flyer as credit links. Not stored on the idea (admin_set_idea_flyer keeps fixed fields; storing would need SQL).
+
+No SQL, env or edge-function change. Tests: `scripts/flyerOverlay.test.mjs` and the round-2 block in `scripts/ideaFlyer.test.mjs`.
+Overlay samples: /workspace/high-energy/flyer-overlay-samples/ (box). Screenshots: `docs/event-generation/screenshots/idea-overlay/`.
