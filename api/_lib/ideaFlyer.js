@@ -17,6 +17,9 @@ export const imageModel = (env = process.env) => String(env.XAI_IMAGE_MODEL || '
 const PRESET = Object.fromEntries(FLYER_PRESETS.map(([k, l, d]) => [k, { label: l, words: d }]))
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
+// Short, key-free excerpt of an upstream body for error messages.
+const snip = (t, n = 200) => String(t ?? '').replace(/Bearer\s+\S+/g, 'Bearer ***').replace(/\bxai-[A-Za-z0-9]{8,}/g, 'xai-***').replace(/\s+/g, ' ').trim().slice(0, n)
+
 export class FlyerError extends Error { constructor(code, message, extra) { super(message); this.code = code; this.extra = extra } }
 
 const clean = (s, n = 140) => String(s ?? '').replace(/[\u0000-\u001f"“”]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n)
@@ -102,11 +105,11 @@ export function makeImageGen({ key, fetchImpl = fetch } = {}) {
         body: JSON.stringify({ model, prompt, n: 1, aspect_ratio, response_format: 'b64_json' }), signal: AbortSignal.timeout(Math.max(1000, timeoutMs)) })
     } catch (e) {
       if (/abort|timeout/i.test(String(e?.name || e?.message))) throw new FlyerError('image_timeout', 'The image generator took too long. Try again.')
-      throw new FlyerError('image_unavailable', 'The image generator could not be reached. Try again.')
+      throw new FlyerError('image_unavailable', `The image generator could not be reached (${snip(e?.cause?.code || e?.code || e?.name || 'network error', 60)}). Try again.`)
     }
     const text = await res.text()
     if (!res.ok) {
-      const snippet = text.replace(/Bearer\s+\S+/g, 'Bearer ***').replace(/\s+/g, ' ').slice(0, 160)
+      const snippet = snip(text, 220)
       if (res.status === 429) {
         const ra = Number.parseInt(res.headers?.get?.('retry-after') || '', 10)
         throw new FlyerError('rate_limited', 'Too many flyer requests right now. Wait a minute and try again.', Number.isFinite(ra) ? { retry_after: ra } : undefined)
@@ -116,15 +119,24 @@ export function makeImageGen({ key, fetchImpl = fetch } = {}) {
       throw new FlyerError('image_error', `Image API ${res.status}: ${snippet}`)
     }
     let json
-    try { json = JSON.parse(text) } catch { throw new FlyerError('image_error', 'The image generator returned something unreadable') }
+    try { json = JSON.parse(text) } catch { throw new FlyerError('image_error', `The image generator returned something unreadable (HTTP ${res.status}): ${snip(text)}`) }
     const item = json?.data?.[0] || {}
-    let buf = null
+    // xAI can answer 200 with the image filtered out (respect_moderation false) or an error object instead of data.
+    if (item.respect_moderation === false || json?.respect_moderation === false) throw new FlyerError('image_rejected', 'The image generator filtered this image (content moderation). Edit the idea or try another style.')
+    let buf = null, fetched = ''
     if (item.b64_json) buf = Buffer.from(String(item.b64_json), 'base64')
     else if (/^https:\/\//.test(item.url || '')) {
       const r = await fetchImpl(item.url, { signal: AbortSignal.timeout(15000) }).catch(() => null)
+      fetched = r ? `download HTTP ${r.status}` : 'download failed'
       if (r?.ok) buf = Buffer.from(await r.arrayBuffer())
     }
-    if (!buf || buf.byteLength < 100) throw new FlyerError('image_error', 'The image generator returned no image')
+    if (!buf || buf.byteLength < 100) {
+      // Names of the fields only (never values), so the cause is visible without leaking anything.
+      const shape = json && typeof json === 'object' ? Object.keys(json).slice(0, 8).join(',') : typeof json
+      const itemShape = Object.keys(item).slice(0, 8).join(',') || 'no data item'
+      const err = json?.error ? ` Error from xAI: ${snip(typeof json.error === 'string' ? json.error : json.error.message || JSON.stringify(json.error))}` : ''
+      throw new FlyerError('image_error', `The image generator returned no image (HTTP ${res.status}; fields: ${shape}; item: ${itemShape}${fetched ? `; ${fetched}` : ''}).${err}`)
+    }
     if (buf.byteLength > MAX_IMAGE_BYTES) throw new FlyerError('image_error', 'The generated image is too large')
     return { buf, model, revised_prompt: typeof item.revised_prompt === 'string' ? item.revised_prompt.slice(0, 2000) : '' }
   }
@@ -136,7 +148,8 @@ export async function toJpeg(buf) {
   try { img = sharp(buf, { failOn: 'none' }).rotate() } catch { throw new FlyerError('image_error', 'The generated file is not an image') }
   const meta = await img.metadata().catch(() => null)
   if (!meta?.width || !meta?.height) throw new FlyerError('image_error', 'The generated file is not an image')
-  const jpg = await img.flatten({ background: '#000' }).jpeg({ quality: 90, mozjpeg: true }).toBuffer()
+  let jpg
+  try { jpg = await img.flatten({ background: '#000' }).jpeg({ quality: 90, mozjpeg: true }).toBuffer() } catch (e) { throw new FlyerError('image_error', `The generated image could not be converted to JPEG: ${snip(e?.message, 120)}`) }
   return { jpg, width: meta.width, height: meta.height }
 }
 

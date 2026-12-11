@@ -169,4 +169,18 @@ assert.match(flyerErrorText({ status: 503, code: 'storage_not_configured' }), /R
 assert.match(flyerErrorText({ status: 0, code: 'network' }), /Network/)
 assert.match(flyerErrorText({ status: 400, code: 'validation', message: 'unknown style' }), /unknown style/)
 
+// the real cause reaches the user: message + code + status, no key
+const msgOf = async (r) => { try { await gen(r)({ prompt: 'P' }) } catch (e) { return e.message } return '' }
+let m = await msgOf(resp(500, '{"error":"upstream exploded for Bearer xai-ABCDEFGH12345678"}'))
+assert.match(m, /Image API 500: .*upstream exploded/); assert.ok(!/ABCDEFGH12345678/.test(m) && !/xai-ABC/.test(m), 'no key in the message')
+m = await msgOf(resp(200, { data: [{ url: null, b64_json: null, respect_moderation: false }] })); assert.equal(await codeOf(resp(200, { data: [{ respect_moderation: false }] })), 'image_rejected')
+m = await msgOf(resp(200, { data: [{ url: null, mime_type: 'image/jpeg' }] })); assert.match(m, /no image \(HTTP 200; fields: data; item: url,mime_type/)
+m = await msgOf(resp(200, { error: { message: 'Quota exceeded' } })); assert.match(m, /Quota exceeded/)
+m = await msgOf(Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } })); assert.match(m, /ENOTFOUND/)
+r = await call({ image: async () => { throw new FlyerError('image_error', 'Image API 500: boom') } }); assert.equal(r.status, 502); assert.match(r.body.message, /Image API 500: boom/)
+assert.equal(flyerErrorText({ status: 502, code: 'image_error', message: 'Image API 500: boom' }), 'The image generator had a problem. Image API 500: boom (image_error, HTTP 502)')
+assert.match(flyerErrorText({ status: 502, code: 'storage_error', message: 'R2 PUT 403 AccessDenied' }), /could not be saved\. R2 PUT 403 AccessDenied \(storage_error, HTTP 502\)/)
+assert.match(flyerErrorText({ status: 500, code: 'server_error', message: 'Something went wrong on the server: x' }), /server: x \(server_error, HTTP 500\)/)
+assert.match(flyerErrorText({ status: 422, code: 'image_rejected', message: 'The image generator filtered this image' }), /filtered this image \(image_rejected, HTTP 422\)/)
+
 console.log('ideaFlyer tests ok')
