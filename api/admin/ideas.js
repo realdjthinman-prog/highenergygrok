@@ -254,9 +254,15 @@ const actions = {
     }
     let { jpg, width, height } = art, overlay = null
     if (q.text === 'overlay') {
-      const o = await renderOverlay(art.jpg, flyerWords(idea), { palette: merged.palette, typography: merged.typography, layouts: merged.layouts }, { layout })
-      jpg = o.jpg; width = o.width; height = o.height
-      overlay = { layout: o.layout, type: o.type, fonts: o.fonts }
+      // If the lettering step itself fails (e.g. a font file missing from the bundle), keep the art and say so instead of losing the run.
+      try {
+        const o = await renderOverlay(art.jpg, flyerWords(idea), { palette: merged.palette, typography: merged.typography, layouts: merged.layouts }, { layout })
+        jpg = o.jpg; width = o.width; height = o.height
+        overlay = { layout: o.layout, type: o.type, fonts: o.fonts }
+      } catch (e) {
+        overlay = { error: String(e?.message || e).slice(0, 160) }
+        ctx.log({ action: 'flyer', id: idea.id, overlay_error: overlay.error })
+      }
     }
     const key = flyerKey({ userId: user.id, title: idea.title, now: ctx.now() })
     const url = await storeFlyer(ctx.r2, key, jpg)

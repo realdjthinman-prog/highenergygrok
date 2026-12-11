@@ -166,6 +166,7 @@ function IdeaFlyer({ idea }) {
   const [error, setError] = useState('')
   const [lastRefs, setLastRefs] = useState(null)
   const [lastSources, setLastSources] = useState([])
+  const [overlayFailed, setOverlayFailed] = useState(false)
   const [made, setMade] = useState([])          // this session's results, newest first
   const [shown, setShown] = useState(null)      // url being previewed
   const history = [...made, ...saved.filter(f => !made.some(m => m.url === f.url))].slice(0, 12)
@@ -178,7 +179,7 @@ function IdeaFlyer({ idea }) {
     try {
       const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(photos ? {} : { photos: false }), ...(note.trim() ? { note: note.trim() } : {}) })
       setMade(m => [{ url: r.url, style: r.style, format: r.format, text: r.text, width: r.width, height: r.height, saved: r.saved, local: true }, ...m])
-      setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || [])
+      setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || []); setOverlayFailed(!!r.overlay?.error)
     } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
   }
   if (!open) {
@@ -232,6 +233,7 @@ function IdeaFlyer({ idea }) {
         </a>
       ) : null}
       {current && !busy && lastRefs && refsNote(lastRefs) && <p className="text-[11px] text-gray-500" data-testid="idea-flyer-refs">{refsNote(lastRefs)}</p>}
+      {current && !busy && current === made[0]?.url && overlayFailed && <p className="text-[11px] text-amber-300" data-testid="idea-flyer-overlay-failed">The real fonts could not be added this time, so this is the artwork only. Regenerate to try again.</p>}
       {current && !busy && current === made[0]?.url && sourceCredits(lastSources).length > 0 && (
         <ul className="space-y-0.5 text-[11px] text-gray-500" aria-label="Picture credits" data-testid="idea-flyer-credits">
           {sourceCredits(lastSources).map(c => <li key={c.text} className="break-words">{c.url ? <a href={c.url} target="_blank" rel="noreferrer" className="underline">{c.text}</a> : c.text}</li>)}

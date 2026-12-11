@@ -320,6 +320,9 @@ assert.equal(prompts.length, 2); assert.match(prompts[1], /RETRY: the previous a
 prompts = []; let t = 1765000000000
 r = await callAll({ now: () => (t += 9000), image: async (a) => { prompts.push(a.prompt); return { buf: NEON, model: a.model } } })
 assert.equal(r.status, 200); assert.equal(prompts.length, 1); assert.equal(r.body.checks.glowy, true); assert.equal(r.body.checks.retried, false)
+// a broken lettering step keeps the art and reports it (no lost run)
+r = await callAll({ image: async (a) => ({ buf: Buffer.from(await sharp({ create: { width: 2, height: 2, channels: 3, background: '#222' } }).jpeg().toBuffer()), model: a.model }) })
+assert.equal(r.status, 200); assert.ok(r.body.overlay?.layout || r.body.overlay?.error)
 // the image timeout follows the remaining budget
 assert.ok(okImage.last.timeoutMs <= 42000)
 
