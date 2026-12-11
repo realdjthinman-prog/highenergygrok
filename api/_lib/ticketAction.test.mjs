@@ -392,6 +392,69 @@ assert.deepEqual(sw.at(-1), { refund: true, p_stripe_event: 'evt_t4', p_refunds:
 r = await send({ id: 'evt_t5', type: 'charge.refunded', data: { object: { payment_intent: 'pi_old', amount_refunded: 2000, refunded: true } } })
 assert.equal(sw.at(-1).legacy, true, 'a refund on an order without seats: the old path')
 
+// --- webhook: a paid ticket also saves the event to the signed-in buyer's My Calendar (user_calendar_entries) ---
+{
+  const BUYER = ID[MEMBER]
+  const table = new Map(), posts = [], logs = []
+  let seats = [{ seat_id: S1, raw_status: 'paid', kind: 'event', event_id: EV, holder_id: BUYER }, { seat_id: S2, raw_status: 'paid', kind: 'event', event_id: EV, holder_id: BUYER }]
+  let applyStatus = 'applied', tableFails = null
+  const base = world({ tkt_stripe_apply: () => ({ status: applyStatus, seats: 2 }), tkt_seats_lookup: () => seats })
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url)
+    if (u.pathname !== '/rest/v1/user_calendar_entries') return base.fetch(url, init)
+    // the same upsert the app's own save sends (src/lib/savedEvents.js saveMany): on_conflict user_id,event_id, duplicates ignored
+    if (tableFails === 'throw') throw new Error('network down')
+    if (tableFails) return new Response('{"message":"boom"}', { status: tableFails })
+    assert.equal(u.searchParams.get('on_conflict'), 'user_id,event_id')
+    assert.match(init.headers.Prefer, /resolution=ignore-duplicates/)
+    assert.equal(init.headers.Authorization, `Bearer ${SVC}`)
+    const rows = JSON.parse(init.body); posts.push(rows)
+    for (const row of rows) { assert.deepEqual(Object.keys(row).sort(), ['event_id', 'user_id']); table.set(`${row.user_id}|${row.event_id}`, row) }
+    return new Response(null, { status: 201 })
+  }
+  const hook = async (id, session = {}, stripe = fakeStripe()) => {
+    const pay = JSON.stringify({ id, type: 'checkout.session.completed', data: { object: { id: 'cs_cal', metadata: { seat_ids: `${S1},${S2}` }, payment_intent: 'pi_cal', payment_status: 'paid', status: 'complete', ...session } } })
+    const rr = res()
+    await handler(req('POST', 'webhook', { raw: pay, headers: { 'stripe-signature': real.webhooks.generateTestHeaderString({ payload: pay, secret: WHSEC }) } }), rr, { env: ENV, fetch, log: (o) => logs.push(o), stripe, now: () => NOW })
+    return rr
+  }
+  // paid + signed in: saved once (two seats of one event are one row)
+  let rr = await hook('evt_cal1')
+  assert.equal(rr.statusCode, 200); assert.deepEqual(rr.json(), { received: true, status: 'applied' })
+  assert.equal(table.size, 1); assert.deepEqual([...table.values()][0], { user_id: BUYER, event_id: EV }); assert.equal(posts.length, 1); assert.equal(posts[0].length, 1)
+  // the app's own save (?paid=1 return) ran first or second: the same key, still one row
+  table.set(`${BUYER}|${EV}`, { user_id: BUYER, event_id: EV }); assert.equal(table.size, 1)
+  // a repeat webhook (Stripe retries): tkt_stripe_apply says duplicate -> nothing more is written
+  applyStatus = 'duplicate'
+  rr = await hook('evt_cal1'); assert.equal(rr.statusCode, 200); assert.equal(posts.length, 1, 'a repeat delivery saves nothing more'); assert.equal(table.size, 1)
+  // even if it did run again, the upsert ignores the duplicate
+  applyStatus = 'applied'
+  rr = await hook('evt_cal1b'); assert.equal(rr.statusCode, 200); assert.equal(table.size, 1, 'no duplicate row')
+  // signed out (a guest: no holder) -> skipped, no table call
+  const n = posts.length
+  seats = [{ seat_id: S1, raw_status: 'paid', kind: 'event', event_id: EV, holder_id: null }]
+  rr = await hook('evt_cal2'); assert.equal(rr.statusCode, 200); assert.equal(posts.length, n, 'no account, no calendar row')
+  // a pay link (no event) and an unpaid seat -> skipped
+  seats = [{ seat_id: S1, raw_status: 'paid', kind: 'link', event_id: null, holder_id: BUYER }, { seat_id: S2, raw_status: 'pending', kind: 'event', event_id: EV, holder_id: BUYER }]
+  rr = await hook('evt_cal3'); assert.equal(rr.statusCode, 200); assert.equal(posts.length, n)
+  // not paid (unpaid session) -> skipped
+  seats = [{ seat_id: S1, raw_status: 'paid', kind: 'event', event_id: EV, holder_id: BUYER }]
+  rr = await hook('evt_cal4', { payment_status: 'unpaid' }); assert.equal(rr.statusCode, 200); assert.equal(posts.length, n)
+  // a calendar error never changes the paid result or the webhook status
+  for (const mode of [500, 'throw']) {
+    tableFails = mode; logs.length = 0
+    rr = await hook('evt_cal5'); assert.equal(rr.statusCode, 200, `calendar ${mode}`); assert.deepEqual(rr.json(), { received: true, status: 'applied' })
+    assert.ok(logs.some((l) => l.action === 'paid_calendar_save' && l.error), 'the failure is logged')
+  }
+  tableFails = null
+  // the seat lookup failing is also harmless
+  const brokenBase = world({ tkt_stripe_apply: () => ({ status: 'applied', seats: 2 }), tkt_seats_lookup: () => Response.json({ message: 'down' }, { status: 500 }) })
+  const pay = JSON.stringify({ id: 'evt_cal6', type: 'checkout.session.completed', data: { object: { id: 'cs_cal', metadata: { seat_ids: S1 }, payment_status: 'paid', status: 'complete' } } })
+  rr = res(); await handler(req('POST', 'webhook', { raw: pay, headers: { 'stripe-signature': real.webhooks.generateTestHeaderString({ payload: pay, secret: WHSEC }) } }), rr, { env: ENV, fetch: brokenBase.fetch, log: () => {}, stripe: fakeStripe(), now: () => NOW })
+  assert.equal(rr.statusCode, 200); assert.deepEqual(rr.json(), { received: true, status: 'applied' })
+  assert.equal(table.size, 1)
+}
+
 // --- my tickets: the engine's seats plus the old list ---
 w = world({ rsvp_mine: () => [{ token: 'f'.repeat(32) }], tkt_mine: (b) => ({ seats: [{ seat_id: S1, list_state: 'held' }], orders: [], got: b.p_when }) })
 r = await call(w, 'GET', 'mine', { token: MEMBER, query: '?when=upcoming' })

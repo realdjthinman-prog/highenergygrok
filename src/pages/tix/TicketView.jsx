@@ -9,8 +9,13 @@ import { Chip, GhostButton, GoldButton, evWhen, whenPaid, Empty } from '../../co
 import FlyerImage from '../../components/FlyerImage'
 import { CheckIcon, KeyIcon, LockIcon, ZapIcon, CardIcon, RefundIcon, CloseIcon, ClockIcon, RefreshIcon } from '../../components/Icons'
 import { flyerSrc } from '../../lib/flyer'
+import { supabase } from '../../lib/supabase'
+import { useSaved } from '../../lib/savedStore'
+import { shouldSavePaid, viewEventId, ensureSaved } from '../../lib/paidCalendar'
+import { CalendarCheckIcon } from '../../components/Icons'
 
 const POLL_MS = 2000, POLL_FOR_MS = 30000
+const PAID_SAVE_WINDOW_MS = 25000   // the save only follows this page's own payment check, never a later reload of ?paid=1
 const noindex = () => { const m = document.createElement('meta'); m.name = 'robots'; m.content = 'noindex, nofollow'; document.head.appendChild(m); return () => m.remove() }
 
 // /t/<view_id>: the standalone, shareable ticket (API_CONTRACT §5). Anyone with the link sees the receipt (tix-15); the signed-in holder
@@ -24,6 +29,9 @@ export default function TicketView() {
   const params = new URLSearchParams(loc.search)
   const [access, setAccess] = useState(null)
   const [state, setState] = useState({ status: 'loading' })
+  // Paid Stripe ticket -> My Calendar (user OK 2026-12-11). Set once the view itself reports the ticket paid on a ?paid=1 return.
+  const [paidEvent, setPaidEvent] = useState('')
+  const returnedAt = useState(() => Date.now())[0]
   useEffect(noindex, [])
   // #a=<access_key>: keep it on the device, then drop it from the address bar (it must never end up in a shared link)
   useEffect(() => {
@@ -49,11 +57,21 @@ export default function TicketView() {
       if (!live) return
       const waiting = r.status === 'pending' && params.get('paid') === '1'
       setState({ status: 'ok', r, waiting })
+      if (Date.now() - returnedAt <= PAID_SAVE_WINDOW_MS && shouldSavePaid(loc.search, r)) setPaidEvent(viewEventId(r))
       if (waiting && Date.now() - started < POLL_FOR_MS) timer = setTimeout(() => load(true), POLL_MS)
     }, e => { if (live) setState({ status: e.status === 404 ? 'missing' : 'error', error: ticketErrorText(e) }) })
     load(params.get('paid') === '1')
     return () => { live = false; clearTimeout(timer) }
   }, [id, ready, user?.id, access]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Once per ticket per tab: a reload of the same ?paid=1 link later does not re-save an event the user removed.
+  useEffect(() => {
+    if (!paidEvent) return
+    const k = `he-paid-cal:${id}`
+    try { if (sessionStorage.getItem(k)) { setPaidEvent(''); return } ; sessionStorage.setItem(k, '1') } catch { /* no storage: save anyway */ }
+    ensureSaved(supabase, paidEvent)
+  }, [paidEvent, id])
+  const calSaved = useSaved().ids.has(paidEvent) && !!paidEvent
 
   if (state.status === 'loading') return <div className="mx-auto max-w-sm py-6" aria-busy="true" aria-label="Loading ticket"><div className="skeleton h-96" /></div>
   if (state.status === 'missing') return <Empty title="Ticket not found">Check the link, or open it from My Tickets.</Empty>
@@ -72,9 +90,9 @@ export default function TicketView() {
   const fromLink = loc.key === 'default'
   if (r.viewer === 'holder' && r.seat) {
     const seat = { ...r.seat, card: r.card, sold_by: r.sold_by, refunded_cents: r.refunded_cents, refunded_at: r.refunded_at, receipt_no: r.seat.receipt_no || r.receipt_no }
-    return <SeatTicket seat={seat} access={access || ''} standalone={fromLink} onBack={() => nav(user ? '/tickets' : '/')} />
+    return <><PaidCalendarChip show={calSaved} /><SeatTicket seat={seat} access={access || ''} standalone={fromLink} onBack={() => nav(user ? '/tickets' : '/')} /></>
   }
-  return <Receipt r={r} signedIn={!!user} next={loc.pathname} />
+  return <><PaidCalendarChip show={calSaved} /><Receipt r={r} signedIn={!!user} next={loc.pathname} /></>
 }
 
 const STATUS = {
@@ -153,6 +171,18 @@ export function Receipt({ r, signedIn, next }) {
             {!signedIn && <GoldButton icon={KeyIcon} className="mt-3" onClick={() => nav(`/signin?next=${encodeURIComponent(next)}`)} data-testid="receipt-signin">Sign in for live ticket</GoldButton>}
           </>
         )}
+    </div>
+  )
+}
+
+// The same small calendar ✓ chip the reserve confirmation shows: the paid event is in My Calendar.
+function PaidCalendarChip({ show }) {
+  if (!show) return null
+  return (
+    <div className="mx-auto flex max-w-sm justify-center pb-2 pt-1">
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#7be0b4]/40 bg-[#7be0b4]/10 px-3 py-1 text-sm font-semibold text-[#7be0b4]" role="status" aria-label="Saved to My Calendar" data-testid="paid-calendar">
+        <CalendarCheckIcon width="16" height="16" /><CheckIcon width="14" height="14" />
+      </span>
     </div>
   )
 }
