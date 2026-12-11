@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom'
 import { focusTarget } from './lib/shareSource'
 import { supabase } from './lib/supabase'
@@ -35,6 +35,7 @@ import PayPage from './pages/tix/PayPage'
 import Door from './pages/tix/Door'
 import { PayLinkList, PayLinkNew, PayLinkDetail } from './pages/tix/PayLinks'
 import PartyRequests from './pages/tix/PartyRequests'
+const AdminShare = lazy(() => import('./pages/AdminShare'))
 
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
@@ -104,6 +105,7 @@ export default function App() {
         <Route path="/admin/pay-links/:id" element={<RequireAuth title="Sign in" blurb=""><PayLinkDetail /></RequireAuth>} />
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/admin/share" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminShare /></Suspense></RequireAuth>} />
         <Route path="/unsubscribe" element={<Unsubscribe />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />
         <Route path="/memorial/:id" element={<MemorialView />} />

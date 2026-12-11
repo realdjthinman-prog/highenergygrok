@@ -106,7 +106,7 @@ export function detailsSectionSummary(form) {
 }
 export function ticketsSectionSummary(form, { mode, sell }) {
   const out = []
-  if (mode === 'sell') out.push(sell === false ? 'Reserve' : 'Sell or Reserve')
+  if (mode === 'sell') out.push(sell === false ? 'RSVP' : 'RSVP/Sell')
   else if (mode === 'link') out.push(linkSummary(form))
   const tiers = cleanTiers(form?.tiers)
   if (tiers.length) out.push(`${tiers.length} tier${tiers.length === 1 ? '' : 's'}`)

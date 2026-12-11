@@ -15,7 +15,8 @@ export const ROW_OF_CONF = {
   title: 'title', date_info: 'when', event_date: 'when', venue: 'venue', address: 'venue', promoters: 'promoter', promoter: 'promoter',
   entertainers: 'lineup', ticket_url: 'link', ticket_pricing_tiers: 'tiers',
 }
-export const SECTION_OF_ROW = { title: 'details', when: 'details', venue: 'details', promoter: 'details', lineup: 'entertainment', link: 'tickets', tiers: 'tickets', rsvp: 'tickets', sell: 'tickets' }
+// Same six sections, same order as Create: Title, Date & time, Venue, Lineup, Tickets, Details (anything not listed here lives in Details).
+export const SECTION_OF_ROW = { title: 'title', when: 'when', venue: 'venue', promoter: 'lineup', lineup: 'lineup', link: 'tickets', tiers: 'tickets', rsvp: 'tickets', sell: 'tickets' }
 
 // -> { known, marks: { rowId: 'low' | 'year' | 'review' } }.  known = some signal exists for this event (otherwise nothing is marked).
 export function accuracyOf(ev, low = LOW_CONF) {
@@ -35,8 +36,8 @@ export const sectionMarked = (marks, section) => Object.keys(marks || {}).some(r
 
 // which accordion sections start open: any with a mark (minus rows the person already looked at), or with a problem
 export function openSections({ marks = {}, reviewed = new Set(), problems = new Set() } = {}) {
-  const open = { details: false, tickets: false, entertainment: false, more: false }
+  const open = { title: false, when: false, venue: false, lineup: false, tickets: false, details: false }
   for (const r of Object.keys(marks)) if (!reviewed.has(r) && SECTION_OF_ROW[r]) open[SECTION_OF_ROW[r]] = true
-  for (const r of problems) open[SECTION_OF_ROW[r] || 'more'] = true
+  for (const r of problems) open[SECTION_OF_ROW[r] || 'details'] = true
   return open
 }
