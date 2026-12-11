@@ -122,3 +122,26 @@ Each returns one of three statuses:
 - `XAI_IMAGE_MODEL` (optional; default `grok-imagine-image-2.0`; `grok-imagine-image` is the cheaper v1).
 - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE`: required for Generate flyer (already used by uploads and social slides).
 - `SUPABASE_URL` and the anon key: already used by the other functions. No service role key.
+
+## Stage 4: Publish as draft
+
+Once an idea has a saved flyer, the flyer panel shows **Publish as draft** (admins only; `POST /api/admin/ideas?action=publish`, same router, no new Vercel function).
+
+- It calls `admin_publish_event_idea(p_id, p_flyer_url, p_force)` (SQL: `supabase/migrations/20261231240000_event_idea_publish.sql`, deploy copy `supabase/deploy/event-generation/event_idea_publish.sql`, check `check_event_idea_publish.sql`, undo `event_idea_publish_undo.sql`).
+- The event goes through the normal create path (`submit_flyer` → `publish_event` gates: `he_can_create`, the daily cap, the missing-date block, flyer fields only). It carries only what the idea and flyer say: title, date, venue, lineup and the flyer image. No prices, no ticket tiers.
+- The new event is hidden in the same transaction (`hidden_reason = 'Draft from event idea'`), so nothing goes live and no follower alerts fire until you un-hide it in Edit.
+- If an event that looks the same already exists, nothing is written; the admin sees **Open it** or **Separate draft anyway** (`force`).
+- The idea moves to status `published` with `published_event_id`; it shows under the **Drafted** tab with a "Drafted → view event" link (to /me/events, where hidden owned events are listed).
+- The flyer must be the idea's current flyer or one of its saved flyers, and the idea needs a date that is not in the past.
+- Until the SQL is applied the button answers "Publish is not switched on yet" (501 `not_installed`).
+
+Screenshots (360px, mocked API): `screenshots/idea-publish/`.
+
+## Stage 3b: reference flyers as pictures, All references, Regenerate
+
+- **xAI** (docs.x.ai, Image editing and Multi-image editing): `POST /v1/images/edits` with model `grok-imagine-image-2.0` takes 1 source as `image: { url, type: 'image_url' }` or 2 to 5 as `images: [{ url, type: 'image_url' }, ...]`. Each can be a public URL, a base64 data URI or a Files API `file_id`; PNG/JPEG/WebP; `aspect_ratio` overrides the first image's shape; every input image is billed along with the output. `/v1/images/generations` takes no images.
+- **What the generator sends:** the idea's reference flyers (up to 5) are fetched server-side from our own hosts only (R2 public base, the Supabase flyers host, highenergy.app), shrunk to 1024 px and sent as JPEG data URIs to `/v1/images/edits`, with a prompt that says to use them only as style (background treatment, texture, palette, typography, detail level), never to copy their words, names or people. If the edit call is refused as a bad request (HTTP 4xx, not auth / rate limit / moderation), the same flyer is made with `/v1/images/generations` from the merged style notes, and the response says so (`refs.mode: 'text'`, `refs.fallback`). A reference picture that cannot be fetched is skipped (`refs.failed`).
+- **All references** is the first choice and the default when an idea has 2+ references: the stored `flyer_styles` of all of them are merged (most common palette, layout, typography, background, imagery, mood) as well as shown as pictures. "Like <one reference>" and the presets stay.
+- **Less AI look:** every prompt now says it must look like a real designer-made or photographic flyer, with no glossy 3D renders, glowing particles, fantasy lighting, bokeh or lens flares (unless the references or the chosen preset have them), a background that follows the references' own type (photo, flat illustration, solid, gradient, texture) kept as plain as theirs, and real print textures.
+- **Regenerate flyer** calls the same `action=flyer` again with the current style (default All references), shape and text mode, plus an optional tweak note (<= 140 characters, appended as an "ADMIN NOTE" that cannot override the rules). Each run is saved by `admin_set_idea_flyer`, which puts it first in `flyers` (last 12 kept) and makes it the idea's `flyer_url`. That RPC cannot re-select an older entry without adding a duplicate, so older versions are viewed (tap the thumbnail) and **Publish as draft uses the one being viewed**; no SQL change was made.
+- Screenshots (360px, mocked API): `screenshots/idea-refs/`.

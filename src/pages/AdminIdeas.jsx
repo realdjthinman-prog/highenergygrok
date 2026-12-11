@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer } from '../lib/eventIdeasApi'
-import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText } from '../lib/eventIdeas'
+import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft } from '../lib/eventIdeasApi'
+import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, publishErrorText, publishState } from '../lib/eventIdeas'
 import { styleOptions, defaultStyle, FLYER_FORMATS, FLYER_TEXT_MODES } from '../lib/ideaFlyerStyles'
 import { flyerSrc } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
@@ -73,7 +73,7 @@ export default function AdminIdeas() {
       {batch.note && <p className="text-sm text-gray-400" role="status">{batch.note}</p>}
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
       {rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
-        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'new' ? 'No new ideas. Tap New idea or Generate 3.' : tab === 'saved' ? 'Nothing saved yet.' : 'Nothing dismissed.'}</div>
+        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'new' ? 'No new ideas. Tap New idea or Generate 3.' : tab === 'saved' ? 'Nothing saved yet.' : tab === 'published' ? 'No drafted events yet. Generate a flyer on an idea, then Publish as draft.' : 'Nothing dismissed.'}</div>
         : <ul className="space-y-3">{rows.map(r => <IdeaCard key={r.id} idea={r} onChanged={load} options={options} needOptions={needOptions} addOption={addOption} startEditing={r.id === openId} />)}</ul>}
     </div>
   )
@@ -125,6 +125,7 @@ function IdeaCard({ idea, onChanged, options, needOptions, addOption, startEditi
           </div>
         </div>
       )}
+      {idea.published_event_id && <DraftedLink />}
       <IdeaFlyer idea={idea} />
       {editing ? <EditIdea idea={idea} options={options} addOption={addOption} onDone={(changed) => { setEditing(false); if (changed) onChanged() }} />
         : (
@@ -159,11 +160,13 @@ function IdeaFlyer({ idea }) {
   const [style, setStyle] = useState(() => defaultStyle(idea))
   const [format, setFormat] = useState('portrait')
   const [text, setText] = useState('full')
+  const [note, setNote] = useState('')          // optional tweak for the next run, e.g. "darker background"
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [lastRefs, setLastRefs] = useState(null)
   const [made, setMade] = useState([])          // this session's results, newest first
   const [shown, setShown] = useState(null)      // url being previewed
-  const history = [...made, ...saved.filter(f => !made.some(m => m.url === f.url))].slice(0, 8)
+  const history = [...made, ...saved.filter(f => !made.some(m => m.url === f.url))].slice(0, 12)
   const current = shown || history[0]?.url || idea.flyer_url || ''
   const cur = history.find(h => h.url === current)
   const opts = styleOptions(idea)
@@ -171,9 +174,9 @@ function IdeaFlyer({ idea }) {
   async function run() {
     setBusy(true); setError('')
     try {
-      const r = await generateIdeaFlyer({ id: idea.id, style, text, format })
+      const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(note.trim() ? { note: note.trim() } : {}) })
       setMade(m => [{ url: r.url, style: r.style, format: r.format, text: r.text, width: r.width, height: r.height, saved: r.saved, local: true }, ...m])
-      setShown(r.url)
+      setShown(r.url); setLastRefs(r.refs || null)
     } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
   }
   if (!open) {
@@ -193,8 +196,9 @@ function IdeaFlyer({ idea }) {
       <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="radiogroup" aria-label="Flyer style" data-testid="idea-flyer-styles">
         {opts.map(o => (
           <button key={o.value} type="button" role="radio" aria-checked={style === o.value} onClick={() => setStyle(o.value)} disabled={busy}
-            className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-[12px] font-semibold disabled:opacity-60 ${style === o.value ? 'bg-primary text-primary-foreground' : 'bg-raised text-gray-200'} ${o.ref ? '' : 'pl-3'}`}>
+            className={`flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-[12px] font-semibold disabled:opacity-60 ${style === o.value ? 'bg-primary text-primary-foreground' : 'bg-raised text-gray-200'} ${o.ref || o.refs ? '' : 'pl-3'}`} data-testid={`idea-flyer-style-${o.value === 'refs:all' ? 'all' : 'one'}`}>
             {o.ref && <img src={flyerSrc(o.ref.flyer_url, { w: 320 })} alt="" className="h-8 w-6 rounded object-cover" loading="lazy" />}
+            {o.refs && <span className="flex -space-x-2" aria-hidden="true">{o.refs.slice(0, 3).map(r => <img key={r.event_id} src={flyerSrc(r.flyer_url, { w: 320 })} alt="" className="h-8 w-6 rounded object-cover ring-1 ring-black/40" loading="lazy" />)}</span>}
             <span className="max-w-[150px] truncate">{o.label}</span>
           </button>
         ))}
@@ -205,6 +209,8 @@ function IdeaFlyer({ idea }) {
       <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Flyer text">
         {FLYER_TEXT_MODES.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={text === k} disabled={busy} onClick={() => setText(k)} className={seg(text === k)}>{l}</button>)}
       </div>
+      <input type="text" value={note} onChange={e => setNote(e.target.value.slice(0, 140))} disabled={busy} maxLength={140} aria-label="Optional tweak for the next flyer"
+        placeholder={current ? 'Tweak (optional): darker background' : 'Note (optional): plain background'} className={input} data-testid="idea-flyer-note" />
       {busy ? (
         <div className="relative mx-auto w-full max-w-[320px] animate-pulse overflow-hidden rounded-md bg-raised" style={{ aspectRatio: ratio[format] }} role="status" data-testid="idea-flyer-loading">
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
@@ -218,8 +224,9 @@ function IdeaFlyer({ idea }) {
           <img src={current} alt={`Proposed flyer for ${idea.title}`} className="w-full rounded-md bg-raised object-contain" style={{ aspectRatio: cur?.width && cur?.height ? `${cur.width} / ${cur.height}` : ratio[cur?.format || format] }} />
         </a>
       ) : null}
+      {current && !busy && lastRefs && refsNote(lastRefs) && <p className="text-[11px] text-gray-500" data-testid="idea-flyer-refs">{refsNote(lastRefs)}</p>}
       {history.length > 1 && !busy && (
-        <div className="flex gap-1.5 overflow-x-auto" aria-label="Earlier flyers">
+        <div className="flex gap-1.5 overflow-x-auto" aria-label="Earlier flyers" data-testid="idea-flyer-history">
           {history.map(h => (
             <button key={h.url} type="button" onClick={() => setShown(h.url)} aria-label="Show this version" className={`shrink-0 rounded ring-2 ${h.url === current ? 'ring-primary' : 'ring-transparent'}`}>
               <img src={h.url} alt="" className="h-14 w-10 rounded object-cover" loading="lazy" />
@@ -227,6 +234,7 @@ function IdeaFlyer({ idea }) {
           ))}
         </div>
       )}
+      {history.length > 1 && !busy && <p className="text-[11px] text-gray-500">Tap an earlier version to view it. Publish as draft uses the one you are viewing.</p>}
       {current && !busy && cur?.local && cur.saved === false && (
         <p className="text-[11px] text-gray-500" data-testid="idea-flyer-unsaved">Kept for this visit only (the database step that saves flyers on ideas is not on yet). Open it to download.</p>
       )}
@@ -245,9 +253,63 @@ function IdeaFlyer({ idea }) {
         )}
         <button type="button" onClick={run} disabled={busy} className="flex min-h-[44px] flex-[1.6] items-center justify-center gap-1.5 rounded-control bg-brand text-sm font-bold text-brand-fg disabled:opacity-60" data-testid="idea-flyer-go">
           {current ? <RefreshIcon width="16" height="16" /> : <SparkleIcon width="16" height="16" />}
-          {busy ? 'Generating…' : current ? 'Regenerate' : 'Generate flyer'}
+          {busy ? 'Generating…' : current ? 'Regenerate flyer' : 'Generate flyer'}
         </button>
       </div>
+      {!busy && <PublishDraft idea={idea} flyerUrl={current} saved={cur?.local ? cur.saved !== false : true} />}
+    </div>
+  )
+}
+
+const DraftedLink = () => (
+  <Link to="/me/events" className="mt-3 flex min-h-[44px] items-center justify-center gap-1.5 rounded-control bg-green-500/15 text-sm font-semibold text-green-300 ring-1 ring-green-500/30" data-testid="idea-drafted">
+    <CheckIcon width="16" height="16" /> Drafted → view event
+  </Link>
+)
+
+// "Publish as draft": the idea + this flyer become a HIDDEN event through the normal create path (/api/admin/ideas?action=publish).
+// Nothing goes live; the admin reviews it under My events / Edit and un-hides it there.
+function PublishDraft({ idea, flyerUrl, saved }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [match, setMatch] = useState(null)       // { eventId, message } when a look-alike event exists
+  const [done, setDone] = useState(null)
+  const st = publishState(idea, flyerUrl, saved)
+  if (done || st.drafted) return done ? <DraftedLink /> : null
+  if (!st.show) return null
+  async function go(force = false) {
+    setBusy(true); setError('')
+    try {
+      const r = await publishIdeaDraft({ id: idea.id, flyer_url: flyerUrl, force })
+      setMatch(null); setDone(r)
+    } catch (e) {
+      if (e?.code === 'match') setMatch({ eventId: e.eventId, message: publishErrorText(e) })
+      else setError(publishErrorText(e))
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="space-y-2 border-t border-white/5 pt-2" data-testid="idea-publish">
+      <button type="button" onClick={() => go(false)} disabled={busy || st.disabled}
+        className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-control bg-raised text-sm font-bold ring-1 ring-primary/40 disabled:opacity-50" data-testid="idea-publish-go">
+        {busy ? 'Creating the draft…' : 'Publish as draft'}
+      </button>
+      <p className="text-[11px] text-gray-500">{st.hint || 'Makes a hidden event from this idea and flyer (title, date, venue, lineup only). Nothing goes live until you un-hide it in Edit.'}</p>
+      {match && (
+        <div className="space-y-2 rounded-control bg-amber-500/10 p-2 text-[13px] text-amber-200" role="alert" data-testid="idea-publish-match">
+          <p>{match.message}</p>
+          <div className="flex gap-2">
+            {match.eventId && <Link to={`/e/${match.eventId}`} className="flex min-h-[40px] flex-1 items-center justify-center rounded-control bg-raised text-sm font-semibold text-foreground">Open it</Link>}
+            <button type="button" onClick={() => go(true)} disabled={busy} className="flex min-h-[40px] flex-[1.4] items-center justify-center rounded-control bg-raised text-sm font-semibold text-foreground disabled:opacity-50">Separate draft anyway</button>
+          </div>
+        </div>
+      )}
+      {error && (
+        <div className="flex items-start gap-2 rounded-control bg-red-500/10 p-2 text-[13px] text-red-300" role="alert" data-testid="idea-publish-error">
+          <WarnIcon width="16" height="16" className="mt-0.5 shrink-0" />
+          <span className="flex-1">{error}</span>
+          <button type="button" onClick={() => go(false)} className="shrink-0 font-semibold text-foreground underline">Retry</button>
+        </div>
+      )}
     </div>
   )
 }
