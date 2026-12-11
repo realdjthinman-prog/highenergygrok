@@ -233,11 +233,11 @@ export default async function handler(req, res, deps = {}) {
     if (e instanceof FlyerError) {
       const status = FLYER_STATUS[e.code] || 502
       if (status >= 500) ctx.log({ action, error: e.code, message: String(e.message).slice(0, 200) })
-      return sendJson(res, status, { error: e.code, message: String(e.message).replace(/Bearer\s+\S+/g, 'Bearer ***').slice(0, 240), ...(e.extra || {}) })
+      return sendJson(res, status, { error: e.code, message: String(e.message).replace(/Bearer\s+\S+/g, 'Bearer ***').replace(/\bxai-[A-Za-z0-9]{8,}/g, 'xai-***').slice(0, 400), ...(e.extra || {}) })
     }
     if (e?.code === 'grok_unavailable' || e?.code === 'grok_error') return sendJson(res, 502, { error: e.code, message: e.message.replace(/Bearer\s+\S+/g, 'Bearer ***').slice(0, 200) })
     if (/admins only|42501/i.test(String(e?.message))) return sendJson(res, 403, { error: 'forbidden', message: 'Admins only' })
     ctx.log({ action, error: String(e?.message || e).slice(0, 300) })
-    return sendJson(res, 500, { error: 'server_error', message: 'Something went wrong' })
+    return sendJson(res, 500, { error: 'server_error', message: `Something went wrong on the server: ${String(e?.message || e).replace(/Bearer\s+\S+/g, 'Bearer ***').replace(/\bxai-[A-Za-z0-9]{8,}/g, 'xai-***').slice(0, 160)}` })
   }
 }
