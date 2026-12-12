@@ -43,3 +43,26 @@ assert.equal(missingSummary({ title: 'x', venue: 'y' }), 'Add the title and venu
 assert.equal(missingSummary({ title: 'x', event_date: 'y', venue: 'z' }), 'Add the title, date and venue before publishing.')
 
 console.log('createErrors: ok')
+
+// Grok failure codes reach the friendly text (Create page, import, Add a flyer).
+import { classifyCreateError as cls, CREATE_ERROR_TEXT as T } from './createErrors.js'
+import { callAnalyseFlyer as call } from './analyseFlyerApi.js'
+const rep = (status, body) => async () => ({ ok: status < 400, status, text: async () => JSON.stringify(body) })
+const want = {
+  grok_auth: 'Flyer reader key isn\u2019t working \u2014 the site owner needs to update the xAI key.',
+  grok_quota: 'Flyer reader is out of xAI credits \u2014 top up at console.x.ai.',
+  grok_rate_limit: 'Too many flyer reads right now \u2014 try again in a minute.',
+  grok_unavailable: 'Flyer reader is temporarily down \u2014 try again shortly.',
+}
+for (const [code, text] of Object.entries(want)) {
+  assert.equal(T[code], text)
+  let err
+  await assert.rejects(call({ body: {}, fetchImpl: rep(502, { error: 'Grok API error 401: Incorrect API key, network', code }) }), e => { err = e; return e.code === code })
+  for (const phase of ['read', 'publish']) {
+    assert.deepEqual(cls(err, phase), { kind: code, text }, code + ' ' + phase)
+  }
+}
+// an old function (no code) still gives the generic line
+let old
+await assert.rejects(call({ body: {}, fetchImpl: rep(502, { error: 'Grok API error 401' }) }), e => { old = e; return e.code === undefined })
+assert.equal(cls(old, 'read').kind, 'failed')

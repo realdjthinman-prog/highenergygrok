@@ -34,8 +34,9 @@ export async function callAnalyseFlyer({ body, accessToken, signal, fetchImpl = 
   const text = await res.text()
   if (!res.ok) {
     // role gate (analyse-flyer): 401 sign_in / 403 he_cannot_create / 503 gate_unavailable
+    // Grok failures (502): grok_auth / grok_quota / grok_rate_limit / grok_unavailable
     let code = ''; try { code = JSON.parse(text)?.code || '' } catch { /* not JSON */ }
-    throw Object.assign(new Error(`Function returned ${res.status}: ${text}`), { status: res.status, code: /^(sign_in|he_cannot_create|gate_unavailable)$/.test(code) ? code : undefined })
+    throw Object.assign(new Error(`Function returned ${res.status}: ${text}`), { status: res.status, code: /^(sign_in|he_cannot_create|gate_unavailable|grok_auth|grok_quota|grok_rate_limit|grok_unavailable)$/.test(code) ? code : undefined })
   }
   let data
   try { data = JSON.parse(text) } catch { throw new Error(`Unreadable answer from analyse-flyer: ${text.slice(0, 300)}`) }

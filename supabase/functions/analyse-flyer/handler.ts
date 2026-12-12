@@ -92,6 +92,32 @@ async function cachedRoster(deps: Pick<Deps, "fetch" | "env" | "now">): Promise<
   return roster;
 }
 
+// ---- Grok failure reasons (shown to the user as a short, specific message) --------------------------------------
+// grok_auth: xAI refused the key (401, or 403 without a billing reason). grok_quota: out of credits / billing / spending
+// limit (402, or 403 / 429 whose body says so). grok_rate_limit: other 429s. grok_unavailable: xAI 5xx, network, timeout.
+export type GrokFailureCode = "grok_auth" | "grok_quota" | "grok_rate_limit" | "grok_unavailable";
+const QUOTA_WORDS = /credit|billing|quota|spending[ _-]?limit|insufficient[ _-]?(funds|balance)|payment|balance/i;
+
+export function classifyGrokFailure(status: number, body = ""): GrokFailureCode {
+  const quota = QUOTA_WORDS.test(body || "");
+  if (status === 402) return "grok_quota";
+  if (status === 401) return "grok_auth";
+  if (status === 403) return quota ? "grok_quota" : "grok_auth";
+  if (status === 429) return quota ? "grok_quota" : "grok_rate_limit";
+  return "grok_unavailable";
+}
+
+/** Text safe for logs and error bodies: key-like strings removed, cut to `max` chars. */
+export function redactForLog(text: unknown, max = 300): string {
+  return String(text ?? "")
+    .replace(/Bearer\s+[^\s"',}]+/gi, "Bearer [redacted]")
+    .replace(/\b(xai|sk|xox[abp]?|ghp|gho)-[A-Za-z0-9_\-]{6,}/gi, "[redacted]")
+    .replace(/\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-.]+/g, "[redacted]")
+    .replace(/((?:api[_-]?key|token|secret|authorization)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, "$1[redacted]")
+    .replace(/\b[A-Za-z0-9_\-]{40,}\b/g, "[redacted]")
+    .slice(0, max);
+}
+
 export function createHandler(deps: Deps) {
   return async (req: Request): Promise<Response> => {
     if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
@@ -138,12 +164,21 @@ export function createHandler(deps: Deps) {
           signal: AbortSignal.timeout(imageUrls.length > 1 ? 120_000 : 90_000),
         });
         const text = await res.text();
-        if (!res.ok) return json({ error: `Grok API error ${res.status}: ${text.slice(0, 500)}` }, 502);
+        if (!res.ok) {
+          const code = classifyGrokFailure(res.status, text);
+          console.error(`analyse-flyer: Grok API ${res.status} -> ${code}: ${redactForLog(text)}`);
+          return json({ error: `Grok API error ${res.status}: ${redactForLog(text, 500)}`, code }, 502);
+        }
         const content = JSON.parse(text)?.choices?.[0]?.message?.content;
-        if (typeof content !== "string") return json({ error: "Grok returned no content" }, 502);
+        if (typeof content !== "string") {
+          console.error("analyse-flyer: Grok returned no content -> grok_unavailable");
+          return json({ error: "Grok returned no content", code: "grok_unavailable" }, 502);
+        }
         flyer = JSON.parse(content);
       } catch (e) {
-        return json({ error: `Flyer analysis failed: ${(e as Error).message}` }, 502);
+        // network failure, timeout, or an unreadable Grok answer
+        console.error(`analyse-flyer: Grok call failed -> grok_unavailable: ${(e as Error)?.name ?? ""}: ${redactForLog((e as Error)?.message ?? String(e))}`);
+        return json({ error: `Flyer analysis failed: ${redactForLog((e as Error).message, 500)}`, code: "grok_unavailable" }, 502);
       }
       // Store the paid answer right away (before any later step can fail), in parallel with the moderation record below.
       if (useCache && isCacheableAnalysis(flyer, normalizeModeration(flyer?.moderation).level)) {
