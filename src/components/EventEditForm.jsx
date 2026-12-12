@@ -108,8 +108,12 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   const openNewTier = () => { setForm(f => (f.tiers.some(isBlankNewTier) ? f : { ...f, tiers: [...f.tiers, newTierRow()] })); setOpenRow('tiers') }
   const toggle = (id) => setOpen(o => ({ ...o, [id]: !o[id] }))
 
-  // Sell chosen with no tier: Save and OK stay locked and the tier row turns red ("Add a tier to sell").
-  const sellBlocked = sell.isAdmin && sell.on && !hasTier(form.tiers)
+  // Sell on with no tier: the tier row turns red ("Add a tier to sell").
+  const sellNoTier = sell.isAdmin && sell.on && !hasTier(form.tiers)
+  // Loaded with Sell already on (an existing event like that): warn only, Save and OK stay usable so other edits save (user, 2026-12-12).
+  const sellLoadedOn = ev.sell_tickets === true
+  // Sell newly turned on in this edit with zero tiers: Save and OK are locked.
+  const sellBlocked = sellNoTier && !sellLoadedOn
   const dirty = useMemo(() => { if (sell.dirty || JSON.stringify(form) !== first.current) return true; try { return hasChanges(editRequest(ev, form, people)) } catch { return true } }, [ev, form, people, sell.dirty])
   const bad = useMemo(() => rowsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {}), [errors, reasonErr])
   const marks = useMemo(() => Object.fromEntries(Object.entries(accuracy.marks).filter(([r]) => !reviewed.has(r))), [accuracy, reviewed])
@@ -155,7 +159,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
 
   async function save(e) {
     e?.preventDefault?.()
-    const problems = validateEventForm({ ...form, want_sell: sell.isAdmin && sell.on })
+    const problems = validateEventForm({ ...form, want_sell: sell.isAdmin && sell.on, sell_loaded_on: sellLoadedOn })
     setErrors(problems)
     const noReason = !Object.keys(problems).length && reasonMissing(ev, form)
     if (Object.keys(problems).length || noReason) {
@@ -258,10 +262,10 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
           )}
         </Section>
 
-        <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets') || sellBlocked}>
+        <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets') || sellNoTier}>
           {String(ev.ticket_price_raw ?? '').trim() && <div className="px-3.5 py-3"><FlyerSays value={ev.ticket_price_raw} /></div>}
           {!cardLink ? (
-            <ReserveDefault tiers={form.tiers} spots={cardSpotsValue} setSpots={v => setCardSpots(v)} sell={cardSell} setSell={v => { setCardChoice(v ? 'sell' : 'rsvp'); sell.flip(v) }} onAddTier={openNewTier}
+            <ReserveDefault tiers={form.tiers} spots={cardSpotsValue} setSpots={v => setCardSpots(v)} sell={cardSell} setSell={v => { setCardChoice(v ? 'sell' : 'rsvp'); sell.flip(v) }} onAddTier={openNewTier} softSell={sellLoadedOn}
               canSell={sell.ready && sell.cfg?.payments === true} sellNote={sellNote} done={cardDone}
               onOk={() => { if (!cardDone) applyCard(cardSell, cardSpotsValue); setCardDone(d => !d) }}
               onTiers={() => setOpenRow('tiers')} onLink={() => pickMode('link')} />

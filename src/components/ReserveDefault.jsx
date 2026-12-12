@@ -67,7 +67,8 @@ function TierBlock({ tiers, needTier, onAdd, onOpen }) {
 
 // sell = Sell is chosen. canSell = this person can turn selling on (admin, payments set up); sellNote = why not, shown tiny under Sell.
 // onAddTier = add one blank tier and open the tier sheet; onTiers = open the sheet as it is.
-export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, canSell, sellNote, onOk, onTiers, onAddTier, onLink, done }) {
+// softSell = the event was loaded with Sell already on: the red warning still shows, but OK is not locked (other edits save).
+export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, canSell, sellNote, onOk, onTiers, onAddTier, onLink, done, softSell = false }) {
   const [edit, setEdit] = useState(false)
   const [more, setMore] = useState(false)
   const door = doorLine(tiers)
@@ -127,7 +128,7 @@ export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, 
         </div>
       )}
       <div className={`px-3.5 pb-2 ${more ? 'pt-3.5' : ''}`}>
-        {needTier
+        {needTier && !softSell
           ? <button type="button" onClick={onAddTier || onTiers} data-testid="reserve-ok" aria-disabled="true" aria-label="OK. Add a tier first"
               className="flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-white/[0.08] text-[18px] font-bold text-white/40 ring-1 ring-white/10"><LockIcon width="22" height="22" />OK</button>
           : <button type="button" onClick={onOk} data-testid="reserve-ok" aria-label="OK"

@@ -32,6 +32,16 @@ assert.deepEqual(validateEventForm({ ...base, tiers: [{ name: '', price: 15 }], 
 assert.ok(validateEventForm({ ...base, tiers: [{ name: 'Door', price: -1 }], want_sell: true }).tiers, 'other tier rules still apply')
 assert.notEqual(validateEventForm({ ...base, tiers: [{ name: 'Door', price: -1 }], want_sell: true }).tiers, SELL_NEEDS_TIER)
 
+// ---- Edit, soft rule: loaded with Sell already on and zero tiers -> warn only, other edits save
+assert.deepEqual(validateEventForm({ ...base, tiers: [], want_sell: true, sell_loaded_on: true }), {}, 'existing event, Sell already on, zero tiers: not blocked')
+assert.notEqual(validateEventForm({ ...base, tiers: [newTierRow()], want_sell: true, sell_loaded_on: true }).tiers, SELL_NEEDS_TIER, 'existing event: the sell rule does not block (a blank row left open still asks for a name, as before)')
+assert.ok(validateEventForm({ ...base, tiers: [{ name: 'Door', price: -1 }], want_sell: true, sell_loaded_on: true }).tiers, 'existing event: other tier rules still apply')
+// ---- Edit: Sell newly turned on in this edit with zero tiers -> blocked
+assert.equal(validateEventForm({ ...base, tiers: [], want_sell: true, sell_loaded_on: false }).tiers, SELL_NEEDS_TIER, 'Sell newly turned on, zero tiers: blocked')
+assert.equal(validateEventForm({ ...base, tiers: [newTierRow()], want_sell: true, sell_loaded_on: false }).tiers, SELL_NEEDS_TIER, 'Sell newly turned on, only a blank row: blocked')
+assert.deepEqual(validateEventForm({ ...base, tiers: [{ name: 'Door', price: '' }], want_sell: true, sell_loaded_on: false }), {}, 'Sell newly turned on, label-only tier: fine')
+assert.deepEqual(validateEventForm({ ...base, tiers: [], want_sell: false, sell_loaded_on: true }), {}, 'Sell turned off: fine')
+
 // ---- Create: ticketProblems (blocks publish)
 const door = { ...BLANK_TIX, rsvp_enabled: true, reserve_pay_later: true }
 assert.deepEqual(ticketProblems({ ticket_url: '', tiers: [], tix: door }), {}, 'RSVP with no tiers is still fine')
