@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { describeResult, diffRows, discardsUpload } from './submitResult.js'
+import { OPTION_LABEL } from './submitResult.js'
+import { describeResult, diffRows, discardsUpload, describeInactive, inactiveWords, reactivatedText } from './submitResult.js'
 const diff = { material: [{ field: 'start_time', before: '21:00', after: '22:00' }, { field: 'status', before: 'active', after: 'cancelled' }],
   additive: [{ field: 'entertainer', add: ['DJ 2', 'DJ 3'] }, { field: 'ticket_url', before: null, after: 'https://t.example' }] }
 const rows = diffRows(diff)
@@ -69,4 +70,36 @@ console.log('submitResult tests passed')
   assert.equal(describeResult({ action: 'duplicate', options: ['open', 'reread', 'replace_primary'], flyer: { kind: 'primary', distance: 0 } }).choices.some(c => c.value === 'add_promo'), false, 'the exact same file: nothing to add')
   assert.equal(describeResult({ action: 'duplicate', options: ['open'] }).choices.length, 0, 'a lost race has no flyer to compare')
   console.log('look-alike duplicate tests passed')
+}
+
+// ── a match that is cancelled / postponed / hidden / archived: ask, never attach silently ──
+{
+  const ev = { title: 'Soca Fete', event_date: '2026-12-19' }
+  // owner of a cancelled event, a different file of the same night: reactivate or post new
+  let d = describeResult({ action: 'ask', kind: 'inactive', inactive: ['cancelled'], can_reactivate: true, same_flyer: false, options: ['reactivate', 'new_event', 'cancel'], event: ev })
+  assert.equal(d.tone, 'ask'); assert.equal(d.preselect, null, 'never preselected'); assert.ok(d.cancel)
+  assert.deepEqual(d.choices.map(c => c.value), ['reactivate', 'new_event'])
+  assert.match(d.choices[0].label, /bring it back/i); assert.equal(d.choices[1].label, OPTION_LABEL.new_event, 'the same new-event wording as the other asks')
+  assert.match(d.body, /“Soca Fete” is already on the site, but it is cancelled right now/); assert.match(d.body, /post this flyer as a new event/)
+  assert.deepEqual(d.links, ['open'])
+  // the exact same file on the same day: no new-event option, and the body says why
+  d = describeResult({ action: 'ask', kind: 'inactive', inactive: ['postponed'], can_reactivate: true, same_flyer: true, options: ['reactivate', 'cancel'], event: ev })
+  assert.deepEqual(d.choices.map(c => c.value), ['reactivate']); assert.match(d.body, /can’t be posted again as a separate event/); assert.doesNotMatch(d.body, /or post this flyer as a new event/)
+  // not allowed to reactivate (a stranger): new event or cancel, and who can
+  d = describeResult({ action: 'ask', kind: 'inactive', inactive: ['cancelled'], can_reactivate: false, same_flyer: false, options: ['new_event', 'cancel'], event: ev })
+  assert.deepEqual(d.choices.map(c => c.value), ['new_event']); assert.match(d.body, /Only its owner or an admin can bring it back/)
+  d = describeResult({ action: 'ask', kind: 'inactive', inactive: ['hidden', 'archived'], can_reactivate: false, same_flyer: false, options: ['new_event', 'cancel'], event: ev })
+  assert.match(d.body, /hidden and archived right now/); assert.match(d.body, /Only an admin can bring it back/)
+  // a hidden event the server withholds (no title): generic wording, no "Open the event" link, nothing to choose when it is the same file
+  d = describeResult({ action: 'ask', kind: 'inactive', inactive: ['hidden'], can_reactivate: false, same_flyer: true, options: ['cancel'], event: { event_id: 'x', mine: false, can_manage: false }, diff: null, flyer: null })
+  assert.match(d.body, /^This flyer matches an event that is already on the site, but it is hidden right now/); assert.deepEqual(d.links, []); assert.deepEqual(d.choices, [])
+  assert.doesNotMatch(d.body, /undefined|null/)
+  assert.equal(inactiveWords(['cancelled']), 'cancelled'); assert.equal(inactiveWords(['cancelled', 'hidden', 'archived']), 'cancelled, hidden and archived'); assert.equal(inactiveWords(null), '')
+  assert.equal(describeInactive({ inactive: [], options: ['cancel'] }).choices.length, 0, 'an empty answer does not crash')
+  assert.equal(reactivatedText('Soca Fete'), 'Brought back “Soca Fete”.'); assert.equal(reactivatedText(''), 'Event brought back.')
+  // the upload is kept while the question is open (it is only given back on Cancel)
+  assert.equal(discardsUpload({ action: 'ask', kind: 'inactive' }), false)
+  // an older server never sends kind 'inactive': the old asks are untouched
+  assert.equal(describeResult({ action: 'ask', kind: 'near_date', options: ['add_promo', 'new_event', 'cancel'], preselect: 'new_event' }).preselect, 'new_event')
+  console.log('inactive-match tests passed')
 }
