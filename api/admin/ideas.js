@@ -15,7 +15,7 @@
 //           Calling it again is "Regenerate": every result is kept in the idea's flyers history (last 12, admin_set_idea_flyer) and becomes the current flyer.
 //   POST /api/admin/ideas?action=concepts admin { id, facts: { title, date, start_time?, end_time?, venue: { name, address?, city? }, venue_mode?: 'name' | 'full',
 //                                                 lineup?: [names], tickets?, dress_code? }, avoid?: [{ template, name }] (client history fallback) }
-//        -> { id, concepts: [{ name, pitch, template, effect, fonts, palette, motif, cta, checklist, bg, seed, variant, source, labels, preview (small data URI) }] x3,
+//        -> { id, concepts: [{ name, pitch, template, effect, fonts, palette, motif, cta, checklist, kits, bg, seed, variant, source, labels, preview (small data URI) }] x3,
 //             source: 'grok' | 'local' | 'mixed', tags (mood words, never printed), history: 'server' | 'client', timing }
 //           Grok pitches ~3 concepts as template parameters (api/_lib/flyerConcept.js); without a key / on failure the local engine does.
 //   POST /api/admin/ideas?action=flyer with text: 'concept', facts, concept (one of the pitched concepts), format?, art?: false (no AI background)
@@ -435,7 +435,7 @@ async function conceptFlyer(ctx, { user, rpc, q, start, deadline }) {
   const idea = await findIdea(rpc, q.id)
   if (!idea) throw new ApiError(404, 'not_found', 'Idea not found')
   const facts = q.facts
-  let concept = validateConcept(q.concept, { facts, tags: moodTags(facts, idea), seed: Number(q.concept.seed) || 1 })
+  let concept = validateConcept(q.concept, { facts, idea, tags: moodTags(facts, idea), seed: Number(q.concept.seed) || 1 })
   if (!concept) throw new ApiError(400, 'validation', 'That concept does not fit this title (pitch new concepts)')
   // 1. optional calm, TEXTLESS background (Grok Imagine /generations, no references); vector motif when off, slow or failing
   let bgImage = null; const bg = { mode: 'vector' }

@@ -1,9 +1,10 @@
-// Concept flyers (round 7): templates, title effects, proof checks, concept pitching, the concepts / flyer(text: 'concept') actions, UI helpers.
+// Concept flyers (rounds 7-8): templates, title effects, theme kits, proof checks, concept pitching, the concepts / flyer(text: 'concept') actions, UI helpers.
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import { buildSvg, renderConcept, TEMPLATES, TITLE_EFFECTS, FONT_SETS, SIZES, splitTitle, isFaceoff, factText, schemeRoles, cr } from '../api/_lib/flyerTemplates.js'
 import { normalizeFacts, validateCta, CTAS, CHECKLIST, tokenCheck, proofCheck, pitchConcepts, localConcepts, validateConcept, avoidFrom, moodTags, PALETTES, parseConcepts, fitsTitle, backgroundPrompt } from '../api/_lib/flyerConcept.js'
 import { font, FONT_FILES } from '../api/_lib/flyerOverlay.js'
+import { detectKits, KITS, PROPS } from '../api/_lib/flyerThemes.js'
 import handler from '../api/admin/ideas.js'
 import { conceptForm, conceptVenue, conceptFacts, conceptMissing, recentConcepts, rememberConcept, conceptSourceNote } from '../src/lib/eventIdeas.js'
 
@@ -44,9 +45,10 @@ let checked = 0
 const palKeys = Object.keys(PALETTES), fontKeys = Object.keys(FONT_SETS)
 for (const [si, raw] of sets.entries()) {
   const facts = normalizeFacts(raw).facts
+  const theme = detectKits(facts).filter(k => k !== 'party')
   for (const [ti, t] of Object.keys(TEMPLATES).entries()) for (const [ei, e] of Object.keys(TITLE_EFFECTS).entries()) {
-    const spec = validateConcept({ template: t, effect: e, palette: palKeys[(si + ti + ei) % palKeys.length], fonts: fontKeys[(ti + ei) % fontKeys.length], seed: 7 + ti + ei }, { facts })
-    if (!spec) { assert.ok(t === 'versus' && !fitsTitle(t, facts.title)); continue }
+    const spec = validateConcept({ template: t, effect: e, palette: palKeys[(si + ti + ei) % palKeys.length], fonts: fontKeys[(ti + ei) % fontKeys.length], seed: 7 + ti + ei, kits: theme.slice((ti + ei) % Math.max(1, theme.length)) }, { facts })
+    if (!spec) { assert.ok(t === 'versus' && !fitsTitle(t, facts.title), `${raw.title} ${t} ${e} ${theme}`); continue }
     for (const fmt of Object.keys(SIZES)) {
       const r = buildSvg(spec, facts, fmt)
       const p = proofCheck(r.items, facts, spec, r.W, r.H)
@@ -57,11 +59,43 @@ for (const [si, raw] of sets.entries()) {
     }
   }
 }
-assert.ok(checked > 200)
+assert.ok(checked > 800)
+// ---- theme kits: detected from the event's own words (never printed); a themed event's concept must use its kits
+{
+  const real = normalizeFacts(base).facts
+  assert.deepEqual(detectKits(real), ['sweater', 'sexy', 'caribbean', 'christmas', 'party'])
+  assert.deepEqual(detectKits({ title: 'Amapiano Sundown', date: '2027-03-13', venue: { name: 'The Loft' } }), ['afro', 'party'])
+  assert.deepEqual(detectKits({ title: 'Saturday Night', date: '2027-03-13', venue: { name: 'Lot 21' } }, { inputs: { genres: ['soca'] } }), ['caribbean', 'carnival', 'party'])
+  assert.deepEqual(detectKits({ title: 'Afterhours', date: '2027-03-06', venue: { name: 'Lot 21' } }), ['party'])
+  assert.ok(Object.values(KITS).every(k => [...k.hero, ...k.props].every(p => PROPS[p])), 'every kit prop has art')
+  assert.equal(validateConcept({ template: 'ballot', effect: 'house' }, { facts: real }), null, 'no theme kit -> rejected')
+  assert.equal(validateConcept({ template: 'ballot', effect: 'house', kits: ['party'] }, { facts: real }), null, 'party alone is not a theme')
+  assert.equal(validateConcept({ template: 'ballot', effect: 'house', kits: ['afro'] }, { facts: real }), null, 'kits the event does not match are dropped')
+  const ok = validateConcept({ template: 'ballot', effect: 'house', kits: ['sexy'] }, { facts: real })
+  assert.deepEqual(ok.kits, ['sexy', 'sweater', 'caribbean', 'christmas', 'party'], 'picked kit leads, the rest are kept, party last')
+  assert.ok(validateConcept({ template: 'ballot', effect: 'house' }, { facts: normalizeFacts(sets[3]).facts }), 'unthemed events only need the party kit')
+  // local pitches come FROM the theme: themed names, theme kits, fitting templates, 3 different angles
+  const amf = { title: 'Amapiano Sundown', date: '2027-03-13', start_time: '20:00', venue: { name: 'The Loft' }, lineup: [] }
+  for (let s = 0; s < 12; s++) {
+    const cs = localConcepts(real, { seed: s })
+    assert.equal(new Set(cs.map(c => c.template)).size, 3)
+    assert.ok(cs.every(c => c.kits.includes('sweater') && c.kits.includes('sexy') && c.kits.at(-1) === 'party'))
+    assert.ok(cs.every(c => /Sweater|Satin|Knit|Ballot|Look|Tinsel/.test(c.name)), cs.map(c => c.name).join(' / '))
+    assert.ok(cs.some(c => ['ballot', 'clothesline', 'versus', 'polaroid'].includes(c.template)), 'a face-off title gets a two-sided template')
+    const am = localConcepts(amf, { seed: s })
+    assert.ok(am.every(c => c.kits.includes('afro') && !c.kits.includes('christmas') && !c.kits.includes('sweater')))
+    assert.ok(am.every(c => !/Sweater|Christmas/.test(c.name)))
+  }
+  // the art really changes with the theme (props / textures in the SVG)
+  const svgOf = (facts, kits) => buildSvg(validateConcept({ template: 'polaroid', effect: 'knit', kits }, { facts }), facts, 'portrait').svg
+  const body = (svg) => svg.slice(svg.indexOf('</defs>'))
+  assert.match(body(svgOf(real, ['sweater'])), /satinBlack/); assert.match(body(svgOf(real, ['sweater'])), /url\(#kw\d+\)/)
+  assert.ok(!/satinBlack|url\(#kw/.test(body(svgOf(amf, ['afro']))), 'no glam or knit world without those kits')
+}
 // printed tokens only from the inputs: an invented word or price is caught; mood words never appear
 {
   const facts = normalizeFacts({ ...base, tickets: '' }).facts
-  const spec = validateConcept({ template: 'ballot', effect: 'house', palette: 'tinsel' }, { facts })
+  const spec = validateConcept({ template: 'ballot', effect: 'house', palette: 'tinsel', kits: ['sweater'] }, { facts })
   const r = buildSvg(spec, facts, 'portrait')
   assert.deepEqual(tokenCheck(r.items, facts, spec), [])
   const bad = tokenCheck([...r.items, { id: 'x', field: 'tickets', text: '$10 AT THE DOOR' }, { id: 'y', field: 'title', text: 'SEXY SOCA' }], facts, spec)
@@ -72,16 +106,16 @@ assert.ok(checked > 200)
 // faceoff ballot shows the two sides; other titles use approved checklist items
 {
   const facts = normalizeFacts(base).facts
-  const r = buildSvg(validateConcept({ template: 'ballot', effect: 'brush', palette: 'tinsel' }, { facts }), facts, 'portrait')
+  const r = buildSvg(validateConcept({ template: 'ballot', effect: 'brush', palette: 'tinsel', kits: ['sexy'] }, { facts }), facts, 'portrait')
   assert.ok(r.items.some(i => i.field === 'title' && i.text === 'Sexy') && r.items.some(i => i.field === 'title' && i.text === 'Ugly'))
   const f2 = normalizeFacts(sets[1]).facts
-  const r2 = buildSvg(validateConcept({ template: 'ballot', effect: 'brush', palette: 'kente', checklist: ['Crew invited'] }, { facts: f2 }), f2, 'portrait')
+  const r2 = buildSvg(validateConcept({ template: 'ballot', effect: 'brush', palette: 'kente', checklist: ['Crew invited'], kits: ['afro'] }, { facts: f2 }), f2, 'portrait')
   assert.ok(r2.items.filter(i => i.field === 'checklist').every(i => CHECKLIST.map(c => c.toUpperCase()).includes(i.text)))
 }
 // raster: real JPEGs at the three sizes, fast enough
 {
   const facts = normalizeFacts(base).facts
-  const spec = validateConcept({ template: 'editorial', effect: 'glitter', palette: 'midnight' }, { facts })
+  const spec = validateConcept({ template: 'editorial', effect: 'glitter', palette: 'midnight', kits: ['sweater'] }, { facts })
   for (const [fmt, [w, h]] of Object.entries(SIZES)) {
     const r = await renderConcept(spec, facts, fmt)
     const m = await sharp(r.buf).metadata()
@@ -99,10 +133,11 @@ for (const [k, p] of Object.entries(PALETTES)) { const B = schemeRoles(p.b); ass
 // ---- concepts: Grok JSON -> validated, deduped, avoided templates dropped, filled from the local engine
 const facts0 = normalizeFacts(base).facts
 const grokJson = { concepts: [
-  { name: 'Ugly Ballot', pitch: 'Vote with your sweater', template: 'ballot', effect: 'house', fonts: 'poster', palette: 'tinsel', motif: 'knit', cta: 'Sweaters on. Crew up.', checklist: ['Fit picked'], bg: { ai: true, brief: 'soft knit texture with text and letters' } },
-  { name: 'Again', template: 'ballot', effect: 'stamp' },
-  { name: 'Bad', template: 'website', effect: 'glitter' },
-  { name: 'Riso', template: 'riso', effect: 'glitter', palette: { a: ['#112233', '#FFEEDD', '#000000', '#FF0044', '#00AA88'], b: ['#221133', '#FFF8F0', '#000000', '#FFE066', '#3DDC97'] }, cta: 'Free entry before 11' }] }
+  { name: 'Ugly Ballot', pitch: 'Vote with your sweater', kits: ['sweater', 'sexy'], template: 'ballot', effect: 'house', fonts: 'poster', palette: 'tinsel', motif: 'knit', cta: 'Sweaters on. Crew up.', checklist: ['Fit picked'], bg: { ai: true, brief: 'soft knit texture with text and letters' } },
+  { name: 'Again', kits: ['sweater'], template: 'ballot', effect: 'stamp' },
+  { name: 'No theme', kits: ['party'], template: 'ticket', effect: 'stamp' },
+  { name: 'Bad', kits: ['sweater'], template: 'website', effect: 'glitter' },
+  { name: 'Riso', kits: ['christmas'], template: 'riso', effect: 'glitter', palette: { a: ['#112233', '#FFEEDD', '#000000', '#FF0044', '#00AA88'], b: ['#221133', '#FFF8F0', '#000000', '#FFE066', '#3DDC97'] }, cta: 'Free entry before 11' }] }
 const fakeGrok = (payload) => { const f = async (body) => { f.body = body; return { choices: [{ message: { content: typeof payload === 'string' ? payload : '```json\n' + JSON.stringify(payload) + '\n```' } }] } }; return f }
 let g = fakeGrok(grokJson)
 let pc = await pitchConcepts({ facts: facts0, callGrok: g, model: 'grok-4.3', seed: 3, avoid: { templates: ['editorial'], names: [] } })
@@ -113,6 +148,8 @@ assert.ok(!pc.concepts.some(c => c.template === 'editorial'), 'avoided template 
 assert.equal(pc.concepts[0].cta, 'Sweaters on. Crew up.'); assert.ok(CTAS.includes(pc.concepts[1].cta), 'offer CTA replaced by an approved one')
 assert.equal(pc.concepts[0].bg.ai, true); assert.ok(!/\btext\b|letters/i.test(pc.concepts[0].bg.brief), 'background brief stripped of lettering words')
 assert.match(g.body.messages[0].content, /never printed/); assert.match(g.body.messages[0].content, /Do NOT use these templates.*editorial/)
+assert.match(g.body.messages[0].content, /Theme kits this event matches.*sweater/); assert.match(g.body.messages[0].content, /DIFFERENT theme angle/); assert.match(g.body.messages[0].content, /face-off title/)
+assert.ok(!pc.concepts.some(c => c.name === 'No theme'), 'a Grok concept without the event\'s kits is rejected')
 assert.ok(!/<\w+/.test(JSON.stringify(pc.concepts.map(c => c.palette))), 'only hex values')
 assert.ok(/no text/i.test(backgroundPrompt(pc.concepts[0])) && /NO text, letters, numbers/.test(backgroundPrompt(pc.concepts[0])))
 pc = await pitchConcepts({ facts: facts0, callGrok: async () => { const e = new Error('Grok API 400: Incorrect API key provided Bearer xai-SECRETSECRET'); e.code = 'grok_error'; throw e }, seed: 4 })
@@ -211,6 +248,7 @@ r = await call('flyer', { id: IDEA, text: 'concept', facts: base, concept }, { g
 assert.equal(r.body.checks.title.ok, true); assert.equal(r.body.checks.retried, false)
 // validation
 r = await call('flyer', { id: IDEA, text: 'concept', facts: base, concept: { template: 'website' } }); assert.equal(r.status, 400)
+r = await call('flyer', { id: IDEA, text: 'concept', facts: base, concept: { ...concept, kits: ['party'] } }); assert.equal(r.status, 400, 'a concept without the event theme kits is refused')
 r = await call('flyer', { id: IDEA, text: 'concept', facts: { ...base, date: 'soon' }, concept }); assert.equal(r.status, 400)
 r = await call('flyer', { id: IDEA, text: 'concept', facts: { ...base, title: 'Afterhours' }, concept: { ...concept, template: 'versus' } }); assert.equal(r.status, 400, 'split template refused for a one-word title')
 r = await call('flyer', { id: IDEA, text: 'concept', facts: base, concept }, { r2: null }); assert.equal(r.status, 503)

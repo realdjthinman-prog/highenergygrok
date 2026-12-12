@@ -385,7 +385,7 @@ function ConceptFlyer({ idea, options, needOptions, addOption, format, setFormat
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-bold">{c.name}</span>
                 <span className="block text-[12px] text-gray-300">{c.pitch}</span>
-                <span className="mt-1 flex flex-wrap gap-1 text-[10px] text-gray-400"><span className="rounded-full bg-black/30 px-2 py-0.5">{c.template}</span><span className="rounded-full bg-black/30 px-2 py-0.5">{c.effect === 'house' ? 'house glitter mix' : c.effect}</span>{c.bg?.ai && art && <span className="rounded-full bg-black/30 px-2 py-0.5">AI background</span>}</span>
+                <span className="mt-1 flex flex-wrap gap-1 text-[10px] text-gray-400"><span className="rounded-full bg-black/30 px-2 py-0.5">{c.template}</span><span className="rounded-full bg-black/30 px-2 py-0.5">{c.effect === 'house' ? 'house glitter mix' : c.effect}</span>{c.bg?.ai && art && <span className="rounded-full bg-black/30 px-2 py-0.5">AI background</span>}{(c.labels?.kits || []).slice(0, 3).map(k => <span key={k} className="rounded-full bg-primary/15 px-2 py-0.5 text-primary">{k}</span>)}</span>
                 <span className="mt-1 flex gap-0.5" aria-hidden="true">{[...(c.palette?.a || []).slice(0, 5), ...(c.palette?.b || []).slice(0, 5)].map((h, j) => <span key={j} className="h-3 flex-1 rounded-sm" style={{ backgroundColor: h }} />)}</span>
                 <span className="mt-1 block text-[11px] italic text-gray-400">“{c.cta}”</span>
               </span>

@@ -10,14 +10,19 @@
 // animated version can replay the same layout (anim.order / anim.enter).
 import sharp from 'sharp'
 import { font, measure, textPath, grain, contrast } from './flyerOverlay.js'
+import { PROPS, place, star4, glints, burstPts, tape, peg, crowd, band, stitches, knitPattern, themeDefs, kitTools, sideKit } from './flyerThemes.js'
 
 export const SIZES = { portrait: [1080, 1350], story: [1080, 1920], square: [1080, 1080] }
 export const TEMPLATES = {
-  ballot: 'Ballot card: tilted paper card, checkbox rows, ruled details',
-  clothesline: 'Clothesline: hanging tags on a string, slanted title banner, venue bar',
-  versus: 'Versus split: diagonal two-colour split, starburst in the middle',
-  riso: 'Riso print: two-ink overprint on paper, halftone moon, misregistered title',
-  editorial: 'Editorial: huge stacked caps, script overlay, star badge, ruled rows',
+  ballot: 'Pick-a-side ballot: tilted taped card, side rows painted in each side\'s world (satin / knit ...), ticks, disco ball, crowd, stamp sticker',
+  clothesline: 'Showdown clothesline: the two sides hang as garments / props on pegs (string lights for Christmas), VS burst, hanging signs, slanted title banner, crowd',
+  versus: 'Smash split: two worlds on a jagged diagonal, huge side words, VS collision (shards + burst), props in opposite corners, noun banner, crowd footer',
+  riso: 'Riso dance-off: two-ink print, disco ball + spotlight beams, misregistered giant title, date burst, taped venue label, crowd + DJ booth',
+  editorial: 'Sticker-bomb headline: giant stacked title on paper with theme bands, hero prop die-cut sticker, time burst, ruled details',
+  ticket: 'Admit-one ticket: giant tilted ticket stub over the theme world, title on the ticket, date stub + barcode, disco ball, crowd',
+  polaroid: 'Polaroid wall: taped polaroids of each side\'s world with hand-written captions from the facts, big title, details strip',
+  record: 'Record sleeve: the title on a themed sleeve with the vinyl sliding out (time on the label), tracklist-style details, mic, crowd',
+  magazine: 'Magazine cover: full-bleed theme world, masthead title, hero prop cover star, cover-line labels for the facts, barcode, CTA seal',
 }
 export const TITLE_EFFECTS = {
   extrude: '3D block extrude with a dark outline',
@@ -25,6 +30,9 @@ export const TITLE_EFFECTS = {
   stamp: 'Inline caps in a distressed double-ruled stamp frame',
   glitter: 'Gold gradient with sparkle, 3D extrude and dark outline',
   house: 'House mix: gold glitter + hollow 3D caps + script connector',
+  knit: 'Knit-stitch fill (sweater texture) with a 3D extrude',
+  tinsel: 'Silver tinsel streaks with star glints and a 3D extrude',
+  satin: 'Red satin gloss with a gold edge',
 }
 export const FONT_SETS = {
   poster: { head: 'anton', cond: 'barlowBold', script: 'kaushan', italic: 'dmserifItalic', mono: 'spaceMonoBold', fat: 'archivo' },
@@ -33,7 +41,7 @@ export const FONT_SETS = {
   street: { head: 'bungee', cond: 'anton', script: 'knewave', italic: 'abril', mono: 'spaceMonoBold', fat: 'rubikMono' },
   glam: { head: 'abril', cond: 'bebas', script: 'pacifico', italic: 'dmserifItalic', mono: 'spaceMonoBold', fat: 'yeseva' },
 }
-export const MOTIFS = ['rays', 'fan', 'halftone', 'knit', 'stripes', 'confetti', 'paper']
+export const MOTIFS = ['rays', 'fan', 'rainbow', 'halftone', 'knit', 'stripes', 'confetti', 'paper']
 // Template chrome words that may be printed without coming from the facts (row labels). Kept tiny on purpose.
 export const LABELS = ['when', 'where', 'time', 'with', 'tickets', 'dress code', 'lineup', 'date']
 
@@ -83,12 +91,12 @@ export function fitSize(fk, text, maxW, maxH = Infinity, max = 200, tracking = 0
   return Math.max(6, Math.min(max, (maxW / b.w) * 100, b.h ? (maxH / b.h) * 100 : max))
 }
 /** Draws one text run and records it as a layout item. anchor: start | middle | end. y is the baseline. */
-function text(ctx, { field, t, fk, x, y, size, tracking = 0, anchor = 'start', fill, bg, box, stroke, sw = 0, attrs = '', enter = 'fade' }) {
+function text(ctx, { field, t, fk, x, y, size, tracking = 0, anchor = 'start', fill, bg, box, stroke, sw = 0, attrs = '', enter = 'fade', outline }) {
   const b = lineBox(fk, t, size, tracking)
   const x0 = anchor === 'middle' ? x - b.w / 2 : anchor === 'end' ? x - b.w : x
   const d = textPath(font(fk), t, x0 - b.x1, y, size, tracking)
   const bbox = { x: x0, y: y + b.top, w: b.w, h: b.h }
-  ctx.items.push({ id: `${field}-${ctx.items.length}`, field, text: t, font: fk, size: r1(size), box: box || bbox, bbox, fill, bg, anim: { enter, order: ctx.items.length } })
+  ctx.items.push({ id: `${field}-${ctx.items.length}`, field, text: t, font: fk, size: r1(size), box: box || bbox, bbox, fill, bg, ...(outline || stroke ? { outline: outline || stroke } : {}), anim: { enter, order: ctx.items.length } })
   return `<path d="${d}" fill="${fill}"${stroke ? ` stroke="${stroke}" stroke-width="${r1(sw)}" stroke-linejoin="round" paint-order="stroke"` : ''} ${attrs}/>`
 }
 
@@ -117,14 +125,14 @@ function breaks(words, n) {
   rec(0, Math.min(n, words.length), [])
   return best.lines
 }
-const DEPTH = { hollow: 0.08, extrude: 0.085, glitter: 0.085, house: 0.08, brush: 0.05, stamp: 0.02 }
+const DEPTH = { hollow: 0.08, extrude: 0.085, glitter: 0.085, house: 0.08, brush: 0.05, stamp: 0.02, knit: 0.085, tinsel: 0.08, satin: 0.06 }
 
 /**
  * Lays the title out in box with an effect. faces: { face, face2, deep, outline, conn, connStroke, bg }.
  * Tries stacked arrangements and, for versus titles, an inline "A vs B" row (+ the shared noun below), keeping the one with the biggest type.
  * justify = every line sized to the full width (editorial stacks). Returns { svg, used: { x, y, w, h } }.
  */
-export function titleBlock(ctx, { title, box, effect, align = 'middle', justify = false, faces, maxLines = 3, rotate = 0 }) {
+export function titleBlock(ctx, { title, box, effect, align = 'middle', justify = false, faces, maxLines = 3, rotate = 0, flat = null }) {
   const fs = ctx.fonts
   const brush = effect === 'brush'
   const mainF = brush ? fs.script : fs.head, connF = brush ? fs.italic : fs.script
@@ -172,7 +180,7 @@ export function titleBlock(ctx, { title, box, effect, align = 'middle', justify 
   const { m, sizes } = best
   let y = box.y + (box.h - best.H) / 2
   const mx = Math.max(...sizes)
-  const out = []
+  const out = [], top = []
   m.forEach((l, i) => {
     const s = sizes[i], k = s / 100
     y += gapF(m, i) * s
@@ -186,19 +194,22 @@ export function titleBlock(ctx, { title, box, effect, align = 'middle', justify 
       const d = textPath(font(sg.fk), sg.t, sx - sg.x1 * k, sbase, 100 * sg.r * k)
       const sw = sg.w * k, sh = sg.h * k, stop = sbase + sg.top * k
       const item = { id: `title-${ctx.items.length}`, field: 'title', text: sg.t, font: sg.fk, size: r1(100 * sg.r * k), box, bbox: { x: sx - depth * 0.7, y: stop, w: sw + depth * 0.7, h: sh + depth }, bg: faces.bg, anim: { enter: sg.role === 'conn' ? 'pop' : 'slam', order: ctx.items.length } }
+      if (flat) { out.push(`<path d="${d}" fill="${flat}"/>`); continue }
       if (sg.role === 'conn') {
         const ss = 100 * sg.r * k
-        out.push(`<g transform="rotate(-8 ${r1(sx + sw / 2)} ${r1(stop + sh / 2)})"><path d="${d}" fill="${faces.outline}" transform="translate(${r1(ss * 0.04)},${r1(ss * 0.05)})"/><path d="${d}" fill="${faces.conn}" stroke="${faces.connStroke}" stroke-width="${r1(ss * 0.08)}" stroke-linejoin="round" paint-order="stroke"/></g>`)
+        top.push(`<g transform="rotate(-8 ${r1(sx + sw / 2)} ${r1(stop + sh / 2)})"><path d="${d}" fill="${faces.outline}" transform="translate(${r1(ss * 0.04)},${r1(ss * 0.05)})"/><path d="${d}" fill="${faces.conn}" stroke="${faces.connStroke}" stroke-width="${r1(ss * 0.08)}" stroke-linejoin="round" paint-order="stroke"/></g>`)
         ctx.items.push({ ...item, fill: faces.conn, outline: faces.connStroke })
       } else {
         const style = effect === 'house' ? (sg.gi === 1 ? 'hollow' : 'glitter') : effect
         out.push(drawLine(ctx, style, d, s, depth, faces, sg.gi))
-        ctx.items.push({ ...item, fill: style === 'glitter' ? '#E9B10A' : style === 'hollow' ? faces.face2 || faces.face : (sg.gi % 2 && faces.face2) || faces.face, outline: faces.outline })
+        if (style === 'glitter' || style === 'tinsel' || style === 'satin') out.push(glints(ctx.rand, { x: sx, y: stop, w: sw, h: sh }, style === 'satin' ? 3 : Math.max(4, Math.min(9, Math.round(sw / sh * 1.6)))))
+        const fillHex = { glitter: '#E9B10A', tinsel: '#C9D1DD', satin: '#D7263D' }[style] || (style === 'hollow' ? faces.face2 || faces.face : (sg.gi % 2 && faces.face2) || faces.face)
+        ctx.items.push({ ...item, fill: fillHex, outline: style === 'satin' ? '#F7C531' : faces.outline })
       }
     }
     y += l.h * k
   })
-  let svg = out.join('')
+  let svg = out.join('') + top.join('')
   const used = { x: box.x, y: box.y + (box.h - best.H) / 2, w: box.w, h: best.H }
   if (effect === 'stamp') {
     const p = mx * 0.16
@@ -216,12 +227,17 @@ function extrudeLayers(d, depth, color) {
 }
 function drawLine(ctx, style, d, s, depth, f, idx) {
   const face = (idx % 2 && f.face2) || f.face
-  const ol = (w) => `<path d="${d}" fill="none" stroke="${f.outline}" stroke-width="${r1(s * w)}" stroke-linejoin="round"/>`
-  if (style === 'glitter') return `<g>${extrudeLayers(d, depth, f.deep)}${ol(0.035)}<path d="${d}" fill="url(#gold)" filter="url(#glit)"/></g>`
+  const ol = (w, col = f.outline) => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${r1(s * w)}" stroke-linejoin="round"/>`
+  if (style === 'glitter') return `<g>${extrudeLayers(d, depth, f.deep)}${ol(0.035)}<path d="${d}" fill="url(#goldG)"/><path d="${d}" fill="url(#flake)" opacity="0.9"/><path d="${d}" fill="url(#gloss)"/></g>`
+  if (style === 'tinsel') return `<g>${extrudeLayers(d, depth, f.deep)}${ol(0.035)}<path d="${d}" fill="url(#tinselG)"/><path d="${d}" fill="url(#streak)" opacity="0.7"/><path d="${d}" fill="url(#gloss)"/></g>`
+  if (style === 'satin') return `<g>${extrudeLayers(d, depth, f.outline)}${ol(0.06, '#F7C531')}${ol(0.022, f.outline)}<path d="${d}" fill="url(#satinG)"/><path d="${d}" fill="url(#gloss)"/></g>`
+  if (style === 'knit') {
+    const id = ctx.knit(face)
+    return `<g>${extrudeLayers(d, depth, f.deep)}${ol(0.04)}<path d="${d}" fill="url(#${id})"/><path d="${d}" fill="url(#gloss)" opacity="0.5"/></g>`
+  }
   if (style === 'extrude') return `<g>${extrudeLayers(d, depth, f.deep)}${ol(0.03)}<path d="${d}" fill="${face}"/></g>`
   if (style === 'hollow') return `<g>${extrudeLayers(d, depth, f.deep)}${ol(0.045)}<path d="${d}" fill="${f.bg}" stroke="${f.face2 || f.face}" stroke-width="${r1(s * 0.032)}" stroke-linejoin="round"/></g>`
   if (style === 'brush') return `<g><path d="${d}" fill="${f.outline}" transform="translate(${r1(s * 0.05)},${r1(s * 0.06)})"/><path d="${d}" fill="${face}" stroke="${f.connStroke}" stroke-width="${r1(s * 0.07)}" stroke-linejoin="round" paint-order="stroke"/></g>`
-  // stamp: inline caps (a thin cut in the bg colour just inside the edge)
   return `<g><path d="${d}" fill="${face}"/><path d="${d}" fill="none" stroke="${f.bg}" stroke-width="${r1(Math.max(2, s * 0.012))}" transform="translate(${r1(-s * 0.012)},${r1(-s * 0.012)})"/></g>`
 }
 
@@ -231,10 +247,15 @@ function burst(cx, cy, r1_, r2, n, rot = 0) {
   for (let i = 0; i < n * 2; i++) { const a = rot + (Math.PI * i) / n; const r = i % 2 ? r2 : r1_; pts.push(`${r1(cx + Math.cos(a) * r)},${r1(cy + Math.sin(a) * r)}`) }
   return pts.join(' ')
 }
-function motifSvg(ctx, motif, { x = 0, y = 0, w = ctx.W, h = ctx.H, base, c1, c2, cx, cy } = {}) {
+function motifSvg(ctx, motif, { x = 0, y = 0, w = ctx.W, h = ctx.H, base, c1, c2, cx, cy, cols: rcols } = {}) {
+  if (ctx.bgImage && x === 0 && y === 0 && w === ctx.W && h === ctx.H) return `<rect width="${w}" height="${h}" fill="${base}"/><image href="${ctx.bgImage}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice" opacity="0.92"/><rect width="${w}" height="${h}" fill="${base}" opacity="0.28"/>`
   const R = ctx.rand, out = [`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${base}"/>`]
   const ccx = cx ?? x + w / 2, ccy = cy ?? y + h * 0.42
-  if (motif === 'rays' || motif === 'fan') {
+  if (motif === 'rainbow') {
+    const cols = [...new Set(rcols || [c1, c2, mix(c1, '#FFFFFF', 0.25), mix(base, '#FFFFFF', 0.35), mix(c2, '#000000', 0.2), mix(c1, c2, 0.5)])]
+    const n = 22, rr = Math.hypot(w, h)
+    for (let i = 0; i < n; i++) { const a0 = (Math.PI * 2 * i) / n, a1 = (Math.PI * 2 * (i + 1)) / n; out.push(`<path d="M${r1(ccx)},${r1(ccy)} L${r1(ccx + Math.cos(a0) * rr)},${r1(ccy + Math.sin(a0) * rr)} L${r1(ccx + Math.cos(a1) * rr)},${r1(ccy + Math.sin(a1) * rr)}Z" fill="${cols[i % cols.length]}" stroke="${ctx.ink}" stroke-width="3"/>`) }
+  } else if (motif === 'rays' || motif === 'fan') {
     const n = motif === 'fan' ? 26 : 18, rr = Math.hypot(w, h)
     for (let i = 0; i < n; i++) {
       if (i % 2) continue
@@ -267,14 +288,6 @@ function motifSvg(ctx, motif, { x = 0, y = 0, w = ctx.W, h = ctx.H, base, c1, c2
   }
   return out.join('')
 }
-function ground(ctx, opts) {
-  if (ctx.bgImage) {
-    const { x = 0, y = 0, w = ctx.W, h = ctx.H, base } = opts
-    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${base}"/><image href="${ctx.bgImage}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice" opacity="0.92"/><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${base}" opacity="0.28"/>`
-  }
-  return motifSvg(ctx, ctx.spec.motif, opts)
-}
-
 // ---------- facts (formatting) ----------
 const DAYS = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
 const MONTHS = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER']
@@ -304,9 +317,12 @@ export function factText(facts = {}) {
   }
 }
 
-// ---------- templates ----------
-// Each template draws into ctx (W, H, F = factText, A/B schemes, fonts, rand, spec) and returns SVG markup.
-// Shared detail rows: [{ label, value, field }] from the facts that exist.
+const T = {}
+// ---------- templates (round 8: theme kits + party + fun) ----------
+// Each template draws into ctx (W, H, F = factText, A/B schemes, fonts, rand, spec, kit = kitTools(spec.kits)) and returns SVG markup.
+// Composition rules: tilted / overlapping pieces with drop shadows, tape and die-cut stickers, one big hero prop + a few medium props
+// from the event's kits (never many tiny ones), the party kit always present (crowd, booth, disco ball, mic, bursts), the CTA as a sticker.
+const fmt = (ctx) => ({ story: ctx.H / ctx.W > 1.6, square: ctx.H / ctx.W < 1.1 })
 function detailRows(F, { lineupLabel = 'WITH', compact = false } = {}) {
   const rows = []
   if (compact && F.dateShort && F.time) rows.push({ label: 'WHEN', value: `${F.dateShort} · ${F.time}`, field: 'when' })
@@ -323,12 +339,11 @@ function detailRows(F, { lineupLabel = 'WITH', compact = false } = {}) {
   }
   return rows
 }
-/** Full rows when each gets >= minRow px, else the compact set (date + time and dress code + tickets share a row). */
 function rowsFor(F, h, minRow = 64) {
   const full = detailRows(F)
   return h / (full.length + full.filter(r => r.sub).length * 0.45) >= minRow ? full : detailRows(F, { compact: true })
 }
-function ruledRows(ctx, rows, { x, y, w, h, bg, ink, accent, valueF, labelF, rule = true }) {
+function ruledRows(ctx, rows, { x, y, w, h, bg, ink, accent, valueF, labelF, rule = true, maxV = 92 }) {
   const out = []; const n = rows.length; if (!n) return ''
   const wt = rows.map(r => (r.sub ? 1.45 : 1)); const unit = h / wt.reduce((a, b) => a + b, 0); const lw = w * 0.24
   let ry = y
@@ -339,10 +354,17 @@ function ruledRows(ctx, rows, { x, y, w, h, bg, ink, accent, valueF, labelF, rul
     const ls = Math.max(15, fitSize(labelF, r.label, lw - 16, Math.min(rh * 0.26, 26), 26))
     const lfill = on(bg, [accent, ink])
     const hasSub = !!r.sub
-    const vs = fitSize(valueF, r.value.toUpperCase(), w - lw, rh * (hasSub ? 0.38 : 0.56), 92)
+    const V = r.value.toUpperCase()
+    const vs = fitSize(valueF, V, w - lw, rh * (hasSub ? 0.38 : 0.56), maxV)
     const vy = ry + rh * (hasSub ? 0.42 : 0.52) + vs * 0.36
     out.push(text(ctx, { field: 'label', t: r.label, fk: labelF, x, y: vy - vs * 0.36 + ls * 0.36, size: ls, fill: lfill, bg, tracking: 0.06 }))
-    out.push(text(ctx, { field: r.field, t: r.value.toUpperCase(), fk: valueF, x: x + lw, y: vy, size: vs, fill: on(bg, [ink]), bg }))
+    // long values (a big lineup, tickets + dress code) wrap onto two lines when that reads bigger
+    const ws = V.split(' ')
+    let two = null
+    if (ws.length > 2 && vs < 30 && !hasSub) { for (let k = 1; k < ws.length; k++) { const a = ws.slice(0, k).join(' '), b = ws.slice(k).join(' '); const sz = Math.min(fitSize(valueF, a, w - lw, rh * 0.36, maxV), fitSize(valueF, b, w - lw, rh * 0.36, maxV)); if (!two || sz > two.sz) two = { sz, a, b } } }
+    if (two && two.sz > vs * 1.15) {
+      out.push(text(ctx, { field: r.field, t: two.a, fk: valueF, x: x + lw, y: ry + rh * 0.45, size: two.sz, fill: on(bg, [ink]), bg }), text(ctx, { field: r.field, t: two.b, fk: valueF, x: x + lw, y: ry + rh * 0.45 + two.sz * 1.1, size: two.sz, fill: on(bg, [ink]), bg }))
+    } else out.push(text(ctx, { field: r.field, t: V, fk: valueF, x: x + lw, y: vy, size: vs, fill: on(bg, [ink]), bg }))
     if (hasSub) {
       const ss = Math.max(14, fitSize(labelF, r.sub, w - lw, Math.min(rh * 0.2, 24), 24))
       out.push(text(ctx, { field: 'address', t: r.sub, fk: labelF, x: x + lw, y: ry + rh * 0.84, size: ss, fill: on(bg, [ink]), bg }))
@@ -350,273 +372,512 @@ function ruledRows(ctx, rows, { x, y, w, h, bg, ink, accent, valueF, labelF, rul
   })
   return out.join('')
 }
-function ctaStamp(ctx, { cx, cy, w, h, fill, color, rot = -5, fk }) {
-  const s = fitSize(fk, ctx.spec.cta.toUpperCase(), w * 0.86, h * 0.42, 40)
-  return `<g transform="rotate(${rot} ${r1(cx)} ${r1(cy)})"><rect x="${r1(cx - w / 2 + 6)}" y="${r1(cy - h / 2 + 7)}" width="${r1(w)}" height="${r1(h)}" fill="${ctx.ink}" opacity="0.35"/><rect x="${r1(cx - w / 2)}" y="${r1(cy - h / 2)}" width="${r1(w)}" height="${r1(h)}" fill="${fill}"/><rect x="${r1(cx - w / 2 + 7)}" y="${r1(cy - h / 2 + 7)}" width="${r1(w - 14)}" height="${r1(h - 14)}" fill="none" stroke="${color}" stroke-width="3" stroke-dasharray="10 6"/>${text(ctx, { field: 'cta', t: ctx.spec.cta.toUpperCase(), fk, x: cx, y: cy + s * 0.36, size: s, anchor: 'middle', fill: color, bg: fill, enter: 'stamp' })}</g>`
+/** Fits one run into box (centred vertically). */
+function fitText(ctx, { field, t, fk, box, anchor = 'middle', fill, bg, stroke, sw = 0, max = 220, tracking = 0, enter, outline, attrs = '' }) {
+  if (!t) return ''
+  const s = fitSize(fk, t, box.w - (stroke ? sw : 0), box.h, max, tracking); const b = lineBox(fk, t, s, tracking)
+  const x = anchor === 'middle' ? box.x + box.w / 2 : anchor === 'end' ? box.x + box.w : box.x
+  const y = box.y + (box.h - b.h) / 2 - b.top
+  return text(ctx, { field, t, fk, x, y, size: s, anchor, fill, bg, box, stroke, sw: stroke ? (sw || s * 0.08) : 0, tracking, enter, outline, attrs })
+}
+/** Stacked lines inside a box, each line sized to the box width (capped by its share of height). */
+function stackText(ctx, lines, box, { anchor = 'middle', gap = 0.12 } = {}) {
+  const out = []; const n = lines.length; if (!n) return ''
+  const wts = lines.map(l => l.wt || 1), tot = wts.reduce((a, b) => a + b, 0)
+  let y = box.y
+  lines.forEach((l, i) => { const h = (box.h * wts[i]) / tot; out.push(fitText(ctx, { ...l, anchor, box: { x: box.x, y: y + h * gap / 2, w: box.w, h: h * (1 - gap) } })); y += h })
+  return out.join('')
+}
+/** Die-cut sticker (white border + shadow): shape burst | circle | rect | pill, with text lines inside. */
+function sticker(ctx, { cx, cy, w, h = w, shape = 'burst', fill, color, rot = 0, lines = [], border = '#FFFFFF', pts = 16, dashed = false }) {
+  const k = []
+  if (shape === 'burst') { k.push(`<polygon points="${burstPts(cx, cy, w / 2 + 9, w / 2 * 0.8 + 9, pts)}" fill="${border}"/>`, `<polygon points="${burstPts(cx, cy, w / 2, w / 2 * 0.8, pts)}" fill="${fill}" stroke="${ctx.ink}" stroke-width="3" stroke-linejoin="round"/>`) }
+  else if (shape === 'circle') k.push(`<circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(w / 2 + 8)}" fill="${border}"/><circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(w / 2)}" fill="${fill}" stroke="${ctx.ink}" stroke-width="3"/>${dashed ? `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(w / 2 - 10)}" fill="none" stroke="${color}" stroke-width="3" stroke-dasharray="9 6"/>` : ''}`)
+  else { const rx = shape === 'pill' ? h / 2 : 10; k.push(`<rect x="${r1(cx - w / 2 - 8)}" y="${r1(cy - h / 2 - 8)}" width="${r1(w + 16)}" height="${r1(h + 16)}" rx="${r1(rx + 6)}" fill="${border}"/><rect x="${r1(cx - w / 2)}" y="${r1(cy - h / 2)}" width="${r1(w)}" height="${r1(h)}" rx="${r1(rx)}" fill="${fill}" stroke="${ctx.ink}" stroke-width="3"/>${dashed ? `<rect x="${r1(cx - w / 2 + 9)}" y="${r1(cy - h / 2 + 9)}" width="${r1(w - 18)}" height="${r1(h - 18)}" rx="${r1(Math.max(2, rx - 6))}" fill="none" stroke="${color}" stroke-width="3" stroke-dasharray="10 6"/>` : ''}`) }
+  const inner = shape === 'burst' ? 0.56 : shape === 'circle' ? 0.66 : 0.82
+  const ib = { x: cx - (w * inner) / 2, y: cy - (h * (shape === 'rect' || shape === 'pill' ? 0.72 : inner)) / 2, w: w * inner, h: h * (shape === 'rect' || shape === 'pill' ? 0.72 : inner) }
+  const txt = stackText(ctx, lines.map(l => ({ fill: color, bg: fill, enter: 'pop', ...l })), ib, { gap: 0.1 })
+  return `<g transform="rotate(${r1(rot)} ${r1(cx)} ${r1(cy)})"><g filter="url(#dropS)">${k.join('')}</g>${txt}</g>`
+}
+/** The CTA as a sticker (two lines when it has two sentences). */
+function ctaSticker(ctx, { cx, cy, w, h, rot = -6, fill, color, shape = 'rect', fk }) {
+  const cta = ctx.spec.cta.toUpperCase()
+  const parts = cta.split(/(?<=[.!])\s+/).filter(Boolean)
+  let ls = parts.length === 2 ? parts : [cta]
+  if (ls.length === 1 && (shape === 'circle' || w / h < 4.2) && cta.includes(' ')) { const ws = cta.split(' '); let best = null; for (let i = 1; i < ws.length; i++) { const a = ws.slice(0, i).join(' '), b = ws.slice(i).join(' '); const sc = Math.max(a.length, b.length); if (!best || sc < best.sc) best = { sc, l: [a, b] } } ls = best.l }
+  const lines = ls.map(t => ({ field: 'cta', t, fk: fk || ctx.fonts.cond }))
+  return sticker(ctx, { cx, cy, w, h, shape, fill, color, rot, lines, dashed: shape !== 'burst', pts: 18 })
 }
 function checkRows(ctx) {
   const g = splitTitle(ctx.F.title)
   if (isFaceoff(g)) return { items: [g[0].t, g[2].t].map(t => ({ t, field: 'title' })), conn: g[1].t }
   return { items: (ctx.spec.checklist || []).slice(0, 3).map(t => ({ t, field: 'checklist' })), conn: null }
 }
-
-/** Moves already drawn markup out[a..b) and its layout items down by dy (used to share leftover height on tall formats). */
 function shift(ctx, out, a, b, ia, ib, dy) {
   if (b <= a) return
   out.splice(a, b - a, `<g transform="translate(0,${r1(dy)})">${out.slice(a, b).join('')}</g>`)
   for (let i = ia; i < ib; i++) { const it = ctx.items[i]; it.bbox = { ...it.bbox, y: it.bbox.y + dy }; it.box = { ...it.box, y: it.box.y + dy } }
 }
-const T = {}
+/** Graduated halftone (dots shrink away from cx, cy) drawn as real circles (fast in librsvg, unlike big pattern fills). */
+const halftoneCorner = (ctx, cx, cy, r, white = false, op = 0.16) => {
+  const step = 22, out = [], col = white ? '#FFFFFF' : '#0E0B10'
+  for (let y = Math.max(0, cy - r); y <= Math.min(ctx.H, cy + r); y += step) for (let x = Math.max(0, cx - r) + ((y / step) % 2 ? step / 2 : 0); x <= Math.min(ctx.W, cx + r); x += step) {
+    const t = 1 - Math.hypot(x - cx, y - cy) / r
+    if (t > 0.04) out.push(`<circle cx="${r1(x)}" cy="${r1(y)}" r="${r1(step * 0.46 * Math.sqrt(t))}"/>`)
+  }
+  return `<g fill="${col}" opacity="${op}">${out.join('')}</g>`
+}
+const dotsRect = (x, y, w, h, col, op = 0.08, step = 16) => { const out = []; for (let yy = y + step / 2; yy < y + h; yy += step) for (let xx = x + step / 2 + ((Math.round((yy - y) / step)) % 2 ? step / 2 : 0); xx < x + w; xx += step) out.push(`<circle cx="${r1(xx)}" cy="${r1(yy)}" r="${r1(step * 0.2)}"/>`); return `<g fill="${col}" opacity="${op}">${out.join('')}</g>` }
+const confetti = (ctx, box, n, cols) => { const R = ctx.rand, out = []; for (let i = 0; i < n; i++) { const x = box.x + R() * box.w, y = box.y + R() * box.h, s = ctx.W * (0.008 + R() * 0.012), c = cols[i % cols.length]; out.push(R() < 0.4 ? `<circle cx="${r1(x)}" cy="${r1(y)}" r="${r1(s * 0.8)}" fill="${c}"/>` : `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(s * 2.8)}" height="${r1(s * 1.1)}" fill="${c}" transform="rotate(${Math.round(R() * 180)} ${r1(x)} ${r1(y)})"/>`) } return out.join('') }
+
+// ----- worlds: a kit painted into a region (side panels, polaroid photos, sleeves, covers) -----
+const WORLD_BG = { sexy: '#1A1014', sweater: '#9E0F27', christmas: '#0B5D33', caribbean: '#006B52', carnival: '#4B1E8C', afro: '#B5553D', party: '#2B145E' }
+export const worldBg = (k) => WORLD_BG[k] || WORLD_BG.party
+function world(ctx, kit, x, y, w, h, { props = true, seed = 1 } = {}) {
+  const R = rng(seed * 977 + Math.round(x + y)), id = ctx.uid('w'), out = []
+  const m = Math.min(w, h)
+  if (kit === 'sexy') {
+    // deep red / black / gold: black satin ground, a red satin drape, gold sparkles, lipstick kisses
+    out.push(`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="url(#satinBlack)"/>`)
+    out.push(`<path d="M${r1(x - 10)},${r1(y + h * 0.62)} C${r1(x + w * 0.3)},${r1(y + h * 0.38)} ${r1(x + w * 0.55)},${r1(y + h * 0.95)} ${r1(x + w + 10)},${r1(y + h * 0.5)} L${r1(x + w + 10)},${r1(y + h * 0.82)} C${r1(x + w * 0.6)},${r1(y + h * 1.15)} ${r1(x + w * 0.3)},${r1(y + h * 0.6)} ${r1(x - 10)},${r1(y + h * 0.9)} Z" fill="url(#satinG)"/>`)
+    out.push(`<path d="M${r1(x - 10)},${r1(y + h * 0.66)} C${r1(x + w * 0.3)},${r1(y + h * 0.44)} ${r1(x + w * 0.55)},${r1(y + h * 1.0)} ${r1(x + w + 10)},${r1(y + h * 0.56)}" fill="none" stroke="#FFFFFF" stroke-width="${r1(m * 0.02)}" opacity="0.3"/>`)
+    for (let i = 0; i < 3; i++) out.push(`<path d="M${r1(x - 20)},${r1(y + h * (0.12 + i * 0.16))} C${r1(x + w * 0.3)},${r1(y + h * (0.02 + i * 0.16))} ${r1(x + w * 0.6)},${r1(y + h * (0.3 + i * 0.12))} ${r1(x + w + 20)},${r1(y + h * (0.08 + i * 0.16))}" fill="none" stroke="#FFFFFF" stroke-width="${r1(m * 0.04)}" opacity="0.07"/>`)
+    if (props) out.push(`<g opacity="0.55">${place(PROPS.kiss({ col: '#D7263D' }), x + w * 0.86, y + h * 0.2, m * 0.3, 14)}${place(PROPS.kiss({ col: '#B3122E' }), x + w * 0.1, y + h * 0.42, m * 0.22, -18)}</g>`)
+    for (let i = 0; i < 6; i++) out.push(star4(x + R() * w, y + R() * h, m * (0.025 + R() * 0.035), '#F7C531'))
+  } else if (kit === 'sweater') {
+    const kp = knitPattern(ctx.uid('kw'), '#C8102E', '#FF6B7D', '#8E0B20', Math.max(14, m / 18)); ctx.defs.push(kp.def)
+    out.push(`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="url(#${kp.id})"/>`)
+    const bh = Math.max(34, m * 0.16)
+    out.push(band('knit', R, x, y + h * 0.06, w, bh, { bg: '#0B6B3A', fg: '#F6EAD0', a2: '#F4B41A' }), band('knit', R, x, y + h - bh - h * 0.06, w, bh, { bg: '#0B6B3A', fg: '#F6EAD0', a2: '#F4B41A' }))
+  } else if (kit === 'christmas') {
+    out.push(`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="#0B5D33"/>`, dotsRect(x, y, w, h, '#FFFFFF', 0.07, 20))
+    out.push(band('candy', R, x, y + h - m * 0.1, w, m * 0.1, {}))
+  } else if (kit === 'caribbean') {
+    out.push(`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="#007A5E"/>`)
+    const cx = x + w / 2, cy = y + h, rr = Math.hypot(w, h)
+    for (let i = 0; i < 12; i++) { const a0 = Math.PI + (Math.PI * i) / 12, a1 = a0 + Math.PI / 24; out.push(`<path d="M${r1(cx)},${r1(cy)} L${r1(cx + Math.cos(a0) * rr)},${r1(cy + Math.sin(a0) * rr)} L${r1(cx + Math.cos(a1) * rr)},${r1(cy + Math.sin(a1) * rr)}Z" fill="${i % 2 ? '#FCD116' : '#00A86B'}" opacity="0.55"/>`) }
+  } else if (kit === 'carnival') {
+    out.push(`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="#4B1E8C"/>`, band('sequin', R, x, y + h - m * 0.14, w, m * 0.14, {}))
+  } else if (kit === 'afro') {
+    out.push(`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="#B5553D"/>`, band('geo', R, x, y, w, m * 0.12, {}), band('geo', R, x, y + h - m * 0.12, w, m * 0.12, {}))
+  } else {
+    out.push(`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="#2B145E"/>`)
+    for (let i = 0; i < 3; i++) { const bx = x + w * (0.2 + i * 0.3); out.push(`<path d="M${r1(bx)},${r1(y)} L${r1(bx - w * 0.22)},${r1(y + h)} L${r1(bx + w * 0.22)},${r1(y + h)} Z" fill="url(#spot)"/>`) }
+    out.push(confetti(ctx, { x, y, w, h }, 14, ['#FFD400', '#FF3D7F', '#00BFB3']))
+  }
+  return `<defs><clipPath id="${id}"><rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}"/></clipPath></defs><g clip-path="url(#${id})">${out.join('')}</g>`
+}
+/** A side word ("Sexy", "Ugly") drawn in its world's type style. */
+function sideWord(ctx, kit, t, box, { bg } = {}) {
+  const st = {
+    sexy: { fk: 'pacifico', fill: '#F7C531', stroke: '#140A0A', cased: (s) => s, bg: '#1A1014' },
+    sweater: { fk: 'titan', fill: '#F6EAD0', stroke: '#140A0A', cased: (s) => s, bg: '#9E0F27', extrude: '#0B6B3A' },
+    christmas: { fk: 'lobster', fill: '#FFFFFF', stroke: '#C8102E', cased: (s) => s, bg: '#0B5D33' },
+    caribbean: { fk: 'bowlby', fill: '#FCD116', stroke: '#140A0A', cased: (s) => s.toUpperCase(), bg: '#006B52' },
+    carnival: { fk: 'shrikhand', fill: '#FFD400', stroke: '#140A0A', cased: (s) => s, bg: '#4B1E8C' },
+    afro: { fk: 'bungee', fill: '#F2CC8F', stroke: '#140A0A', cased: (s) => s.toUpperCase(), bg: '#B5553D' },
+    sweaterSign: { fk: 'titan', fill: '#D7263D', stroke: '#140A0A', cased: (s) => s, bg: '#F4C21A', extrude: '#0B6B3A' },
+    party: { fk: 'righteous', fill: '#FFD400', stroke: '#140A0A', cased: (s) => s.toUpperCase(), bg: '#2B145E' },
+  }[kit] || { fk: ctx.fonts.head, fill: '#FFFFFF', stroke: '#140A0A', cased: (s) => s.toUpperCase(), bg: '#2B145E' }
+  const tt = st.cased(t)
+  const s = fitSize(st.fk, tt, box.w * 0.94, box.h, 400); const b = lineBox(st.fk, tt, s)
+  const x = box.x + (box.w - b.w) / 2, y = box.y + (box.h - b.h) / 2 - b.top
+  const d = textPath(font(st.fk), tt, x - b.x1, y, s)
+  const depth = s * 0.07
+  const ex = st.extrude ? extrudeLayers(d, depth, st.extrude) : `<path d="${d}" fill="#140A0A" transform="translate(${r1(depth * 0.6)},${r1(depth * 0.8)})"/>`
+  const fill = kit === 'sexy' ? 'url(#goldG)' : st.fill
+  ctx.items.push({ id: `title-${ctx.items.length}`, field: 'title', text: tt, font: st.fk, size: r1(s), box, bbox: { x, y: y + b.top, w: b.w, h: b.h }, fill: st.fill, bg: bg || st.bg, outline: st.stroke, anim: { enter: 'slam', order: ctx.items.length } })
+  return `<g>${ex}<path d="${d}" fill="${fill}" stroke="${st.stroke}" stroke-width="${r1(s * 0.05)}" stroke-linejoin="round" paint-order="stroke"/>${kit === 'sexy' ? `<path d="${d}" fill="url(#flake)" opacity="0.7"/>${glints(ctx.rand, { x, y: y + b.top, w: b.w, h: b.h }, 4)}` : ''}</g>`
+}
+const sideProps = { sexy: ['kiss', 'heel'], sweater: ['pompom', 'snowflake'], christmas: ['ornament', 'candycane'], caribbean: ['palm', 'speakers'], carnival: ['feather', 'sparkle'], afro: ['shaker', 'logdrum'], party: ['disco', 'mic'] }
+const heroOf = { sexy: 'satinTop', sweater: 'sweaterUgly', christmas: 'ornaments', caribbean: 'speakers', carnival: 'feathers', afro: 'keys', party: 'disco' }
+/** Two kits for the two sides of a face-off (or theme vs party). */
+function sides(ctx) {
+  const g = splitTitle(ctx.F.title), th = ctx.kit.theme
+  let a = sideKit(g[0]?.t) || th[0] || 'party', b = isFaceoff(g) ? sideKit(g[2]?.t) : null
+  if (!b || b === a) b = th.find(k => k !== a) || 'party'
+  return [a, b]
+}
+const propSvg = (name, c) => (PROPS[name] ? PROPS[name](c) : '')
+
 T.ballot = (ctx) => {
   const { W, H, A, B, fonts, F } = ctx
-  const story = H / W > 1.6, square = H / W < 1.1
-  const out = [ground(ctx, { base: A.bg, c1: mix(A.bg, A.s1, 0.55), c2: mix(A.bg, A.accent, 0.45), cy: H * 0.5 })]
-  const cx = W * 0.07, cy = H * (story ? 0.09 : 0.05), cw = W - cx * 2, ch = H - cy - H * (story ? 0.09 : 0.06)
+  const { story, square } = fmt(ctx)
+  const [ka, kb] = sides(ctx)
+  const out = [motifSvg(ctx, 'rainbow', { base: A.bg, c1: A.accent, c2: B.accent, cy: H * 0.55, cols: [A.accent, A.bg, B.accent, A.s2, B.s2, A.s1, '#FF3D7F', '#00BFB3'] }), halftoneCorner(ctx, W, 0, W * 0.8, true, 0.18), halftoneCorner(ctx, 0, H, W * 0.7, false, 0.14)]
+  const cx = W * 0.085, cy = H * (story ? 0.07 : 0.05), cw = W - cx * 2, ch = H * (story ? 0.8 : square ? 0.84 : 0.79)
   const tilt = ctx.spec.variant?.tilt ?? -1.8
   const paper = A.paper
-  const card = [`<rect x="${cx + 14}" y="${cy + 18}" width="${cw}" height="${ch}" fill="${ctx.ink}" opacity="0.4"/>`, `<rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" fill="${paper}"/>`, `<rect x="${cx + 14}" y="${cy + 14}" width="${cw - 28}" height="${ch - 28}" fill="none" stroke="${ctx.ink}" stroke-width="3"/>`]
-  const hh = ch * (square ? 0.36 : story ? 0.3 : 0.34)
-  const head = B.deep
-  card.push(`<rect x="${cx + 14}" y="${cy + 14}" width="${cw - 28}" height="${hh}" fill="${head}"/>`)
-  card.push(titleBlock(ctx, { title: F.title, box: { x: cx + 50, y: cy + 40, w: cw - 100, h: hh - 52 }, effect: ctx.spec.effect, faces: ctx.faces(head) }).svg)
-  const rowsTop = cy + 14 + hh + ch * 0.03
+  const card = [`<g filter="url(#drop)"><rect x="${r1(cx)}" y="${r1(cy)}" width="${r1(cw)}" height="${r1(ch)}" fill="${paper}"/></g>`, `<rect x="${r1(cx + 14)}" y="${r1(cy + 14)}" width="${r1(cw - 28)}" height="${r1(ch - 28)}" fill="none" stroke="${ctx.ink}" stroke-width="3"/>`]
+  const hh = ch * (square ? 0.3 : story ? 0.26 : 0.28)
+  const head = ctx.ink
+  card.push(`<rect x="${r1(cx + 14)}" y="${r1(cy + 14)}" width="${r1(cw - 28)}" height="${r1(hh)}" fill="${head}"/>`, dotsRect(cx + 14, cy + 14, cw - 28, hh, '#FFFFFF', 0.07))
+  card.push(titleBlock(ctx, { title: F.title, box: { x: cx + 48, y: cy + 36, w: cw - 96 - W * 0.09, h: hh - 44 }, effect: ctx.spec.effect, faces: ctx.faces(head) }).svg)
+  const rowsTop = cy + 14 + hh + ch * 0.028
   const cr_ = checkRows(ctx)
-  const optH = ch * (square ? 0.1 : 0.095)
-  if (cr_.items.length > 2 && (square || detailRows(F).length > 4)) cr_.items.length = 2
-  const ox = cx + 60, ow = cw - 120
+  const vs = !!cr_.conn
+  const optH = ch * (square ? 0.125 : story ? 0.12 : 0.118)
+  if (!vs) cr_.items.length = Math.min(cr_.items.length, square ? 2 : 2)
+  const ox = cx + 46, ow = cw - 92
   cr_.items.forEach((o, i) => {
-    const oy = rowsTop + i * optH * 1.08
-    const bx = optH * 0.62
-    const pill = [B.accent, B.s1, B.s2][i % 3]
-    card.push(`<rect x="${r1(ox)}" y="${r1(oy + optH * 0.17)}" width="${r1(bx)}" height="${r1(bx)}" fill="${paper}" stroke="${ctx.ink}" stroke-width="5"/>`)
-    if (i === 0) card.push(`<path d="M${r1(ox + bx * 0.15)},${r1(oy + optH * 0.17 + bx * 0.5)} l${r1(bx * 0.3)},${r1(bx * 0.35)} l${r1(bx * 0.75)},${r1(-bx * 0.95)}" fill="none" stroke="${B.accent === pill ? A.accent : B.accent}" stroke-width="${r1(bx * 0.2)}" stroke-linecap="round" stroke-linejoin="round"/>`)
-    const px = ox + bx * 1.5, pw = ow - bx * 1.5
-    const label = o.field === 'title' ? o.t : o.t.toUpperCase()
-    const fk = o.field === 'title' ? fonts.script : fonts.cond
-    const s = fitSize(fk, label, pw * 0.8, optH * 0.62, 120)
-    const tfill = on(pill, [paper, ctx.ink], 3)
-    card.push(`<rect x="${r1(px)}" y="${r1(oy + optH * 0.08)}" width="${r1(Math.min(pw, lineBox(fk, label, s).w + optH * 0.7))}" height="${r1(optH * 0.84)}" rx="${r1(optH * 0.12)}" fill="${pill}"/>`)
-    card.push(text(ctx, { field: o.field, t: label, fk, x: px + optH * 0.35, y: oy + optH * 0.5 + s * 0.32, size: s, fill: tfill, bg: pill, enter: 'tick' }))
+    const oy = rowsTop + i * optH * 1.12
+    const kit = i === 0 ? ka : kb
+    const bx = optH * 0.66, by = oy + (optH - bx) / 2
+    card.push(`<g filter="url(#dropS)">${world(ctx, kit, ox, oy, ow, optH, { props: false, seed: i + 3 })}</g><rect x="${r1(ox)}" y="${r1(oy)}" width="${r1(ow)}" height="${r1(optH)}" fill="none" stroke="${ctx.ink}" stroke-width="4"/>`)
+    card.push(`<rect x="${r1(ox + optH * 0.22)}" y="${r1(by)}" width="${r1(bx)}" height="${r1(bx)}" fill="#FFFFFF" stroke="${ctx.ink}" stroke-width="5"/>`)
+    card.push(`<path d="M${r1(ox + optH * 0.22 + bx * 0.14)},${r1(by + bx * 0.52)} l${r1(bx * 0.3)},${r1(bx * 0.34)} l${r1(bx * 0.82)},${r1(-bx * 1.02)}" fill="none" stroke="#D7263D" stroke-width="${r1(bx * 0.2)}" stroke-linecap="round" stroke-linejoin="round"/>`)
+    const tx = ox + optH * 0.22 + bx * 1.5, tw = ow - (tx - ox) - optH * 1.25
+    if (o.field === 'title') card.push(sideWord(ctx, kit, o.t, { x: tx, y: oy + optH * 0.06, w: tw, h: optH * 0.88 }))
+    else card.push(fitText(ctx, { field: 'checklist', t: o.t.toUpperCase(), fk: fonts.head, box: { x: tx, y: oy + optH * 0.18, w: tw, h: optH * 0.64 }, anchor: 'start', fill: '#FFFFFF', bg: worldBg(kit), stroke: ctx.ink, outline: ctx.ink, max: 120 }))
+    const pn = (sideProps[kit] || sideProps.party)[i % 2 ? 1 : 0]
+    card.push(place(propSvg(pn), ox + ow - optH * 0.62, oy + optH * 0.5, optH * 1.05, i ? 8 : -10, { shadow: true }))
   })
-  const infoTop = rowsTop + cr_.items.length * optH * 1.08 + ch * 0.02
-  const ctaH = ch * (square ? 0.1 : 0.085)
-  const infoH = cy + ch - infoTop - ctaH - ch * 0.05
+  const infoTop = rowsTop + cr_.items.length * optH * 1.12 + ch * 0.012
+  const infoH = cy + ch - infoTop - ch * 0.11
   const rows = rowsFor(F, infoH)
-  card.push(ruledRows(ctx, rows, { x: ox, y: infoTop, w: ow, h: infoH, bg: paper, ink: ctx.ink, accent: B.accent === paper ? A.accent : mix(B.accent, ctx.ink, 0.25), valueF: fonts.cond, labelF: fonts.mono }))
-  out.push(`<g transform="rotate(${tilt} ${W / 2} ${H / 2})">${card.join('')}</g>`)
-  out.push(ctaStamp(ctx, { cx: W * 0.6, cy: cy + ch - ctaH * 0.55, w: W * 0.66, h: ctaH, fill: B.accent, color: on(B.accent, [ctx.ink, paper]), fk: fonts.mono, rot: -4 }))
+  card.push(ruledRows(ctx, rows, { x: ox, y: infoTop, w: ow, h: infoH, bg: paper, ink: ctx.ink, accent: mix(B.accent, ctx.ink, 0.35), valueF: fonts.cond, labelF: fonts.mono }))
+  // lipstick kiss on the card (sexy) / pompom (sweater) as a cheeky mark
+  if (ctx.kit.has('sexy')) card.push(`<g opacity="0.85">${place(PROPS.kiss(), cx + cw * 0.86, cy + ch * 0.93, W * 0.14, -16)}</g>`)
+  out.push(`<g transform="rotate(${tilt} ${W / 2} ${H / 2})">${card.join('')}${tape(cx + cw * 0.2, cy + 4, W * 0.17, W * 0.045, -8)}${tape(cx + cw * 0.84, cy + 2, W * 0.15, W * 0.045, 7)}</g>`)
+  // party layer: crowd along the bottom, disco ball hanging over the header corner, CTA "ballot stamp" sticker
+  out.push(crowd(ctx.rand, -20, H * (story ? 0.86 : 0.85), W + 40, H * (story ? 0.15 : 0.16), ctx.ink))
+  out.push(`<line x1="${r1(W * 0.9)}" y1="0" x2="${r1(W * 0.9)}" y2="${r1(cy + hh * 0.2)}" stroke="${ctx.ink}" stroke-width="3"/>`, place(PROPS.disco(), W * 0.9, cy + hh * 0.3, W * (square ? 0.19 : 0.23), 0, { shadow: true }))
+  out.push(ctaSticker(ctx, { cx: W * 0.64, cy: cy + ch - ch * 0.02, w: W * 0.5, h: H * (square ? 0.1 : 0.085), fill: B.accent, color: on(B.accent, [ctx.ink, '#FFFFFF']), rot: -5 }))
   return out.join('')
 }
 
 T.clothesline = (ctx) => {
   const { W, H, A, B, fonts, F, rand } = ctx
-  const story = H / W > 1.6, square = H / W < 1.1
-  const out = [ground(ctx, { base: A.bg, c1: mix(A.bg, A.s1, 0.4), c2: mix(A.bg, A.accent, 0.3), cy: H * 0.32 })]
-  const g = splitTitle(F.title)
-  const vs = isFaceoff(g)
-  const tags = vs ? [{ t: g[0].t, field: 'title' }, { t: g[2].t, field: 'title' }] : F.lineup.length ? F.lineup.slice(0, 4).map(t => ({ t, field: 'lineup' })) : [F.wk3, F.md, F.start].filter(Boolean).map(t => ({ t, field: t === F.start ? 'time' : 'date' }))
-  const ly = H * (story ? 0.11 : 0.08)
-  out.push(`<path d="M-10,${r1(ly)} Q${W / 2},${r1(ly + H * 0.05)} ${W + 10},${r1(ly)}" fill="none" stroke="${A.paper}" stroke-width="5"/>`)
-  const n = tags.length || 1, slotW = (W * 0.86) / n
-  const tagH = H * (square ? 0.15 : story ? 0.13 : 0.14)
-  tags.forEach((tg, i) => {
-    const tx = W * 0.07 + slotW * i + slotW / 2
-    const sag = ly + H * 0.05 * (1 - ((tx / W - 0.5) * 2) ** 2) * 0.5
-    const rot = (i % 2 ? 1 : -1) * (3 + rand() * 4)
-    const tw = slotW * 0.84
-    const fill = [B.paper, B.accent, B.s1, B.s2][i % 4]
-    const label = tg.field === 'title' ? tg.t : tg.t.toUpperCase()
-    const fk = tg.field === 'title' ? fonts.script : fonts.cond
-    const s = fitSize(fk, label, tw * 0.84, tagH * 0.46, 160)
-    const top = sag + tagH * 0.32
-    out.push(`<line x1="${r1(tx)}" y1="${r1(sag)}" x2="${r1(tx)}" y2="${r1(top)}" stroke="${A.paper}" stroke-width="3"/>`)
-    out.push(`<rect x="${r1(tx - 9)}" y="${r1(sag - 16)}" width="18" height="34" rx="4" fill="${A.s2}" stroke="${ctx.ink}" stroke-width="2"/>`)
-    out.push(`<g transform="rotate(${r1(rot)} ${r1(tx)} ${r1(top)})"><rect x="${r1(tx - tw / 2 + 8)}" y="${r1(top + 10)}" width="${r1(tw)}" height="${r1(tagH)}" fill="${ctx.ink}" opacity="0.35"/><path d="M${r1(tx - tw / 2)},${r1(top + tagH * 0.18)} L${r1(tx - tw * 0.3)},${r1(top)} L${r1(tx + tw * 0.3)},${r1(top)} L${r1(tx + tw / 2)},${r1(top + tagH * 0.18)} L${r1(tx + tw / 2)},${r1(top + tagH)} L${r1(tx - tw / 2)},${r1(top + tagH)}Z" fill="${fill}"/><circle cx="${r1(tx)}" cy="${r1(top + tagH * 0.13)}" r="7" fill="${A.bg}"/>${text(ctx, { field: tg.field, t: label, fk, x: tx, y: top + tagH * 0.62 + s * 0.3, size: s, anchor: 'middle', fill: on(fill, [ctx.ink, B.deep, '#FFFFFF']), bg: fill, enter: 'swing' })}</g>`)
+  const { story, square } = fmt(ctx)
+  const [ka, kb] = sides(ctx)
+  const g = splitTitle(F.title), vs = isFaceoff(g)
+  const out = [motifSvg(ctx, 'rays', { base: A.bg, c1: mix(A.bg, A.s1, 0.35), c2: mix(A.bg, A.accent, 0.3), cy: H * 0.3 }), halftoneCorner(ctx, 0, H, W, false, 0.22), halftoneCorner(ctx, W, H * 0.3, W * 0.6, true, 0.1)]
+  const ly = H * (story ? 0.08 : 0.06)
+  out.push(`<path d="M-10,${r1(ly)} Q${W / 2},${r1(ly + H * 0.03)} ${W + 10},${r1(ly)}" fill="none" stroke="#E9D8A6" stroke-width="5"/>`)
+  if (ctx.kit.has('christmas')) out.push(band('lights', rand, -20, ly - 4, W + 40, H * 0.05, {}))
+  const gw = W * (square ? 0.34 : story ? 0.46 : 0.44)
+  const items = vs ? [heroOf[ka] || 'disco', heroOf[kb] || 'disco'] : [ctx.kit.heroes[0], 'disco', ctx.kit.heroes.find(h => h !== ctx.kit.heroes[0] && h !== 'disco') || 'booth'].slice(0, square ? 2 : 3)
+  const n = items.length, xs = n === 2 ? [0.27, 0.73] : [0.18, 0.5, 0.82]
+  const sz = n === 2 ? gw : gw * 0.72
+  items.forEach((it, i) => {
+    const x = W * xs[i], rot = (i % 2 ? 1 : -1) * (3 + rand() * 3)
+    const isGarment = it === 'sweaterUgly' || it === 'satinTop'
+    out.push(`<g transform="rotate(${r1(rot)} ${r1(x)} ${r1(ly)})">${isGarment ? place(PROPS.hanger(), x, ly + sz * 0.12, sz * 0.62) : `<line x1="${r1(x)}" y1="${r1(ly)}" x2="${r1(x)}" y2="${r1(ly + sz * 0.16)}" stroke="#E9D8A6" stroke-width="3"/>`}${place(propSvg(it), x, ly + sz * (isGarment ? 0.66 : 0.66), sz, 0, { shadow: true })}</g>`)
+    out.push(peg(x + (isGarment ? -sz * 0.18 : 0), ly + 4, 1.1, rot), isGarment ? peg(x + sz * 0.18, ly + 6, 1.1, -rot) : '')
   })
+  let y = ly + sz * 1.22
   if (vs) {
-    const bx = W / 2, by = ly + H * 0.05 + tagH * 0.62
-    out.push(`<polygon points="${burst(bx, by, W * 0.1, W * 0.062, 14)}" fill="${B.accent}" stroke="${ctx.ink}" stroke-width="4"/>`)
-    const conn = g[1].t.toUpperCase().replace(/\.$/, '')
-    const s = fitSize(fonts.head, conn, W * 0.1, W * 0.07, 90)
-    out.push(text(ctx, { field: 'title', t: conn, fk: fonts.head, x: bx, y: by + s * 0.36, size: s, anchor: 'middle', fill: on(B.accent, [ctx.ink, B.paper]), bg: B.accent, enter: 'pop' }))
+    // VS burst between the garments and hanging signs with the two side words
+    out.push(sticker(ctx, { cx: W / 2, cy: ly + gw * 0.48, w: W * (square ? 0.17 : 0.2), shape: 'burst', fill: '#D7263D', color: '#F6EAD0', rot: -8, lines: [{ field: 'title', t: g[1].t.toUpperCase().replace(/\.$/, ''), fk: fonts.head }] }))
+    const sh = H * (square ? 0.12 : story ? 0.09 : 0.11), sw = W * 0.38
+    ;[[ka, g[0].t, 0.27, -4], [kb, g[2].t, 0.73, 4]].forEach(([kit, t, fx, rot], i) => {
+      const sx = W * fx, sy = ly + gw * 1.2
+      const signBg = kit === 'sexy' ? '#140A0A' : kit === 'sweater' ? '#F4C21A' : worldBg(kit)
+      out.push(`<g transform="rotate(${rot} ${r1(sx)} ${r1(sy)})"><line x1="${r1(sx)}" y1="${r1(sy - sh * 0.75)}" x2="${r1(sx)}" y2="${r1(sy)}" stroke="#E9D8A6" stroke-width="3"/><g filter="url(#drop)"><rect x="${r1(sx - sw / 2)}" y="${r1(sy)}" width="${r1(sw)}" height="${r1(sh)}" fill="${signBg}" stroke="${ctx.ink}" stroke-width="4"/></g>${kit === 'sweater' ? stitches(sx - sw / 2 + 9, sy + 9, sw - 18, sh - 18, '#C8102E', 3) : `<rect x="${r1(sx - sw / 2 + 8)}" y="${r1(sy + 8)}" width="${r1(sw - 16)}" height="${r1(sh - 16)}" fill="none" stroke="#E9B10A" stroke-width="2"/>`}<circle cx="${r1(sx)}" cy="${r1(sy + 6)}" r="6" fill="#E9B10A" stroke="${ctx.ink}" stroke-width="2"/>${sideWord(ctx, kit === 'sweater' ? 'sweaterSign' : kit, t, { x: sx - sw / 2 + 16, y: sy + sh * 0.1, w: sw - 32, h: sh * 0.82 }, { bg: signBg })}</g>`)
+    })
+    y = ly + gw * 1.2 + sh + H * 0.035
   }
-  // slanted banner with the title (banner and details are pushed down later to share any leftover height)
-  const mark1 = out.length, items1 = ctx.items.length
-  const bTop = ly + H * 0.05 + tagH * 1.45, bH = H * (square ? 0.26 : story ? 0.22 : 0.25)
-  const band = B.deep
-  out.push(`<g transform="rotate(-4 ${W / 2} ${r1(bTop + bH / 2)})"><rect x="-40" y="${r1(bTop + 12)}" width="${W + 80}" height="${r1(bH)}" fill="${ctx.ink}" opacity="0.35"/><rect x="-40" y="${r1(bTop)}" width="${W + 80}" height="${r1(bH)}" fill="${band}"/><rect x="-40" y="${r1(bTop + 10)}" width="${W + 80}" height="4" fill="${B.accent}"/><rect x="-40" y="${r1(bTop + bH - 14)}" width="${W + 80}" height="4" fill="${B.accent}"/>${titleBlock(ctx, { title: F.title, box: { x: W * 0.07, y: bTop + 26, w: W * 0.86, h: bH - 52 }, effect: ctx.spec.effect, faces: ctx.faces(band), maxLines: 2 }).svg}</g>`)
-  // details: date big + time in accent, venue bar, address, CTA box
-  const mark2 = out.length, items2 = ctx.items.length
-  let y = bTop + bH + H * 0.04
-  const left = W * 0.08, w = W * 0.84
-  const dTxt = F.dateShort || ''
-  const rest = H - y - H * (story ? 0.1 : 0.05)
-  const dH = rest * 0.2
-  if (dTxt) {
-    const s = fitSize(fonts.head, dTxt, w * (F.time ? 0.56 : 1), dH, 140)
-    out.push(text(ctx, { field: 'date', t: dTxt, fk: fonts.head, x: left, y: y + s * 0.78, size: s, fill: on(A.bg, [A.paper]), bg: A.bg, stroke: ctx.ink, sw: s * 0.06 }))
-    if (F.time) { const ts = fitSize(fonts.head, F.time, w * 0.4, dH * 0.8, 120); out.push(text(ctx, { field: 'time', t: F.time, fk: fonts.head, x: left + w, y: y + s * 0.78, size: ts, anchor: 'end', fill: on(A.bg, [B.accent, A.accent, A.paper], 3), bg: A.bg, stroke: ctx.ink, sw: ts * 0.06 })) }
-    y += dH * 1.25
+  // title banner (the shared noun for a face-off, else the whole title), slanted, bleeding off both edges
+  const bannerT = vs ? (g[3]?.t || '') : F.title
+  const bh = H * (square ? 0.15 : story ? 0.13 : 0.15) * (vs ? 1 : 1.5)
+  if (bannerT) {
+    const bcol = B.accent
+    out.push(`<g transform="rotate(-3 ${W / 2} ${r1(y + bh / 2)})"><g filter="url(#drop)"><rect x="-30" y="${r1(y)}" width="${W + 60}" height="${r1(bh)}" fill="${bcol}"/></g><rect x="-30" y="${r1(y + 8)}" width="${W + 60}" height="4" fill="${ctx.ink}" opacity="0.5"/><rect x="-30" y="${r1(y + bh - 12)}" width="${W + 60}" height="4" fill="${ctx.ink}" opacity="0.5"/>${titleBlock(ctx, { title: bannerT, box: { x: W * 0.05, y: y + bh * 0.12, w: W * 0.9, h: bh * 0.76 }, effect: ctx.spec.effect, faces: ctx.faces(bcol), maxLines: vs ? 2 : 3 }).svg}</g>`)
+    y += bh + H * 0.03
   }
-  const extra = [F.lineup.length && !tags.some(t => t.field === 'lineup') ? { field: 'lineup', t: F.lineup.join(' · ') } : null, F.dress ? { field: 'dress_code', t: 'DRESS CODE: ' + F.dress } : null, F.tickets ? { field: 'tickets', t: 'TICKETS: ' + F.tickets } : null].filter(Boolean)
-  if (F.venue) {
-    const vh = rest * 0.17, bar = B.accent
-    out.push(`<rect x="${r1(left - 20)}" y="${r1(y)}" width="${r1(w + 40)}" height="${r1(vh)}" fill="${bar}" transform="skewX(-8)"/>`)
-    const s = fitSize(fonts.cond, F.venue.toUpperCase(), w * 0.9, vh * 0.62, 110)
-    out.push(text(ctx, { field: 'venue', t: F.venue.toUpperCase(), fk: fonts.cond, x: W / 2, y: y + vh / 2 + s * 0.36, size: s, anchor: 'middle', fill: on(bar, [ctx.ink, B.paper]), bg: bar }))
-    y += vh + rest * 0.03
-    if (F.address) { const as = fitSize(fonts.mono, F.address, w, rest * 0.07, 30); out.push(text(ctx, { field: 'address', t: F.address, fk: fonts.mono, x: W / 2, y: y + as, size: as, anchor: 'middle', fill: on(A.bg, [A.paper]), bg: A.bg })); y += as * 1.6 }
-  }
-  for (const e of extra) { const es = fitSize(fonts.cond, e.t.toUpperCase(), w, rest * 0.08, 46); out.push(text(ctx, { field: e.field === 'lineup' ? 'lineup' : e.field, t: e.t.toUpperCase(), fk: fonts.cond, x: W / 2, y: y + es, size: es, anchor: 'middle', fill: on(A.bg, [A.paper]), bg: A.bg, stroke: ctx.ink, sw: es * 0.08 })); y += es * 1.35 }
-  const cH = Math.min(rest * 0.16, H - y - H * 0.04)
-  if (cH > 40) { out.push(ctaStamp(ctx, { cx: W / 2, cy: y + cH * 0.6, w: w * 0.86, h: cH, fill: A.deep, color: on(A.deep, [B.accent, A.paper]), fk: fonts.mono, rot: 0 })); y += cH * 1.1 }
-  const left_ = H * (story ? 0.92 : 0.95) - y
-  if (left_ > 20) {
-    shift(ctx, out, mark2, out.length, items2, ctx.items.length, left_ * 0.8)   // tail first, so mark1..mark2 stay valid
-    shift(ctx, out, mark1, mark2, items1, items2, left_ * 0.4)
-  }
+  // date + time, venue bar, CTA sticker, crowd
+  const left = H - y - H * 0.03
+  const dt = [F.dateLong && { field: 'date', t: F.dateLong }, F.time && { field: 'time', t: F.time }].filter(Boolean)
+  const dh = Math.min(left * 0.24, H * 0.06)
+  out.push(fitText(ctx, { ...dt[0], fk: fonts.cond, box: { x: W * 0.06, y, w: W * (dt[1] ? 0.52 : 0.88), h: dh }, anchor: 'start', fill: on(A.bg, [A.accent, B.accent, A.paper]), bg: A.bg }))
+  if (dt[1]) out.push(fitText(ctx, { ...dt[1], fk: fonts.cond, box: { x: W * 0.62, y, w: W * 0.32, h: dh }, anchor: 'end', fill: on(A.bg, [A.paper, '#FFFFFF']), bg: A.bg }))
+  y += dh + left * 0.06
+  const vh = Math.min(left * 0.42, H * (0.06 + (F.address ? 0.025 : 0) + (F.lineup.length ? 0.03 : 0))), vbg = A.accent
+  out.push(`<g filter="url(#dropS)"><rect x="${r1(W * 0.06)}" y="${r1(y)}" width="${r1(W * 0.88)}" height="${r1(vh)}" fill="${vbg}" stroke="${ctx.ink}" stroke-width="3"/></g>`)
+  out.push(stackText(ctx, [{ field: 'venue', t: F.venue.toUpperCase(), fk: fonts.cond, fill: on(vbg, [ctx.ink, '#FFFFFF']), bg: vbg, wt: 1.6 }, ...(F.address ? [{ field: 'address', t: F.address, fk: fonts.mono, fill: on(vbg, [ctx.ink, '#FFFFFF']), bg: vbg, wt: 0.8 }] : []), ...(F.lineup.length ? [{ field: 'lineup', t: F.lineup.join(' · ').toUpperCase(), fk: fonts.cond, fill: on(vbg, [ctx.ink, '#FFFFFF']), bg: vbg, wt: 0.9 }] : [])], { x: W * 0.1, y: y + vh * 0.08, w: W * 0.8, h: vh * 0.84 }))
+  y += vh + left * 0.05
+  const restH = H - y
+  out.push(crowd(rand, -20, H - restH * 0.95, W + 40, restH * 0.95, mix(A.bg, ctx.ink, 0.7)))
+  out.push(ctaSticker(ctx, { cx: W / 2, cy: y + Math.min(restH * 0.45, H * 0.055), w: W * 0.62, h: Math.min(restH * 0.75, H * 0.095), fill: ctx.ink, color: '#F6EAD0', rot: -2, shape: 'rect' }))
   return out.join('')
 }
 
 T.versus = (ctx) => {
-  const { W, H, A, B, fonts, F } = ctx
-  const story = H / W > 1.6, square = H / W < 1.1
-  const flip = ctx.spec.variant?.flip
-  const out = [`<rect width="${W}" height="${H}" fill="${A.bg}"/>`]
-  const top = H * 0.07, infoH = H * (square ? 0.25 : story ? 0.24 : 0.25)
-  const splitH = H - infoH
-  out.push(ground(ctx, { base: A.bg, w: W, h: splitH, c1: mix(A.bg, A.s1, 0.3), c2: mix(A.bg, A.accent, 0.25) }))
-  const p2 = flip ? `0,${r1(splitH * 0.62)} ${W},${r1(splitH * 0.38)} ${W},${splitH} 0,${splitH}` : `0,${r1(splitH * 0.38)} ${W},${r1(splitH * 0.62)} ${W},${splitH} 0,${splitH}`
-  out.push(`<polygon points="${p2}" fill="${B.bg}"/>`)
-  out.push(`<polygon points="${p2}" fill="none" stroke="${B.accent}" stroke-width="10"/>`)
-  const g = splitTitle(F.title)
-  let a, b, mid
-  if (isFaceoff(g)) { a = g[0].t; b = g[3] ? `${g[2].t} ${g[3].t}` : g[2].t; mid = { t: g[1].t.toUpperCase().replace(/\.$/, ''), field: 'title' } } else {
-    const w = F.title.split(' '); const k = Math.ceil(w.length / 2); a = w.slice(0, k).join(' '); b = w.slice(k).join(' ')
-    mid = F.wk3 ? { t: F.wk3, field: 'date' } : null
+  const { W, H, A, B, fonts, F, rand } = ctx
+  const { story, square } = fmt(ctx)
+  const [ka, kb] = sides(ctx)
+  let g = splitTitle(F.title); const vs = isFaceoff(g)
+  if (!vs) { const w = F.title.split(' '); const h = Math.ceil(w.length / 2); g = [{ t: w.slice(0, h).join(' ') }, { t: '' }, { t: w.slice(h).join(' ') }] }
+  const footH = H * (square ? 0.2 : story ? 0.17 : 0.19), fieldH = H - footH
+  const nounT = vs ? g[3]?.t || '' : ''
+  const nounH = nounT ? fieldH * (square ? 0.2 : 0.17) : 0
+  const sH = fieldH - nounH
+  // jagged diagonal seam
+  const yL = sH * 0.62, yR = sH * 0.38, seam = []
+  for (let i = 0; i <= 10; i++) { const t = i / 10; seam.push([W * t, yL + (yR - yL) * t + (i % 2 ? -1 : 1) * sH * 0.025]) }
+  const pathA = `M0,0 L${W},0 ${seam.slice().reverse().map(p => `L${r1(p[0])},${r1(p[1])}`).join(' ')} Z`
+  const idA = ctx.uid('va'), idB = ctx.uid('vb')
+  const out = [`<defs><clipPath id="${idA}"><path d="${pathA}"/></clipPath><clipPath id="${idB}"><path d="M0,${r1(yL)} ${seam.map(p => `L${r1(p[0])},${r1(p[1])}`).join(' ')} L${W},${r1(fieldH)} L0,${r1(fieldH)} Z"/></clipPath></defs>`]
+  out.push(`<g clip-path="url(#${idB})">${world(ctx, kb, 0, 0, W, fieldH, { seed: 5 })}</g>`, `<g clip-path="url(#${idA})">${world(ctx, ka, 0, 0, W, fieldH, { seed: 9 })}</g>`)
+  out.push(`<path d="M${seam.map(p => `${r1(p[0])},${r1(p[1])}`).join(' L')}" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linejoin="miter"/><path d="M${seam.map(p => `${r1(p[0])},${r1(p[1])}`).join(' L')}" fill="none" stroke="${ctx.ink}" stroke-width="6"/>`)
+  // side words fill their halves; props in the opposite corners (balance)
+  const wa = { x: W * 0.04, y: sH * 0.03, w: W * 0.62, h: sH * 0.27 }, wb = { x: W * 0.36, y: sH * 0.67, w: W * 0.6, h: sH * 0.3 }
+  const [pa1, pa2] = sideProps[ka] || sideProps.party, [pb1, pb2] = sideProps[kb] || sideProps.party
+  out.push(place(propSvg(heroOf[ka] === 'satinTop' ? 'heel' : pa1), W * 0.84, sH * 0.2, W * 0.26, -12, { shadow: true }), place(propSvg(pa2 === 'heel' ? 'kiss' : pa2), W * 0.13, sH * 0.43, W * 0.16, 10, { shadow: true }))
+  out.push(place(propSvg(heroOf[kb] === 'sweaterUgly' ? 'sweaterUgly' : pb1), W * 0.18, sH * 0.76, W * (square ? 0.22 : 0.28), -8, { shadow: true }), place(propSvg(pb2 === 'snowflake' ? 'pompom' : pb2), W * 0.88, sH * 0.52, W * 0.13, 12, { shadow: true }))
+  // the collision: shards + flash + burst + VS
+  const vx = W * 0.44, vy = yL + (yR - yL) * 0.44, vr = W * (square ? 0.12 : 0.145)
+  const shards = []; for (let i = 0; i < 9; i++) { const a = (Math.PI * 2 * i) / 9 + rand() * 0.3, L = vr * (1.5 + rand() * 0.9); shards.push(`<polygon points="${r1(vx + Math.cos(a - 0.08) * vr * 0.6)},${r1(vy + Math.sin(a - 0.08) * vr * 0.6)} ${r1(vx + Math.cos(a) * L)},${r1(vy + Math.sin(a) * L)} ${r1(vx + Math.cos(a + 0.1) * vr * 0.6)},${r1(vy + Math.sin(a + 0.1) * vr * 0.6)}" fill="${i % 2 ? '#FFFFFF' : '#FFD400'}" stroke="${ctx.ink}" stroke-width="3"/>`) }
+  out.push(`<g filter="url(#drop)">${shards.join('')}</g>`, sideWord(ctx, ka, g[0].t, wa), sideWord(ctx, kb, g[2].t, wb), `<g filter="url(#drop)"><polygon points="${burstPts(vx, vy, vr * 1.12, vr * 0.78, 12, 0.2, rand)}" fill="#FFFFFF"/><polygon points="${burstPts(vx, vy, vr, vr * 0.7, 12, 0.2, rand)}" fill="#D7263D" stroke="${ctx.ink}" stroke-width="5" stroke-linejoin="round"/></g>`)
+  if (vs) { const n0 = ctx.items.length; const vt = titleBlock(ctx, { title: g[1].t.replace(/\.$/, ''), box: { x: vx - vr * 0.62, y: vy - vr * 0.48, w: vr * 1.24, h: vr * 0.9 }, effect: 'extrude', faces: { face: '#F6EAD0', deep: ctx.ink, outline: ctx.ink, conn: '#F6EAD0', connStroke: ctx.ink, bg: '#D7263D' } }); out.push(`<g transform="rotate(-10 ${r1(vx)} ${r1(vy)})">${vt.svg}</g>`); void n0 }
+  else out.push(place(PROPS.mic(), vx, vy, vr * 1.2, 0))
+  // the shared noun on a tilted ink banner
+  if (nounT) {
+    const nb = B.accent === '#F7C531' || lum(B.accent) > 0.5 ? '#D7263D' : B.accent
+    out.push(`<g transform="rotate(-2.5 ${W / 2} ${r1(sH + nounH / 2)})"><g filter="url(#drop)"><rect x="-30" y="${r1(sH - nounH * 0.02)}" width="${W + 60}" height="${r1(nounH * 0.98)}" fill="${nb}"/></g><rect x="-30" y="${r1(sH + nounH * 0.06)}" width="${W + 60}" height="3" fill="${ctx.ink}" opacity="0.5"/><rect x="-30" y="${r1(sH + nounH * 0.86)}" width="${W + 60}" height="3" fill="${ctx.ink}" opacity="0.5"/>${titleBlock(ctx, { title: nounT, box: { x: W * 0.05, y: sH + nounH * 0.12, w: W * 0.9, h: nounH * 0.72 }, effect: ctx.spec.effect, faces: ctx.faces(nb), maxLines: 1 }).svg}</g>`)
   }
-  const pad = W * 0.07
-  const halfH = splitH * 0.36
-  const effect = ctx.spec.effect
-  if (!b) {
-    out.push(titleBlock(ctx, { title: a, box: { x: pad, y: splitH * 0.2, w: W - pad * 2, h: splitH * 0.6 }, effect, faces: ctx.faces(A.bg), maxLines: 3 }).svg)
-    if (mid) { const R = W * 0.09, bx = W - pad - R, by = top + R; out.push(`<polygon points="${burst(bx, by, R, R * 0.68, 16)}" fill="${B.accent}" stroke="${ctx.ink}" stroke-width="5"/>`); const s = fitSize(fonts.head, mid.t, R * 1.05, R * 0.75, 140); out.push(text(ctx, { field: mid.field, t: mid.t, fk: fonts.head, x: bx, y: by + s * 0.36, size: s, anchor: 'middle', fill: on(B.accent, [ctx.ink, A.paper]), bg: B.accent, enter: 'pop' })); mid = null }
-  } else out.push(titleBlock(ctx, { title: a, box: { x: pad, y: top, w: W - pad * 2, h: halfH - top * 0.4 }, effect: effect === 'house' ? 'glitter' : effect, faces: ctx.faces(A.bg), align: 'start', maxLines: 3 }).svg)
-  if (b) out.push(titleBlock(ctx, { title: b, box: { x: pad, y: splitH - halfH + top * 0.1, w: W - pad * 2, h: halfH - top * 0.5 }, effect: effect === 'house' ? 'hollow' : effect, faces: ctx.faces(B.bg, true), align: 'end', maxLines: 3 }).svg)
-  if (mid) {
-    const bx = W / 2, by = splitH / 2, R = W * (square ? 0.11 : 0.13)
-    out.push(`<polygon points="${burst(bx + 8, by + 10, R, R * 0.68, 16)}" fill="${ctx.ink}" opacity="0.4"/><polygon points="${burst(bx, by, R, R * 0.68, 16)}" fill="${B.accent}" stroke="${ctx.ink}" stroke-width="5"/>`)
-    const s = fitSize(fonts.head, mid.t, R * 1.05, R * 0.75, 140)
-    out.push(text(ctx, { field: mid.field, t: mid.t, fk: fonts.head, x: bx, y: by + s * 0.36, size: s, anchor: 'middle', fill: on(B.accent, [ctx.ink, A.paper]), bg: B.accent, enter: 'pop' }))
-  }
-  // info band
-  const band = ctx.ink, iy = splitH
-  out.push(`<rect x="0" y="${r1(iy)}" width="${W}" height="${r1(infoH)}" fill="${band}"/><rect x="0" y="${r1(iy)}" width="${W}" height="8" fill="${A.accent}"/>`)
-  const line1 = [F.dateShort, F.time].filter(Boolean).join('  ·  ')
-  let y = iy + infoH * 0.08
-  const rowsAvail = infoH * 0.86
-  const parts = [line1 && { t: line1, field: line1 === F.time ? 'time' : 'date', fk: fonts.head, h: 0.32, fill: on(band, [A.accent, A.paper]) }, F.venue && { t: F.venue.toUpperCase(), field: 'venue', fk: fonts.cond, h: 0.22, fill: on(band, [B.accent, A.paper]) }, F.address && { t: F.address, field: 'address', fk: fonts.mono, h: 0.1, fill: on(band, [A.paper]) }, F.lineup.length && { t: F.lineup.join(' · ').toUpperCase(), field: 'lineup', fk: fonts.cond, h: 0.14, fill: on(band, [A.paper]) }, (F.dress || F.tickets) && { t: [F.dress && 'DRESS CODE: ' + F.dress, F.tickets && 'TICKETS: ' + F.tickets].filter(Boolean).join('  ·  ').toUpperCase(), field: 'extra', fk: fonts.mono, h: 0.09, fill: on(band, [A.paper]) }, { t: ctx.spec.cta.toUpperCase(), field: 'cta', fk: fonts.mono, h: 0.09, fill: on(band, [B.accent, A.accent, A.paper]) }].filter(Boolean)
-  const tot = parts.reduce((s, p) => s + p.h, 0)
-  for (const p of parts) {
-    const hh = (p.h / tot) * rowsAvail
-    const s = fitSize(p.fk, p.t, W - pad * 2, hh * 0.72, 130)
-    if (p.field === 'date' && F.time) {
-      // two-tone date / time
-      const ds = fitSize(p.fk, p.t, W - pad * 2, hh * 0.72, 130)
-      const dw = lineBox(p.fk, F.dateShort + '  ·  ', ds).w, tw = lineBox(p.fk, F.time, ds).w, x0 = (W - dw - tw) / 2
-      out.push(text(ctx, { field: 'date', t: F.dateShort + '  ·', fk: p.fk, x: x0, y: y + hh * 0.5 + ds * 0.36, size: ds, fill: on(band, [A.paper]), bg: band }))
-      out.push(text(ctx, { field: 'time', t: F.time, fk: p.fk, x: x0 + dw, y: y + hh * 0.5 + ds * 0.36, size: ds, fill: p.fill, bg: band }))
-    } else out.push(text(ctx, { field: p.field, t: p.t, fk: p.fk, x: W / 2, y: y + hh * 0.5 + s * 0.36, size: s, anchor: 'middle', fill: p.fill, bg: band }))
-    y += hh
-  }
+  // footer: crowd silhouette rising into the field + details
+  out.push(`<rect x="0" y="${r1(fieldH)}" width="${W}" height="${r1(footH)}" fill="${ctx.ink}"/>`, `<g opacity="0.16">${crowd(rand, -20, fieldH + footH * 0.3, W + 40, footH * 0.72, '#FFFFFF')}</g>`)
+  const fy = fieldH + footH * 0.12, fh = footH * 0.8
+  const line1 = [F.dateShort, F.time].filter(Boolean).join(' · ')
+  const fl = [{ field: 'when', t: line1, fk: fonts.head, fill: '#FFFFFF', bg: ctx.ink, wt: 1.3 }, { field: 'venue', t: F.venue.toUpperCase(), fk: fonts.head, fill: on(ctx.ink, [B.accent, A.accent, '#FFD400']), bg: ctx.ink, wt: 1.1 }]
+  if (F.address) fl.push({ field: 'address', t: F.address, fk: fonts.mono, fill: '#F6EAD0', bg: ctx.ink, wt: 0.55 })
+  if (F.lineup.length) fl.push({ field: 'lineup', t: F.lineup.join(' · ').toUpperCase(), fk: fonts.cond, fill: '#F6EAD0', bg: ctx.ink, wt: 0.7 })
+  out.push(stackText(ctx, fl, { x: W * 0.05, y: fy, w: W * 0.6, h: fh }, { anchor: 'start' }))
+  out.push(ctaSticker(ctx, { cx: W * 0.82, cy: fieldH + footH * 0.5, w: W * 0.3, h: footH * 0.62, fill: '#FFD400', color: ctx.ink, rot: 6 }))
   return out.join('')
 }
 
 T.riso = (ctx) => {
   const { W, H, A, B, fonts, F, rand } = ctx
-  const story = H / W > 1.6, square = H / W < 1.1
-  const paper = A.paper
+  const { story, square } = fmt(ctx)
+  const paper = A.paper, ink1 = on(paper, [A.bg, B.bg, A.accent], 3)
+  const hue = (h) => { const [r, g, b] = hexRgb(h).map(v => v / 255); const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const x = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (x * 60 + 360) % 360 }
+  const far = (c) => { const d = Math.abs(hue(c) - hue(ink1)); return Math.min(d, 360 - d) > 60 }
+  const ink2 = [B.accent, A.accent, A.s2, B.s2, A.s1, B.s1].find(c => c && cr(c, paper) >= 2.5 && far(c)) || '#E5116B'
   const out = [`<rect width="${W}" height="${H}" fill="${paper}"/>`]
-  const pad0 = W * 0.07
-  const tTop = H * (story ? 0.2 : square ? 0.1 : 0.14), tH = H * (story ? 0.32 : square ? 0.4 : 0.38)
-  const gy = tTop + tH + H * 0.04
-  // halftone moon (ink 1) + offset disc (ink 2), overprint look; clipped above the info grid so details always sit on clean paper
-  const R = Math.min(W * 0.36, (gy - pad0) * 0.5), mx = W - pad0 - R * (0.75 + rand() * 0.2), my = Math.max(pad0 + R * 0.8, tTop + tH * 0.45)
-  out.push(`<clipPath id="moonclip"><rect x="0" y="0" width="${W}" height="${r1(gy - 10)}"/></clipPath><g clip-path="url(#moonclip)">`)
-  out.push(`<circle cx="${r1(mx + W * 0.05)}" cy="${r1(my + W * 0.04)}" r="${r1(R)}" fill="${B.accent}" opacity="0.55"/>`)
-  const step = W / 46
-  for (let yy = my - R; yy < my + R; yy += step) for (let xx = mx - R; xx < mx + R; xx += step) {
-    const dd = Math.hypot(xx - mx, yy - my); if (dd > R) continue
-    const t = 0.25 + 0.75 * ((xx - (mx - R)) / (2 * R))
-    out.push(`<circle cx="${r1(xx)}" cy="${r1(yy)}" r="${r1(step * 0.48 * t)}" fill="${A.bg}"/>`)
-  }
-  if (ctx.bgImage) out.push(`<image href="${ctx.bgImage}" x="0" y="0" width="${W}" height="${r1(gy)}" preserveAspectRatio="xMidYMid slice" opacity="0.35"/>`)
-  out.push('</g>')
-  const pad = W * 0.07
-  // frame
-  out.push(`<rect x="${r1(pad * 0.45)}" y="${r1(pad * 0.45)}" width="${r1(W - pad * 0.9)}" height="${r1(H - pad * 0.9)}" fill="none" stroke="${A.bg}" stroke-width="4"/>`)
-  // (no misregistered ghost copy of the title: offset duplicates made letters read wrong, e.g. F as E)
-  out.push(titleBlock(ctx, { title: F.title, box: { x: pad, y: tTop, w: W - pad * 2, h: tH }, effect: ctx.spec.effect, faces: ctx.faces(paper), align: 'start' }).svg)
-  // CTA tape top-left
-  const cs = fitSize(fonts.mono, ctx.spec.cta.toUpperCase(), W * 0.62, H * 0.03, 30)
-  const cw = lineBox(fonts.mono, ctx.spec.cta.toUpperCase(), cs).w + 40
-  out.push(`<g transform="rotate(-3 ${r1(pad + cw / 2)} ${r1(pad + 20)})"><rect x="${r1(pad)}" y="${r1(pad * 0.9)}" width="${r1(cw)}" height="${r1(cs * 2)}" fill="${B.accent}"/>${text(ctx, { field: 'cta', t: ctx.spec.cta.toUpperCase(), fk: fonts.mono, x: pad + 20, y: pad * 0.9 + cs * 1.35, size: cs, fill: on(B.accent, [ctx.ink, paper]), bg: B.accent })}</g>`)
-  // info grid
-  const gh = H - gy - pad * 1.1
-  const rows = rowsFor(F, gh)
-  out.push(ruledRows(ctx, rows, { x: pad, y: gy, w: W - pad * 2, h: gh, bg: paper, ink: A.bg === paper ? ctx.ink : on(paper, [A.bg, ctx.ink]), accent: on(paper, [B.deep, A.bg, ctx.ink]), valueF: fonts.cond, labelF: fonts.mono }))
+  // spotlight beams in ink2 halftone + disco ball
+  const dbx = W * 0.5, dby = H * (story ? 0.12 : 0.1), dbr = W * (square ? 0.16 : 0.22)
+  const beams = [[-0.35, 0.12], [0.35, 0.12], [-0.1, 0.06], [0.12, 0.07]]
+  const bid = ctx.uid('bm')
+  out.push(`<defs><clipPath id="${bid}">${beams.map(([dx, wd]) => `<path d="M${r1(dbx)},${r1(dby)} L${r1(dbx + W * (dx - wd))},${H} L${r1(dbx + W * (dx + wd))},${H} Z"/>`).join('')}</clipPath></defs><g clip-path="url(#${bid})"><rect width="${W}" height="${H}" fill="${ink2}" opacity="0.28"/>${halftoneCorner(ctx, dbx, dby, H * 0.9, false, 0.12)}</g>`)
+  out.push(`<line x1="${r1(dbx)}" y1="0" x2="${r1(dbx)}" y2="${r1(dby - dbr * 0.35)}" stroke="${ctx.ink}" stroke-width="3"/>`, place(PROPS.disco(), dbx, dby + dbr * 0.08, dbr, 0, { shadow: true }))
+  // theme stickers either side of the ball
+  const tp = ctx.kit.theme.flatMap(k => sideProps[k] || []).filter(p => p !== 'disco')
+  const tp2 = tp.length ? tp : ['mic', 'burst']
+  out.push(place(propSvg(tp2[0]), W * 0.16, dby + dbr * 0.1, W * 0.2, -14, { shadow: true }), place(propSvg(tp2[1] || tp2[0]), W * 0.85, dby + dbr * 0.2, W * 0.19, 12, { shadow: true }))
+  // huge title with misregistered ink2 ghost
+  const facts = detailRows(F).length
+  const tTop = dby + dbr * 0.75, tH = H * (story ? 0.36 : square ? 0.34 : 0.36) + (facts <= 3 ? H * 0.05 : 0)
+  const box = { x: W * 0.05, y: tTop, w: W * 0.9, h: tH }
+  const n0 = ctx.items.length
+  const ghost = titleBlock(ctx, { title: F.title, box, effect: ctx.spec.effect, faces: ctx.faces(paper, false, true), flat: ink2 })
+  ctx.items.length = n0
+  out.push(`<g transform="translate(10,8)" opacity="0.75">${ghost.svg}</g>`)
+  const tb = titleBlock(ctx, { title: F.title, box, effect: ctx.spec.effect, faces: { ...ctx.faces(paper, false, true), face: ink1, face2: ink1, conn: ink2 } })
+  out.push(tb.svg)
+  // details: date/time burst left, venue tape label right, lineup line
+  let y = tb.used.y + tb.used.h + H * 0.025
+  const dR = W * (square ? 0.22 : 0.27)
+  const sFill = cr(ink2, '#FFFFFF') >= 4.5 || cr(ink2, ctx.ink) >= 4.5 ? ink2 : ink1
+  out.push(sticker(ctx, { cx: W * 0.2, cy: y + dR * 0.5, w: dR, shape: 'burst', fill: sFill, color: on(sFill, ['#FFFFFF', ctx.ink]), rot: -10, lines: [F.wk3 && { field: 'date', t: F.wk3, fk: fonts.cond, wt: 0.7 }, F.md && { field: 'date', t: F.md, fk: fonts.head, wt: 1.2 }, F.time && { field: 'time', t: F.time, fk: fonts.cond, wt: 0.7 }].filter(Boolean) }))
+  const vx = W * 0.4, vw = W * 0.55, vh = dR * 0.62
+  out.push(`<g transform="rotate(3 ${r1(vx + vw / 2)} ${r1(y + vh / 2)})"><g filter="url(#dropS)"><rect x="${r1(vx)}" y="${r1(y + dR * 0.12)}" width="${r1(vw)}" height="${r1(vh)}" fill="${ink1}"/></g>${stackText(ctx, [{ field: 'venue', t: F.venue.toUpperCase(), fk: fonts.head, fill: on(ink1, [paper, '#FFFFFF']), bg: ink1, wt: 1.4 }, ...(F.address ? [{ field: 'address', t: F.address, fk: fonts.mono, fill: on(ink1, [paper, '#FFFFFF']), bg: ink1, wt: 0.7 }] : [])], { x: vx + 18, y: y + dR * 0.12 + vh * 0.1, w: vw - 36, h: vh * 0.8 })}${tape(vx + 10, y + dR * 0.14, W * 0.12, W * 0.035, -30)}</g>`)
+  y += dR * 1.05
+  if (F.lineup.length) { out.push(fitText(ctx, { field: 'lineup', t: F.lineup.join(' · ').toUpperCase(), fk: fonts.cond, box: { x: W * 0.06, y, w: W * 0.88, h: H * 0.045 }, fill: on(paper, [ink1, ctx.ink]), bg: paper })); y += H * 0.055 }
+  // dance floor: crowd in ink1 with the DJ booth in front, CTA sticker on top
+  const cH = Math.max(H * 0.14, H - y)
+  out.push(crowd(rand, -20, H - cH * 0.85, W + 40, cH * 0.85, ink1))
+  out.push(place(PROPS.booth({ accent: ink2 }), W * 0.5, H - cH * 0.42, Math.min(W * 0.48, cH * 1.05), 0, { shadow: true }))
+  out.push(ctaSticker(ctx, { cx: W * 0.78, cy: H - cH * 0.78, w: W * 0.38, h: Math.min(cH * 0.48, H * 0.1), fill: '#FFFFFF', color: ctx.ink, rot: -6 }))
   return out.join('')
 }
 
 T.editorial = (ctx) => {
-  const { W, H, A, B, fonts, F } = ctx
-  const story = H / W > 1.6, square = H / W < 1.1
+  const { W, H, A, B, fonts, F, rand } = ctx
+  const { story, square } = fmt(ctx)
   const paper = A.paper
-  const out = [`<rect width="${W}" height="${H}" fill="${paper}"/>`]
-  // border strips (woven blocks in scheme A supports)
-  const sh = H * 0.022, cols = [A.bg, A.accent, A.s1, ctx.ink, A.s2]
-  for (const yy of [0, H - sh]) for (let i = 0, x = 0; x < W; i++, x += W / 24) out.push(`<rect x="${r1(x)}" y="${r1(yy)}" width="${r1(W / 24 + 1)}" height="${r1(sh)}" fill="${cols[(i * 3 + (yy ? 1 : 0)) % cols.length]}"/>`)
-  out.push(motifSvg({ ...ctx }, 'halftone', { x: W * 0.45, y: sh, w: W * 0.55, h: H * 0.32, base: paper, c1: mix(paper, A.accent, 0.5) }))
-  if (ctx.bgImage) out.push(`<image href="${ctx.bgImage}" x="${r1(W * 0.45)}" y="${r1(sh)}" width="${r1(W * 0.55)}" height="${r1(H * 0.32)}" preserveAspectRatio="xMidYMid slice" opacity="0.5"/>`)
-  const pad = W * 0.065
-  // meta row
-  const my = sh + H * 0.045
-  const ms = fitSize(fonts.mono, (F.dateShort || F.title).toUpperCase(), W * 0.4, H * 0.022, 30)
-  if (F.dateShort) out.push(text(ctx, { field: 'date', t: F.dateShort, fk: fonts.mono, x: pad, y: my, size: ms, fill: on(paper, [ctx.ink]), bg: paper }))
-  if (F.venue) { const vs = fitSize(fonts.mono, F.venue.toUpperCase(), W * 0.45, H * 0.022, ms); out.push(text(ctx, { field: 'venue', t: F.venue.toUpperCase(), fk: fonts.mono, x: W - pad, y: my, size: vs, anchor: 'end', fill: on(paper, [ctx.ink]), bg: paper })) }
-  out.push(`<rect x="${r1(pad)}" y="${r1(my + ms * 0.6)}" width="${r1(W - pad * 2)}" height="3" fill="${ctx.ink}"/>`)
-  const tTop = my + H * 0.035, tH = H * (story ? 0.44 : square ? 0.42 : 0.46)
+  const bk = ctx.kit.bands[0] === 'crowd' ? 'sequin' : ctx.kit.bands[0]
+  const bh = H * 0.035
+  const out = [`<rect width="${W}" height="${H}" fill="${paper}"/>`, halftoneCorner(ctx, W * 0.9, H * 0.35, W * 0.55, false, 0.2)]
+  out.push(band(bk === 'satin' ? 'satin' : bk, rand, 0, 0, W, bh, { bg: A.bg, fg: A.paper }), band(bk === 'satin' ? 'satin' : bk, rand, 0, H - bh, W, bh, { bg: A.bg, fg: A.paper }))
+  const pad = W * 0.06
+  const rows = detailRows(F)
+  const few = rows.length <= 3
+  const tTop = bh + H * 0.03, tH = H * (story ? 0.46 : square ? 0.44 : 0.48) + (few ? H * 0.04 : 0)
   const tb = titleBlock(ctx, { title: F.title, box: { x: pad, y: tTop, w: W - pad * 2, h: tH }, effect: ctx.spec.effect, faces: ctx.faces(paper, false, true), justify: ctx.spec.effect !== 'brush', align: 'start' })
   out.push(tb.svg)
-  // star badge with time (or tickets)
-  const badge = F.time ? { t: F.start, field: 'time' } : F.tickets ? { t: F.tickets.toUpperCase(), field: 'tickets' } : null
-  const by = tb.used.y + tb.used.h + H * 0.025
-  const R = W * (square ? 0.09 : 0.11)
-  if (badge) {
-    const bx = W - pad - R
-    out.push(`<polygon points="${burst(bx, by + R * 0.5, R, R * 0.8, 18)}" fill="${B.accent}"/>`)
-    const s = fitSize(fonts.head, badge.t, R * 1.3, R * 0.6, 120)
-    out.push(text(ctx, { field: badge.field, t: badge.t, fk: fonts.head, x: bx, y: by + R * 0.5 + s * 0.36, size: s, anchor: 'middle', fill: on(B.accent, [ctx.ink, paper]), bg: B.accent, enter: 'pop' }))
-  }
-  // ruled rows below
-  const ry0 = by + R * 2.3, avail = H - ry0 - sh - H * 0.035
-  const rows = rowsFor(F, avail)
-  const rh = Math.min(avail, rows.length * H * 0.075)
-  out.push(ruledRows(ctx, rows, { x: pad, y: H - sh - H * 0.035 - rh, w: W - pad * 2, h: rh, bg: paper, ink: ctx.ink, accent: on(paper, [A.bg, B.deep]), valueF: fonts.cond, labelF: fonts.mono }))
-  // CTA tag
-  const cs = fitSize(fonts.mono, ctx.spec.cta.toUpperCase(), W * 0.6, H * 0.026, 30)
-  const cw = lineBox(fonts.mono, ctx.spec.cta.toUpperCase(), cs).w + 40
-  out.push(`<rect x="${r1(pad)}" y="${r1(by + R * 0.5 - cs)}" width="${r1(cw)}" height="${r1(cs * 2)}" fill="${ctx.ink}"/>`)
-  out.push(text(ctx, { field: 'cta', t: ctx.spec.cta.toUpperCase(), fk: fonts.mono, x: pad + 20, y: by + R * 0.5 + cs * 0.35, size: cs, fill: on(ctx.ink, [B.accent, paper]), bg: ctx.ink }))
+  // sticker bomb zone: big hero prop die-cut sticker + time burst + theme sticker
+  const zy = tb.used.y + tb.used.h + H * 0.02, zH = H - zy - bh - H * 0.03
+  const hero = ctx.kit.heroes[0]
+  const hs = Math.min(zH * 0.95, W * 0.4)
+  out.push(`<g transform="rotate(8 ${r1(W - pad - hs / 2)} ${r1(zy + zH / 2)})"><circle cx="${r1(W - pad - hs / 2)}" cy="${r1(zy + zH * 0.5)}" r="${r1(hs * 0.52)}" fill="#FFFFFF" filter="url(#drop)"/><circle cx="${r1(W - pad - hs / 2)}" cy="${r1(zy + zH * 0.5)}" r="${r1(hs * 0.46)}" fill="${worldBg(ctx.kit.theme[0] || 'party')}"/>${place(propSvg(hero), W - pad - hs / 2, zy + zH * 0.5, hs * 0.72, 0)}</g>`)
+  if (F.start) out.push(sticker(ctx, { cx: W - pad - hs * 0.9, cy: zy + zH * 0.1, w: W * 0.2, shape: 'burst', fill: B.accent, color: on(B.accent, [ctx.ink, '#FFFFFF']), rot: -12, lines: [{ field: 'time', t: F.start, fk: fonts.head }] }))
+  const sp = (ctx.kit.theme.flatMap(k => sideProps[k] || [])[0]) || 'mic'
+  out.push(place(propSvg(sp), pad + W * 0.04, tb.used.y + tb.used.h - W * 0.02, W * 0.13, -16, { shadow: true }))
+  // rows on the left, CTA tape across the bottom
+  const rw = W - pad * 2 - hs * 1.05 - (F.start ? W * 0.09 : 0)
+  const rH = zH * 0.72
+  out.push(ruledRows(ctx, rowsFor(F, rH), { x: pad, y: zy + zH * 0.02, w: rw, h: rH, bg: paper, ink: ctx.ink, accent: on(paper, [A.bg, B.deep]), valueF: fonts.cond, labelF: fonts.mono, maxV: 70 }))
+  out.push(ctaSticker(ctx, { cx: pad + rw * 0.5, cy: zy + zH * 0.88, w: Math.min(rw, W * 0.56), h: zH * 0.18, fill: ctx.ink, color: on(ctx.ink, [B.accent, '#FFD400']), rot: -2, shape: 'pill' }))
+  return out.join('')
+}
+
+T.ticket = (ctx) => {
+  const { W, H, A, B, fonts, F, rand } = ctx
+  const { story, square } = fmt(ctx)
+  const k0 = ctx.kit.theme[0] || 'party'
+  const out = [world(ctx, k0, 0, 0, W, H, { seed: 2 }), `<rect width="${W}" height="${H}" fill="${ctx.ink}" opacity="0.18"/>`, confetti(ctx, { x: 0, y: 0, w: W, h: H }, 26, [A.accent, B.accent, '#FFFFFF', '#FFD400'])]
+  // hero prop peeking behind the ticket top-right, party prop bottom-left
+  out.push(place(propSvg(ctx.kit.heroes[0]), W * 0.76, H * (story ? 0.17 : 0.15), W * 0.42, 12, { shadow: true }))
+  out.push(`<line x1="${r1(W * 0.2)}" y1="0" x2="${r1(W * 0.2)}" y2="${r1(H * 0.07)}" stroke="#FFFFFF" stroke-width="3"/>`, place(PROPS.disco(), W * 0.2, H * 0.1, W * 0.2, 0, { shadow: true }))
+  // the ticket
+  const tw = W * 0.9, th = H * (story ? 0.44 : square ? 0.56 : 0.5), tx = (W - tw) / 2, ty = H * (story ? 0.27 : square ? 0.2 : 0.25)
+  const stubW = tw * 0.27, mainW = tw - stubW, tp = A.paper, notch = th * 0.07
+  const id = ctx.uid('tk')
+  const tpath = `M${r1(tx)},${r1(ty)} L${r1(tx + mainW - notch)},${r1(ty)} A${r1(notch)},${r1(notch)} 0 0 0 ${r1(tx + mainW + notch)},${r1(ty)} L${r1(tx + tw)},${r1(ty)} L${r1(tx + tw)},${r1(ty + th)} L${r1(tx + mainW + notch)},${r1(ty + th)} A${r1(notch)},${r1(notch)} 0 0 0 ${r1(tx + mainW - notch)},${r1(ty + th)} L${r1(tx)},${r1(ty + th)} Z`
+  const t = [`<g filter="url(#drop)"><path d="${tpath}" fill="${tp}"/></g>`, `<defs><clipPath id="${id}"><path d="${tpath}"/></clipPath></defs>`]
+  const hdr = B.deep
+  t.push(`<g clip-path="url(#${id})"><rect x="${r1(tx)}" y="${r1(ty)}" width="${r1(mainW)}" height="${r1(th * 0.62)}" fill="${hdr}"/>${dotsRect(tx, ty, mainW, th * 0.62, '#FFFFFF', 0.07)}${band(ctx.kit.bands[0] === 'crowd' ? 'sequin' : ctx.kit.bands[0], rand, tx, ty + th * 0.62, mainW, th * 0.06, { bg: A.bg, fg: A.paper })}<rect x="${r1(tx + mainW)}" y="${r1(ty)}" width="${r1(stubW)}" height="${r1(th)}" fill="${A.accent}"/></g>`)
+  t.push(`<line x1="${r1(tx + mainW)}" y1="${r1(ty + notch)}" x2="${r1(tx + mainW)}" y2="${r1(ty + th - notch)}" stroke="${ctx.ink}" stroke-width="4" stroke-dasharray="4 10" stroke-linecap="round"/>`)
+  t.push(titleBlock(ctx, { title: F.title, box: { x: tx + tw * 0.05, y: ty + th * 0.05, w: mainW - tw * 0.09, h: th * 0.52 }, effect: ctx.spec.effect, faces: ctx.faces(hdr) }).svg)
+  const vl = [{ field: 'venue', t: F.venue.toUpperCase(), fk: fonts.head, fill: on(tp, [ctx.ink]), bg: tp, wt: 1.3 }]
+  if (F.address) vl.push({ field: 'address', t: F.address, fk: fonts.mono, fill: on(tp, [ctx.ink]), bg: tp, wt: 0.6 })
+  if (F.lineup.length) vl.push({ field: 'lineup', t: F.lineup.join(' · ').toUpperCase(), fk: fonts.cond, fill: on(tp, [mix(B.accent, ctx.ink, 0.3), ctx.ink]), bg: tp, wt: 0.8 })
+  t.push(stackText(ctx, vl, { x: tx + tw * 0.05, y: ty + th * 0.7, w: mainW - tw * 0.1, h: th * 0.26 }, { anchor: 'start' }))
+  // stub: weekday, big date, time, barcode
+  const sx = tx + mainW + stubW * 0.1, sw = stubW * 0.8, sc = on(A.accent, [ctx.ink, '#FFFFFF'])
+  t.push(stackText(ctx, [F.wk3 && { field: 'date', t: F.wk3, fk: fonts.cond, fill: sc, bg: A.accent, wt: 0.6 }, F.md && { field: 'date', t: F.month.slice(0, 3), fk: fonts.head, fill: sc, bg: A.accent, wt: 0.7 }, F.dayNum && { field: 'date', t: F.dayNum, fk: fonts.head, fill: sc, bg: A.accent, wt: 1.5 }, F.start && { field: 'time', t: F.start, fk: fonts.cond, fill: sc, bg: A.accent, wt: 0.6 }, F.end && { field: 'time', t: F.end, fk: fonts.cond, fill: sc, bg: A.accent, wt: 0.5 }].filter(Boolean), { x: sx, y: ty + th * 0.06, w: sw, h: th * 0.66 }))
+  for (let i = 0; i < 18; i++) { const bw = (i * 7) % 3 + 1.5; t.push(`<rect x="${r1(sx + (sw / 18) * i)}" y="${r1(ty + th * 0.78)}" width="${r1(bw * (sw / 80))}" height="${r1(th * 0.15)}" fill="${ctx.ink}"/>`) }
+  const tilt = (ctx.spec.variant?.tilt ?? -2) * 2.2
+  out.push(`<g transform="rotate(${r1(tilt)} ${W / 2} ${r1(ty + th / 2)})">${t.join('')}${tape(tx + tw * 0.1, ty + 6, W * 0.16, W * 0.045, -20)}</g>`)
+  // crowd + CTA sticker below
+  const cy0 = ty + th + H * 0.04
+  out.push(crowd(rand, -20, H - (H - cy0) * 0.9, W + 40, (H - cy0) * 0.9, ctx.ink))
+  out.push(ctaSticker(ctx, { cx: W * 0.68, cy: cy0 + H * 0.02, w: W * 0.52, h: H * (square ? 0.1 : 0.08), fill: '#FFD400', color: ctx.ink, rot: -5 }))
+  return out.join('')
+}
+
+T.polaroid = (ctx) => {
+  const { W, H, A, B, fonts, F, rand } = ctx
+  const { story, square } = fmt(ctx)
+  const out = [motifSvg(ctx, 'confetti', { base: A.bg, c1: mix(A.bg, A.accent, 0.5), c2: mix(A.bg, B.accent, 0.5) }), halftoneCorner(ctx, 0, 0, W * 0.9, true, 0.12), halftoneCorner(ctx, W, H, W * 0.8, false, 0.2)]
+  if (ctx.kit.has('sweater')) out.push(stitches(W * 0.03, H * 0.02, W * 0.94, H * 0.96, A.paper, 5, 18))
+  // title big up top
+  const tH = H * (story ? 0.24 : square ? 0.26 : 0.25)
+  out.push(titleBlock(ctx, { title: F.title, box: { x: W * 0.06, y: H * 0.04, w: W * 0.88, h: tH }, effect: ctx.spec.effect, faces: ctx.faces(A.bg), rotate: -2 }).svg)
+  // three polaroids, each a little world with a hero prop and a handwritten caption from the facts
+  const [ka, kb] = sides(ctx)
+  const g = splitTitle(F.title)
+  const caps = isFaceoff(g) ? [{ field: 'title', t: g[0].t }, { field: 'title', t: g[2].t }, F.md && { field: 'date', t: F.md }] : [F.md && { field: 'date', t: F.md }, F.start && { field: 'time', t: F.start }, F.lineup[0] && { field: 'lineup', t: F.lineup[0] }]
+  const shots = [[ka, heroOf[ka]], [kb, heroOf[kb]], ['party', ctx.kit.has('caribbean') ? 'speakers' : 'booth']]
+  const pw = W * (square ? 0.3 : story ? 0.38 : 0.335), ph = pw * 1.18, py = H * 0.04 + tH + H * (story ? 0.05 : 0.015)
+  const pos = square ? [[0.19, 0, -7], [0.5, 0.03, 4], [0.81, 0, -3]] : [[0.25, 0, -8], [0.75, 0.02, 6], [0.5, story ? 0.86 : 0.7, -3]]
+  shots.forEach(([kit, hero], i) => {
+    const [fx, fy, rot] = pos[i], cx = W * fx, top = py + ph * fy * (story ? 1.1 : 1)
+    const px = cx - pw / 2, inner = pw * 0.07
+    const cap = caps[i]
+    const p = [`<g filter="url(#drop)"><rect x="${r1(px)}" y="${r1(top)}" width="${r1(pw)}" height="${r1(ph)}" fill="#FBF8F1"/></g>`, world(ctx, kit, px + inner, top + inner, pw - inner * 2, pw - inner * 2, { seed: i + 11 }), place(propSvg(hero), cx, top + inner + (pw - inner * 2) * 0.52, (pw - inner * 2) * 0.78, 0, { shadow: true })]
+    if (cap) p.push(fitText(ctx, { ...cap, fk: kit === 'sexy' ? 'pacifico' : fonts.script, box: { x: px + inner, y: top + pw - inner + ph * 0.02, w: pw - inner * 2, h: ph - pw - ph * 0.02 }, fill: '#1A1A1F', bg: '#FBF8F1', max: 90 }))
+    out.push(`<g transform="rotate(${rot} ${r1(cx)} ${r1(top + ph / 2)})">${p.join('')}${tape(cx, top + 4, pw * 0.42, pw * 0.11, rot * -0.8)}</g>`)
+  })
+  // details strip at the bottom + CTA sticker
+  const sy = square ? py + ph * 1.12 : py + ph * (story ? 1.95 : 1.74)
+  const sh = H - sy - H * 0.035
+  const stripBg = ctx.ink
+  out.push(`<g filter="url(#dropS)"><rect x="${r1(W * 0.05)}" y="${r1(sy)}" width="${r1(W * 0.9)}" height="${r1(sh)}" fill="${stripBg}"/></g>`)
+  const dl = [{ field: 'when', t: [F.dateLong, F.time].filter(Boolean).join(' · '), fk: fonts.cond, fill: on(stripBg, [B.accent, A.accent, '#FFD400']), bg: stripBg, wt: 1 }, { field: 'venue', t: F.venue.toUpperCase(), fk: fonts.head, fill: '#FFFFFF', bg: stripBg, wt: 1.2 }]
+  if (F.address) dl.push({ field: 'address', t: F.address, fk: fonts.mono, fill: '#F6EAD0', bg: stripBg, wt: 0.5 })
+  if (F.lineup.length > (isFaceoff(g) ? 0 : 1)) dl.push({ field: 'lineup', t: F.lineup.join(' · ').toUpperCase(), fk: fonts.cond, fill: '#F6EAD0', bg: stripBg, wt: 0.7 })
+  out.push(stackText(ctx, dl, { x: W * 0.09, y: sy + sh * 0.1, w: W * 0.58, h: sh * 0.8 }, { anchor: 'start' }))
+  out.push(ctaSticker(ctx, { cx: W * 0.81, cy: sy + sh * 0.45, w: W * 0.28, h: Math.min(sh * 0.9, W * 0.28), fill: '#FFD400', color: ctx.ink, rot: 8, shape: 'circle' }))
+  return out.join('')
+}
+
+T.record = (ctx) => {
+  const { W, H, A, B, fonts, F, rand } = ctx
+  const { story, square } = fmt(ctx)
+  const bg = B.deep
+  const k0 = ctx.kit.theme[0] || 'party'
+  const out = [`<rect width="${W}" height="${H}" fill="${bg}"/>`, halftoneCorner(ctx, W * 0.5, H * 0.45, W * 0.55, true, 0.06)]
+  for (let i = 0; i < 2; i++) { const bx = W * (0.25 + i * 0.5); out.push(`<path d="M${r1(bx)},0 L${r1(bx - W * 0.3)},${H} L${r1(bx + W * 0.3)},${H} Z" fill="url(#spot)"/>`) }
+  // sleeve (world + title) with the record sliding out to the right
+  const sw = W * (square ? 0.5 : 0.74), sx = W * (square ? 0.1 : 0.06), sy = H * (story ? 0.08 : 0.05)
+  const rr = sw * 0.47, rcx = sx + sw * 0.86, rcy = sy + sw / 2
+  const lab = A.accent, lr = rr * 0.36
+  const rec = [`<circle cx="${r1(rcx)}" cy="${r1(rcy)}" r="${r1(rr)}" fill="#111114"/>`, ...[0.92, 0.82, 0.72, 0.62, 0.52].map(k => `<circle cx="${r1(rcx)}" cy="${r1(rcy)}" r="${r1(rr * k)}" fill="none" stroke="#2A2A33" stroke-width="2"/>`), `<path d="M${r1(rcx - rr * 0.7)},${r1(rcy - rr * 0.5)} A${r1(rr * 0.86)},${r1(rr * 0.86)} 0 0 1 ${r1(rcx + rr * 0.2)},${r1(rcy - rr * 0.84)}" fill="none" stroke="#FFFFFF" stroke-width="${r1(rr * 0.06)}" opacity="0.18"/>`, `<circle cx="${r1(rcx)}" cy="${r1(rcy)}" r="${r1(lr)}" fill="${lab}"/>`, `<circle cx="${r1(rcx)}" cy="${r1(rcy)}" r="${r1(lr * 0.1)}" fill="${bg}"/>`]
+  out.push(`<g filter="url(#drop)" transform="rotate(14 ${r1(rcx)} ${r1(rcy)})">${rec.join('')}</g>`)
+  // label text: time on the visible right half of the label
+  if (F.start) out.push(fitText(ctx, { field: 'time', t: F.start, fk: fonts.head, box: { x: rcx + lr * 0.14, y: rcy - lr * 0.3, w: lr * 0.78, h: lr * 0.6 }, fill: on(lab, [ctx.ink, '#FFFFFF']), bg: lab }))
+  const sl = [`<g filter="url(#drop)">${world(ctx, k0, sx, sy, sw, sw, { seed: 4 })}</g>`, `<rect x="${r1(sx)}" y="${r1(sy)}" width="${r1(sw)}" height="${r1(sw)}" fill="none" stroke="${ctx.ink}" stroke-width="5"/>`]
+  const tb0 = { x: sx + sw * 0.06, y: sy + sw * 0.08, w: sw * 0.88, h: sw * 0.5 }
+  sl.push(`<rect x="${r1(sx + sw * 0.03)}" y="${r1(sy + sw * 0.05)}" width="${r1(sw * 0.94)}" height="${r1(sw * 0.56)}" fill="${ctx.ink}" opacity="0.88"/>`)
+  sl.push(titleBlock(ctx, { title: F.title, box: tb0, effect: ctx.spec.effect, faces: ctx.faces(ctx.ink) }).svg)
+  const hp = ctx.kit.heroes[0] === 'disco' ? 'booth' : ctx.kit.heroes[0]
+  sl.push(place(propSvg(hp), sx + sw * 0.5, sy + sw * 0.8, sw * 0.38, -6, { shadow: true }))
+  out.push(`<g transform="rotate(-3 ${r1(sx + sw / 2)} ${r1(sy + sw / 2)})">${sl.join('')}${tape(sx + sw * 0.5, sy + 4, W * 0.18, W * 0.045, 4)}</g>`)
+  // "tracklist" details + props
+  let y = sy + sw + H * (story ? 0.06 : 0.04)
+  const rows = detailRows(F)
+  const avail = H - y - H * 0.11
+  const rh = Math.min(avail, rows.length * H * 0.085)
+  out.push(`<g filter="url(#dropS)"><rect x="${r1(W * 0.05)}" y="${r1(y - H * 0.012)}" width="${r1(W * 0.9)}" height="${r1(rh + H * 0.024)}" fill="${A.paper}"/></g>`)
+  out.push(ruledRows(ctx, rowsFor(F, rh), { x: W * 0.09, y, w: W * 0.82, h: rh, bg: A.paper, ink: ctx.ink, accent: on(A.paper, [mix(B.accent, ctx.ink, 0.3), ctx.ink]), valueF: fonts.cond, labelF: fonts.mono, maxV: 74 }))
+  out.push(place(PROPS.mic(), W * 0.9, sy + sw + H * 0.005, W * 0.16, 20, { shadow: true }))
+  const cy0 = y + rh + H * 0.03
+  if (!square) out.push(crowd(rand, -20, H - (H - cy0) * 0.85, W + 40, (H - cy0) * 0.85, mix(bg, ctx.ink, 0.5)))
+  out.push(ctaSticker(ctx, { cx: W * 0.5, cy: Math.min(H - H * 0.05, cy0 + H * 0.03), w: W * 0.62, h: H * (square ? 0.07 : 0.065), fill: '#FFD400', color: ctx.ink, rot: -2, shape: 'pill' }))
+  return out.join('')
+}
+
+T.magazine = (ctx) => {
+  const { W, H, A, B, fonts, F, rand } = ctx
+  const { story, square } = fmt(ctx)
+  const [ka, kb] = sides(ctx)
+  const out = [world(ctx, ka, 0, 0, W, H, { seed: 6 }), `<rect width="${W}" height="${H}" fill="url(#fadeDown)"/>`]
+  // masthead title
+  const mh = H * (story ? 0.2 : square ? 0.24 : 0.22)
+  out.push(titleBlock(ctx, { title: F.title, box: { x: W * 0.05, y: H * 0.03, w: W * 0.9, h: mh }, effect: ctx.spec.effect, faces: ctx.faces(worldBg(ka)), maxLines: 3 }).svg)
+  // hero prop (cover star) + second-side prop + party prop
+  const hy = H * 0.03 + mh + H * (story ? 0.2 : square ? 0.24 : 0.22)
+  const hs = W * (square ? 0.46 : 0.6)
+  out.push(`<circle cx="${r1(W * 0.6)}" cy="${r1(hy)}" r="${r1(hs * 0.55)}" fill="#FFFFFF" opacity="0.12"/>`, place(propSvg(heroOf[ka] || ctx.kit.heroes[0]), W * 0.6, hy, hs, -4, { shadow: true }))
+  out.push(place(PROPS.disco(), W * 0.86, hy - hs * 0.5, W * 0.17, 0, { shadow: true }))
+  // cover lines on tilted label blocks (left column)
+  const cl = []
+  if (F.weekday) cl.push({ field: 'date', t: F.weekday, bg: '#FFD400', fk: fonts.head, w: 0.38 })
+  if (F.md) cl.push({ field: 'date', t: F.md, bg: ctx.ink, fk: fonts.head, w: 0.34 })
+  if (F.time) cl.push({ field: 'time', t: F.time, bg: B.accent, fk: fonts.cond, w: 0.42 })
+  let y = H * 0.03 + mh + H * 0.03
+  cl.forEach((c, i) => {
+    const h = H * (square ? 0.07 : 0.06) * (i === 1 ? 1.25 : 1), w = W * c.w, x = W * 0.05, rot = i % 2 ? 2 : -3
+    const col = on(c.bg, ['#FFFFFF', ctx.ink])
+    out.push(`<g transform="rotate(${rot} ${r1(x + w / 2)} ${r1(y + h / 2)})"><g filter="url(#dropS)"><rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="${c.bg}"/></g>${fitText(ctx, { field: c.field, t: c.t, fk: c.fk, box: { x: x + 14, y: y + h * 0.14, w: w - 28, h: h * 0.72 }, fill: col, bg: c.bg })}</g>`)
+    y += h + H * 0.018
+  })
+  // bottom block: venue / address / lineup on ink, CTA circle sticker, barcode
+  const nl = 1 + (F.address ? 0.6 : 0) + (F.lineup.length ? 0.8 : 0)
+  const bh = Math.min(H * 0.19, H * (0.065 * nl + 0.035)), by = H - bh - H * 0.04
+  out.push(place(propSvg(heroOf[kb] || 'disco'), W * 0.2, by - W * 0.13, W * (square ? 0.22 : 0.28), -12, { shadow: true }))
+  out.push(`<g filter="url(#dropS)"><rect x="${r1(W * 0.05)}" y="${r1(by)}" width="${r1(W * 0.62)}" height="${r1(bh)}" fill="${ctx.ink}"/></g>`)
+  const vl = [{ field: 'venue', t: F.venue.toUpperCase(), fk: fonts.head, fill: on(ctx.ink, ['#FFD400', '#FFFFFF']), bg: ctx.ink, wt: 1.3 }]
+  if (F.address) vl.push({ field: 'address', t: F.address, fk: fonts.mono, fill: '#F6EAD0', bg: ctx.ink, wt: 0.55 })
+  if (F.lineup.length) vl.push({ field: 'lineup', t: F.lineup.join(' · ').toUpperCase(), fk: fonts.cond, fill: '#FFFFFF', bg: ctx.ink, wt: 0.8 })
+  out.push(stackText(ctx, vl, { x: W * 0.08, y: by + bh * 0.12, w: W * 0.56, h: bh * 0.76 }, { anchor: 'start' }))
+  const bcw = W * 0.2, bch = bh * 0.55
+  out.push(`<rect x="${r1(W * 0.75)}" y="${r1(by + bh - bch)}" width="${r1(bcw)}" height="${r1(bch)}" fill="#FFFFFF" filter="url(#dropS)"/>`)
+  for (let i = 0; i < 26; i++) out.push(`<rect x="${r1(W * 0.765 + i * bcw * 0.034)}" y="${r1(by + bh - bch + bch * 0.12)}" width="${r1(((i * 5) % 3 + 1) * bcw * 0.009)}" height="${r1(bch * 0.76)}" fill="${ctx.ink}"/>`)
+  out.push(ctaSticker(ctx, { cx: W * 0.84, cy: by - H * 0.02, w: W * 0.26, h: W * 0.26, fill: '#D7263D', color: '#FFFFFF', rot: 10, shape: 'circle' }))
   return out.join('')
 }
 
 // ---------- render ----------
-function defs(seed, accent) {
-  return `<defs><linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF3B0"/><stop offset=".42" stop-color="#F2B705"/><stop offset=".55" stop-color="#B07A00"/><stop offset="1" stop-color="#FFD84A"/></linearGradient>` +
-    `<filter id="glit" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="${seed % 97}" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 9 -5.2" result="sp"/><feComposite in="sp" in2="SourceGraphic" operator="in" result="spk"/><feSpecularLighting in="n" surfaceScale="3" specularConstant="1.1" specularExponent="22" lighting-color="#fff" result="spec"><feDistantLight azimuth="225" elevation="50"/></feSpecularLighting><feComposite in="spec" in2="SourceGraphic" operator="in" result="spec2"/><feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="spec2"/><feMergeNode in="spk"/></feMerge></filter>` +
-    `<filter id="distress" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.55" numOctaves="2" seed="${(seed % 89) + 3}" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -14 8.6" result="m"/><feComposite in="SourceGraphic" in2="m" operator="in"/></filter></defs>`
+function defs(seed, extra = '') {
+  return `<defs>${themeDefs(seed)}` +
+    `<filter id="distress" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.55" numOctaves="2" seed="${(seed % 89) + 3}" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -14 8.6" result="m"/><feComposite in="SourceGraphic" in2="m" operator="in"/></filter>${extra}</defs>`
 }
+/** Templates whose ground is a motif (so a textless AI background can replace it). */
+export const AI_BG_TEMPLATES = ['ballot', 'clothesline', 'polaroid']
 
 /** Builds the context and the SVG for spec + facts at a format. opts.bgImage = data URI of a textless background (optional). */
 export function buildSvg(spec, facts, format = 'portrait', { bgImage = null } = {}) {
@@ -624,7 +885,10 @@ export function buildSvg(spec, facts, format = 'portrait', { bgImage = null } = 
   const A = schemeRoles(spec.palette?.a), B = schemeRoles(spec.palette?.b)
   const fonts = FONT_SETS[spec.fonts] || FONT_SETS.poster
   const ink = '#0E0B10'
-  const ctx = { W, H, A, B, fonts, ink, spec, F: factText(facts), rand: rng((spec.seed || 1) * 31 + W + H), items: [], bgImage }
+  const ctx = { W, H, A, B, fonts, ink, spec, F: factText(facts), rand: rng((spec.seed || 1) * 31 + W + H), items: [], bgImage, defs: [], kit: kitTools(spec.kits) }
+  let n = 0; ctx.uid = (p) => `${p}${++n}`
+  const knits = {}
+  ctx.knit = (face) => { if (!knits[face]) { const kp = knitPattern(ctx.uid('kt'), face, mix(face, '#FFFFFF', 0.45), mix(face, ink, 0.45), 15); knits[face] = kp.id; ctx.defs.push(kp.def) } return knits[face] }
   // Title colours for a given panel colour (second scheme leads the type; outline + extrude always ink/deep for print punch).
   ctx.faces = (bg, alt = false, editorial = false) => {
     const lightBg = lum(bg) > 0.4
@@ -633,7 +897,7 @@ export function buildSvg(spec, facts, format = 'portrait', { bgImage = null } = 
     return { face, face2, deep: lightBg ? mix(face, ink, 0.55) : mix(bg, ink, 0.6), outline: ink, conn: on(bg, [A.accent, B.s1, B.accent, A.s1].filter(c => c !== face), 3), connStroke: lightBg ? ink : A.paper, bg }
   }
   const body = (T[spec.template] || T.ballot)(ctx)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${defs(spec.seed || 7, B.accent)}${body}</svg>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${defs(spec.seed || 7, ctx.defs.join(''))}${body}</svg>`
   return { svg, items: ctx.items, W, H, F: ctx.F }
 }
 

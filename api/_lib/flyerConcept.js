@@ -5,7 +5,8 @@
 // proves every printed word traces to an input field or the approved CTA / labels before a flyer is stored.
 // Grok (text model) pitches concepts as JSON parameters for the templates (never free HTML); without a key, or if Grok fails or
 // returns junk, a local seeded concept engine picks from the same catalogues, so the feature always works.
-import { TEMPLATES, TITLE_EFFECTS, FONT_SETS, MOTIFS, LABELS, factText, schemeRoles, cr, hexRgb, rng, splitTitle, isFaceoff } from './flyerTemplates.js'
+import { TEMPLATES, TITLE_EFFECTS, FONT_SETS, MOTIFS, LABELS, AI_BG_TEMPLATES, factText, schemeRoles, cr, hexRgb, rng, splitTitle, isFaceoff } from './flyerTemplates.js'
+import { KITS, detectKits, sideKit } from './flyerThemes.js'
 
 // ---------- approved printed copy ----------
 export const CTAS = ['Pick a side. Dress the part.', 'Come dressed. Bring your crew.', 'Dress up. Link up.', 'Wear the fit. Bring the vibe.',
@@ -24,15 +25,18 @@ export function validateCta(t) {
 
 // ---------- palettes (two schemes each: a = ground / art, b = type / details) ----------
 export const PALETTES = {
-  tinsel: { label: 'Tinsel red-green + wine & gold', moods: ['christmas', 'winter'], a: ['#1E7B3C', '#F4EAD0', '#14100E', '#D62839', '#F4B41A', '#0F4D26'], b: ['#4A0D1F', '#F6EFDC', '#14100E', '#F4B41A', '#E5116B', '#00BFB3'] },
-  carnival: { label: 'Carnival purple + hot pink', moods: ['soca', 'carnival', 'party'], a: ['#6A2CB8', '#F6EFDC', '#14100E', '#FFD400', '#00BFB3', '#FF3D7F'], b: ['#1B1464', '#FFF4E0', '#0E0B10', '#FF3D7F', '#FF8A00', '#00C2A8'] },
+  sweater: { label: 'Ugly-knit red-green + satin black & gold', moods: ['sweater', 'christmas', 'sexy'], a: ['#0B6B3A', '#F6EAD0', '#140A0A', '#F4C21A', '#C8102E', '#08502B'], b: ['#140A0A', '#F6EAD0', '#0B0709', '#F7C531', '#D7263D', '#6E0B22'] },
+  tinsel: { label: 'Tinsel red-green + wine & gold', moods: ['christmas', 'winter', 'sweater'], a: ['#1E7B3C', '#F4EAD0', '#14100E', '#D62839', '#F4B41A', '#0F4D26'], b: ['#4A0D1F', '#F6EFDC', '#14100E', '#F4B41A', '#E5116B', '#00BFB3'] },
+  carnival: { label: 'Carnival purple + hot pink', moods: ['soca', 'carnival', 'party'],
+     a: ['#6A2CB8', '#F6EFDC', '#14100E', '#FFD400', '#00BFB3', '#FF3D7F'], b: ['#1B1464', '#FFF4E0', '#0E0B10', '#FF3D7F', '#FF8A00', '#00C2A8'] },
   kente: { label: 'Kente green-gold + cocoa', moods: ['afro', 'christmas'], a: ['#0B5D3B', '#F3E6C8', '#120D08', '#F2B705', '#C1272D', '#0E3B2A'], b: ['#3B1F0E', '#FBF1DC', '#120D08', '#F2B705', '#E85D04', '#2A9D8F'] },
-  island: { label: 'Island green-yellow-red', moods: ['dancehall', 'reggae', 'soca'], a: ['#007A5E', '#FFF5DA', '#0E0B10', '#FCD116', '#CE1126', '#00A86B'], b: ['#101820', '#FFF5DA', '#0E0B10', '#FCD116', '#FF6F3C', '#2EC4B6'] },
-  velvet: { label: 'Velvet wine + blush & gold', moods: ['rnb', 'love', 'lounge'], a: ['#5B0E2D', '#F8E9E4', '#120A0E', '#E8B4BC', '#C9184A', '#3A0A1E'], b: ['#22111A', '#FFF1EC', '#120A0E', '#F4C95D', '#FF4D6D', '#9D4EDD'] },
+  island: { label: 'Island green-yellow-red', moods: ['dancehall', 'reggae', 'soca', 'caribbean'], a: ['#007A5E', '#FFF5DA', '#0E0B10', '#FCD116', '#CE1126', '#00A86B'], b: ['#101820', '#FFF5DA', '#0E0B10', '#FCD116', '#FF6F3C', '#2EC4B6'] },
+  velvet: { label: 'Velvet wine + blush & gold', moods: ['rnb', 'love', 'lounge', 'sexy'], a: ['#5B0E2D', '#F8E9E4', '#120A0E', '#E8B4BC', '#C9184A', '#3A0A1E'], b: ['#22111A', '#FFF1EC', '#120A0E', '#F4C95D', '#FF4D6D', '#9D4EDD'] },
   sunset: { label: 'Sunset orange + grape', moods: ['summer', 'day', 'afro'], a: ['#F26B38', '#FFF3E2', '#1A0F0A', '#FFD23F', '#EE4266', '#3BCEAC'], b: ['#2B1A4A', '#FFF3E2', '#1A0F0A', '#FFD23F', '#3BCEAC', '#EE4266'] },
   midnight: { label: 'Midnight navy + gold', moods: ['glam', 'nye', 'club'], a: ['#0F1A3D', '#F5EFE0', '#07070C', '#E9B10A', '#3A86FF', '#8338EC'], b: ['#1A1033', '#FFF6E0', '#07070C', '#E9B10A', '#FF006E', '#3A86FF'] },
   spooky: { label: 'Pumpkin + violet', moods: ['halloween'], a: ['#1F0F2E', '#F4E9D8', '#0B070F', '#FF7A00', '#7B2CBF', '#3C1A55'], b: ['#2D1606', '#FFF0DC', '#0B070F', '#FF7A00', '#B8F35A', '#9D4EDD'] },
-  clay: { label: 'Clay + sage + sand', moods: ['amapiano', 'house', 'day'], a: ['#2F2A26', '#EFE6D8', '#11100E', '#E07A5F', '#81B29A', '#F2CC8F'], b: ['#3D405B', '#F4F1DE', '#11100E', '#F2CC8F', '#E07A5F', '#81B29A'] },
+  amapiano: { label: 'Sundown terracotta + plum & gold', moods: ['afro', 'amapiano'], a: ['#C2552D', '#F8EBD6', '#170D09', '#F4B41A', '#2E8B6E', '#8E3B1E'], b: ['#2A1035', '#FFF3E0', '#120A14', '#F4B41A', '#FF7A3D', '#3BCEAC'] },
+  clay: { label: 'Clay + sage + sand', moods: ['amapiano', 'house', 'day', 'afro'], a: ['#2F2A26', '#EFE6D8', '#11100E', '#E07A5F', '#81B29A', '#F2CC8F'], b: ['#3D405B', '#F4F1DE', '#11100E', '#F2CC8F', '#E07A5F', '#81B29A'] },
   oldschool: { label: 'Old-school red + navy', moods: ['hiphop', 'throwback'], a: ['#E63946', '#F1FAEE', '#0D0D0D', '#FFD60A', '#1D3557', '#457B9D'], b: ['#1D3557', '#F1FAEE', '#0D0D0D', '#FFD60A', '#E63946', '#A8DADC'] },
   brunch: { label: 'Teal + apricot', moods: ['day', 'summer', 'lounge'], a: ['#2A9D8F', '#FDF6EC', '#14110F', '#F4A261', '#E76F51', '#264653'], b: ['#264653', '#FDF6EC', '#14110F', '#F4A261', '#E9C46A', '#E76F51'] },
   riso: { label: 'Riso pink + blue', moods: ['party', 'club', 'throwback'], a: ['#FF4F79', '#FFF8F0', '#120E14', '#FFE066', '#3DDC97', '#4361EE'], b: ['#4361EE', '#FFF8F0', '#120E14', '#FFE066', '#FF4F79', '#3DDC97'] },
@@ -123,25 +127,36 @@ export function proofCheck(items, facts, spec, W, H) {
   return { ok: !fit.length && !con.length && !tk.length, fit, contrast: con, tokens: tk }
 }
 
-// ---------- concepts ----------
-const NAMES = {
-  ballot: ['Pick-a-Side Ballot', 'The Dress-Code Ballot', 'Check the Box'], clothesline: ['Laundry Line-Up', 'Hung Out to Party', 'On the Line'],
-  versus: ['Face-Off Split', 'Split Decision', 'Corner to Corner'], riso: ['Two-Ink Riso', 'Moonprint Riso', 'Overprint'],
-  editorial: ['Front Page Caps', 'Headline Stack', 'The Big Print'],
+// ---------- concepts: angles from the theme ----------
+// Each pitch is a theme ANGLE (a hook for this event) and the template is chosen to fit the angle, never rotated at random.
+const SIDE_NAME = { sexy: 'Satin', sweater: 'Knit', christmas: 'Tinsel', caribbean: 'Island', carnival: 'Feathers', afro: 'Log Drum', party: 'Disco' }
+const themeName = (kits, title) => {
+  const th = kits.filter(k => k !== 'party'); if (th.includes('sweater')) return 'Ugly Sweater'
+  for (const k of th) { const m = KITS[k].words.exec(String(title || '')); if (m) return m[0].replace(/\b\w/g, c => c.toUpperCase()) }   // the event's own word ("Amapiano", "Soca")
+  return th.length ? KITS[th[0]].label : 'Party'
 }
-const PITCH = {
-  ballot: 'a tilted paper ballot card with tick boxes and ruled details',
-  clothesline: 'name tags pegged on a clothesline over a slanted title banner',
-  versus: 'a diagonal two-colour face-off with a starburst in the middle',
-  riso: 'a two-ink riso print with a halftone moon on paper',
-  editorial: 'huge stacked headline caps on paper with a star badge and ruled rows',
+export const ANGLES = {
+  ballot: { name: () => 'Ballot Box: Pick Your Side', pitch: 'Vote with your outfit: a taped ballot card, each side painted in its own world, ticks, disco ball and the crowd below', score: (c) => (c.vs ? 3 : 0.4) },
+  clothesline: { name: (c) => (c.vs ? `${SIDE_NAME[c.sides[0]]} vs ${SIDE_NAME[c.sides[1]]} Showdown` : `Hung Out: ${c.theme} Edition`), pitch: 'The two looks hang on the line with pegs, a VS burst between them and the title on a slanted banner', score: (c) => (c.vs ? 2.6 : 1) + (c.has('sweater') ? 1 : 0) },
+  versus: { name: (c) => (c.vs ? `${SIDE_NAME[c.sides[0]]} Meets ${SIDE_NAME[c.sides[1]]}: The Smash` : `${c.theme} Smash`), pitch: 'Two worlds collide on a jagged split with a VS explosion, props in opposite corners and the crowd at the bottom', score: (c) => (c.vs ? 2.8 : 0.3) },
+  riso: { name: (c) => `${c.theme} Dance-Off`, pitch: 'Two-ink riso dance floor: disco ball, spotlight beams, giant misprinted title, DJ booth and crowd', score: (c) => 1.6 + (c.has('afro') || c.has('caribbean') || c.has('carnival') ? 1 : 0) },
+  editorial: { name: (c) => `${c.theme} Sticker Bomb`, pitch: 'Giant stacked headline with theme bands and die-cut stickers slapped on', score: () => 1.3 },
+  ticket: { name: (c) => `Admit One: ${c.theme} Night`, pitch: 'A giant tilted ticket stub over the theme world, date on the stub, disco ball and crowd', score: (c) => 1.5 + (c.has('christmas') ? 0.4 : 0) + (c.vs ? 0 : 0.5) },
+  polaroid: { name: (c) => (c.vs ? 'Caught on Camera: Pick a Look' : `${c.theme} Photo Wall`), pitch: 'Taped polaroids of each look with handwritten captions under a big title', score: (c) => 1.4 + (c.vs ? 0.8 : 0) },
+  record: { name: (c) => `${c.theme} Mixtape`, pitch: 'The title on a themed record sleeve with the vinyl sliding out and tracklist-style details', score: (c) => 1.1 + (c.has('afro') || c.has('caribbean') || c.has('carnival') ? 1.4 : 0) },
+  magazine: { name: (c) => `${c.theme} Cover Story`, pitch: 'A magazine cover: the look is the cover star, facts as cover lines, a seal sticker', score: (c) => 1.3 + (c.has('sexy') ? 1.3 : 0) },
 }
-const MOOD_FONTS = { soca: 'carnival', dancehall: 'carnival', hiphop: 'street', throwback: 'retro', glam: 'glam', love: 'glam', rnb: 'glam', christmas: 'poster', afro: 'poster', halloween: 'street', amapiano: 'retro', club: 'street', party: 'carnival' }
-const TEMPLATE_MOTIFS = { ballot: ['fan', 'rays', 'halftone', 'knit', 'confetti'], clothesline: ['rays', 'stripes', 'knit', 'confetti'], versus: ['halftone', 'stripes', 'confetti', 'paper'], riso: ['paper'], editorial: ['paper'] }
+const NAMES = Object.fromEntries(Object.keys(TEMPLATES).map(t => [t, [t]]))
+const PITCH = Object.fromEntries(Object.entries(ANGLES).map(([t, a]) => [t, a.pitch]))
+// title effect preferences by kit (first theme kit wins; the house mix stays in rotation)
+const KIT_EFFECTS = { sweater: ['knit', 'house', 'extrude'], christmas: ['tinsel', 'house', 'glitter'], sexy: ['satin', 'glitter', 'brush'], caribbean: ['extrude', 'glitter', 'house'], carnival: ['glitter', 'extrude', 'brush'], afro: ['extrude', 'glitter', 'house'], party: ['house', 'glitter', 'extrude'] }
+const MOOD_FONTS = { soca: 'carnival', dancehall: 'carnival', hiphop: 'street', throwback: 'retro', glam: 'glam', love: 'glam', rnb: 'glam', christmas: 'poster', afro: 'poster', halloween: 'street', amapiano: 'retro', club: 'street', party: 'carnival', sweater: 'poster', sexy: 'glam', carnival: 'carnival', caribbean: 'carnival' }
+const TEMPLATE_MOTIFS = { ballot: ['rainbow', 'fan', 'rays'], clothesline: ['rays', 'stripes'], versus: ['paper'], riso: ['paper'], editorial: ['paper'], ticket: ['confetti'], polaroid: ['confetti'], record: ['paper'], magazine: ['paper'] }
 const pick = (arr, r) => arr[Math.floor(r() * arr.length) % arr.length]
 
-function palettesFor(tags) {
-  const scored = Object.entries(PALETTES).map(([k, p]) => [k, p.moods.filter(m => tags.includes(m)).length])
+function palettesFor(tags, kits = []) {
+  const want = [...kits.filter(k => k !== 'party').flatMap(k => [k, k]), ...tags]
+  const scored = Object.entries(PALETTES).map(([k, p]) => [k, p.moods.reduce((a, m) => a + want.filter(w => w === m).length, 0)])
   const hit = scored.filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k)
   return hit.length ? hit : ['carnival', 'midnight', 'riso', 'sunset']
 }
@@ -149,9 +164,15 @@ function palettesFor(tags) {
 /** The split template needs something on both sides: a face-off or at least two words. */
 export const fitsTitle = (template, title) => template !== 'versus' || String(title || '').trim().split(/\s+/).length >= 2
 /** Fills defaults and clamps a concept (from Grok or local). Returns null when the template is unknown. */
-export function validateConcept(raw, { facts, tags = [], seed = 1 } = {}) {
+export function validateConcept(raw, { facts, tags = [], seed = 1, kits = null, idea = {} } = {}) {
   if (!raw || typeof raw !== 'object' || !Object.hasOwn(TEMPLATES, raw.template) || !fitsTitle(raw.template, facts?.title)) return null
   const r = rng(seed)
+  // theme kits: the concept must use the kits this event matches (party is always layered in)
+  const detected = kits || detectKits(facts || {}, idea)
+  const theme = detected.filter(k => k !== 'party')
+  const asked = (Array.isArray(raw.kits) ? raw.kits : []).filter(k => detected.includes(k) && k !== 'party')
+  if (theme.length && !asked.length) return null
+  const useKits = [...new Set([...asked, ...theme])].concat('party')
   const template = raw.template
   const effect = Object.hasOwn(TITLE_EFFECTS, raw.effect) ? raw.effect : 'house'
   const fonts = Object.hasOwn(FONT_SETS, raw.fonts) ? raw.fonts : (MOOD_FONTS[tags.find(t => MOOD_FONTS[t])] || 'poster')
@@ -161,10 +182,10 @@ export function validateConcept(raw, { facts, tags = [], seed = 1 } = {}) {
     const a = ok(raw.palette.a), b = ok(raw.palette.b)
     if (a.length >= 4 && b.length >= 4) palette = { a, b }
   }
-  if (!palette) { paletteKey = palettesFor(tags)[0]; palette = { a: PALETTES[paletteKey].a, b: PALETTES[paletteKey].b } }
+  if (!palette) { paletteKey = palettesFor(tags, useKits)[0]; palette = { a: PALETTES[paletteKey].a, b: PALETTES[paletteKey].b } }
   // the type scheme needs a readable pairing on its own dark ground
   const B = schemeRoles(palette.b)
-  if (cr(B.accent, B.deep) < 3 && cr(B.paper, B.deep) < 4.5) { paletteKey = palettesFor(tags)[0]; palette = { a: PALETTES[paletteKey].a, b: PALETTES[paletteKey].b } }
+  if (cr(B.accent, B.deep) < 3 && cr(B.paper, B.deep) < 4.5) { paletteKey = palettesFor(tags, useKits)[0]; palette = { a: PALETTES[paletteKey].a, b: PALETTES[paletteKey].b } }
   const motifs = TEMPLATE_MOTIFS[template]
   const motif = MOTIFS.includes(raw.motif) && motifs.includes(raw.motif) ? raw.motif : pick(motifs, r)
   const faceoff = isFaceoff(splitTitle(facts?.title))
@@ -174,10 +195,11 @@ export function validateConcept(raw, { facts, tags = [], seed = 1 } = {}) {
   const checklist = (Array.isArray(raw.checklist) ? raw.checklist : []).filter(c => CHECKLIST.includes(c)).slice(0, 3)
   while (checklist.length < 3) { const c = pick(CHECKLIST, r); if (!checklist.includes(c)) checklist.push(c) }
   const brief = clean(raw.bg?.brief, 220).replace(/\b(text|letters?|words?|typography|logo|title|font)s?\b/gi, '').trim()
+  const actx = angleCtx(facts, useKits)
   return {
-    name: clean(raw.name, 40) || pick(NAMES[template], r), pitch: clean(raw.pitch, 160) || `${PITCH[template]}, ${TITLE_EFFECTS[effect].toLowerCase()} title`,
-    template, effect, fonts, palette, palette_key: paletteKey, motif, cta, checklist,
-    bg: { ai: raw.bg?.ai === true && !!brief, brief }, seed: Number.isInteger(raw.seed) ? raw.seed >>> 0 : Math.floor(r() * 1e6),
+    name: clean(raw.name, 40) || ANGLES[template].name(actx), pitch: clean(raw.pitch, 160) || `${ANGLES[template].pitch}; ${TITLE_EFFECTS[effect].toLowerCase()} title`,
+    template, effect, fonts, palette, palette_key: paletteKey, motif, cta, checklist, kits: useKits,
+    bg: { ai: raw.bg?.ai === true && !!brief && AI_BG_TEMPLATES.includes(template), brief }, seed: Number.isInteger(raw.seed) ? raw.seed >>> 0 : Math.floor(r() * 1e6),
     variant: { tilt: Math.max(-2.4, Math.min(2.4, Number(raw.variant?.tilt ?? (r() * 4 - 2)) || 0)), flip: raw.variant?.flip === true || (raw.variant?.flip == null && r() < 0.5) },
   }
 }
@@ -188,31 +210,40 @@ export function avoidFrom(history = [], client = []) {
   return { templates: [...new Set(h.map(e => e.template).filter(t => Object.hasOwn(TEMPLATES, t)))].slice(0, 2), names: [...new Set(h.map(e => clean(e.name, 40)).filter(Boolean))].slice(0, 2) }
 }
 
-/** Local concept engine (no key / Grok failed): n concepts, distinct templates and effects, none of the avoided templates. */
+function angleCtx(facts, kits) {
+  const g = splitTitle(facts?.title), vs = isFaceoff(g), th = kits.filter(k => k !== 'party')
+  let sa = vs ? sideKit(g[0].t) || th[0] || 'party' : th[0] || 'party', sb = vs ? sideKit(g[2].t) : null
+  if (!sb || sb === sa) sb = th.find(k => k !== sa) || 'party'
+  return { vs, kits, sides: [sa, sb], theme: themeName(kits, facts?.title), has: (k) => kits.includes(k) }
+}
+/** Local concept engine (no key / Grok failed): n concepts from the THEME. Angles are scored for this event (face-off, kits), the best
+ * distinct templates win (with a little seeded jitter so the same input does not always give the same three), avoided templates never. */
 export function localConcepts(facts, { idea = {}, avoid = { templates: [], names: [] }, seed = Date.now(), n = 3 } = {}) {
   const r = rng(seed)
   const tags = moodTags(facts, idea)
-  const vs = isFaceoff(splitTitle(facts.title))
-  let temps = Object.keys(TEMPLATES).filter(t => !avoid.templates.includes(t) && fitsTitle(t, facts.title))
-  temps = temps.sort(() => r() - 0.5)
-  if (vs && temps.includes('versus') && r() < 0.6) temps = ['versus', ...temps.filter(t => t !== 'versus')]
-  const effects = Object.keys(TITLE_EFFECTS).sort(() => r() - 0.5)
-  if (!effects.slice(0, n).includes('house')) effects.splice(Math.floor(r() * n), 0, 'house') // the user's favourite title stays in the mix
-  const pals = palettesFor(tags), fontsOrder = [MOOD_FONTS[tags.find(t => MOOD_FONTS[t])] || 'poster', ...Object.keys(FONT_SETS).sort(() => r() - 0.5)]
+  const kits = detectKits(facts, idea)
+  const c = angleCtx(facts, kits)
+  const ranked = Object.keys(TEMPLATES).filter(t => !avoid.templates.includes(t) && fitsTitle(t, facts.title))
+    .map(t => [t, ANGLES[t].score(c) + r() * 1.5]).sort((a, b) => b[1] - a[1]).map(([t]) => t)
+  const lead = kits.find(k => k !== 'party') || 'party'
+  const effs = [...new Set([...KIT_EFFECTS[lead], ...(KIT_EFFECTS[c.sides[1]] || []), 'house', 'glitter', 'extrude'])]
+  const pals = palettesFor(tags, kits)
+  const fontsOrder = [...new Set([MOOD_FONTS[lead] || 'poster', MOOD_FONTS[tags.find(t => MOOD_FONTS[t])] || 'carnival', ...Object.keys(FONT_SETS)])]
   const out = []
-  for (let i = 0; i < Math.min(n, temps.length); i++) {
-    const template = temps[i]
-    const effect = effects[i]
-    const names = NAMES[template].filter(x => !avoid.names.includes(x))
-    out.push(validateConcept({ template, effect, fonts: [...new Set(fontsOrder)][i % Object.keys(FONT_SETS).length], palette: pals[i % pals.length], name: pick(names.length ? names : NAMES[template], r),
-      pitch: `${PITCH[template][0].toUpperCase()}${PITCH[template].slice(1)}, ${TITLE_EFFECTS[effect].toLowerCase()} title, ${PALETTES[pals[i % pals.length]].label.toLowerCase()} palette.`,
-      checklist: [...CHECKLIST].sort(() => r() - 0.5).slice(0, 3) }, { facts, tags, seed: Math.floor(r() * 1e9) }))
+  for (let i = 0; i < Math.min(n, ranked.length); i++) {
+    const template = ranked[i]
+    const effect = template === 'riso' && effs[i] === 'satin' ? 'stamp' : effs[i % effs.length]
+    const theme = kits.filter(k => k !== 'party')
+    const rot = theme.length ? [...theme.slice(i % theme.length), ...theme.slice(0, i % theme.length)] : []
+    out.push(validateConcept({ template, effect, fonts: fontsOrder[i % fontsOrder.length], palette: pals[i % Math.min(2, pals.length)], kits: rot,
+      checklist: [...CHECKLIST].sort(() => r() - 0.5).slice(0, 3) }, { facts, tags, kits, seed: Math.floor(r() * 1e9) }))
   }
-  return out
+  return out.filter(Boolean)
 }
 
-export function conceptPrompt(facts, { tags, avoid }) {
+export function conceptPrompt(facts, { tags, avoid, kits = detectKits(facts) }) {
   const F = factText(facts)
+  const c = angleCtx(facts, kits)
   const pal = Object.entries(PALETTES).map(([k, p]) => `${k} (${p.label}; fits ${p.moods.join('/')})`).join('; ')
   return [
     'You are the art director for High Energy Events party flyers. Pitch exactly 3 DIFFERENT flyer concepts for the event below.',
@@ -220,6 +251,9 @@ export function conceptPrompt(facts, { tags, avoid }) {
     '',
     `Event facts (context only): title "${F.title}"; ${F.dateLong}${F.time ? ', ' + F.time : ''}; venue ${F.venue}${F.lineup.length ? '; entertainers ' + F.lineup.join(', ') : ''}${F.dress ? '; dress code ' + F.dress : ''}.`,
     `Mood tags (steer the look, never printed): ${tags.join(', ')}.`,
+    `Theme kits this event matches (vector props + textures we draw): ${kits.map(k => `${k} (${KITS[k].label})`).join(', ')}. Every concept MUST list in "kits" the theme kits it leans on (at least one of: ${kits.filter(k => k !== 'party').join(', ') || 'party'}); the party kit (crowd, DJ booth, disco ball, mic, bursts) is always added.`,
+    c.vs ? `This is a face-off title: side 1 = ${c.sides[0]} world, side 2 = ${c.sides[1]} world. Make the two sides clearly contrast (e.g. glam satin + lipstick vs loud tacky knit + pompoms).` : '',
+    'Each of the 3 pitches needs a DIFFERENT theme angle (a hook for THIS event, e.g. "Ballot Box: pick your side", "Knit vs Satin showdown", "Ugly Sweater Dance-Off"), and the template must fit the angle. It has to read as a fun party flyer at thumbnail size.',
     '',
     `Templates: ${Object.entries(TEMPLATES).map(([k, d]) => `${k} = ${d}`).join('; ')}.`,
     `Title effects: ${Object.entries(TITLE_EFFECTS).map(([k, d]) => `${k} = ${d}`).join('; ')}. The admin's favourite is "house".`,
@@ -228,10 +262,10 @@ export function conceptPrompt(facts, { tags, avoid }) {
     `Approved calls to action (pick one or write a <= 6 word dress-up / socialize line with no prices, numbers, offers or promises): ${CTAS.join(' | ')}.`,
     `Checklist items (ballot only): ${CHECKLIST.join(' | ')}.`,
     avoid.templates.length ? `Do NOT use these templates (used on the last flyers): ${avoid.templates.join(', ')}.` : '',
-    'Use 3 different templates and at least 2 different title effects. Make them eccentric, specific to this party, and not generic AI-looking.',
+    'Use 3 different templates and at least 2 different title effects (knit for sweaters, tinsel for Christmas, satin for sexy, house = the admin favourite gold-glitter mix). Specific to this party, playful, not generic AI-looking.',
     'bg.ai = true only if a calm, TEXTLESS background texture/illustration would help; bg.brief describes it in <= 25 words (no text, no people).',
     '',
-    'Reply with JSON only: {"concepts":[{"name":"<= 4 words","pitch":"one line","template":"...","effect":"...","fonts":"...","palette":"key or {a,b}","motif":"...","cta":"...","checklist":["..."],"bg":{"ai":false,"brief":""}}]}',
+    'Reply with JSON only: {"concepts":[{"name":"the angle, <= 6 words","pitch":"one line","kits":["..."],"template":"...","effect":"...","fonts":"...","palette":"key or {a,b}","motif":"...","cta":"...","checklist":["..."],"bg":{"ai":false,"brief":""}}]}',
   ].filter(l => l !== '').join('\n')
 }
 export function parseConcepts(text) {
@@ -246,10 +280,11 @@ export function parseConcepts(text) {
  */
 export async function pitchConcepts({ facts, idea = {}, avoid = { templates: [], names: [] }, callGrok = null, model, seed = Date.now(), timeoutMs = 25000 }) {
   const tags = moodTags(facts, idea)
+  const kits = detectKits(facts, idea)
   let got = [], error = null
   if (callGrok && timeoutMs >= 4000) {
     try {
-      const resp = await callGrok({ model, temperature: 0.9, max_tokens: 1400, messages: [{ role: 'user', content: conceptPrompt(facts, { tags, avoid }) }] }, { timeoutMs })
+      const resp = await callGrok({ model, temperature: 0.9, max_tokens: 1400, messages: [{ role: 'user', content: conceptPrompt(facts, { tags, avoid, kits }) }] }, { timeoutMs })
       got = parseConcepts(resp?.choices?.[0]?.message?.content)
     } catch (e) { error = `${e?.code || 'error'}: ${String(e?.message || e)}`.replace(/Bearer\s+\S+/g, 'Bearer ***').replace(/\bxai-[A-Za-z0-9]{8,}/g, 'xai-***').slice(0, 200) }
   }
@@ -257,7 +292,7 @@ export async function pitchConcepts({ facts, idea = {}, avoid = { templates: [],
   const seen = new Set()
   const concepts = []
   for (const raw of got) {
-    const c = validateConcept(raw, { facts, tags, seed: Math.floor(r() * 1e9) })
+    const c = validateConcept(raw, { facts, tags, kits, seed: Math.floor(r() * 1e9) })
     if (!c || avoid.templates.includes(c.template) || seen.has(c.template)) continue
     seen.add(c.template); concepts.push({ ...c, source: 'grok' })
     if (concepts.length === 3) break
@@ -266,7 +301,7 @@ export async function pitchConcepts({ facts, idea = {}, avoid = { templates: [],
   if (concepts.length < 3) {
     for (const c of localConcepts(facts, { idea, avoid: { templates: [...avoid.templates, ...seen], names: avoid.names }, seed: Math.floor(r() * 1e9), n: 3 - concepts.length })) concepts.push({ ...c, source: 'local' })
   }
-  return { concepts, source: fromGrok === 0 ? 'local' : fromGrok === concepts.length ? 'grok' : 'mixed', tags, ...(error ? { error } : {}) }
+  return { concepts, source: fromGrok === 0 ? 'local' : fromGrok === concepts.length ? 'grok' : 'mixed', tags, kits, ...(error ? { error } : {}) }
 }
 
 /** Prompt for a calm, TEXTLESS background (Grok Imagine /generations, no references). */
@@ -278,7 +313,7 @@ export function backgroundPrompt(concept) {
 }
 /** Strips a concept down to what the client may send back (the server re-validates it anyway). */
 export function publicConcept(c) {
-  const { name, pitch, template, effect, fonts, palette, palette_key, motif, cta, checklist, bg, seed, variant, source } = c
-  return { name, pitch, template, effect, fonts, palette, palette_key, motif, cta, checklist, bg, seed, variant, source,
-    labels: { template: TEMPLATES[template], effect: TITLE_EFFECTS[effect], palette: palette_key ? PALETTES[palette_key].label : 'custom' } }
+  const { name, pitch, template, effect, fonts, palette, palette_key, motif, cta, checklist, kits, bg, seed, variant, source } = c
+  return { name, pitch, template, effect, fonts, palette, palette_key, motif, cta, checklist, kits, bg, seed, variant, source,
+    labels: { template: TEMPLATES[template], effect: TITLE_EFFECTS[effect], palette: palette_key ? PALETTES[palette_key].label : 'custom', kits: (kits || []).filter(k => k !== 'party' && KITS[k]).map(k => KITS[k].label) } }
 }
