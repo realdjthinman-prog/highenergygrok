@@ -2,6 +2,7 @@
 // sees one short line. Also: the client-side "title, date and venue are filled in" check before publishing.
 import { parseErrorCode, SHARED_ERROR_COPY } from './errorCodes.js'
 
+const GROK_CODES = new Set(['grok_auth', 'grok_quota', 'grok_rate_limit', 'grok_unavailable'])
 const FILE_CODES = new Set(['type', 'size', 'duration', 'empty', 'none', 'heic', 'unreadable'])
 
 export const CREATE_ERROR_TEXT = {
@@ -17,6 +18,11 @@ export const CREATE_ERROR_TEXT = {
   he_pending_limit: SHARED_ERROR_COPY.he_pending_limit,
   publish_failed: 'Couldn’t publish. Try again.',
   upload_failed: 'Couldn’t upload the flyer. Try again.',
+  // the flyer reader (analyse-flyer) could not get an answer from xAI
+  grok_auth: 'Flyer reader key isn’t working — the site owner needs to update the xAI key.',
+  grok_quota: 'Flyer reader is out of xAI credits — top up at console.x.ai.',
+  grok_rate_limit: 'Too many flyer reads right now — try again in a minute.',
+  grok_unavailable: 'Flyer reader is temporarily down — try again shortly.',
 }
 
 // -> true when the browser says it has no connection
@@ -35,6 +41,8 @@ export function classifyCreateError(err, phase = 'read') {
   const code = typeof err?.code === 'string' ? err.code : ''
   if (err?.name === 'AbortError' || code === 'cancelled') return { kind: 'cancelled', text: '' }
   if (FILE_CODES.has(code)) return { kind: 'file', text: err.message } // the file checks already write plain messages
+  // Grok (xAI) refused or failed: checked early so a 502 body that mentions a key / network never reads as sign-in / offline
+  if (GROK_CODES.has(code)) return { kind: code, text: CREATE_ERROR_TEXT[code] }
   const gate = parseErrorCode(err)
   if (gate === 'he_cannot_create') return { kind: 'he_cannot_create', text: CREATE_ERROR_TEXT.he_cannot_create }
   if (gate === 'gate_unavailable') return { kind: 'gate_unavailable', text: CREATE_ERROR_TEXT.gate_unavailable }

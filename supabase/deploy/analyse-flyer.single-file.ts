@@ -1640,6 +1640,18 @@ async function cachedRoster(deps) {
   if (roster) rosterCache = { at: t, roster };
   return roster;
 }
+var QUOTA_WORDS = /credit|billing|quota|spending[ _-]?limit|insufficient[ _-]?(funds|balance)|payment|balance/i;
+function classifyGrokFailure(status, body = "") {
+  const quota = QUOTA_WORDS.test(body || "");
+  if (status === 402) return "grok_quota";
+  if (status === 401) return "grok_auth";
+  if (status === 403) return quota ? "grok_quota" : "grok_auth";
+  if (status === 429) return quota ? "grok_quota" : "grok_rate_limit";
+  return "grok_unavailable";
+}
+function redactForLog(text, max = 300) {
+  return String(text ?? "").replace(/Bearer\s+[^\s"',}]+/gi, "Bearer [redacted]").replace(/\b(xai|sk|xox[abp]?|ghp|gho)-[A-Za-z0-9_\-]{6,}/gi, "[redacted]").replace(/\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-.]+/g, "[redacted]").replace(/((?:api[_-]?key|token|secret|authorization)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, "$1[redacted]").replace(/\b[A-Za-z0-9_\-]{40,}\b/g, "[redacted]").slice(0, max);
+}
 function createHandler(deps) {
   return async (req) => {
     if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
@@ -1681,12 +1693,20 @@ function createHandler(deps) {
           signal: AbortSignal.timeout(imageUrls.length > 1 ? 12e4 : 9e4)
         });
         const text = await res.text();
-        if (!res.ok) return json({ error: `Grok API error ${res.status}: ${text.slice(0, 500)}` }, 502);
+        if (!res.ok) {
+          const code = classifyGrokFailure(res.status, text);
+          console.error(`analyse-flyer: Grok API ${res.status} -> ${code}: ${redactForLog(text)}`);
+          return json({ error: `Grok API error ${res.status}: ${redactForLog(text, 500)}`, code }, 502);
+        }
         const content = JSON.parse(text)?.choices?.[0]?.message?.content;
-        if (typeof content !== "string") return json({ error: "Grok returned no content" }, 502);
+        if (typeof content !== "string") {
+          console.error("analyse-flyer: Grok returned no content -> grok_unavailable");
+          return json({ error: "Grok returned no content", code: "grok_unavailable" }, 502);
+        }
         flyer = JSON.parse(content);
       } catch (e) {
-        return json({ error: `Flyer analysis failed: ${e.message}` }, 502);
+        console.error(`analyse-flyer: Grok call failed -> grok_unavailable: ${e?.name ?? ""}: ${redactForLog(e?.message ?? String(e))}`);
+        return json({ error: `Flyer analysis failed: ${redactForLog(e.message, 500)}`, code: "grok_unavailable" }, 502);
       }
       if (useCache && isCacheableAnalysis(flyer, normalizeModeration(flyer?.moderation).level)) {
         cachePutDone = cachePut(deps, { sha256, analysis: flyer, promptVersion: version, model, userId: jwtSub(bearerToken(req)) });

@@ -717,3 +717,55 @@ Deno.test("analyse-flyer cache: a hit is still gated and still recorded as a rea
   assert(calls.findIndex((c) => c.url.includes("he_may_analyse")) < calls.findIndex((c) => c.url.includes("he_flyer_cache_get")));
   assert(!calls.some((c) => c.url.includes("api.x.ai")));
 });
+
+// ---- Grok (xAI) failures: reason codes + redacted logs ----
+import { classifyGrokFailure, redactForLog } from "./handler.ts";
+
+Deno.test("analyse-flyer: Grok failures carry a reason code, log status + redacted body", async () => {
+  const cases: [number, string, string][] = [
+    [401, '{"error":"Incorrect API key provided"}', "grok_auth"],
+    [403, "forbidden", "grok_auth"],
+    [403, "Your team has run out of credits", "grok_quota"],
+    [402, "payment required", "grok_quota"],
+    [429, "monthly spending limit reached", "grok_quota"],
+    [429, "quota exceeded for billing", "grok_quota"],
+    [429, "Too Many Requests", "grok_rate_limit"],
+    [500, "internal", "grok_unavailable"],
+    [503, "unavailable", "grok_unavailable"],
+    [400, "bad request", "grok_unavailable"],
+  ];
+  for (const [status, body, code] of cases) {
+    const logged: string[] = [];
+    const orig = console.error;
+    console.error = (...a: unknown[]) => { logged.push(a.map(String).join(" ")); };
+    try {
+      const d = deps({ fetch: (() => Promise.resolve(new Response(body, { status }))) as unknown as typeof fetch });
+      const r = await createHandler(d)(post({ imageBase64: "A" }));
+      assertEquals(r.status, 502);
+      const out = await r.json();
+      assertEquals(out.code, code, status + " " + body);
+      assert(logged.some((l) => l.includes("Grok API " + status) && l.includes(code)), "logged: " + logged.join("|"));
+    } finally { console.error = orig; }
+  }
+  // network error / timeout
+  const d = deps({ fetch: (() => Promise.reject(new TypeError("error sending request"))) as unknown as typeof fetch });
+  const r = await createHandler(d)(post({ imageBase64: "A" }));
+  assertEquals(r.status, 502);
+  assertEquals((await r.json()).code, "grok_unavailable");
+  // pure mapping
+  assertEquals(classifyGrokFailure(401), "grok_auth");
+});
+
+Deno.test("analyse-flyer: logs never contain key-like strings and are cut to ~300 chars", () => {
+  const fake = "xai-" + "A1b2C3d4E5f6G7h8";
+  const jwt = "eyJ" + "abcdefghijklmnop" + ".payload.sig";
+  const long = "Z".repeat(60);
+  const out = redactForLog("Incorrect API key " + fake + " Authorization: Bearer abc.def " + jwt + " " + long + " api_key=shortsecret");
+  assert(!out.includes(fake));
+  assert(!out.includes(jwt));
+  assert(!out.includes(long));
+  assert(!out.includes("shortsecret"));
+  assert(!out.includes("abc.def"));
+  assertEquals(redactForLog("word ".repeat(200)).length, 300);
+  assertEquals(redactForLog("plain message"), "plain message");
+});
