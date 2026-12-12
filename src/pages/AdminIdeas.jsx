@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft } from '../lib/eventIdeasApi'
-import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, sourceCredits, paletteGroups, paletteTitle, recentDirections, rememberDirection, directionLine, publishErrorText, publishState } from '../lib/eventIdeas'
+import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft, pitchIdeaConcepts } from '../lib/eventIdeasApi'
+import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, sourceCredits, paletteGroups, paletteTitle, recentDirections, rememberDirection, directionLine, publishErrorText, publishState, conceptForm, conceptVenue, conceptFacts, conceptMissing, recentConcepts, rememberConcept, conceptSourceNote } from '../lib/eventIdeas'
 import { styleOptions, defaultStyle, FLYER_FORMATS, FLYER_TEXT_MODES, DEFAULT_TEXT_MODE } from '../lib/ideaFlyerStyles'
 import { flyerSrc } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
@@ -126,7 +126,7 @@ function IdeaCard({ idea, onChanged, options, needOptions, addOption, startEditi
         </div>
       )}
       {idea.published_event_id && <DraftedLink />}
-      <IdeaFlyer idea={idea} />
+      <IdeaFlyer idea={idea} options={options} needOptions={needOptions} addOption={addOption} />
       {editing ? <EditIdea idea={idea} options={options} addOption={addOption} onDone={(changed) => { setEditing(false); if (changed) onChanged() }} />
         : (
           <div className="mt-3 flex gap-2">
@@ -154,7 +154,9 @@ function IdeaCard({ idea, onChanged, options, needOptions, addOption, startEditi
 
 // "Generate flyer": style picker, shape + text mode, preview, Regenerate, loading and error-with-retry. Until the flyer SQL is applied
 // the result is not saved on the idea (saved: false), so it lives in this component's state for the session.
-function IdeaFlyer({ idea }) {
+function IdeaFlyer({ idea, options, needOptions = () => {}, addOption = () => {} }) {
+  const [mode, setMode] = useState('concept')   // 'concept' (round 7: typed facts -> 3 pitched concepts -> vector flyer) | 'classic' (AI art modes)
+  const [lastConcept, setLastConcept] = useState(null)
   const saved = (idea.flyers || []).filter(f => f?.url)
   const [open, setOpen] = useState(!!idea.flyer_url)
   const [style, setStyle] = useState(() => defaultStyle(idea))
@@ -177,7 +179,7 @@ function IdeaFlyer({ idea }) {
   const current = shown || history[0]?.url || idea.flyer_url || ''
   const cur = history.find(h => h.url === current)
   const opts = styleOptions(idea)
-  const ratio = { portrait: '3 / 4', story: '9 / 16', square: '1 / 1' }
+  const ratio = { portrait: mode === 'concept' ? '4 / 5' : '3 / 4', story: '9 / 16', square: '1 / 1' }
   async function run() {
     setBusy(true); setError('')
     try {
@@ -200,6 +202,14 @@ function IdeaFlyer({ idea }) {
         <p className="text-[11px] uppercase tracking-wide text-gray-500">Proposed flyer</p>
         {!current && !busy && <button type="button" onClick={() => setOpen(false)} className="text-[12px] text-gray-400" aria-label="Close flyer panel">Close</button>}
       </div>
+      <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Flyer maker" data-testid="idea-flyer-mode">
+        {[['concept', 'Concept flyer (new)'], ['classic', 'AI art (classic)']].map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={mode === k} disabled={busy} onClick={() => setMode(k)} className={seg(mode === k)} data-testid={`idea-flyer-mode-${k}`}>{l}</button>)}
+      </div>
+      {mode === 'concept' && (
+        <ConceptFlyer idea={idea} options={options} needOptions={needOptions} addOption={addOption} format={format} setFormat={setFormat} busy={busy} setBusy={setBusy}
+          onMade={(r) => { setMade(m => [{ url: r.url, style: r.style, format: r.format, text: r.text, width: r.width, height: r.height, saved: r.saved, local: true }, ...m]); setShown(r.url); setLastConcept(r) }} />
+      )}
+      {mode === 'classic' && <>
       <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="radiogroup" aria-label="Flyer style" data-testid="idea-flyer-styles">
         {opts.map(o => (
           <button key={o.value} type="button" role="radio" aria-checked={style === o.value} onClick={() => setStyle(o.value)} disabled={busy}
@@ -228,6 +238,7 @@ function IdeaFlyer({ idea }) {
       </button>
       <input type="text" value={note} onChange={e => setNote(e.target.value.slice(0, 140))} disabled={busy} maxLength={140} aria-label="Optional tweak for the next flyer"
         placeholder={current ? 'Tweak (optional): darker background' : 'Note (optional): plain background'} className={input} data-testid="idea-flyer-note" />
+      </>}
       {busy ? (
         <div className="relative mx-auto w-full max-w-[320px] animate-pulse overflow-hidden rounded-md bg-raised" style={{ aspectRatio: ratio[format] }} role="status" data-testid="idea-flyer-loading">
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
@@ -241,7 +252,13 @@ function IdeaFlyer({ idea }) {
           <img src={current} alt={`Proposed flyer for ${idea.title}`} className="w-full rounded-md bg-raised object-contain" style={{ aspectRatio: cur?.width && cur?.height ? `${cur.width} / ${cur.height}` : ratio[cur?.format || format] }} />
         </a>
       ) : null}
-      {current && !busy && lastRefs && refsNote(lastRefs) && <p className="text-[11px] text-gray-500" data-testid="idea-flyer-refs">{refsNote(lastRefs)}</p>}
+      {current && !busy && mode === 'concept' && lastConcept?.url === current && (
+        <div className="space-y-1 text-[12px] text-gray-300" data-testid="idea-concept-result">
+          <p className="font-semibold">{lastConcept.concept?.name} · {lastConcept.concept?.labels?.effect}{lastConcept.bg?.mode === 'ai' ? ` · AI art${lastConcept.concept?.labels?.medium ? ` (${lastConcept.concept.labels.medium})` : ''}` : ' · vector background'}</p>
+          <p className="flex flex-wrap gap-x-3 gap-y-1">Other sizes: {Object.entries(lastConcept.variants || {}).filter(([k]) => k !== lastConcept.format).map(([k, v]) => <a key={k} href={v.url} target="_blank" rel="noreferrer" className="underline" data-testid={`idea-concept-variant-${k}`}>{k === 'story' ? 'Story 9:16' : k === 'square' ? 'Square 1:1' : 'Portrait 4:5'}</a>)}</p>
+        </div>
+      )}
+      {current && !busy && mode === 'classic' && lastRefs && refsNote(lastRefs) && <p className="text-[11px] text-gray-500" data-testid="idea-flyer-refs">{refsNote(lastRefs)}</p>}
       {current && !busy && current === made[0]?.url && directionLine(lastDirection, lastDetails) && <p className="text-[12px] font-semibold text-gray-300" data-testid="idea-flyer-direction">{directionLine(lastDirection, lastDetails)}</p>}
       {current && !busy && current === made[0]?.url && paletteGroups(lastPalette).length > 0 && (
         <div data-testid="idea-flyer-palette" className="space-y-1"><p className="text-[11px] text-gray-500">{paletteTitle(lastPalette)}</p>
@@ -284,12 +301,108 @@ function IdeaFlyer({ idea }) {
             <DownloadIcon width="16" height="16" /> Open
           </a>
         )}
-        <button type="button" onClick={run} disabled={busy} className="flex min-h-[44px] flex-[1.6] items-center justify-center gap-1.5 rounded-control bg-brand text-sm font-bold text-brand-fg disabled:opacity-60" data-testid="idea-flyer-go">
+        {mode === 'classic' && <button type="button" onClick={run} disabled={busy} className="flex min-h-[44px] flex-[1.6] items-center justify-center gap-1.5 rounded-control bg-brand text-sm font-bold text-brand-fg disabled:opacity-60" data-testid="idea-flyer-go">
           {current ? <RefreshIcon width="16" height="16" /> : <SparkleIcon width="16" height="16" />}
           {busy ? 'Generating…' : current ? 'Regenerate flyer' : 'Generate flyer'}
-        </button>
+        </button>}
       </div>
       {!busy && <PublishDraft idea={idea} flyerUrl={current} saved={cur?.local ? cur.saved !== false : true} />}
+    </div>
+  )
+}
+
+// Concept flyer (round 7): the admin types / checks the facts (only these are printed, plus one short dress-up CTA), Grok pitches 3
+// concepts (template + palette + title effect, with small previews), the admin picks one and the server renders it in all 3 sizes.
+function ConceptFlyer({ idea, options, needOptions, addOption, format, setFormat, busy, setBusy, onMade }) {
+  const [form, setForm] = useState(() => conceptForm(idea))
+  const [art, setArt] = useState(true)
+  const [pitch, setPitch] = useState(null)      // { concepts, source }
+  const [picked, setPicked] = useState(null)
+  const [pitching, setPitching] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { needOptions() }, [])
+  const set = (k, v) => { setForm(f => ({ ...f, [k]: v })); setPitch(null); setPicked(null) }
+  const venue = conceptVenue(form, options, idea)
+  const missing = conceptMissing(form, venue)
+  const hasAddress = !!(venue.address || venue.city)
+  async function doPitch() {
+    setPitching(true); setError(''); setPicked(null)
+    try { const r = await pitchIdeaConcepts({ id: idea.id, facts: conceptFacts(form, venue), avoid: recentConcepts(idea.id), art }); setPitch(r); setPicked(r.concepts?.[0]?.name ? 0 : null) } catch (e) { setError(flyerErrorText(e)) } finally { setPitching(false) }
+  }
+  async function make() {
+    const c = pitch?.concepts?.[picked]; if (!c) return
+    setBusy(true); setError('')
+    try {
+      const { preview, labels, source, ...concept } = c
+      const r = await generateIdeaFlyer({ id: idea.id, text: 'concept', facts: conceptFacts(form, venue), concept, format, art })
+      rememberConcept(idea.id, r.concept || c); onMade(r)
+    } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
+  }
+  const sw = (on) => `relative h-5 w-9 rounded-full ${on ? 'bg-primary' : 'bg-gray-600'}`
+  const knob = (on) => `absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? 'left-[18px]' : 'left-0.5'}`
+  const seg = (on) => `min-h-[36px] flex-1 rounded-full px-2 text-[13px] font-semibold ${on ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`
+  return (
+    <div className="space-y-2" data-testid="idea-concept">
+      <p className="text-[12px] text-gray-400">Only these details are printed (plus one short dress-up line). Genres, season and vibe only steer the look.</p>
+      <input value={form.title} onChange={e => set('title', e.target.value.slice(0, 80))} placeholder="Title" aria-label="Flyer title" className={input} disabled={busy} />
+      <div className="grid grid-cols-3 gap-2">
+        <input type="date" value={form.date} onChange={e => set('date', e.target.value)} aria-label="Date" className={`${input} col-span-3`} disabled={busy} />
+        <label className="col-span-3 grid grid-cols-2 gap-2 text-[11px] text-gray-500">
+          <span>Starts<input type="time" value={form.start_time} onChange={e => set('start_time', e.target.value)} aria-label="Start time" className={input} disabled={busy} /></span>
+          <span>Ends (optional)<input type="time" value={form.end_time} onChange={e => set('end_time', e.target.value)} aria-label="End time" className={input} disabled={busy} /></span>
+        </label>
+      </div>
+      <VenuePicker value={form.venue_id} onChange={v => set('venue_id', v)} options={options} addOption={addOption} current={idea.venue_id ? { id: idea.venue_id, name: idea.venue } : null} />
+      <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Venue on the flyer" data-testid="idea-concept-venue-mode">
+        <button type="button" role="radio" aria-checked={form.venue_mode !== 'full'} onClick={() => set('venue_mode', 'name')} className={seg(form.venue_mode !== 'full')} disabled={busy}>Venue name</button>
+        <button type="button" role="radio" aria-checked={form.venue_mode === 'full'} onClick={() => set('venue_mode', 'full')} className={`${seg(form.venue_mode === 'full')} disabled:opacity-40`} disabled={busy || !hasAddress} title={hasAddress ? '' : 'This venue has no address saved'}>Full address</button>
+      </div>
+      {form.venue_mode === 'full' && hasAddress && <p className="text-[11px] text-gray-500">{[venue.address, venue.city].filter(Boolean).join(', ')}</p>}
+      <PeoplePicker value={form.lineup} onChange={v => set('lineup', v)} options={options} addOption={addOption} />
+      <div className="grid grid-cols-2 gap-2">
+        <input value={form.tickets} onChange={e => set('tickets', e.target.value.slice(0, 40))} placeholder="Tickets (optional)" aria-label="Tickets (optional)" className={input} disabled={busy} />
+        <input value={form.dress_code} onChange={e => set('dress_code', e.target.value.slice(0, 40))} placeholder="Dress code (optional)" aria-label="Dress code (optional)" className={input} disabled={busy} />
+      </div>
+      <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Flyer shape">
+        {[['portrait', 'Portrait'], ['story', 'Story'], ['square', 'Square']].map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={format === k} disabled={busy} onClick={() => setFormat(k)} className={seg(format === k)}>{l}</button>)}
+      </div>
+      <button type="button" role="switch" aria-checked={art} disabled={busy} onClick={() => setArt(v => !v)} data-testid="idea-concept-art"
+        className="flex min-h-[40px] w-full items-center justify-between rounded-full bg-raised px-3 text-[13px] font-semibold text-gray-200 disabled:opacity-60">
+        <span>AI art in the concept's medium <span className="font-normal text-gray-500">(photo, film, paint, 3D … textless; our type on top)</span></span>
+        <span className={sw(art)} aria-hidden="true"><span className={knob(art)} /></span>
+      </button>
+      <button type="button" onClick={doPitch} disabled={busy || pitching || missing.length > 0} className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-control bg-primary/20 text-sm font-bold text-primary ring-1 ring-primary/40 disabled:opacity-50" data-testid="idea-concept-pitch">
+        <SparkleIcon width="16" height="16" /> {pitching ? 'Pitching concepts…' : pitch ? 'Pitch 3 new concepts' : 'Pitch 3 concepts'}
+      </button>
+      {missing.length > 0 && <p className="text-[11px] text-gray-500">Add {missing.join(', ')} first.</p>}
+      {pitch?.concepts?.length > 0 && (
+        <div className="space-y-2" role="radiogroup" aria-label="Concepts" data-testid="idea-concept-cards">
+          {conceptSourceNote(pitch.source) && <p className="text-[11px] text-gray-500">{conceptSourceNote(pitch.source)}</p>}
+          {pitch.concepts.map((c, i) => (
+            <button key={`${c.template}-${i}`} type="button" role="radio" aria-checked={picked === i} disabled={busy} onClick={() => setPicked(i)}
+              className={`flex w-full items-start gap-3 rounded-control p-2 text-left ring-2 ${picked === i ? 'bg-primary/10 ring-primary' : 'bg-raised ring-transparent'}`} data-testid="idea-concept-card">
+              {c.preview ? <img src={c.preview} alt="" className="w-20 shrink-0 rounded" style={{ aspectRatio: '4 / 5' }} /> : <span className="w-20 shrink-0 rounded bg-black/30" style={{ aspectRatio: '4 / 5' }} />}
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-bold">{c.name}</span>
+                <span className="block text-[12px] text-gray-300">{c.pitch}</span>
+                <span className="mt-1 flex flex-wrap gap-1 text-[10px] text-gray-400"><span className="rounded-full bg-black/30 px-2 py-0.5">{c.template}</span><span className="rounded-full bg-black/30 px-2 py-0.5">{c.effect === 'house' ? 'house glitter mix' : c.effect}</span>{c.labels?.medium && <span className="rounded-full bg-black/30 px-2 py-0.5">{art && c.bg?.ai ? `AI art: ${c.labels.medium}` : c.labels.medium}</span>}{(c.labels?.kits || []).slice(0, 3).map(k => <span key={k} className="rounded-full bg-primary/15 px-2 py-0.5 text-primary">{k}</span>)}</span>
+                <span className="mt-1 flex gap-0.5" aria-hidden="true">{[...(c.palette?.a || []).slice(0, 5), ...(c.palette?.b || []).slice(0, 5)].map((h, j) => <span key={j} className="h-3 flex-1 rounded-sm" style={{ backgroundColor: h }} />)}</span>
+                <span className="mt-1 block text-[11px] italic text-gray-400">“{c.cta}”</span>
+              </span>
+            </button>
+          ))}
+          <button type="button" onClick={make} disabled={busy || picked == null} className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-control bg-brand text-sm font-bold text-brand-fg disabled:opacity-60" data-testid="idea-concept-go">
+            <SparkleIcon width="16" height="16" /> {busy ? 'Making the flyer…' : 'Make this flyer'}
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="flex items-start gap-2 rounded-control bg-red-500/10 p-2 text-[13px] text-red-300" role="alert" data-testid="idea-concept-error">
+          <WarnIcon width="16" height="16" className="mt-0.5 shrink-0" />
+          <span className="flex-1">{error}</span>
+          <button type="button" onClick={pitch && picked != null ? make : doPitch} className="shrink-0 font-semibold text-foreground underline">Retry</button>
+        </div>
+      )}
     </div>
   )
 }
