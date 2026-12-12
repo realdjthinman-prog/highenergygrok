@@ -9,7 +9,7 @@
 --
 --   event_ideas.concept_history  jsonb  newest first, max 10: { template, name, effect, palette, at, by }
 --   admin_idea_concept_history(p_id)            -> jsonb array (newest first)
---   admin_note_idea_concept(p_id, p_entry)      -> jsonb array after adding p_entry (only the 4 known keys, clipped)
+--   admin_note_idea_concept(p_id, p_entry)      -> jsonb array after adding p_entry (only the 5 known keys, clipped)
 
 alter table public.event_ideas add column if not exists concept_history jsonb not null default '[]'::jsonb;
 
@@ -31,7 +31,7 @@ begin
   if jsonb_typeof(e) <> 'object' then raise exception 'validation: entry must be an object'; end if;
   if coalesce(e->>'template', '') !~ '^[a-z]{2,20}$' then raise exception 'validation: template is required'; end if;
   entry := jsonb_strip_nulls(jsonb_build_object('template', e->>'template', 'name', left(e->>'name', 40), 'effect', left(e->>'effect', 20),
-             'palette', left(e->>'palette', 20), 'at', now(), 'by', auth.uid()));
+             'palette', left(e->>'palette', 20), 'medium', left(e->>'medium', 20), 'at', now(), 'by', auth.uid()));
   update public.event_ideas i set
     concept_history = (select coalesce(jsonb_agg(x order by o), '[]'::jsonb) from (
                          select x, o from jsonb_array_elements(jsonb_build_array(entry) || coalesce(i.concept_history, '[]'::jsonb)) with ordinality t(x, o)

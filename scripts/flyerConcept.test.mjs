@@ -1,8 +1,9 @@
-// Concept flyers (rounds 7-8): templates, title effects, theme kits, proof checks, concept pitching, the concepts / flyer(text: 'concept') actions, UI helpers.
+// Concept flyers (rounds 7-9): templates, title effects, theme kits, proof checks, concept pitching, the concepts / flyer(text: 'concept') actions, UI helpers.
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
-import { buildSvg, renderConcept, TEMPLATES, TITLE_EFFECTS, FONT_SETS, SIZES, splitTitle, isFaceoff, factText, schemeRoles, cr } from '../api/_lib/flyerTemplates.js'
-import { normalizeFacts, validateCta, CTAS, CHECKLIST, tokenCheck, proofCheck, pitchConcepts, localConcepts, validateConcept, avoidFrom, moodTags, PALETTES, parseConcepts, fitsTitle, backgroundPrompt } from '../api/_lib/flyerConcept.js'
+import { placeholderArt, buildSvg, renderConcept, TEMPLATES, TITLE_EFFECTS, FONT_SETS, SIZES, splitTitle, isFaceoff, factText, schemeRoles, cr } from '../api/_lib/flyerTemplates.js'
+import { normalizeFacts, validateCta, CTAS, CHECKLIST, tokenCheck, proofCheck, pitchConcepts, localConcepts, validateConcept, avoidFrom, moodTags, PALETTES, parseConcepts, fitsTitle, backgroundPrompt, artPrompt, pickMedium, conceptPrompt, publicConcept } from '../api/_lib/flyerConcept.js'
+import { MEDIUMS } from '../api/_lib/flyerArt.js'
 import { font, FONT_FILES } from '../api/_lib/flyerOverlay.js'
 import { detectKits, KITS, PROPS } from '../api/_lib/flyerThemes.js'
 import handler from '../api/admin/ideas.js'
@@ -268,4 +269,57 @@ rememberConcept(IDEA, { template: 'ballot', name: 'A' }, ls); rememberConcept(ID
 assert.deepEqual(recentConcepts(IDEA, ls).map(c => c.template), ['versus', 'riso'])
 assert.deepEqual(recentConcepts(u(2), ls), [])
 assert.match(conceptSourceNote('local'), /built-in/); assert.equal(conceptSourceNote('grok'), '')
+
+// ---- round 9: art mediums (hybrid: Grok Imagine art in a medium + our exact type layer on top)
+{
+  const amap = { ...base, title: 'Amapiano Sundown', date: '2027-03-13', start_time: '20:00', end_time: '01:00', venue: { name: 'The Loft', address: '', city: 'Detroit, MI' }, lineup: ['DJ Thinman'] }
+  for (const f of [base, amap]) for (let s = 0; s < 15; s++) {
+    const cs = localConcepts(f, { seed: s })
+    assert.equal(new Set(cs.map(c => c.medium)).size, cs.length, 'the 3 pitches use 3 different mediums')
+    for (const c of cs) { assert.ok(MEDIUMS[c.medium]); assert.ok(MEDIUMS[c.medium].effects.includes(c.effect), `effect ${c.effect} suits ${c.medium}`); assert.equal(c.bg.ai, true, 'every concept asks for art') }
+  }
+  const avoidM = localConcepts(base, { seed: 2, avoid: { templates: [], names: [], mediums: ['photo', 'tablescape'] } })
+  assert.ok(avoidM.every(c => !['photo', 'tablescape'].includes(c.medium)), 'the last 2 mediums are avoided')
+  let v = validateConcept({ template: 'magazine', kits: ['sexy'], medium: 'cartoon', effect: 'stamp' }, { facts: base, seed: 3 })
+  assert.ok(MEDIUMS[v.medium], 'unknown medium -> a real one'); assert.ok(MEDIUMS[v.medium].effects.includes(v.effect))
+  v = validateConcept({ template: 'magazine', kits: ['sexy'], medium: 'photo', effect: 'knit' }, { facts: base, seed: 3 })
+  assert.equal(v.medium, 'photo'); assert.notEqual(v.effect, 'knit', 'knit is nudged to an effect that sits on a photo')
+  assert.equal(validateConcept({ template: 'ticket', kits: ['sexy'], medium: 'neon', bg: { ai: false } }, { facts: base }).bg.ai, false, 'a concept may opt out of art')
+  assert.equal(pickMedium('riso', ['afro', 'party'], [], () => 0), 'riso')
+  // the image prompt: medium look, theme scene (both face-off sides), calm zones, palette, textless, tasteful, not AI-looking
+  const c = validateConcept({ template: 'clothesline', kits: ['sexy', 'sweater'], medium: 'photo', art: { brief: 'two outfits on a line with signs and letters' } }, { facts: base, seed: 4 })
+  assert.ok(!/\b(signs?|letters?)\b/i.test(c.bg.brief), 'lettering words stripped from the art brief')
+  const ap = artPrompt(c, base)
+  assert.match(ap, /editorial photo shoot/i); assert.match(ap, /satin/); assert.match(ap, /knit sweaters/); assert.match(ap, /top quarter calm/)
+  assert.match(ap, /NO text, letters, numbers, logos/); assert.match(ap, /no nudity/); assert.match(ap, /Not AI-looking/); assert.match(ap, /#[0-9A-F]{6}/i)
+  assert.ok(!/cartoon|vector/i.test(ap)); assert.equal(backgroundPrompt(c, base), ap)
+  const ta = artPrompt(validateConcept({ template: 'editorial', kits: ['sweater'], medium: 'tablescape' }, { facts: base, seed: 4 }), base)
+  assert.match(ta, /party props/); assert.ok(!/silhouettes/.test(ta), 'still-life mediums get party props, not a dancing crowd')
+  assert.ok(!/sexy|nudity/i.test(artPrompt(localConcepts(amap, { seed: 1 })[0], amap)), 'no sexy notes for a non-sexy event')
+  const cp = conceptPrompt(base, { tags: [], avoid: { templates: [], names: [], mediums: ['neon'] } })
+  assert.match(cp, /DIFFERENT medium/); assert.match(cp, /No cartoon/); assert.match(cp, /Avoid these mediums.*neon/); assert.match(cp, /"medium":"\.\.\."/)
+  // Grok concepts with a repeated medium are given distinct ones
+  const gm = (cs) => async () => ({ choices: [{ message: { content: JSON.stringify({ concepts: cs }) } }] })
+  const pr = await pitchConcepts({ facts: base, callGrok: gm([{ template: 'magazine', kits: ['sexy'], medium: 'photo' }, { template: 'ballot', kits: ['sweater'], medium: 'photo' }, { template: 'ticket', kits: ['sexy'], medium: 'photo' }]), seed: 7 })
+  assert.equal(pr.source, 'grok'); assert.equal(new Set(pr.concepts.map(c => c.medium)).size, 3); assert.equal(pr.concepts[0].medium, 'photo')
+  // art frames: every template renders over art (the image, no vector theme world), proof passes in all 3 sizes
+  const art = await placeholderArt(c)
+  assert.match(art, /^data:image\/jpeg;base64,/)
+  for (const t of Object.keys(TEMPLATES)) for (const f of Object.keys(SIZES)) {
+    const cc = validateConcept({ template: t, kits: ['sexy', 'sweater'], medium: t === 'riso' ? 'riso' : 'film' }, { facts: base, seed: 6 })
+    const r = buildSvg(cc, base, f, { bgImage: art })
+    assert.ok(r.svg.includes('<image href="data:image/jpeg'), `${t} ${f} uses the art`); assert.ok(!r.svg.includes('url(#satinBlack)'), `${t} ${f}: no vector satin world over art`)
+    const p = proofCheck(r.items, base, cc, r.W, r.H); assert.ok(p.ok, `${t} ${f} art frame proof ${JSON.stringify({ fit: p.fit.slice(0, 2), con: p.contrast.slice(0, 2), tok: p.tokens.slice(0, 2) })}`)
+  }
+  // without art the same concept falls back to the round-8 vector template
+  assert.ok(!buildSvg(c, base, 'portrait').svg.includes('<image href="data:image/jpeg'))
+  // the flyer action sends the medium art prompt and notes the medium in the history
+  const png9 = await sharp({ create: { width: 96, height: 120, channels: 3, background: '#4a1030' } }).png().toBuffer()
+  const img9 = async (a) => { img9.last = a; return { buf: png9 } }
+  const r9 = await call('flyer', { id: IDEA, text: 'concept', facts: base, concept: publicConcept(c), format: 'portrait' }, { image: img9, history: [] })
+  assert.equal(r9.status, 200); assert.equal(r9.body.bg.mode, 'ai'); assert.equal(r9.body.bg.medium, 'photo'); assert.match(img9.last.prompt, /editorial photo shoot/i)
+  assert.equal(r9.calls.find(x => x.fn === 'admin_note_idea_concept').body.p_entry.medium, 'photo')
+  assert.equal(r9.body.concept.labels.medium, 'Editorial photo shoot')
+  assert.deepEqual(avoidFrom([{ template: 'ballot', medium: 'neon' }, { template: 'riso', medium: 'bogus' }, { template: 'ticket', medium: 'film' }], []).mediums, ['neon', 'film'])
+}
 console.log('flyerConcept tests ok', checked, 'layouts proofed')

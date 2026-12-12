@@ -5,8 +5,9 @@
 // proves every printed word traces to an input field or the approved CTA / labels before a flyer is stored.
 // Grok (text model) pitches concepts as JSON parameters for the templates (never free HTML); without a key, or if Grok fails or
 // returns junk, a local seeded concept engine picks from the same catalogues, so the feature always works.
-import { TEMPLATES, TITLE_EFFECTS, FONT_SETS, MOTIFS, LABELS, AI_BG_TEMPLATES, factText, schemeRoles, cr, hexRgb, rng, splitTitle, isFaceoff } from './flyerTemplates.js'
+import { TEMPLATES, TITLE_EFFECTS, FONT_SETS, MOTIFS, LABELS, ART_FRAMES, factText, schemeRoles, cr, hexRgb, rng, splitTitle, isFaceoff } from './flyerTemplates.js'
 import { KITS, detectKits, sideKit } from './flyerThemes.js'
+import { MEDIUMS, MEDIUM_FIT, KIT_MEDIUMS, KIT_SCENES, ART_ZONES, ANGLE_SCENES } from './flyerArt.js'
 
 // ---------- approved printed copy ----------
 export const CTAS = ['Pick a side. Dress the part.', 'Come dressed. Bring your crew.', 'Dress up. Link up.', 'Wear the fit. Bring the vibe.',
@@ -161,6 +162,24 @@ function palettesFor(tags, kits = []) {
   return hit.length ? hit : ['carnival', 'midnight', 'riso', 'sunset']
 }
 
+/** Medium scores for a template + kits (frame fit first, then the lead kit, then the other kits). */
+function mediumScores(template, kits) {
+  const sc = Object.fromEntries(Object.keys(MEDIUMS).map(m => [m, 0]))
+  ;(MEDIUM_FIT[template] || []).forEach((m, i) => { sc[m] += 3 - i * 0.6 })
+  kits.forEach((k, ki) => (KIT_MEDIUMS[k] || []).forEach((m, i) => { sc[m] += (ki === 0 ? 1.6 : k === 'party' ? 0.4 : 0.7) - i * 0.2 }))
+  return sc
+}
+/** Best medium not in `used` (r adds a little seeded jitter). */
+export function pickMedium(template, kits, used = [], r = Math.random) {
+  const sc = mediumScores(template, kits)
+  return Object.keys(sc).filter(m => !used.includes(m)).map(m => [m, sc[m] + r() * 0.9]).sort((a, b) => b[1] - a[1])[0]?.[0] || 'photo'
+}
+/** A title effect that sits well on the medium (kit preference first). */
+function effectFor(medium, effect, lead) {
+  const M = MEDIUMS[medium]; if (!M || M.effects.includes(effect)) return effect
+  return (KIT_EFFECTS[lead] || []).find(e => M.effects.includes(e)) || M.effects[0]
+}
+
 /** The split template needs something on both sides: a face-off or at least two words. */
 export const fitsTitle = (template, title) => template !== 'versus' || String(title || '').trim().split(/\s+/).length >= 2
 /** Fills defaults and clamps a concept (from Grok or local). Returns null when the template is unknown. */
@@ -174,7 +193,9 @@ export function validateConcept(raw, { facts, tags = [], seed = 1, kits = null, 
   if (theme.length && !asked.length) return null
   const useKits = [...new Set([...asked, ...theme])].concat('party')
   const template = raw.template
-  const effect = Object.hasOwn(TITLE_EFFECTS, raw.effect) ? raw.effect : 'house'
+  // art medium (round 9): every concept has one; the title effect is nudged to suit it (glitter / extrude over a photo ...)
+  const medium = Object.hasOwn(MEDIUMS, raw.medium) ? raw.medium : pickMedium(template, useKits, [], r)
+  const effect = effectFor(medium, Object.hasOwn(TITLE_EFFECTS, raw.effect) ? raw.effect : 'house', useKits[0])
   const fonts = Object.hasOwn(FONT_SETS, raw.fonts) ? raw.fonts : (MOOD_FONTS[tags.find(t => MOOD_FONTS[t])] || 'poster')
   let palette, paletteKey = null
   if (typeof raw.palette === 'string' && PALETTES[raw.palette]) { paletteKey = raw.palette; palette = { a: PALETTES[raw.palette].a, b: PALETTES[raw.palette].b } } else if (raw.palette && Array.isArray(raw.palette.a) && Array.isArray(raw.palette.b)) {
@@ -194,12 +215,12 @@ export function validateConcept(raw, { facts, tags = [], seed = 1, kits = null, 
   if (!cta) cta = pick(faceoff ? [CTAS[0], ...CTAS] : CTAS.slice(1), r)
   const checklist = (Array.isArray(raw.checklist) ? raw.checklist : []).filter(c => CHECKLIST.includes(c)).slice(0, 3)
   while (checklist.length < 3) { const c = pick(CHECKLIST, r); if (!checklist.includes(c)) checklist.push(c) }
-  const brief = clean(raw.bg?.brief, 220).replace(/\b(text|letters?|words?|typography|logo|title|font)s?\b/gi, '').trim()
+  const brief = clean(raw.art?.brief || raw.bg?.brief, 260).replace(/\b(text|letters?|words?|typography|logos?|titles?|fonts?|signs?|signage|captions?|writing|numbers?)\b/gi, '').replace(/\s+/g, ' ').trim()
   const actx = angleCtx(facts, useKits)
   return {
     name: clean(raw.name, 40) || ANGLES[template].name(actx), pitch: clean(raw.pitch, 160) || `${ANGLES[template].pitch}; ${TITLE_EFFECTS[effect].toLowerCase()} title`,
-    template, effect, fonts, palette, palette_key: paletteKey, motif, cta, checklist, kits: useKits,
-    bg: { ai: raw.bg?.ai === true && !!brief && AI_BG_TEMPLATES.includes(template), brief }, seed: Number.isInteger(raw.seed) ? raw.seed >>> 0 : Math.floor(r() * 1e6),
+    template, medium, effect, fonts, palette, palette_key: paletteKey, motif, cta, checklist, kits: useKits,
+    bg: { ai: raw.bg?.ai !== false && raw.art?.ai !== false && ART_FRAMES.includes(template), brief }, seed: Number.isInteger(raw.seed) ? raw.seed >>> 0 : Math.floor(r() * 1e6),
     variant: { tilt: Math.max(-2.4, Math.min(2.4, Number(raw.variant?.tilt ?? (r() * 4 - 2)) || 0)), flip: raw.variant?.flip === true || (raw.variant?.flip == null && r() < 0.5) },
   }
 }
@@ -207,7 +228,7 @@ export function validateConcept(raw, { facts, tags = [], seed = 1, kits = null, 
 /** Avoid lists from the server history (newest first) and/or the client's localStorage: never repeat the last 2 templates / concept names. */
 export function avoidFrom(history = [], client = []) {
   const h = [...(Array.isArray(history) ? history : []), ...(Array.isArray(client) ? client : [])].filter(e => e && typeof e === 'object')
-  return { templates: [...new Set(h.map(e => e.template).filter(t => Object.hasOwn(TEMPLATES, t)))].slice(0, 2), names: [...new Set(h.map(e => clean(e.name, 40)).filter(Boolean))].slice(0, 2) }
+  return { templates: [...new Set(h.map(e => e.template).filter(t => Object.hasOwn(TEMPLATES, t)))].slice(0, 2), names: [...new Set(h.map(e => clean(e.name, 40)).filter(Boolean))].slice(0, 2), mediums: [...new Set(h.map(e => e.medium).filter(m => Object.hasOwn(MEDIUMS, m)))].slice(0, 2) }
 }
 
 function angleCtx(facts, kits) {
@@ -229,25 +250,31 @@ export function localConcepts(facts, { idea = {}, avoid = { templates: [], names
   const effs = [...new Set([...KIT_EFFECTS[lead], ...(KIT_EFFECTS[c.sides[1]] || []), 'house', 'glitter', 'extrude'])]
   const pals = palettesFor(tags, kits)
   const fontsOrder = [...new Set([MOOD_FONTS[lead] || 'poster', MOOD_FONTS[tags.find(t => MOOD_FONTS[t])] || 'carnival', ...Object.keys(FONT_SETS)])]
-  const out = []
+  const out = [], usedM = [...(avoid.mediums || [])], usedE = []
   for (let i = 0; i < Math.min(n, ranked.length); i++) {
     const template = ranked[i]
-    const effect = template === 'riso' && effs[i] === 'satin' ? 'stamp' : effs[i % effs.length]
     const theme = kits.filter(k => k !== 'party')
     const rot = theme.length ? [...theme.slice(i % theme.length), ...theme.slice(0, i % theme.length)] : []
-    out.push(validateConcept({ template, effect, fonts: fontsOrder[i % fontsOrder.length], palette: pals[i % Math.min(2, pals.length)], kits: rot,
+    const medium = pickMedium(template, rot.length ? [...rot, 'party'] : kits, usedM, r); usedM.push(medium)
+    const pref = [...new Set([...(KIT_EFFECTS[rot[0] || lead] || []), ...effs])].filter(e => MEDIUMS[medium].effects.includes(e))
+    const effect = pref.find(e => !usedE.includes(e)) || pref[0] || MEDIUMS[medium].effects[0]; usedE.push(effect)
+    out.push(validateConcept({ template, medium, effect, fonts: fontsOrder[i % fontsOrder.length], palette: pals[i % Math.min(2, pals.length)], kits: rot,
       checklist: [...CHECKLIST].sort(() => r() - 0.5).slice(0, 3) }, { facts, tags, kits, seed: Math.floor(r() * 1e9) }))
   }
-  return out.filter(Boolean)
+  // the admin's favourite "house" title stays in the mix whenever a pitched medium can carry it
+  const got = out.filter(Boolean)
+  if (got.length > 1 && !got.some(c => c.effect === 'house')) { const h = got.slice(1).find(c => MEDIUMS[c.medium].effects.includes('house')); if (h) h.effect = 'house' }
+  return got
 }
 
 export function conceptPrompt(facts, { tags, avoid, kits = detectKits(facts) }) {
+  avoid = { templates: [], names: [], ...avoid }
   const F = factText(facts)
   const c = angleCtx(facts, kits)
   const pal = Object.entries(PALETTES).map(([k, p]) => `${k} (${p.label}; fits ${p.moods.join('/')})`).join('; ')
   return [
     'You are the art director for High Energy Events party flyers. Pitch exactly 3 DIFFERENT flyer concepts for the event below.',
-    'Each concept only CHOOSES parameters for our poster templates (we set all text ourselves in real fonts). Never write HTML or new copy.',
+    'Each concept only CHOOSES parameters for our poster frames and an art medium (we set all text ourselves in real fonts on top of the art). Never write HTML or new copy.',
     '',
     `Event facts (context only): title "${F.title}"; ${F.dateLong}${F.time ? ', ' + F.time : ''}; venue ${F.venue}${F.lineup.length ? '; entertainers ' + F.lineup.join(', ') : ''}${F.dress ? '; dress code ' + F.dress : ''}.`,
     `Mood tags (steer the look, never printed): ${tags.join(', ')}.`,
@@ -262,10 +289,14 @@ export function conceptPrompt(facts, { tags, avoid, kits = detectKits(facts) }) 
     `Approved calls to action (pick one or write a <= 6 word dress-up / socialize line with no prices, numbers, offers or promises): ${CTAS.join(' | ')}.`,
     `Checklist items (ballot only): ${CHECKLIST.join(' | ')}.`,
     avoid.templates.length ? `Do NOT use these templates (used on the last flyers): ${avoid.templates.join(', ')}.` : '',
+    avoid.mediums?.length ? `Avoid these mediums (used on the last flyers): ${avoid.mediums.join(', ')}.` : '',
     'Use 3 different templates and at least 2 different title effects (knit for sweaters, tinsel for Christmas, satin for sexy, house = the admin favourite gold-glitter mix). Specific to this party, playful, not generic AI-looking.',
-    'bg.ai = true only if a calm, TEXTLESS background texture/illustration would help; bg.brief describes it in <= 25 words (no text, no people).',
     '',
-    'Reply with JSON only: {"concepts":[{"name":"the angle, <= 6 words","pitch":"one line","kits":["..."],"template":"...","effect":"...","fonts":"...","palette":"key or {a,b}","motif":"...","cta":"...","checklist":["..."],"bg":{"ai":false,"brief":""}}]}',
+    `Art mediums (the background + hero art is generated by an image model in this medium; our type sits on top): ${Object.entries(MEDIUMS).map(([k, m]) => `${k} = ${m.label}`).join('; ')}.`,
+    'Each of the 3 concepts MUST use a DIFFERENT medium that suits its angle and frame. No cartoon or flat vector-illustration look: think real photo shoots, film stills, paint, 3D, collage, print.',
+    'art.brief = the scene for the image model in <= 40 words: real objects / outfits / setting from the theme kits (dress-up + socialising, sexy only when the event implies it, always tasteful), calm and uncluttered, NO text or lettering of any kind.',
+    '',
+    'Reply with JSON only: {"concepts":[{"name":"the angle, <= 6 words","pitch":"one line","kits":["..."],"template":"...","effect":"...","fonts":"...","palette":"key or {a,b}","motif":"...","cta":"...","checklist":["..."],"medium":"...","art":{"brief":"..."}}]}',
   ].filter(l => l !== '').join('\n')
 }
 export function parseConcepts(text) {
@@ -294,18 +325,41 @@ export async function pitchConcepts({ facts, idea = {}, avoid = { templates: [],
   for (const raw of got) {
     const c = validateConcept(raw, { facts, tags, kits, seed: Math.floor(r() * 1e9) })
     if (!c || avoid.templates.includes(c.template) || seen.has(c.template)) continue
+    const usedM = [...(avoid.mediums || []), ...concepts.map(x => x.medium)]
+    if (usedM.includes(c.medium)) { c.medium = pickMedium(c.template, c.kits, usedM, r); c.effect = effectFor(c.medium, c.effect, c.kits[0]) }
     seen.add(c.template); concepts.push({ ...c, source: 'grok' })
     if (concepts.length === 3) break
   }
   const fromGrok = concepts.length
   if (concepts.length < 3) {
-    for (const c of localConcepts(facts, { idea, avoid: { templates: [...avoid.templates, ...seen], names: avoid.names }, seed: Math.floor(r() * 1e9), n: 3 - concepts.length })) concepts.push({ ...c, source: 'local' })
+    for (const c of localConcepts(facts, { idea, avoid: { templates: [...avoid.templates, ...seen], names: avoid.names, mediums: [...(avoid.mediums || []), ...concepts.map(x => x.medium)] }, seed: Math.floor(r() * 1e9), n: 3 - concepts.length })) concepts.push({ ...c, source: 'local' })
   }
   return { concepts, source: fromGrok === 0 ? 'local' : fromGrok === concepts.length ? 'grok' : 'mixed', tags, kits, ...(error ? { error } : {}) }
 }
 
-/** Prompt for a calm, TEXTLESS background (Grok Imagine /generations, no references). */
-export function backgroundPrompt(concept) {
+/** Grok Imagine prompt for a concept's art (round 9): medium + scene (theme kits, face-off sides) + the frame's calm zones + palette.
+ * Always textless; the title and facts are set by us on top. */
+export function artPrompt(concept, facts = {}) {
+  const M = MEDIUMS[concept.medium] || MEDIUMS.photo
+  const A = schemeRoles(concept.palette.a), B = schemeRoles(concept.palette.b)
+  const kits = (concept.kits || ['party']).filter(k => KIT_SCENES[k])
+  const c = angleCtx(facts, concept.kits || ['party'])
+  const split = c.vs && ['versus', 'ballot', 'clothesline', 'polaroid', 'magazine'].includes(concept.template)
+  const party = M.still ? KIT_SCENES.partyStill : KIT_SCENES.party
+  const scene = split ? [`Left side: ${KIT_SCENES[c.sides[0]]}.`, `Right side: ${KIT_SCENES[c.sides[1]]}.`, `Around them: ${party}.`]
+    : [...kits.filter(k => k !== 'party').slice(0, 2).map(k => `${KIT_SCENES[k]}.`), `${party}.`]
+  return [`${M.look[0].toUpperCase()}${M.look.slice(1)}.`,
+    `Scene for a party flyer: ${concept.bg?.brief || ANGLE_SCENES[concept.template] || 'the party'}.`, ...scene,
+    `Composition: ${ART_ZONES[concept.template] || 'keep the top and bottom calm'}.`,
+    M.duotone ? 'Black and white only.' : `Colour grade toward ${[A.bg, A.accent, B.accent, B.bg].join(', ')}.`,
+    'Calm and clean: a few large subjects, no clutter. Fun, dressed-up and social, a party people want to be at.',
+    'Not AI-looking: real materials and light, natural imperfections, no plastic sheen, no over-smoothing, no fantasy glow. Only things from this party theme, no unrelated objects or places.',
+    concept.kits?.includes('sexy') ? 'Sexy but tasteful: no nudity, no explicit poses.' : '',
+    'ABSOLUTELY NO text, letters, numbers, logos, signs, labels, watermarks or writing anywhere in the image.'].filter(Boolean).join(' ')
+}
+/** Prompt for the Imagine background: the medium art prompt, or (legacy concepts without a medium) a calm textless texture. */
+export function backgroundPrompt(concept, facts = {}) {
+  if (MEDIUMS[concept.medium]) return artPrompt(concept, facts)
   const A = schemeRoles(concept.palette.a), B = schemeRoles(concept.palette.b)
   return [`Calm, simple background texture for a party poster: ${concept.bg.brief || 'soft abstract shapes'}.`,
     `Flat graphic print style, mostly empty, low detail, big quiet areas, subtle paper grain. Colours only: ${[A.bg, A.s1, A.accent, B.bg, B.accent].join(', ')}.`,
@@ -313,7 +367,7 @@ export function backgroundPrompt(concept) {
 }
 /** Strips a concept down to what the client may send back (the server re-validates it anyway). */
 export function publicConcept(c) {
-  const { name, pitch, template, effect, fonts, palette, palette_key, motif, cta, checklist, kits, bg, seed, variant, source } = c
-  return { name, pitch, template, effect, fonts, palette, palette_key, motif, cta, checklist, kits, bg, seed, variant, source,
-    labels: { template: TEMPLATES[template], effect: TITLE_EFFECTS[effect], palette: palette_key ? PALETTES[palette_key].label : 'custom', kits: (kits || []).filter(k => k !== 'party' && KITS[k]).map(k => KITS[k].label) } }
+  const { name, pitch, template, medium, effect, fonts, palette, palette_key, motif, cta, checklist, kits, bg, seed, variant, source } = c
+  return { name, pitch, template, medium, effect, fonts, palette, palette_key, motif, cta, checklist, kits, bg, seed, variant, source,
+    labels: { template: TEMPLATES[template], medium: MEDIUMS[medium]?.label || null, effect: TITLE_EFFECTS[effect], palette: palette_key ? PALETTES[palette_key].label : 'custom', kits: (kits || []).filter(k => k !== 'party' && KITS[k]).map(k => KITS[k].label) } }
 }

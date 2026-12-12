@@ -44,7 +44,7 @@ import { pickScheme, paletteLines, paletteDrift, publicScheme } from '../_lib/fl
 import { renderDetails, DETAIL_VARIANTS } from '../_lib/flyerDetails.js'
 import { renderOverlay, pickLayout } from '../_lib/flyerOverlay.js'
 import { findOpenImages, attribution } from '../_lib/openImages.js'
-import { renderConcept, SIZES } from '../_lib/flyerTemplates.js'
+import { renderConcept, SIZES, placeholderArt } from '../_lib/flyerTemplates.js'
 import { normalizeFacts, pitchConcepts, validateConcept, moodTags, avoidFrom, proofCheck, publicConcept, backgroundPrompt } from '../_lib/flyerConcept.js'
 import { r2Config, makeR2 } from '../_lib/r2.js'
 import { parseStyle, defaultStyle, FORMAT_RATIO, MAX_REF_IMAGES } from '../../src/lib/ideaFlyerStyles.js'
@@ -225,13 +225,15 @@ const actions = {
     const avoid = avoidFrom(history || [], Array.isArray(body?.avoid) ? body.avoid.slice(0, 4) : [])
     const r = await pitchConcepts({ facts: nf.facts, idea, avoid, callGrok: ctx.hasKey ? ctx.grok : null, model: ctx.model, seed: Math.floor(ctx.rand() * 1e9), timeoutMs: 30000 })
     const tPitch = ctx.now() - start
-    // small previews (vector only, nothing stored) so the admin picks from pictures, not descriptions
+    // small previews (nothing stored) so the admin picks from pictures, not descriptions: the art frame over a soft palette wash when the
+    // concept will get Imagine art (the real art is only made for the picked concept), else the vector template
+    const artOn = body?.art !== false && ctx.hasImageKey
     const concepts = await Promise.all(r.concepts.map(async (c) => {
       let preview = null
-      try { const out = await renderConcept(c, nf.facts, 'portrait', { quality: 70 }); preview = `data:image/jpeg;base64,${(await sharp(out.buf).resize({ width: 300 }).jpeg({ quality: 70 }).toBuffer()).toString('base64')}` } catch { /* card without a picture */ }
+      try { const out = await renderConcept(c, nf.facts, 'portrait', { quality: 70, bgImage: artOn && c.bg.ai ? await placeholderArt(c) : null }); preview = `data:image/jpeg;base64,${(await sharp(out.buf).resize({ width: 300 }).jpeg({ quality: 70 }).toBuffer()).toString('base64')}` } catch { /* card without a picture */ }
       return { ...publicConcept(c), preview }
     }))
-    ctx.log({ action: 'concepts', id, source: r.source, error: r.error || null, templates: concepts.map(c => c.template).join(','), avoided: avoid.templates.join(','), history: history ? 'server' : 'client', ms: ctx.now() - start })
+    ctx.log({ action: 'concepts', id, source: r.source, error: r.error || null, templates: concepts.map(c => c.template).join(','), mediums: concepts.map(c => c.medium).join(','), avoided: avoid.templates.join(','), history: history ? 'server' : 'client', ms: ctx.now() - start })
     return { id, concepts, source: r.source, tags: r.tags, history: history ? 'server' : 'client', avoided: avoid.templates, ...(r.error ? { grok_error: r.error.replace(/^\w+:\s*/, '').slice(0, 120) } : {}), timing: { pitch_ms: tPitch, total_ms: ctx.now() - start } }
   },
 
@@ -442,9 +444,9 @@ async function conceptFlyer(ctx, { user, rpc, q, start, deadline }) {
   const tBg0 = ctx.now()
   if (concept.bg.ai && q.art && ctx.hasImageKey && deadline - ctx.now() > 60000) {
     try {
-      const out = await ctx.image({ prompt: backgroundPrompt(concept), aspect_ratio: CONCEPT_ASPECT[q.format], model: ctx.imageModel, images: [], timeoutMs: Math.min(IMAGE_CAP_MS, 45000, deadline - ctx.now() - 40000) })
+      const out = await ctx.image({ prompt: backgroundPrompt(concept, facts), aspect_ratio: CONCEPT_ASPECT[q.format], model: ctx.imageModel, images: [], timeoutMs: Math.min(IMAGE_CAP_MS, 45000, deadline - ctx.now() - 40000) })
       const jpg = await sharp(out.buf, { failOn: 'none' }).resize({ width: 1080, height: 1920, fit: 'inside' }).jpeg({ quality: 82 }).toBuffer()
-      bgImage = `data:image/jpeg;base64,${jpg.toString('base64')}`; bg.mode = 'ai'; bg.model = ctx.imageModel
+      bgImage = `data:image/jpeg;base64,${jpg.toString('base64')}`; bg.mode = 'ai'; bg.model = ctx.imageModel; bg.medium = concept.medium || null
     } catch (e) { bg.error = String(e?.code || e?.message || e).replace(/Bearer\s+\S+/g, 'Bearer ***').slice(0, 80) }
   }
   const tBg = ctx.now() - tBg0
@@ -484,7 +486,7 @@ async function conceptFlyer(ctx, { user, rpc, q, start, deadline }) {
     if (!(e instanceof ApiError && e.code === 'missing_rpc')) ctx.log({ action: 'flyer', id: idea.id, save_error: String(e?.message || e).slice(0, 200) })
   }
   let history = 'client'
-  try { await rpc('admin_note_idea_concept', { p_id: idea.id, p_entry: { template: concept.template, name: concept.name, effect: concept.effect, palette: concept.palette_key || 'custom' } }); history = 'server' } catch (e) {
+  try { await rpc('admin_note_idea_concept', { p_id: idea.id, p_entry: { template: concept.template, name: concept.name, effect: concept.effect, palette: concept.palette_key || 'custom', medium: concept.medium || null } }); history = 'server' } catch (e) {
     if (!(e instanceof ApiError && (e.code === 'missing_rpc' || e.status === 404))) ctx.log({ action: 'flyer', id: idea.id, history_error: String(e?.message || e).slice(0, 120) })
   }
   const total = ctx.now() - start

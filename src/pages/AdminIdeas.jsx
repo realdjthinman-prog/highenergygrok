@@ -254,7 +254,7 @@ function IdeaFlyer({ idea, options, needOptions = () => {}, addOption = () => {}
       ) : null}
       {current && !busy && mode === 'concept' && lastConcept?.url === current && (
         <div className="space-y-1 text-[12px] text-gray-300" data-testid="idea-concept-result">
-          <p className="font-semibold">{lastConcept.concept?.name} · {lastConcept.concept?.labels?.effect}{lastConcept.bg?.mode === 'ai' ? ' · AI background' : ' · vector background'}</p>
+          <p className="font-semibold">{lastConcept.concept?.name} · {lastConcept.concept?.labels?.effect}{lastConcept.bg?.mode === 'ai' ? ` · AI art${lastConcept.concept?.labels?.medium ? ` (${lastConcept.concept.labels.medium})` : ''}` : ' · vector background'}</p>
           <p className="flex flex-wrap gap-x-3 gap-y-1">Other sizes: {Object.entries(lastConcept.variants || {}).filter(([k]) => k !== lastConcept.format).map(([k, v]) => <a key={k} href={v.url} target="_blank" rel="noreferrer" className="underline" data-testid={`idea-concept-variant-${k}`}>{k === 'story' ? 'Story 9:16' : k === 'square' ? 'Square 1:1' : 'Portrait 4:5'}</a>)}</p>
         </div>
       )}
@@ -327,7 +327,7 @@ function ConceptFlyer({ idea, options, needOptions, addOption, format, setFormat
   const hasAddress = !!(venue.address || venue.city)
   async function doPitch() {
     setPitching(true); setError(''); setPicked(null)
-    try { const r = await pitchIdeaConcepts({ id: idea.id, facts: conceptFacts(form, venue), avoid: recentConcepts(idea.id) }); setPitch(r); setPicked(r.concepts?.[0]?.name ? 0 : null) } catch (e) { setError(flyerErrorText(e)) } finally { setPitching(false) }
+    try { const r = await pitchIdeaConcepts({ id: idea.id, facts: conceptFacts(form, venue), avoid: recentConcepts(idea.id), art }); setPitch(r); setPicked(r.concepts?.[0]?.name ? 0 : null) } catch (e) { setError(flyerErrorText(e)) } finally { setPitching(false) }
   }
   async function make() {
     const c = pitch?.concepts?.[picked]; if (!c) return
@@ -368,7 +368,7 @@ function ConceptFlyer({ idea, options, needOptions, addOption, format, setFormat
       </div>
       <button type="button" role="switch" aria-checked={art} disabled={busy} onClick={() => setArt(v => !v)} data-testid="idea-concept-art"
         className="flex min-h-[40px] w-full items-center justify-between rounded-full bg-raised px-3 text-[13px] font-semibold text-gray-200 disabled:opacity-60">
-        <span>AI background art <span className="font-normal text-gray-500">(textless, when a concept asks)</span></span>
+        <span>AI art in the concept's medium <span className="font-normal text-gray-500">(photo, film, paint, 3D … textless; our type on top)</span></span>
         <span className={sw(art)} aria-hidden="true"><span className={knob(art)} /></span>
       </button>
       <button type="button" onClick={doPitch} disabled={busy || pitching || missing.length > 0} className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-control bg-primary/20 text-sm font-bold text-primary ring-1 ring-primary/40 disabled:opacity-50" data-testid="idea-concept-pitch">
@@ -385,7 +385,7 @@ function ConceptFlyer({ idea, options, needOptions, addOption, format, setFormat
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-bold">{c.name}</span>
                 <span className="block text-[12px] text-gray-300">{c.pitch}</span>
-                <span className="mt-1 flex flex-wrap gap-1 text-[10px] text-gray-400"><span className="rounded-full bg-black/30 px-2 py-0.5">{c.template}</span><span className="rounded-full bg-black/30 px-2 py-0.5">{c.effect === 'house' ? 'house glitter mix' : c.effect}</span>{c.bg?.ai && art && <span className="rounded-full bg-black/30 px-2 py-0.5">AI background</span>}{(c.labels?.kits || []).slice(0, 3).map(k => <span key={k} className="rounded-full bg-primary/15 px-2 py-0.5 text-primary">{k}</span>)}</span>
+                <span className="mt-1 flex flex-wrap gap-1 text-[10px] text-gray-400"><span className="rounded-full bg-black/30 px-2 py-0.5">{c.template}</span><span className="rounded-full bg-black/30 px-2 py-0.5">{c.effect === 'house' ? 'house glitter mix' : c.effect}</span>{c.labels?.medium && <span className="rounded-full bg-black/30 px-2 py-0.5">{art && c.bg?.ai ? `AI art: ${c.labels.medium}` : c.labels.medium}</span>}{(c.labels?.kits || []).slice(0, 3).map(k => <span key={k} className="rounded-full bg-primary/15 px-2 py-0.5 text-primary">{k}</span>)}</span>
                 <span className="mt-1 flex gap-0.5" aria-hidden="true">{[...(c.palette?.a || []).slice(0, 5), ...(c.palette?.b || []).slice(0, 5)].map((h, j) => <span key={j} className="h-3 flex-1 rounded-sm" style={{ backgroundColor: h }} />)}</span>
                 <span className="mt-1 block text-[11px] italic text-gray-400">“{c.cta}”</span>
               </span>

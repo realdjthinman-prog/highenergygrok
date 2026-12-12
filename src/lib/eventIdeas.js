@@ -193,7 +193,7 @@ export function recentConcepts(id, storage = (typeof localStorage !== 'undefined
 }
 export function rememberConcept(id, c, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
   if (!c || !/^[a-z]{2,20}$/.test(c.template || '')) return recentConcepts(id, storage)
-  const next = [{ template: c.template, name: String(c.name || '').slice(0, 40) }, ...recentConcepts(id, storage)].slice(0, 2)
+  const next = [{ template: c.template, name: String(c.name || '').slice(0, 40), ...(/^[a-z0-9]{2,20}$/.test(c.medium || '') ? { medium: c.medium } : {}) }, ...recentConcepts(id, storage)].slice(0, 2)
   try { storage?.setItem(conceptKey(id), JSON.stringify(next)) } catch { /* private mode: fine */ }
   return next
 }
