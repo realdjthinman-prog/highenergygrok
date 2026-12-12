@@ -5,7 +5,8 @@
 // Why paths and not SVG <text>: librsvg (sharp) only sees system fonts through fontconfig, which a serverless function does not
 // have. opentype.js turns each glyph into an SVG path, so the exact bundled font is used everywhere and sharp just rasterises paths.
 // Fonts (SIL Open Font License 1.1, license files next to them in ./fonts): Anton, Bebas Neue, Barlow Condensed, Archivo Black,
-// Abril Fatface, DM Serif Display, Kaushan Script (Google Fonts).
+// Abril Fatface, DM Serif Display (+ Italic), Kaushan Script, and for concept flyers (flyerTemplates.js) Space Mono, Alfa Slab One,
+// Bungee, Shrikhand, Pacifico, Bowlby One, Titan One, Lobster, Knewave, Staatliches, Rubik Mono One, Yeseva One, Righteous (Google Fonts).
 import { readFileSync } from 'node:fs'
 import opentype from 'opentype.js'
 import sharp from 'sharp'
@@ -14,6 +15,11 @@ export const FONT_FILES = {
   anton: 'Anton-Regular.ttf', bebas: 'BebasNeue-Regular.ttf', barlowBold: 'BarlowCondensed-Bold.ttf', barlowSemi: 'BarlowCondensed-SemiBold.ttf',
   barlowMed: 'BarlowCondensed-Medium.ttf', archivo: 'ArchivoBlack-Regular.ttf', abril: 'AbrilFatface-Regular.ttf', dmserif: 'DMSerifDisplay-Regular.ttf',
   kaushan: 'KaushanScript-Regular.ttf',
+  // concept flyers (round 7): display, script and mono faces, all SIL OFL 1.1 (licence files in ./fonts)
+  spaceMono: 'SpaceMono-Regular.ttf', spaceMonoBold: 'SpaceMono-Bold.ttf', alfaSlab: 'AlfaSlabOne-Regular.ttf', bungee: 'Bungee-Regular.ttf',
+  shrikhand: 'Shrikhand-Regular.ttf', pacifico: 'Pacifico-Regular.ttf', bowlby: 'BowlbyOne-Regular.ttf', titan: 'TitanOne-Regular.ttf',
+  lobster: 'Lobster-Regular.ttf', knewave: 'Knewave-Regular.ttf', staatliches: 'Staatliches-Regular.ttf', rubikMono: 'RubikMonoOne-Regular.ttf',
+  yeseva: 'YesevaOne-Regular.ttf', righteous: 'Righteous-Regular.ttf', dmserifItalic: 'DMSerifDisplay-Italic.ttf',
 }
 const fonts = new Map()
 export function font(name) {
@@ -21,7 +27,10 @@ export function font(name) {
     const file = FONT_FILES[name]
     if (!file) throw new Error(`unknown font ${name}`)
     const buf = readFileSync(new URL(`./fonts/${file}`, import.meta.url))
-    fonts.set(name, opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)))
+    const f = opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
+    // Some fonts (Space Mono) carry GSUB lookups opentype.js cannot apply; drop the substitutions (plain glyphs are what we want anyway).
+    try { f.stringToGlyphs('Ab 1·–') } catch { f.stringToGlyphs = (t) => Array.from(String(t)).map(ch => f.charToGlyph(ch)) }
+    fonts.set(name, f)
   }
   return fonts.get(name)
 }

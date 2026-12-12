@@ -13,6 +13,16 @@
 //           one proposed flyer (xAI image API -> R2). With references, their pictures are fetched server-side and sent to /v1/images/edits as style references;
 //           if that call is refused (HTTP 4xx) the same prompt goes to /v1/images/generations with the merged style notes instead (refs.mode 'text').
 //           Calling it again is "Regenerate": every result is kept in the idea's flyers history (last 12, admin_set_idea_flyer) and becomes the current flyer.
+//   POST /api/admin/ideas?action=concepts admin { id, facts: { title, date, start_time?, end_time?, venue: { name, address?, city? }, venue_mode?: 'name' | 'full',
+//                                                 lineup?: [names], tickets?, dress_code? }, avoid?: [{ template, name }] (client history fallback) }
+//        -> { id, concepts: [{ name, pitch, template, effect, fonts, palette, motif, cta, checklist, bg, seed, variant, source, labels, preview (small data URI) }] x3,
+//             source: 'grok' | 'local' | 'mixed', tags (mood words, never printed), history: 'server' | 'client', timing }
+//           Grok pitches ~3 concepts as template parameters (api/_lib/flyerConcept.js); without a key / on failure the local engine does.
+//   POST /api/admin/ideas?action=flyer with text: 'concept', facts, concept (one of the pitched concepts), format?, art?: false (no AI background)
+//        -> { id, url, key, width, height, format, text: 'concept', concept, variants: { portrait, story, square: { url, key, width, height } },
+//             layout: [items], checks: { proof, title, retried, retry_reason }, bg: { mode: 'ai' | 'vector', model?, error? }, timing, saved, idea? }
+//           Vector templates (api/_lib/flyerTemplates.js) with every letter from the facts; optional calm TEXTLESS Grok Imagine background;
+//           one spec renders all three sizes; never the same template as the idea's last 2 (concept history RPCs, SQL 20270101000000, or the client's list).
 //   POST /api/admin/ideas?action=publish admin { id, flyer_url?, force? }
 //        -> 200 { action: 'drafted' | 'already', event_id, hidden, idea? }   a HIDDEN event made through submit_flyer (admin_publish_event_idea)
 //        -> 409 { error: 'match', event_id, event }   an event that looks the same exists; resend with force: true for a separate draft
@@ -21,6 +31,7 @@
 // he_require_admin), so no service role key is needed here. Env (server only): XAI_API_KEY (or GROK_API_KEY), optional GROK_MODEL,
 // optional XAI_IMAGE_MODEL (default grok-imagine-image-2.0); the flyer action also needs the R2_* storage env (api/_lib/r2.js).
 // No secret is logged or returned.
+import sharp from 'sharp'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { computePatterns, localDate, LEAD_DAYS } from '../_lib/eventIdeas.js'
 import { generateSeeded, generateBatchWeb, normalizeSeed, horizonFor } from '../_lib/ideaSeed.js'
@@ -33,6 +44,8 @@ import { pickScheme, paletteLines, paletteDrift, publicScheme } from '../_lib/fl
 import { renderDetails, DETAIL_VARIANTS } from '../_lib/flyerDetails.js'
 import { renderOverlay, pickLayout } from '../_lib/flyerOverlay.js'
 import { findOpenImages, attribution } from '../_lib/openImages.js'
+import { renderConcept, SIZES } from '../_lib/flyerTemplates.js'
+import { normalizeFacts, pitchConcepts, validateConcept, moodTags, avoidFrom, proofCheck, publicConcept, backgroundPrompt } from '../_lib/flyerConcept.js'
 import { r2Config, makeR2 } from '../_lib/r2.js'
 import { parseStyle, defaultStyle, FORMAT_RATIO, MAX_REF_IMAGES } from '../../src/lib/ideaFlyerStyles.js'
 
@@ -109,13 +122,20 @@ export function parseFlyerBody(body) {
   const id = String(body.id || '').trim()
   if (!UUID.test(id)) throw new ApiError(400, 'validation', 'id must be an idea id')
   const text = body.text == null ? 'party' : String(body.text)
-  if (!['party', 'overlay', 'full', 'artwork'].includes(text)) throw new ApiError(400, 'validation', "text is 'party', 'overlay', 'full' or 'artwork'")
+  if (!['party', 'overlay', 'full', 'artwork', 'concept'].includes(text)) throw new ApiError(400, 'validation', "text is 'party', 'overlay', 'full', 'artwork' or 'concept'")
   const format = body.format == null ? 'portrait' : String(body.format)
   if (!Object.hasOwn(FORMAT_RATIO, format)) throw new ApiError(400, 'validation', 'format is portrait, story or square')
   let style = null
   if (body.style != null && body.style !== '') { style = parseStyle(body.style); if (!style) throw new ApiError(400, 'validation', 'unknown style') }
   const note = body.note == null ? '' : String(body.note).replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim()
   if (note.length > 140) throw new ApiError(400, 'validation', 'The tweak note is at most 140 characters')
+  if (text === 'concept') {
+    const { preview, labels, ...concept } = body.concept && typeof body.concept === 'object' ? body.concept : {}   // the card picture is not needed back
+    if (!concept.template || JSON.stringify(concept).length > 6000) throw new ApiError(400, 'validation', 'concept is one of the pitched concepts')
+    const nf = normalizeFacts(body.facts || {})
+    if (nf.errors.length) throw new ApiError(400, 'validation', nf.errors.join('; '))
+    return { id: id.toLowerCase(), text, format, facts: nf.facts, concept, art: body.art !== false }
+  }
   return { id: id.toLowerCase(), style, text, format, note, photos: body.photos === true, palette: body.palette === 'creative' ? 'creative' : 'auto',
     avoid: (Array.isArray(body.avoid) ? body.avoid : []).filter(k => typeof k === 'string' && directionKeys().includes(k)).slice(0, 4) }
 }
@@ -190,11 +210,37 @@ const actions = {
     return { ids, accepted: ids.length, topped_up: out.toppedUp, rejected: out.rejected.slice(0, 8).map(r => ({ title: r.title, problems: r.problems })) }
   },
 
+  async concepts(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const start = ctx.now()
+    const { rpc } = await requireAdmin(req, ctx)
+    const body = await readJson(req)
+    const id = String(body?.id || '').trim().toLowerCase()
+    if (!UUID.test(id)) throw new ApiError(400, 'validation', 'id must be an idea id')
+    const nf = normalizeFacts(body?.facts || {})
+    if (nf.errors.length) throw new ApiError(400, 'validation', nf.errors.join('; '))
+    const idea = await findIdea(rpc, id)
+    if (!idea) throw new ApiError(404, 'not_found', 'Idea not found')
+    const history = await conceptHistory(rpc, id)
+    const avoid = avoidFrom(history || [], Array.isArray(body?.avoid) ? body.avoid.slice(0, 4) : [])
+    const r = await pitchConcepts({ facts: nf.facts, idea, avoid, callGrok: ctx.hasKey ? ctx.grok : null, model: ctx.model, seed: Math.floor(ctx.rand() * 1e9), timeoutMs: 30000 })
+    const tPitch = ctx.now() - start
+    // small previews (vector only, nothing stored) so the admin picks from pictures, not descriptions
+    const concepts = await Promise.all(r.concepts.map(async (c) => {
+      let preview = null
+      try { const out = await renderConcept(c, nf.facts, 'portrait', { quality: 70 }); preview = `data:image/jpeg;base64,${(await sharp(out.buf).resize({ width: 300 }).jpeg({ quality: 70 }).toBuffer()).toString('base64')}` } catch { /* card without a picture */ }
+      return { ...publicConcept(c), preview }
+    }))
+    ctx.log({ action: 'concepts', id, source: r.source, error: r.error || null, templates: concepts.map(c => c.template).join(','), avoided: avoid.templates.join(','), history: history ? 'server' : 'client', ms: ctx.now() - start })
+    return { id, concepts, source: r.source, tags: r.tags, history: history ? 'server' : 'client', avoided: avoid.templates, ...(r.error ? { grok_error: r.error.replace(/^\w+:\s*/, '').slice(0, 120) } : {}), timing: { pitch_ms: tPitch, total_ms: ctx.now() - start } }
+  },
+
   async flyer(req, ctx) {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
     const start = ctx.now(), deadline = start + FLYER_BUDGET_MS
     const { user, rpc } = await requireAdmin(req, ctx)
     const q = parseFlyerBody(await readJson(req))
+    if (q.text === 'concept') return conceptFlyer(ctx, { user, rpc, q, start, deadline })
     if (!ctx.hasImageKey) throw new ApiError(503, 'not_configured', 'XAI_API_KEY is not set on the server')
     if (!ctx.r2) throw new ApiError(503, 'storage_not_configured', 'R2 storage is not configured on the server (R2_* env)')
     const idea = await findIdea(rpc, q.id)
@@ -371,6 +417,81 @@ export function parsePublishBody(body) {
   if (flyer && (!/^https:\/\/[A-Za-z0-9.-]+\//.test(flyer) || flyer.length > 600)) throw new ApiError(400, 'validation', 'flyer_url must be an https URL')
   if (body.force != null && typeof body.force !== 'boolean') throw new ApiError(400, 'validation', 'force is true or false')
   return { id: id.toLowerCase(), flyer_url: flyer, force: body.force === true }
+}
+
+// Concept history (SQL 20270101000000_idea_concept_history.sql). Before that SQL is applied the RPCs are missing and the client's own
+// list (localStorage, sent as avoid) is used instead, so merging the code first is safe.
+async function conceptHistory(rpc, id) {
+  try { const h = await rpc('admin_idea_concept_history', { p_id: id }); return Array.isArray(h) ? h : [] } catch (e) {
+    if (e instanceof ApiError && (e.code === 'missing_rpc' || e.status === 404)) return null
+    throw e
+  }
+}
+const CONCEPT_ASPECT = { portrait: '4:5', story: '9:16', square: '1:1' }
+
+// text: 'concept' flyer: validated spec + facts -> optional textless Imagine background -> vector templates in all 3 sizes -> proof -> R2.
+async function conceptFlyer(ctx, { user, rpc, q, start, deadline }) {
+  if (!ctx.r2) throw new ApiError(503, 'storage_not_configured', 'R2 storage is not configured on the server (R2_* env)')
+  const idea = await findIdea(rpc, q.id)
+  if (!idea) throw new ApiError(404, 'not_found', 'Idea not found')
+  const facts = q.facts
+  let concept = validateConcept(q.concept, { facts, tags: moodTags(facts, idea), seed: Number(q.concept.seed) || 1 })
+  if (!concept) throw new ApiError(400, 'validation', 'That concept does not fit this title (pitch new concepts)')
+  // 1. optional calm, TEXTLESS background (Grok Imagine /generations, no references); vector motif when off, slow or failing
+  let bgImage = null; const bg = { mode: 'vector' }
+  const tBg0 = ctx.now()
+  if (concept.bg.ai && q.art && ctx.hasImageKey && deadline - ctx.now() > 60000) {
+    try {
+      const out = await ctx.image({ prompt: backgroundPrompt(concept), aspect_ratio: CONCEPT_ASPECT[q.format], model: ctx.imageModel, images: [], timeoutMs: Math.min(IMAGE_CAP_MS, 45000, deadline - ctx.now() - 40000) })
+      const jpg = await sharp(out.buf, { failOn: 'none' }).resize({ width: 1080, height: 1920, fit: 'inside' }).jpeg({ quality: 82 }).toBuffer()
+      bgImage = `data:image/jpeg;base64,${jpg.toString('base64')}`; bg.mode = 'ai'; bg.model = ctx.imageModel
+    } catch (e) { bg.error = String(e?.code || e?.message || e).replace(/Bearer\s+\S+/g, 'Bearer ***').slice(0, 80) }
+  }
+  const tBg = ctx.now() - tBg0
+  // 2. render + deterministic proof (fit, contrast, tokens); a failing proof tries safer variants (house fonts / plain extrude / no art)
+  const attempt = async (spec, img) => { const r = await renderConcept(spec, facts, q.format, { bgImage: img }); return { r, spec, img, proof: proofCheck(r.items, facts, spec, r.width, r.height) } }
+  let cur = await attempt(concept, bgImage)
+  let retried = false, retryReason = null
+  if (cur.proof.tokens.length) { ctx.log({ action: 'flyer', id: idea.id, concept_tokens: cur.proof.tokens.slice(0, 3) }); throw new ApiError(500, 'proof_failed', 'A printed word did not come from the facts; nothing was saved.') }
+  if (!cur.proof.ok) {
+    retried = true; retryReason = 'proof'
+    for (const alt of [{ ...concept, fonts: 'poster' }, { ...concept, fonts: 'poster', effect: 'extrude' }]) { const a = await attempt(alt, bgImage); if (a.proof.ok) { cur = a; break } }
+  }
+  // 3. optional vision read-back of the title (Grok), at most one retry: without the AI background
+  let title = null
+  const visionMs = Math.min(9000, deadline - ctx.now() - 25000)
+  if (ctx.hasKey && visionMs >= 3000) {
+    title = await readTitle(ctx.grok, { jpg: cur.r.buf, model: ctx.model, expected: facts.title, timeoutMs: visionMs })
+    if (title && !title.ok && cur.img && !retried) {
+      retried = true; retryReason = 'title'
+      const a = await attempt(cur.spec, null)
+      if (a.proof.ok) { cur = a; bg.mode = 'vector'; bg.dropped = 'title read-back' }
+    }
+  }
+  concept = cur.spec
+  // 4. all three sizes from the same spec (and background), stored in R2; the requested size becomes the idea's flyer
+  const variants = {}
+  const tStore0 = ctx.now()
+  for (const fmt of Object.keys(SIZES)) {
+    const r = fmt === q.format ? cur.r : await renderConcept(concept, facts, fmt, { bgImage: cur.img })
+    const key = flyerKey({ userId: user.id, title: `${facts.title}${fmt === q.format ? '' : '-' + fmt}`, now: ctx.now() })
+    variants[fmt] = { url: await storeFlyer(ctx.r2, key, r.buf), key, width: r.width, height: r.height }
+  }
+  const main = variants[q.format]
+  const meta = { key: main.key, style: `concept:${concept.template}`, text: 'concept', format: q.format, model: bg.mode === 'ai' ? ctx.imageModel : 'vector', width: main.width, height: main.height }
+  let saved = false, updated = null
+  try { updated = await rpc('admin_set_idea_flyer', { p_id: idea.id, p_url: main.url, p_meta: meta }); saved = true } catch (e) {
+    if (!(e instanceof ApiError && e.code === 'missing_rpc')) ctx.log({ action: 'flyer', id: idea.id, save_error: String(e?.message || e).slice(0, 200) })
+  }
+  let history = 'client'
+  try { await rpc('admin_note_idea_concept', { p_id: idea.id, p_entry: { template: concept.template, name: concept.name, effect: concept.effect, palette: concept.palette_key || 'custom' } }); history = 'server' } catch (e) {
+    if (!(e instanceof ApiError && (e.code === 'missing_rpc' || e.status === 404))) ctx.log({ action: 'flyer', id: idea.id, history_error: String(e?.message || e).slice(0, 120) })
+  }
+  const total = ctx.now() - start
+  ctx.log({ action: 'flyer', id: idea.id, text: 'concept', template: concept.template, effect: concept.effect, fonts: concept.fonts, palette: concept.palette_key, format: q.format, bg: bg.mode, bg_error: bg.error || null, proof_ok: cur.proof.ok, title_ok: title ? title.ok : null, retried: retryReason, render_ms: cur.r.ms, bg_ms: tBg, store_ms: ctx.now() - tStore0, total_ms: total, saved, history })
+  return { id: idea.id, url: main.url, ...meta, concept: publicConcept(concept), variants, layout: cur.r.items.map(({ id, field, text, font, size, bbox, fill, anim }) => ({ id, field, text, font, size, bbox, fill, anim })),
+    checks: { proof: { ok: cur.proof.ok, fit: cur.proof.fit.length, contrast: cur.proof.contrast.length }, title: title ? { read: title.read, ok: title.ok } : null, retried, retry_reason: retryReason },
+    bg, history, timing: { bg_ms: tBg, render_ms: cur.r.ms, total_ms: total, budget_ms: FLYER_BUDGET_MS }, saved, ...(updated ? { idea: updated } : {}) }
 }
 
 async function findIdea(rpc, id) {

@@ -162,3 +162,39 @@ export function rememberDirection(id, key, storage = (typeof localStorage !== 'u
   return next
 }
 export const directionLine = (direction, details) => [direction?.label ? `Style: ${direction.label}` : '', details?.label ? `Details: ${details.label}` : ''].filter(Boolean).join(' · ')
+
+// ---- concept flyers (round 7) ----
+// The facts form for a concept flyer, prefilled from the idea. Only what the admin sees here is printed on the flyer.
+export function conceptForm(idea = {}) {
+  return { title: idea.title || '', date: idea.idea_date || '', start_time: '', end_time: '', venue_id: idea.venue_id || '', venue_mode: 'name',
+    lineup: (idea.lineup || []).filter(p => p?.name).map(p => ({ id: p.id, name: p.name })), tickets: '', dress_code: '' }
+}
+/** The idea's venue (options list first, then the idea's own name / city). */
+export function conceptVenue(form, options, idea = {}) {
+  const v = (options?.venues || []).find(x => x.id === form.venue_id)
+  if (v) return { name: v.name || '', address: v.address || '', city: v.city || '' }
+  if (form.venue_id && form.venue_id === idea.venue_id) return { name: idea.venue || '', address: '', city: idea.venue_city || '' }
+  return { name: '', address: '', city: '' }
+}
+/** Request body facts (server re-validates). */
+export function conceptFacts(form, venue) {
+  const full = form.venue_mode === 'full' && !!(venue.address || venue.city)
+  return { title: form.title.trim(), date: form.date, start_time: form.start_time || '', end_time: form.end_time || '', venue, venue_mode: full ? 'full' : 'name',
+    lineup: form.lineup.map(p => p.name), tickets: form.tickets.trim(), dress_code: form.dress_code.trim() }
+}
+/** Missing required facts, in words (empty = ready). */
+export function conceptMissing(form, venue) {
+  return [form.title.trim().length < 2 && 'a title', !/^\d{4}-\d{2}-\d{2}$/.test(form.date || '') && 'a date', !venue.name && 'a venue'].filter(Boolean)
+}
+// Last concepts used per idea in this browser (fallback until the concept history SQL is applied): never the same template twice in a row.
+const conceptKey = (id) => `he-idea-concepts:${id}`
+export function recentConcepts(id, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  try { const v = JSON.parse(storage?.getItem(conceptKey(id)) || '[]'); return Array.isArray(v) ? v.filter(e => e && /^[a-z]{2,20}$/.test(e.template || '')).map(e => ({ template: e.template, name: String(e.name || '').slice(0, 40) })).slice(0, 2) : [] } catch { return [] }
+}
+export function rememberConcept(id, c, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  if (!c || !/^[a-z]{2,20}$/.test(c.template || '')) return recentConcepts(id, storage)
+  const next = [{ template: c.template, name: String(c.name || '').slice(0, 40) }, ...recentConcepts(id, storage)].slice(0, 2)
+  try { storage?.setItem(conceptKey(id), JSON.stringify(next)) } catch { /* private mode: fine */ }
+  return next
+}
+export const conceptSourceNote = (source) => source === 'local' ? 'Pitched by the built-in concept engine (Grok was not available).' : source === 'mixed' ? 'Some concepts from Grok, the rest from the built-in engine.' : ''
