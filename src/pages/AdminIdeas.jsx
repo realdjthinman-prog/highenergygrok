@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft, pitchIdeaConcepts } from '../lib/eventIdeasApi'
-import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, sourceCredits, paletteGroups, paletteTitle, recentDirections, rememberDirection, directionLine, publishErrorText, publishState, conceptForm, conceptVenue, conceptFacts, conceptMissing, recentConcepts, rememberConcept, conceptSourceNote } from '../lib/eventIdeas'
+import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft, pitchIdeaConcepts, ideaPeopleMedia } from '../lib/eventIdeasApi'
+import { IDEA_TABS, SOURCE_LABEL, DOW_SHORT, PERSON_TYPES, ideaDateLabel, ideaErrorText, ideaPatch, searchPeople, seedBody, seedErrorText, flyerErrorText, refsNote, sourceCredits, paletteGroups, paletteTitle, recentDirections, rememberDirection, directionLine, publishErrorText, publishState, conceptForm, conceptVenue, conceptFacts, conceptMissing, recentConcepts, rememberConcept, conceptSourceNote, MEDIA_CHOICES, mediaBody, mediaTooBig, shrinkImage, mediaNote } from '../lib/eventIdeas'
 import { styleOptions, defaultStyle, FLYER_FORMATS, FLYER_TEXT_MODES, DEFAULT_TEXT_MODE } from '../lib/ideaFlyerStyles'
 import { flyerSrc } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
@@ -220,6 +220,7 @@ function IdeaFlyer({ idea, options, needOptions = () => {}, addOption = () => {}
           </button>
         ))}
       </div>
+      <MediaPicker form={form} busy={busy} media={media} setMedia={setMedia} venueMedia={venueMedia} setVenueMedia={setVenueMedia} venueName={venue.name} bgMedia={bgMedia} setBgMedia={setBgMedia} />
       <div className="flex gap-1 rounded-full bg-raised p-1" role="radiogroup" aria-label="Flyer shape">
         {FLYER_FORMATS.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={format === k} disabled={busy} onClick={() => setFormat(k)} className={seg(format === k)}>{l}</button>)}
       </div>
@@ -254,7 +255,8 @@ function IdeaFlyer({ idea, options, needOptions = () => {}, addOption = () => {}
       ) : null}
       {current && !busy && mode === 'concept' && lastConcept?.url === current && (
         <div className="space-y-1 text-[12px] text-gray-300" data-testid="idea-concept-result">
-          <p className="font-semibold">{lastConcept.concept?.name} · {lastConcept.concept?.labels?.effect}{lastConcept.bg?.mode === 'ai' ? ` · AI art${lastConcept.concept?.labels?.medium ? ` (${lastConcept.concept.labels.medium})` : ''}` : ' · vector background'}</p>
+          <p className="font-semibold">{lastConcept.concept?.name} · {lastConcept.concept?.labels?.effect}{lastConcept.bg?.mode === 'ai' ? ` · AI art${lastConcept.concept?.labels?.medium ? ` (${lastConcept.concept.labels.medium})` : ''}` : lastConcept.bg?.mode === 'custom' ? ' · your background' : ' · vector background'}</p>
+          {mediaNote(lastConcept.media) && <p className="text-gray-400" data-testid="idea-concept-media-note">{mediaNote(lastConcept.media)}</p>}
           <p className="flex flex-wrap gap-x-3 gap-y-1">Other sizes: {Object.entries(lastConcept.variants || {}).filter(([k]) => k !== lastConcept.format).map(([k, v]) => <a key={k} href={v.url} target="_blank" rel="noreferrer" className="underline" data-testid={`idea-concept-variant-${k}`}>{k === 'story' ? 'Story 9:16' : k === 'square' ? 'Square 1:1' : 'Portrait 4:5'}</a>)}</p>
         </div>
       )}
@@ -320,6 +322,9 @@ function ConceptFlyer({ idea, options, needOptions, addOption, format, setFormat
   const [picked, setPicked] = useState(null)
   const [pitching, setPitching] = useState(false)
   const [error, setError] = useState('')
+  const [media, setMedia] = useState({})          // per lineup person (id or name): { mode, src, data?, url?, save?, named? }
+  const [venueMedia, setVenueMedia] = useState(null)
+  const [bgMedia, setBgMedia] = useState(null)    // { data, kind, name }
   useEffect(() => { needOptions() }, [])
   const set = (k, v) => { setForm(f => ({ ...f, [k]: v })); setPitch(null); setPicked(null) }
   const venue = conceptVenue(form, options, idea)
@@ -334,7 +339,9 @@ function ConceptFlyer({ idea, options, needOptions, addOption, format, setFormat
     setBusy(true); setError('')
     try {
       const { preview, labels, source, ...concept } = c
-      const r = await generateIdeaFlyer({ id: idea.id, text: 'concept', facts: conceptFacts(form, venue), concept, format, art })
+      const mb = mediaBody(form, media, venueMedia, bgMedia)
+      const big = mediaTooBig(mb); if (big) throw new Error(big)
+      const r = await generateIdeaFlyer({ id: idea.id, text: 'concept', facts: conceptFacts(form, venue), concept, format, art: art && !bgMedia, ...(mb ? { media: mb } : {}) })
       rememberConcept(idea.id, r.concept || c); onMade(r)
     } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
   }
@@ -404,6 +411,70 @@ function ConceptFlyer({ idea, options, needOptions, addOption, format, setFormat
         </div>
       )}
     </div>
+  )
+}
+
+// Round 10: each lineup person (and the venue) as their name in type, their logo or their photo; saved pictures come from the
+// profile (people_media), uploads are shrunk in the browser. "Save to profile" only shows when the server says this admin may
+// overwrite it (the entertainer, their manager or an admin); otherwise an upload is used on this flyer only.
+function MediaPicker({ form, busy, media, setMedia, venueMedia, setVenueMedia, venueName, bgMedia, setBgMedia }) {
+  const [saved, setSaved] = useState({ available: null, people: [], venue: null })
+  const [err, setErr] = useState('')
+  const ids = form.lineup.map(p => p.id).filter(Boolean)
+  useEffect(() => {
+    let live = true
+    if (!ids.length && !form.venue_id) return
+    ideaPeopleMedia({ ids, venue_id: form.venue_id || null }).then(r => { if (live) setSaved(r) }).catch(() => { if (live) setSaved({ available: false, people: [], venue: null }) })
+    return () => { live = false }
+  }, [ids.join(','), form.venue_id])
+  const pick = async (file, apply) => { setErr(''); try { apply(await shrinkImage(file)) } catch (e) { setErr(e.message) } }
+  const seg = (on) => `min-h-[32px] flex-1 rounded-full px-2 text-[12px] font-semibold ${on ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`
+  const Row = ({ label, k, c = { mode: 'text' }, setC, savedRow, modes }) => {
+    const savedUrl = c.mode === 'logo' ? savedRow?.logo_url : c.mode === 'photo' ? savedRow?.image_url : null
+    const upd = (v) => setC({ ...c, ...v })
+    return (
+      <div className="space-y-1 rounded-control bg-black/20 p-2" data-testid={`idea-media-row-${k}`}>
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{label}</span>
+          <div className="flex gap-1 rounded-full bg-raised p-0.5" role="radiogroup" aria-label={`${label} on the flyer`}>
+            {modes.map(([m, l]) => <button key={m} type="button" role="radio" aria-checked={c.mode === m} disabled={busy} onClick={() => upd({ mode: m, src: m === 'text' ? undefined : (m === 'logo' ? savedRow?.logo_url : savedRow?.image_url) ? 'saved' : 'upload', url: m === 'logo' ? savedRow?.logo_url : savedRow?.image_url })} className={seg(c.mode === m)}>{l}</button>)}
+          </div>
+        </div>
+        {c.mode !== 'text' && (
+          <div className="flex flex-wrap items-center gap-2 text-[12px] text-gray-300">
+            {savedUrl && <button type="button" disabled={busy} onClick={() => upd({ src: 'saved', url: savedUrl })} className={`flex items-center gap-1 rounded-full px-2 py-1 ring-1 ${c.src === 'saved' ? 'ring-primary' : 'ring-white/10'}`}><img src={savedUrl} alt="" className="h-6 w-6 rounded object-contain" />Saved</button>}
+            <label className={`cursor-pointer rounded-full px-2 py-1 ring-1 ${c.src === 'upload' ? 'ring-primary' : 'ring-white/10'}`}>
+              {c.data ? 'Replace upload' : `Upload ${c.mode === 'logo' ? 'PNG / SVG / JPEG' : 'photo'}`}
+              <input type="file" accept={c.mode === 'logo' ? 'image/png,image/svg+xml,image/jpeg,image/webp' : 'image/jpeg,image/png,image/webp'} className="sr-only" disabled={busy} onChange={e => e.target.files?.[0] && pick(e.target.files[0], d => upd({ src: 'upload', data: d }))} />
+            </label>
+            {c.data && c.src === 'upload' && <img src={c.data} alt="" className="h-8 w-8 rounded object-contain" />}
+            {c.mode === 'logo' && <label className="flex items-center gap-1"><input type="checkbox" checked={!!c.named} onChange={e => upd({ named: e.target.checked })} disabled={busy} />Logo shows the name (no caption)</label>}
+            {c.src === 'upload' && c.data && savedRow?.can_edit && <label className="flex items-center gap-1"><input type="checkbox" checked={!!c.save} onChange={e => upd({ save: e.target.checked })} disabled={busy} />Save to profile for next time</label>}
+            {c.src === 'upload' && c.data && savedRow && !savedRow.can_edit && <span className="text-gray-500">Used on this flyer only</span>}
+          </div>
+        )}
+      </div>
+    )
+  }
+  if (!form.lineup.length && !venueName) return null
+  return (
+    <details className="rounded-control bg-raised p-2" data-testid="idea-media">
+      <summary className="cursor-pointer text-[13px] font-semibold text-gray-200">Names, logos &amp; photos <span className="font-normal text-gray-500">(each act as text, logo or photo; your own background)</span></summary>
+      <div className="mt-2 space-y-2">
+        {saved.available === false && <p className="text-[11px] text-gray-500">Saved logos / photos appear here once the people-media SQL is applied; uploads work now.</p>}
+        {form.lineup.map(p => <Row key={p.id || p.name} k={p.id || p.name} label={p.name} c={media[p.id || p.name]} setC={v => setMedia(m => ({ ...m, [p.id || p.name]: v }))} savedRow={saved.people.find(x => x.id === p.id)} modes={MEDIA_CHOICES} />)}
+        {venueName && <Row k="venue" label={`${venueName} (venue)`} c={venueMedia || undefined} setC={setVenueMedia} savedRow={saved.venue ? { logo_url: saved.venue.logo_url, can_edit: true } : null} modes={MEDIA_CHOICES.filter(([m]) => m !== 'photo')} />}
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-gray-300">
+          <label className="cursor-pointer rounded-full px-2 py-1 ring-1 ring-white/10">
+            {bgMedia ? 'Replace my background' : 'Use my own photo / texture instead of AI art'}
+            <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={busy} onChange={e => e.target.files?.[0] && pick(e.target.files[0], d => setBgMedia({ data: d, kind: 'photo' }))} />
+          </label>
+          {bgMedia && <><img src={bgMedia.data} alt="" className="h-8 w-8 rounded object-cover" /><label className="flex items-center gap-1"><input type="checkbox" checked={bgMedia.kind === 'texture'} onChange={e => setBgMedia({ ...bgMedia, kind: e.target.checked ? 'texture' : 'photo' })} disabled={busy} />It's a texture</label><button type="button" className="underline" onClick={() => setBgMedia(null)} disabled={busy}>Remove</button></>}
+        </div>
+        <p className="text-[11px] text-gray-500">Every act is still named: a small caption under each logo or photo, or the logo itself when it shows the name. Pictures are graded to the concept's medium.</p>
+        {err && <p className="text-[12px] text-red-300" role="alert">{err}</p>}
+      </div>
+    </details>
   )
 }
 

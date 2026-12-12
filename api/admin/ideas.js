@@ -23,6 +23,12 @@
 //             layout: [items], checks: { proof, title, retried, retry_reason }, bg: { mode: 'ai' | 'vector', model?, error? }, timing, saved, idea? }
 //           Vector templates (api/_lib/flyerTemplates.js) with every letter from the facts; optional calm TEXTLESS Grok Imagine background;
 //           one spec renders all three sizes; never the same template as the idea's last 2 (concept history RPCs, SQL 20270101000000, or the client's list).
+//        media?: { lineup: [{ name, mode: 'text'|'logo'|'photo', data?: data URI (PNG/JPEG/WebP/SVG) | url?: saved picture, person_id?, save?, named? }],
+//                  venue?: { mode, data? | url?, save?, venue_id? }, background?: { data | url, kind: 'photo'|'texture' } }   (round 10, api/_lib/flyerMedia.js)
+//        -> adds media: { placed: [{ who, kind, treatment }], saved, kept_on_flyer: [{ who, why }], warnings }; bg.mode 'custom' (own background, no image call) | 'wash'
+//           every act shown as a logo / photo is still named (caption, or alt when "logo shows the name"); 413 media_too_large, 400 for other bad files
+//   POST /api/admin/ideas?action=people_media admin { ids: [person uuid], venue_id? } -> { available, people: [{ id, name, image_url, logo_url, can_edit }], venue }
+//           available: false until supabase/migrations/20270102000000_people_media.sql is applied (repo only)
 //   POST /api/admin/ideas?action=publish admin { id, flyer_url?, force? }
 //        -> 200 { action: 'drafted' | 'already', event_id, hidden, idea? }   a HIDDEN event made through submit_flyer (admin_publish_event_idea)
 //        -> 409 { error: 'match', event_id, event }   an event that looks the same exists; resend with force: true for a separate draft
@@ -44,7 +50,9 @@ import { pickScheme, paletteLines, paletteDrift, publicScheme } from '../_lib/fl
 import { renderDetails, DETAIL_VARIANTS } from '../_lib/flyerDetails.js'
 import { renderOverlay, pickLayout } from '../_lib/flyerOverlay.js'
 import { findOpenImages, attribution } from '../_lib/openImages.js'
-import { renderConcept, SIZES, placeholderArt } from '../_lib/flyerTemplates.js'
+import { renderConcept, SIZES, placeholderArt, schemeRoles } from '../_lib/flyerTemplates.js'
+import { parseMedia, loadMedia, customBackground, MediaError } from '../_lib/flyerMedia.js'
+import { uploadKey } from '../../src/lib/mediaKeys.js'
 import { normalizeFacts, pitchConcepts, validateConcept, moodTags, avoidFrom, proofCheck, publicConcept, backgroundPrompt } from '../_lib/flyerConcept.js'
 import { r2Config, makeR2 } from '../_lib/r2.js'
 import { parseStyle, defaultStyle, FORMAT_RATIO, MAX_REF_IMAGES } from '../../src/lib/ideaFlyerStyles.js'
@@ -134,7 +142,9 @@ export function parseFlyerBody(body) {
     if (!concept.template || JSON.stringify(concept).length > 6000) throw new ApiError(400, 'validation', 'concept is one of the pitched concepts')
     const nf = normalizeFacts(body.facts || {})
     if (nf.errors.length) throw new ApiError(400, 'validation', nf.errors.join('; '))
-    return { id: id.toLowerCase(), text, format, facts: nf.facts, concept, art: body.art !== false }
+    let media = null
+    try { media = parseMedia(body.media, nf.facts.lineup) } catch (e) { if (e instanceof MediaError) throw new ApiError(e.code === 'media_too_large' ? 413 : 400, e.code, e.message); throw e }
+    return { id: id.toLowerCase(), text, format, facts: nf.facts, concept, art: body.art !== false, media }
   }
   return { id: id.toLowerCase(), style, text, format, note, photos: body.photos === true, palette: body.palette === 'creative' ? 'creative' : 'auto',
     avoid: (Array.isArray(body.avoid) ? body.avoid : []).filter(k => typeof k === 'string' && directionKeys().includes(k)).slice(0, 4) }
@@ -170,6 +180,22 @@ async function refStyles(rpc, ideaId, refs) {
 const label = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 20)
 
 const actions = {
+  // GET-ish helper for the concept form: the lineup people's saved photo / logo + the venue logo, and whether this user may overwrite them.
+  // POST { ids: [person uuid], venue_id? } -> { available, people: [{ id, name, image_url, logo_url, can_edit }], venue }  (available: false before SQL 20270102000000)
+  async people_media(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const { rpc } = await requireAdmin(req, ctx)
+    const body = await readJson(req) || {}
+    const ids = (Array.isArray(body.ids) ? body.ids : []).filter(x => UUID.test(String(x))).slice(0, 12)
+    const venue = UUID.test(String(body.venue_id || '')) ? body.venue_id : null
+    try {
+      const r = await rpc('admin_people_media', { p_ids: ids, p_venue: venue })
+      return { available: true, people: Array.isArray(r?.people) ? r.people : [], venue: r?.venue || null }
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'missing_rpc') return { available: false, people: [], venue: null }
+      throw e
+    }
+  },
   async seed(req, ctx) {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
     const deadline = ctx.now() + BUDGET_MS
@@ -439,21 +465,33 @@ async function conceptFlyer(ctx, { user, rpc, q, start, deadline }) {
   const facts = q.facts
   let concept = validateConcept(q.concept, { facts, idea, tags: moodTags(facts, idea), seed: Number(q.concept.seed) || 1 })
   if (!concept) throw new ApiError(400, 'validation', 'That concept does not fit this title (pitch new concepts)')
-  // 1. optional calm, TEXTLESS background (Grok Imagine /generations, no references); vector motif when off, slow or failing
+  // 0. entertainer / venue media (round 10): uploads + saved pictures, logos prepped; a picture that fails falls back to the text name
+  const media = q.media ? await loadMedia(q.media, { fetchImpl: ctx.fetch, allowHosts: refHosts(ctx.env) }) : null
+  const A = schemeRoles(concept.palette.a), B = schemeRoles(concept.palette.b), grade = { dark: A.deep, light: A.paper, accent: B.accent }
+  const bgFor = async (fmt, img) => {      // the admin's own photo / texture is re-graded per size; AI art is shared
+    if (media?.background) { const [w, h] = fmt === 'story' ? [1080, 1920] : fmt === 'square' ? [1080, 1080] : [1080, 1350]; return customBackground(media.background.png, { w, h, medium: concept.medium, palette: grade, seed: concept.seed || 7 }) }
+    return img
+  }
+  // 1. optional calm, TEXTLESS background (Grok Imagine /generations, no references); vector motif when off, slow or failing.
+  //    A custom background replaces Grok entirely (no image call). Media without any art uses the palette wash so the art frame (and its slots) still exists.
   let bgImage = null; const bg = { mode: 'vector' }
   const tBg0 = ctx.now()
-  if (concept.bg.ai && q.art && ctx.hasImageKey && deadline - ctx.now() > 60000) {
+  if (media?.background) { bgImage = await bgFor(q.format); bg.mode = 'custom'; bg.medium = concept.medium || null; bg.kind = media.background.kind }
+  else if (concept.bg.ai && q.art && ctx.hasImageKey && deadline - ctx.now() > 60000) {
     try {
       const out = await ctx.image({ prompt: backgroundPrompt(concept, facts), aspect_ratio: CONCEPT_ASPECT[q.format], model: ctx.imageModel, images: [], timeoutMs: Math.min(IMAGE_CAP_MS, 45000, deadline - ctx.now() - 40000) })
       const jpg = await sharp(out.buf, { failOn: 'none' }).resize({ width: 1080, height: 1920, fit: 'inside' }).jpeg({ quality: 82 }).toBuffer()
       bgImage = `data:image/jpeg;base64,${jpg.toString('base64')}`; bg.mode = 'ai'; bg.model = ctx.imageModel; bg.medium = concept.medium || null
     } catch (e) { bg.error = String(e?.code || e?.message || e).replace(/Bearer\s+\S+/g, 'Bearer ***').slice(0, 80) }
   }
+  if (!bgImage && media?.any) { bgImage = await placeholderArt(concept); bg.mode = 'wash' }
   const tBg = ctx.now() - tBg0
+  const noArt = media?.any ? bgImage : null      // the read-back retry may drop AI art, but never the frame the media sits in
   // 2. render + deterministic proof (fit, contrast, tokens); a failing proof tries safer variants (house fonts / plain extrude / no art)
-  const attempt = async (spec, img) => { const r = await renderConcept(spec, facts, q.format, { bgImage: img }); return { r, spec, img, proof: proofCheck(r.items, facts, spec, r.width, r.height) } }
+  const attempt = async (spec, img) => { const r = await renderConcept(spec, facts, q.format, { bgImage: img, media }); return { r, spec, img, proof: proofCheck(r.items, facts, spec, r.width, r.height, { requireNames: !!media?.any }) } }
   let cur = await attempt(concept, bgImage)
   let retried = false, retryReason = null
+  if (cur.proof.missing?.length) throw new ApiError(500, 'proof_failed', `${cur.proof.missing.map(m => m.name).join(', ')} would not be named on the flyer; nothing was saved.`)
   if (cur.proof.tokens.length) { ctx.log({ action: 'flyer', id: idea.id, concept_tokens: cur.proof.tokens.slice(0, 3) }); throw new ApiError(500, 'proof_failed', 'A printed word did not come from the facts; nothing was saved.') }
   if (!cur.proof.ok) {
     retried = true; retryReason = 'proof'
@@ -464,10 +502,11 @@ async function conceptFlyer(ctx, { user, rpc, q, start, deadline }) {
   const visionMs = Math.min(9000, deadline - ctx.now() - 25000)
   if (ctx.hasKey && visionMs >= 3000) {
     title = await readTitle(ctx.grok, { jpg: cur.r.buf, model: ctx.model, expected: facts.title, timeoutMs: visionMs })
-    if (title && !title.ok && cur.img && !retried) {
+    if (title && !title.ok && cur.img && cur.img !== noArt && !retried) {
       retried = true; retryReason = 'title'
-      const a = await attempt(cur.spec, null)
-      if (a.proof.ok) { cur = a; bg.mode = 'vector'; bg.dropped = 'title read-back' }
+      const fallback = media?.any ? await placeholderArt(concept) : null
+      const a = await attempt(cur.spec, fallback)
+      if (a.proof.ok) { cur = a; bg.mode = fallback ? 'wash' : 'vector'; bg.dropped = 'title read-back' }
     }
   }
   concept = cur.spec
@@ -475,11 +514,13 @@ async function conceptFlyer(ctx, { user, rpc, q, start, deadline }) {
   const variants = {}
   const tStore0 = ctx.now()
   for (const fmt of Object.keys(SIZES)) {
-    const r = fmt === q.format ? cur.r : await renderConcept(concept, facts, fmt, { bgImage: cur.img })
+    const r = fmt === q.format ? cur.r : await renderConcept(concept, facts, fmt, { bgImage: bg.mode === 'custom' ? await bgFor(fmt) : cur.img, media })
     const key = flyerKey({ userId: user.id, title: `${facts.title}${fmt === q.format ? '' : '-' + fmt}`, now: ctx.now() })
     variants[fmt] = { url: await storeFlyer(ctx.r2, key, r.buf), key, width: r.width, height: r.height }
   }
   const main = variants[q.format]
+  // 5. save uploads back to the person / venue for next time (only when asked; the RPC decides who may: the entertainer, their manager, an admin)
+  const mediaOut = media ? await saveMediaBack(ctx, rpc, user, idea, media) : null
   const meta = { key: main.key, style: `concept:${concept.template}`, text: 'concept', format: q.format, model: bg.mode === 'ai' ? ctx.imageModel : 'vector', width: main.width, height: main.height }
   let saved = false, updated = null
   try { updated = await rpc('admin_set_idea_flyer', { p_id: idea.id, p_url: main.url, p_meta: meta }); saved = true } catch (e) {
@@ -491,9 +532,35 @@ async function conceptFlyer(ctx, { user, rpc, q, start, deadline }) {
   }
   const total = ctx.now() - start
   ctx.log({ action: 'flyer', id: idea.id, text: 'concept', template: concept.template, effect: concept.effect, fonts: concept.fonts, palette: concept.palette_key, format: q.format, bg: bg.mode, bg_error: bg.error || null, proof_ok: cur.proof.ok, title_ok: title ? title.ok : null, retried: retryReason, render_ms: cur.r.ms, bg_ms: tBg, store_ms: ctx.now() - tStore0, total_ms: total, saved, history })
-  return { id: idea.id, url: main.url, ...meta, concept: publicConcept(concept), variants, layout: cur.r.items.map(({ id, field, text, font, size, bbox, fill, anim }) => ({ id, field, text, font, size, bbox, fill, anim })),
+  return { id: idea.id, url: main.url, ...meta, concept: publicConcept(concept), variants, layout: cur.r.items.map(({ id, field, text, font, size, bbox, fill, anim, media: m, alt }) => ({ id, field, text, font, size, bbox, fill, anim, ...(m ? { media: m, alt } : {}) })),
+    ...(media ? { media: { placed: cur.r.media, saved: mediaOut.saved, kept_on_flyer: mediaOut.kept, warnings: [...media.warnings, ...mediaOut.warnings] } } : {}),
     checks: { proof: { ok: cur.proof.ok, fit: cur.proof.fit.length, contrast: cur.proof.contrast.length }, title: title ? { read: title.read, ok: title.ok } : null, retried, retry_reason: retryReason },
     bg, history, timing: { bg_ms: tBg, render_ms: cur.r.ms, total_ms: total, budget_ms: FLYER_BUDGET_MS }, saved, ...(updated ? { idea: updated } : {}) }
+}
+
+// Uploads the admin asked to keep ("save to profile for next time"): stored once in R2 as the cleaned PNG (SVGs are never stored
+// raw), then set_person_media / set_venue_logo (SQL 20270102000000) decides: the entertainer themself, a person_managers row, or
+// an admin may overwrite; anyone else's upload stays on this flyer only. Before that SQL is applied nothing is saved back.
+async function saveMediaBack(ctx, rpc, user, idea, media) {
+  const saved = [], kept = [], warnings = []
+  const jobs = media.lineup.map(m => ({ m, who: m.name, kind: m.mode, target: m.person_id ? { fn: 'set_person_media', args: { p_person: m.person_id, p_kind: m.mode } } : null }))
+  if (media.venue && media.venue.mode === 'logo') jobs.push({ m: media.venue, who: 'venue', kind: 'logo', target: (media.venue.venue_id || idea.venue_id) ? { fn: 'set_venue_logo', args: { p_venue: media.venue.venue_id || idea.venue_id } } : null })
+  for (const { m, who, kind, target } of jobs) {
+    if (!m?.save || !m.png || m.mode === 'text') continue
+    if (!target) { kept.push({ who, why: 'not linked to a saved profile' }); continue }
+    try {
+      const slug = String(who).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'media'
+      const key = uploadKey({ userId: user.id, name: `${kind === 'logo' ? 'logo' : 'photo'}-${slug}.png`, contentType: 'image/png', now: ctx.now() })
+      const png = kind === 'logo' ? m.logo.png : m.png
+      await ctx.r2.put(key, png, { contentType: 'image/png', length: png.byteLength })
+      await rpc(target.fn, { ...target.args, p_url: ctx.r2.publicUrl(key) })
+      saved.push({ who, kind })
+    } catch (e) {
+      const why = e instanceof ApiError && e.code === 'missing_rpc' ? 'saving needs SQL 20270102000000 (not applied yet)' : (e instanceof ApiError && e.code === 'forbidden') ? 'only the entertainer, their manager or an admin can change it' : 'could not be saved'
+      kept.push({ who, why }); if (why === 'could not be saved') warnings.push(`${who}: the picture was used on this flyer but not saved for next time`)
+    }
+  }
+  return { saved, kept, warnings }
 }
 
 async function findIdea(rpc, id) {

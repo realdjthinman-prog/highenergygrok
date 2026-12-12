@@ -198,3 +198,57 @@ export function rememberConcept(id, c, storage = (typeof localStorage !== 'undef
   return next
 }
 export const conceptSourceNote = (source) => source === 'local' ? 'Pitched by the built-in concept engine (Grok was not available).' : source === 'mixed' ? 'Some concepts from Grok, the rest from the built-in engine.' : ''
+
+// ----- entertainer media (round 10): text name / logo / photo per lineup person, the venue's logo or photo, a custom background -----
+export const MEDIA_CHOICES = [['text', 'Name'], ['logo', 'Logo'], ['photo', 'Photo']]
+/**
+ * Request body `media` for the concept flyer, or null when every name stays text and there is no custom background.
+ * choices: { [personId|name]: { mode, src: 'saved' | 'upload', data?, url?, save?, named? } }, venueChoice same shape, bg: { data, kind } | null.
+ */
+export function mediaBody(form, choices = {}, venueChoice = null, bg = null) {
+  const one = (c, extra = {}) => {
+    if (!c || c.mode === 'text' || !c.mode) return { mode: 'text', ...extra }
+    const pic = c.src === 'saved' && c.url ? { url: c.url } : c.data ? { data: c.data } : null
+    if (!pic) return { mode: 'text', ...extra }
+    return { mode: c.mode, ...pic, save: !!(c.save && pic.data), named: !!(c.named && c.mode === 'logo'), ...extra }
+  }
+  const lineup = form.lineup.map(p => one(choices[p.id || p.name], { name: p.name, ...(p.id ? { person_id: p.id } : {}) }))
+  const venue = one(venueChoice, form.venue_id ? { venue_id: form.venue_id } : {})
+  const background = bg?.data ? { data: bg.data, kind: bg.kind === 'texture' ? 'texture' : 'photo' } : null
+  if (!lineup.some(x => x.mode !== 'text') && venue.mode === 'text' && !background) return null
+  return { lineup, venue, ...(background ? { background } : {}) }
+}
+/** Approximate decoded bytes of a data URI (the server caps one picture at 3 MB, all together at 4 MB). */
+export const dataUriBytes = (s) => { const b = String(s || '').split(',')[1] || ''; return Math.floor(b.length * 3 / 4) }
+export function mediaTooBig(body) {
+  if (!body) return ''
+  const all = [...body.lineup, body.venue, body.background].filter(x => x?.data)
+  if (all.some(x => dataUriBytes(x.data) > 3 * 1024 * 1024)) return 'One picture is larger than 3 MB'
+  if (all.reduce((t, x) => t + dataUriBytes(x.data), 0) > 4 * 1024 * 1024) return 'All pictures together must stay under 4 MB'
+  return ''
+}
+/**
+ * Browser: a picked file -> data URI small enough to send. SVG stays vector (the server sanitises + rasterises it);
+ * PNG keeps transparency; everything else becomes JPEG. Longest side <= maxSide.
+ */
+export async function shrinkImage(file, { maxSide = 1600, quality = 0.86 } = {}) {
+  if (!file) throw new Error('No file')
+  if (!/^image\/(png|jpeg|webp|svg\+xml)$/.test(file.type)) throw new Error('Use a PNG, JPEG, WebP or SVG picture')
+  const asDataUri = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read that file')); r.readAsDataURL(blob) })
+  if (file.type === 'image/svg+xml') { if (file.size > 400 * 1024) throw new Error('That SVG is larger than 400 KB'); return asDataUri(file) }
+  const bmp = await createImageBitmap(file)
+  const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height))
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k)
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height)
+  const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg'
+  return c.toDataURL(type, quality)
+}
+/** Words for what happened to the pictures (shown under the result). */
+export function mediaNote(m) {
+  if (!m) return ''
+  const parts = []
+  if (m.saved?.length) parts.push(`Saved for next time: ${m.saved.map(s => `${s.who} (${s.kind})`).join(', ')}`)
+  if (m.kept_on_flyer?.length) parts.push(`On this flyer only: ${m.kept_on_flyer.map(k => `${k.who} - ${k.why}`).join('; ')}`)
+  if (m.warnings?.length) parts.push(m.warnings.join('; '))
+  return parts.join('. ')
+}

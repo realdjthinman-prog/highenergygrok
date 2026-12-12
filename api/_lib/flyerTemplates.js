@@ -11,6 +11,7 @@
 import sharp from 'sharp'
 import { font, measure, textPath, grain, contrast } from './flyerOverlay.js'
 import { MEDIUMS } from './flyerArt.js'
+import { compositeMedia } from './flyerMedia.js'
 import { PROPS, place, star4, glints, burstPts, tape, peg, crowd, band, stitches, knitPattern, themeDefs, kitTools, sideKit } from './flyerThemes.js'
 
 export const SIZES = { portrait: [1080, 1350], story: [1080, 1920], square: [1080, 1080] }
@@ -872,6 +873,79 @@ T.magazine = (ctx) => {
   return out.join('')
 }
 
+// ----- media strip (round 10): entertainers as text / logo / photo + the venue's logo or photo, in one strip per frame -----
+// Text and captions sit on small ink pills (honest contrast); logo + photo cells are SLOTS that renderConcept() fills after rasterising,
+// choosing each logo's treatment from the pixels under it. A logo the admin marked "shows the name" prints no caption: the name is kept
+// as alt text on a media layout item (proofCheck accepts that), every other logo / photo keeps a small printed caption.
+const PHOTO_FRAME = { film: 'polaroid', collage: 'polaroid', tablescape: 'polaroid', neon: 'circle', riso: 'ink', photo: 'rim', cinematic: 'rim', render3d: 'rim', painterly: 'rim' }
+export const stripOn = (ctx) => !!(ctx.art && ctx.media?.any)
+function mediaStrip(ctx, box) {
+  if (!stripOn(ctx)) return ''
+  const M = ctx.media, { fonts, ink } = ctx, minH = Math.max(56, Math.round(ctx.H * 0.042))
+  const cells = ctx.Lfull.map((name, i) => ({ name, m: M.lineup[i] || { mode: 'text' }, ref: { who: 'lineup', i }, field: 'lineup' }))
+  if (M.venue && M.venue.mode !== 'text') cells.push({ name: ctx.F.venue, m: M.venue, ref: { who: 'venue' }, field: 'venue' })
+  if (!cells.length) return ''
+  const vertical = box.h > box.w * 1.15, n = cells.length
+  let cols = vertical ? 1 : Math.min(n, 4); let rows = Math.ceil(n / cols)
+  if (!vertical && n > 2 && box.w / cols < minH * 2.2) { cols = Math.ceil(n / 2); rows = 2 }
+  const gap = Math.min(box.w, box.h) * 0.05, cw = (box.w - gap * (cols - 1)) / cols, chh = (box.h - gap * (rows - 1)) / rows
+  const frame = PHOTO_FRAME[ctx.spec.medium] || 'rim'
+  const out = []
+  cells.forEach((c, k) => {
+    const cx = box.x + (k % cols) * (cw + gap), cy = box.y + Math.floor(k / cols) * (chh + gap)
+    const label = c.name.toUpperCase()
+    const pill = (x, y, w, h) => `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" rx="${r1(h * 0.3)}" fill="${ink}" fill-opacity="0.88"/>`
+    if (c.m.mode === 'text') {
+      const h = Math.min(chh, Math.max(minH * 0.8, chh * 0.5)), y = cy + (chh - h) / 2
+      out.push(pill(cx, y, cw, h), fitText(ctx, { field: c.field, t: label, fk: fonts.head, box: { x: cx + cw * 0.06, y: y + h * 0.16, w: cw * 0.88, h: h * 0.68 }, fill: on(ink, ['#FFD400', '#FFFFFF']), bg: ink, max: 90 }))
+      return
+    }
+    const caption = !(c.m.mode === 'logo' && c.m.named)
+    const capH = caption ? Math.max(24, Math.min(chh * 0.24, 46)) : 0
+    let mb = { x: cx, y: cy, w: cw, h: chh - capH - (caption ? gap * 0.4 : 0) }
+    if (c.m.mode === 'logo') {
+      // keep the logo's own aspect inside the slot (never stretched), at least the legible minimum height
+      const ar = c.m.logo ? c.m.logo.w / c.m.logo.h : 2
+      let lw = mb.w, lh = lw / ar; if (lh > mb.h) { lh = mb.h; lw = lh * ar }
+      lh = Math.max(Math.min(minH, mb.h), lh); lw = Math.min(mb.w, Math.max(lw, lh * Math.min(ar, 1)))
+      mb = { x: cx + (cw - lw) / 2, y: mb.y + (mb.h - lh) / 2, w: lw, h: lh }
+      ctx.slots.push({ kind: 'logo', ref: c.ref, box: mb })
+      if (!caption) ctx.items.push({ id: `media-${ctx.items.length}`, field: c.field, text: '', alt: c.name, media: 'logo', named: true, size: r1(mb.h), box: mb, bbox: mb, anim: { enter: 'pop', order: ctx.items.length } })
+    } else {
+      const f = c.m.frameOverride || frame
+      // photos never become slivers: at most 1.25:1 wide, centred in the cell (the subject-aware crop keeps the face)
+      if (mb.w > mb.h * 1.25) { const nw = mb.h * 1.25; mb = { ...mb, x: cx + (cw - nw) / 2, w: nw } }
+      if (f === 'polaroid') {
+        const p = Math.min(mb.w, mb.h) * 0.06, bot = capH ? capH + p : p * 2.6
+        const rot = (k % 2 ? 3 : -3)
+        const pw = Math.min(mb.w, (chh - p) * 0.82), ph0 = chh
+        const px = cx + (cw - pw) / 2, py = cy
+        out.push(`<g transform="rotate(${rot} ${r1(px + pw / 2)} ${r1(py + ph0 / 2)})"><g filter="url(#dropS)"><rect x="${r1(px)}" y="${r1(py)}" width="${r1(pw)}" height="${r1(ph0)}" fill="#FBF8F1"/></g></g>`)
+        const slot = { x: px + p, y: py + p, w: pw - p * 2, h: ph0 - p - bot }
+        ctx.slots.push({ kind: 'photo', ref: c.ref, box: slot, over: tape(px + pw / 2, py + 2, pw * 0.42, Math.max(14, pw * 0.11), rot * 2), rot })
+        if (caption) out.push(fitText(ctx, { field: c.field, t: label, fk: fonts.cond, box: { x: px + p, y: py + ph0 - bot + p * 0.3, w: pw - p * 2, h: bot - p * 0.8 }, fill: ink, bg: '#FBF8F1', max: 60 }))
+        return
+      }
+      if (f === 'circle') {
+        const d = Math.min(mb.w, mb.h); mb = { x: cx + (cw - d) / 2, y: mb.y + (mb.h - d) / 2, w: d, h: d }
+        const glow = ctx.B.accent
+        out.push(`<circle cx="${r1(mb.x + d / 2)}" cy="${r1(mb.y + d / 2)}" r="${r1(d / 2 + 6)}" fill="none" stroke="${glow}" stroke-width="10" opacity="0.55" filter="url(#dropS)"/><circle cx="${r1(mb.x + d / 2)}" cy="${r1(mb.y + d / 2)}" r="${r1(d / 2 + 3)}" fill="none" stroke="#FFFFFF" stroke-width="3"/>`)
+        ctx.slots.push({ kind: 'photo', ref: c.ref, box: mb, frame: 'circle' })
+      } else if (f === 'ink') {
+        out.push(`<rect x="${r1(mb.x + 9)}" y="${r1(mb.y + 7)}" width="${r1(mb.w)}" height="${r1(mb.h)}" fill="${ctx.B.accent}" opacity="0.8"/>`)
+        ctx.slots.push({ kind: 'photo', ref: c.ref, box: mb })
+      } else {
+        out.push(`<g filter="url(#dropS)"><rect x="${r1(mb.x - 4)}" y="${r1(mb.y - 4)}" width="${r1(mb.w + 8)}" height="${r1(mb.h + 8)}" rx="10" fill="#F6F1E7" fill-opacity="0.9"/></g>`)
+        ctx.slots.push({ kind: 'photo', ref: c.ref, box: mb })
+      }
+    }
+    if (caption) { const y = cy + chh - capH; out.push(pill(cx + cw * 0.04, y, cw * 0.92, capH), fitText(ctx, { field: c.field, t: label, fk: fonts.cond, box: { x: cx + cw * 0.08, y: y + capH * 0.14, w: cw * 0.84, h: capH * 0.72 }, fill: '#FFFFFF', bg: ink, max: 60 })) }
+  })
+  // drawn as the TOP layer (after the frame's props / tape / stickers) so nothing in the art covers a logo or face
+  ctx.stripLayer.push(out.join('')); ctx.stripBoxes.push(box)
+  return ''
+}
+
 // ---------- art frames (round 9): the template is a layout frame over real art (Grok Imagine, textless) ----------
 // ctx.art = MEDIUMS[spec.medium] and ctx.bgImage = the art. Type always sits on a scrim or a solid panel (contrast is reported against
 // that colour); vector props only when the medium allows an accent sticker. Same text sources and proof as the vector templates.
@@ -902,7 +976,11 @@ function vignette(ctx, op = 0.45) {
 function accent(ctx, cx, cy, size, rot = 0) {
   if (ctx.art.props !== 'accent') return ''
   const name = (ctx.kit.theme.map(k => sideProps[k]?.[0]).find(Boolean)) || 'disco'
-  return place(propSvg(name), cx, cy, size, rot, { shadow: true })
+  const svg = place(propSvg(name), cx, cy, size, rot, { shadow: true })
+  if (!stripOn(ctx)) return svg
+  // with a media strip the prop is resolved at the end: dropped if it would sit under a logo / photo / caption
+  ctx.accents.push({ svg, box: { x: cx - size / 2, y: cy - size / 2, w: size, h: size } })
+  return `<!--acc:${ctx.accents.length - 1}-->`
 }
 const deepOf = (ctx) => mix(ctx.B.deep, '#000000', 0.35)
 function infoPanel(ctx, { x, y, w, h, color, rot = 0, labels = true }) {
@@ -931,6 +1009,7 @@ ART.magazine = (ctx) => {
   })
   const nl = 1 + (F.address ? 0.6 : 0) + (F.lineup.length ? 0.8 : 0)
   const bh = Math.min(H * 0.19, H * (0.065 * nl + 0.035)), by = H - bh - H * 0.04
+  out.push(mediaStrip(ctx, { x: W * 0.05, y: y + H * 0.01, w: W * (square ? 0.5 : 0.56), h: Math.min(H * (story ? 0.2 : 0.17), by - y - H * 0.04) }))
   out.push(`<rect x="${r1(W * 0.05)}" y="${r1(by)}" width="${r1(W * 0.62)}" height="${r1(bh)}" fill="${ctx.ink}" opacity="0.94"/><rect x="${r1(W * 0.05)}" y="${r1(by)}" width="${r1(W * 0.012)}" height="${r1(bh)}" fill="${B.accent}"/>`)
   const vl = [{ field: 'venue', t: F.venue.toUpperCase(), fk: fonts.head, fill: on(ctx.ink, ['#FFD400', '#FFFFFF']), bg: ctx.ink, wt: 1.3 }]
   if (F.address) vl.push({ field: 'address', t: F.address, fk: fonts.mono, fill: '#F6EAD0', bg: ctx.ink, wt: 0.55 })
@@ -946,7 +1025,8 @@ ART.versus = (ctx) => {
   const [ka, kb] = sides(ctx)
   let g = splitTitle(F.title); const vs = isFaceoff(g)
   if (!vs) { const w = F.title.split(' '); const h = Math.ceil(w.length / 2); g = [{ t: w.slice(0, h).join(' ') }, { t: '' }, { t: w.slice(h).join(' ') }] }
-  const footH = H * (square ? 0.2 : story ? 0.16 : 0.18), fieldH = H - footH
+  const stripH = stripOn(ctx) ? H * (square ? 0.13 : 0.12) : 0
+  const footH = H * (square ? 0.2 : story ? 0.16 : 0.18) + stripH, fieldH = H - footH
   const nounT = vs ? g[3]?.t || '' : ''
   const nounH = nounT ? fieldH * (square ? 0.18 : 0.15) : 0, sH = fieldH - nounH
   const out = [artImg(ctx, 0, 0, W, fieldH), vignette(ctx, 0.35), scrim(ctx, 'top', 0.3, dp, 0.5)]
@@ -966,11 +1046,13 @@ ART.versus = (ctx) => {
     out.push(`<g transform="rotate(-2.5 ${W / 2} ${r1(sH + nounH / 2)})"><g filter="url(#drop)"><rect x="-30" y="${r1(sH)}" width="${W + 60}" height="${r1(nounH)}" fill="${nb}"/></g>${titleBlock(ctx, { title: nounT, box: { x: W * 0.05, y: sH + nounH * 0.12, w: W * 0.9, h: nounH * 0.76 }, effect: ctx.spec.effect, faces: ctx.faces(nb), maxLines: 1 }).svg}</g>`)
   }
   out.push(`<rect x="0" y="${r1(fieldH)}" width="${W}" height="${r1(footH)}" fill="${ctx.ink}"/>`)
+  if (stripH) out.push(mediaStrip(ctx, { x: W * 0.05, y: fieldH + H * 0.015, w: W * 0.9, h: stripH - H * 0.02 }))
   const fl = [{ field: 'when', t: [F.dateShort, F.time].filter(Boolean).join(' · '), fk: fonts.head, fill: '#FFFFFF', bg: ctx.ink, wt: 1.3 }, { field: 'venue', t: F.venue.toUpperCase(), fk: fonts.head, fill: on(ctx.ink, [B.accent, A.accent, '#FFD400']), bg: ctx.ink, wt: 1.1 }]
   if (F.address) fl.push({ field: 'address', t: F.address, fk: fonts.mono, fill: '#F6EAD0', bg: ctx.ink, wt: 0.55 })
   if (F.lineup.length) fl.push({ field: 'lineup', t: F.lineup.join(' · ').toUpperCase(), fk: fonts.cond, fill: '#F6EAD0', bg: ctx.ink, wt: 0.7 })
-  out.push(stackText(ctx, fl, { x: W * 0.05, y: fieldH + footH * 0.12, w: W * 0.6, h: footH * 0.8 }, { anchor: 'start' }))
-  out.push(ctaSticker(ctx, { cx: W * 0.82, cy: fieldH + footH * 0.5, w: W * 0.3, h: footH * 0.62, fill: '#FFD400', color: ctx.ink, rot: 6 }))
+  const fH = footH - stripH, fY = fieldH + stripH
+  out.push(stackText(ctx, fl, { x: W * 0.05, y: fY + fH * 0.12, w: W * 0.6, h: fH * 0.8 }, { anchor: 'start' }))
+  out.push(ctaSticker(ctx, { cx: W * 0.82, cy: fY + fH * 0.5, w: W * 0.3, h: fH * 0.62, fill: '#FFD400', color: ctx.ink, rot: 6 }))
   return out.join('')
 }
 
@@ -996,6 +1078,7 @@ ART.ballot = (ctx) => {
   const infoTop = cy + 30 + crr.items.length * optH * 1.08 + ch * 0.02, infoH = cy + ch - infoTop - ch * 0.06
   card.push(ruledRows(ctx, rowsFor(F, infoH), { x: ox, y: infoTop, w: ow, h: infoH, bg: paper, ink: ctx.ink, accent: mix(B.accent, ctx.ink, 0.35), valueF: fonts.cond, labelF: fonts.mono }))
   const tilt = ctx.spec.variant?.tilt ?? -1.8
+  out.push(mediaStrip(ctx, square ? { x: W * 0.73, y: H * 0.3, w: W * 0.23, h: H * 0.2 } : { x: W * 0.07, y: H * 0.03 + th + H * 0.015, w: W * 0.86, h: cy - (H * 0.03 + th) - H * 0.04 }))
   out.push(`<g transform="rotate(${tilt} ${r1(cx + cw / 2)} ${r1(cy + ch / 2)})">${card.join('')}${tape(cx + cw * 0.2, cy + 4, W * 0.16, W * 0.045, -8)}${tape(cx + cw * 0.82, cy + 2, W * 0.14, W * 0.045, 7)}</g>`)
   out.push(ctaSticker(ctx, square ? { cx: W * 0.84, cy: H * 0.62, w: W * 0.26, h: W * 0.26, fill: B.accent, color: on(B.accent, [ctx.ink, '#FFFFFF']), rot: 8, shape: 'circle' } : { cx: W * 0.66, cy: cy + ch + H * 0.005, w: W * 0.5, h: H * (story ? 0.06 : 0.075), fill: B.accent, color: on(B.accent, [ctx.ink, '#FFFFFF']), rot: -5 }))
   out.push(accent(ctx, W * 0.86, cy - H * 0.02, W * 0.17, 14))
@@ -1008,6 +1091,7 @@ ART.clothesline = (ctx) => {
   const out = [artImg(ctx), vignette(ctx), scrim(ctx, 'top', 0.36, dp, 0.55), scrim(ctx, 'bottom', (ph / H) + 0.1, dp, 0.6)]
   out.push(artTitle(ctx, { x: W * 0.05, y: H * 0.035, w: W * 0.9, h: H * (story ? 0.22 : square ? 0.26 : 0.25) }, dp).svg)
   const py = H - ph - H * 0.035
+  out.push(mediaStrip(ctx, { x: W * 0.06, y: py - H * (story ? 0.22 : square ? 0.21 : 0.25), w: W * 0.88, h: H * (story ? 0.16 : square ? 0.14 : 0.19) }))
   out.push(infoPanel(ctx, { x: W * 0.05, y: py, w: W * 0.9, h: ph, color: ctx.ink, rot: 0 }))
   out.push(ctaSticker(ctx, { cx: W * 0.74, cy: py - H * 0.01, w: W * 0.42, h: H * (square ? 0.09 : 0.07), fill: '#FFD400', color: ctx.ink, rot: -5, fk: fonts.cond }))
   out.push(accent(ctx, W * 0.16, py - H * 0.02, W * 0.16, -10))
@@ -1020,7 +1104,7 @@ ART.polaroid = (ctx) => {
   const th = H * (story ? 0.17 : square ? 0.2 : 0.19)
   out.push(artTitle(ctx, { x: W * 0.05, y: H * 0.025, w: W * 0.9, h: th }, dp).svg)
   const px = square ? W * 0.05 : W * 0.09, pw = square ? W * 0.52 : W * 0.82, pad = pw * 0.05
-  const py = H * 0.025 + th + H * 0.02, aw = pw - pad * 2, ah = square ? aw * 1.05 : Math.min(aw * 1.0, H * (story ? 0.5 : 0.47)), capH = aw * 0.17
+  const py = H * 0.025 + th + H * 0.02, aw = pw - pad * 2, ah = (square ? aw * 1.05 : Math.min(aw * 1.0, H * (story ? 0.5 : 0.47))) - (stripOn(ctx) && !square ? H * 0.13 : 0), capH = aw * 0.17
   const ph = pad + ah + capH + pad * 0.6
   const tilt = (ctx.spec.variant?.tilt ?? -2) * 1.2
   const cap = [F.dateShort, F.time].filter(Boolean).join(' · ')
@@ -1028,7 +1112,11 @@ ART.polaroid = (ctx) => {
     fitText(ctx, { field: 'when', t: cap, fk: fonts.script, box: { x: px + pad, y: py + pad + ah + capH * 0.12, w: aw, h: capH * 0.8 }, fill: ctx.ink, bg: '#FBF8F1', max: 90 })]
   out.push(`<g transform="rotate(${r1(tilt)} ${r1(px + pw / 2)} ${r1(py + ph / 2)})">${pr.join('')}${tape(px + pw / 2, py + 4, W * 0.18, W * 0.05, -4)}</g>`)
   // details under (or beside, square) the print
-  const ib = square ? { x: px + pw + W * 0.05, y: py + H * 0.04, w: W - (px + pw + W * 0.05) - W * 0.04, h: H * 0.5 } : { x: W * 0.07, y: py + ph + H * 0.025, w: W * 0.86, h: H - (py + ph + H * 0.025) - H * 0.03 }
+  let ib = square ? { x: px + pw + W * 0.05, y: py + H * 0.04, w: W - (px + pw + W * 0.05) - W * 0.04, h: H * 0.5 } : { x: W * 0.07, y: py + ph + H * 0.025, w: W * 0.86, h: H - (py + ph + H * 0.025) - H * 0.03 }
+  if (stripOn(ctx)) {
+    if (square) { out.push(mediaStrip(ctx, { x: ib.x, y: ib.y, w: ib.w, h: H * 0.26 })); ib = { ...ib, y: ib.y + H * 0.28, h: H * 0.26 } }
+    else { out.push(mediaStrip(ctx, { x: W * 0.07, y: ib.y, w: W * 0.86, h: H * 0.12 })); ib = { ...ib, y: ib.y + H * 0.135, h: ib.h - H * 0.135 } }
+  }
   const vl = [{ field: 'venue', t: F.venue.toUpperCase(), fk: fonts.head, fill: on(dp, ['#FFD400', '#FFFFFF']), bg: dp, wt: 1.3 }]
   if (F.address) vl.push({ field: 'address', t: F.address, fk: fonts.mono, fill: '#F6EAD0', bg: dp, wt: 0.6 })
   if (F.lineup.length) { const L = F.lineup.map(x => x.toUpperCase()); const two = L.length > 2 && L.join(' · ').length > (square ? 30 : 56); (two ? [L.slice(0, Math.ceil(L.length / 2)), L.slice(Math.ceil(L.length / 2))] : [L]).forEach(l => vl.push({ field: 'lineup', t: l.join(' · '), fk: fonts.cond, fill: '#FFFFFF', bg: dp, wt: two ? 0.6 : 0.8 })) }
@@ -1053,6 +1141,7 @@ ART.ticket = (ctx) => {
   t.push(ruledRows(ctx, rows, { x: tx + tw * 0.04, y: ty + (th - rH) / 2, w: tw * 0.6, h: rH, bg: paper, ink: ctx.ink, accent: mix(B.accent, ctx.ink, 0.35), valueF: fonts.cond, labelF: fonts.mono, rule: false }))
   t.push(stackText(ctx, [F.wk3 && { field: 'date', t: F.wk3, fk: fonts.cond, fill: ctx.ink, bg: paper, wt: 0.7 }, F.md && { field: 'date', t: F.md, fk: fonts.head, fill: on(paper, [B.accent, '#D7263D', ctx.ink], 4.5), bg: paper, wt: 1.3 }, F.time && { field: 'time', t: F.time, fk: fonts.cond, fill: ctx.ink, bg: paper, wt: 0.6 }].filter(Boolean), { x: sx + tw * 0.03, y: ty + th * 0.1, w: tw * 0.27, h: th * 0.8 }))
   out.push(`<g transform="rotate(-2.5 ${r1(tx + tw / 2)} ${r1(ty + th / 2)})">${t.join('')}</g>`)
+  out.push(mediaStrip(ctx, { x: W * 0.05, y: ty - H * (square ? 0.17 : 0.2), w: W * 0.5, h: H * (square ? 0.13 : 0.15) }))
   out.push(ctaSticker(ctx, { cx: W * 0.78, cy: ty - H * 0.03, w: W * 0.36, h: H * (square ? 0.09 : 0.068), fill: '#FFD400', color: ctx.ink, rot: 6 }))
   out.push(accent(ctx, W * 0.14, ty - H * 0.03, W * 0.15, -12))
   return out.join('')
@@ -1061,7 +1150,7 @@ ART.ticket = (ctx) => {
 ART.record = (ctx) => {
   const { W, H, A, B, fonts, F } = ctx, { story, square } = fmt(ctx), dp = deepOf(ctx)
   const out = [`<rect width="${W}" height="${H}" fill="${dp}"/>`, dotsRect(0, 0, W, H, '#FFFFFF', 0.04, 18)]
-  const S = Math.min(W * 0.72, H * (square ? 0.56 : story ? 0.42 : 0.5)), sx = W * 0.06, sy = H * 0.04
+  const S = Math.min(W * 0.72, H * (square ? 0.56 : story ? 0.42 : 0.5)) * (stripOn(ctx) ? (square ? 0.78 : 0.82) : 1), sx = W * 0.06, sy = H * 0.04
   const dcx = sx + S * 0.76, dcy = sy + S / 2, dr = S * 0.47
   const grooves = [0.92, 0.82, 0.72, 0.62, 0.52].map(f => `<circle cx="${r1(dcx)}" cy="${r1(dcy)}" r="${r1(dr * f)}" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>`).join('')
   const lab = A.accent, lr = dr * 0.34
@@ -1070,7 +1159,9 @@ ART.record = (ctx) => {
   out.push(`<g filter="url(#drop)"><rect x="${r1(sx)}" y="${r1(sy)}" width="${r1(S)}" height="${r1(S)}" fill="#111"/></g>`, artImg(ctx, sx, sy, S, S))
   const ty = sy + S + H * 0.025, tH = H * (story ? 0.2 : square ? 0.17 : 0.18)
   out.push(artTitle(ctx, { x: W * 0.05, y: ty, w: W * 0.9, h: tH }, dp).svg)
-  const ry = ty + tH + H * 0.015, rh = H - ry - H * 0.035
+  let ry = ty + tH + H * 0.015
+  if (stripOn(ctx)) { const sh = H * (square ? 0.13 : 0.11); out.push(mediaStrip(ctx, { x: W * 0.07, y: ry, w: W * 0.86, h: sh })); ry += sh + H * 0.015 }
+  const rh = H - ry - H * 0.035
   const rows = rowsFor(F, rh, 50)
   out.push(ruledRows(ctx, rows, { x: W * 0.07, y: ry, w: W * 0.86, h: rh, bg: dp, ink: on(dp, ['#FFFFFF']), accent: on(dp, [B.accent, '#FFD400'], 4.5), valueF: fonts.cond, labelF: fonts.mono }))
   out.push(ctaSticker(ctx, { cx: sx + S * 0.14, cy: sy + S * 0.9, w: W * 0.24, h: W * 0.24, fill: '#FFD400', color: ctx.ink, rot: -10, shape: 'circle' }))
@@ -1087,6 +1178,7 @@ ART.riso = (ctx) => {
   const ix = W * 0.05, iy = H * 0.035, iw = W * 0.9, ih = H * (story ? 0.48 : square ? 0.46 : 0.5)
   const out = [`<rect width="${W}" height="${H}" fill="${paper}"/>`, artImg(ctx, ix, iy, iw, ih, { duo: [ink1, paper] })]
   const hid = ctx.uid('hc'); out.push(`<defs><clipPath id="${hid}"><rect x="${r1(ix)}" y="${r1(iy)}" width="${r1(iw)}" height="${r1(ih)}"/></clipPath></defs><g clip-path="url(#${hid})" style="mix-blend-mode:multiply"><g fill="${ink2}">${halftoneCorner(ctx, ix + iw, iy, iw * 0.45, false, 1).replace(/fill="#0E0B10" opacity="1"/, 'opacity="0.4"')}</g></g>`)
+  out.push(mediaStrip(ctx, { x: ix + W * 0.04, y: iy + ih - H * (square ? 0.15 : 0.16), w: iw - W * 0.08, h: H * (square ? 0.13 : 0.14) }))
   const box = { x: W * 0.05, y: iy + ih + H * 0.02, w: W * 0.9, h: H * (story ? 0.22 : square ? 0.22 : 0.2) }
   const n0 = ctx.items.length
   const ghost = titleBlock(ctx, { title: F.title, box, effect: ctx.spec.effect, faces: ctx.faces(paper, false, true), flat: ink2 })
@@ -1104,7 +1196,7 @@ ART.riso = (ctx) => {
   if (F.lineup.length) vl.push({ field: 'lineup', t: F.lineup.join(' · ').toUpperCase(), fk: fonts.cond, fill: on(ink1, [paper, '#FFFFFF']), bg: ink1, wt: 0.8 })
   out.push(`<g transform="rotate(2 ${r1(vx + vw / 2)} ${r1(y + vh / 2)})"><g filter="url(#dropS)"><rect x="${r1(vx)}" y="${r1(y)}" width="${r1(vw)}" height="${r1(vh)}" fill="${ink1}"/></g>${stackText(ctx, vl, { x: vx + 18, y: y + vh * 0.1, w: vw - 36, h: vh * 0.8 })}${tape(vx + 10, y + 2, W * 0.12, W * 0.035, -30)}</g>`)
   out.push(ctaSticker(ctx, { cx: vx + vw * 0.62, cy: y + vh + Math.min(rest - vh, H * 0.08) * 0.55, w: W * 0.4, h: Math.max(H * 0.05, Math.min(rest - vh - 16, H * 0.075)), fill: '#FFFFFF', color: ctx.ink, rot: -4 }))
-  out.push(accent(ctx, ix + iw - W * 0.1, iy + ih - W * 0.08, W * 0.16, 10))
+  out.push(stripOn(ctx) ? accent(ctx, ix + W * 0.1, iy + W * 0.1, W * 0.14, -10) : accent(ctx, ix + iw - W * 0.1, iy + ih - W * 0.08, W * 0.16, 10))   // moved off the media strip
   return out.join('')
 }
 
@@ -1116,6 +1208,7 @@ ART.editorial = (ctx) => {
   const dR = W * (square ? 0.22 : 0.26)
   out.push(sticker(ctx, { cx: W * 0.8, cy: H * 0.04 + dR * 0.55, w: dR, shape: 'burst', fill: '#FFD400', color: ctx.ink, rot: 10, lines: [F.wk3 && { field: 'date', t: F.wk3, fk: fonts.cond, wt: 0.7 }, F.md && { field: 'date', t: F.md, fk: fonts.head, wt: 1.2 }].filter(Boolean) }))
   const py = H - ph - H * 0.03
+  out.push(mediaStrip(ctx, { x: W * 0.68, y: H * 0.04 + dR * 1.15, w: W * 0.27, h: py - (H * 0.04 + dR * 1.15) - H * 0.06 }))
   out.push(infoPanel(ctx, { x: W * 0.05, y: py, w: W * 0.9, h: ph, color: A.paper, rot: -1.2 }))
   out.push(ctaSticker(ctx, { cx: W * 0.74, cy: py - H * 0.012, w: W * 0.4, h: H * (square ? 0.085 : 0.065), fill: '#D7263D', color: '#FFFFFF', rot: 5 }))
   out.push(accent(ctx, W * 0.86, H * 0.5, W * 0.16, 10))
@@ -1133,12 +1226,15 @@ export const AI_BG_TEMPLATES = ['ballot', 'clothesline', 'polaroid']
 export const ART_FRAMES = Object.keys(ART)
 
 /** Builds the context and the SVG for spec + facts at a format. opts.bgImage = data URI of a textless background (optional). */
-export function buildSvg(spec, facts, format = 'portrait', { bgImage = null } = {}) {
+export function buildSvg(spec, facts, format = 'portrait', { bgImage = null, media = null } = {}) {
   const [W, H] = SIZES[format] || SIZES.portrait
   const A = schemeRoles(spec.palette?.a), B = schemeRoles(spec.palette?.b)
   const fonts = FONT_SETS[spec.fonts] || FONT_SETS.poster
   const ink = '#0E0B10'
-  const ctx = { W, H, A, B, fonts, ink, spec, F: factText(facts), rand: rng((spec.seed || 1) * 31 + W + H), items: [], bgImage, defs: [], kit: kitTools(spec.kits), art: bgImage && MEDIUMS[spec.medium] ? MEDIUMS[spec.medium] : null }
+  const ctx = { W, H, A, B, fonts, ink, spec, F: factText(facts), rand: rng((spec.seed || 1) * 31 + W + H), items: [], bgImage, defs: [], kit: kitTools(spec.kits), art: bgImage && MEDIUMS[spec.medium] ? MEDIUMS[spec.medium] : null, media, slots: [], stripLayer: [], stripBoxes: [], accents: [] }
+  // media strip: the lineup moves out of the fact rows into the strip (names still printed there, or kept as alt on named logos)
+  ctx.Lfull = ctx.F.lineup
+  if (stripOn(ctx)) ctx.F = { ...ctx.F, lineup: [] }
   let n = 0; ctx.uid = (p) => `${p}${++n}`
   const knits = {}
   ctx.knit = (face) => { if (!knits[face]) { const kp = knitPattern(ctx.uid('kt'), face, mix(face, '#FFFFFF', 0.45), mix(face, ink, 0.45), 15); knits[face] = kp.id; ctx.defs.push(kp.def) } return knits[face] }
@@ -1150,8 +1246,10 @@ export function buildSvg(spec, facts, format = 'portrait', { bgImage = null } = 
     return { face, face2, deep: lightBg ? mix(face, ink, 0.55) : mix(bg, ink, 0.6), outline: ink, conn: on(bg, [A.accent, B.s1, B.accent, A.s1].filter(c => c !== face), 3), connStroke: lightBg ? ink : A.paper, bg }
   }
   const body = ctx.art ? (ART[spec.template] || ART.magazine)(ctx) : (T[spec.template] || T.ballot)(ctx)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${defs(spec.seed || 7, ctx.defs.join(''))}${body}</svg>`
-  return { svg, items: ctx.items, W, H, F: ctx.F }
+  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+  const body2 = body.replace(/<!--acc:(\d+)-->/g, (m, i) => { const a = ctx.accents[+i]; return a && !ctx.stripBoxes.some(b => hit(a.box, b)) ? a.svg : '' })
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${defs(spec.seed || 7, ctx.defs.join(''))}${body2}${ctx.stripLayer.join('')}</svg>`
+  return { svg, items: ctx.items, W, H, F: ctx.F, slots: ctx.slots }
 }
 
 /** Soft palette placeholder standing in for the art on the small pitch previews (so the card shows the real frame layout; the
@@ -1162,10 +1260,15 @@ export async function placeholderArt(spec) {
   return `data:image/jpeg;base64,${(await sharp(Buffer.from(svg)).jpeg({ quality: 70 }).toBuffer()).toString('base64')}`
 }
 /** -> { buf (jpeg), items, width, height, ms } */
-export async function renderConcept(spec, facts, format = 'portrait', { bgImage = null, quality = 90 } = {}) {
+export async function renderConcept(spec, facts, format = 'portrait', { bgImage = null, quality = 90, media = null } = {}) {
   const t0 = Date.now()
-  const { svg, items, W, H } = buildSvg(spec, facts, format, { bgImage })
-  const base = await sharp(Buffer.from(svg)).png().toBuffer()
+  const { svg, items, W, H, slots } = buildSvg(spec, facts, format, { bgImage, media })
+  let base = await sharp(Buffer.from(svg)).png().toBuffer(), report = []
+  if (slots.length) {
+    const A = schemeRoles(spec.palette?.a), B = schemeRoles(spec.palette?.b)
+    const c = await compositeMedia(base, slots, media, { medium: spec.medium, palette: { dark: A.deep, light: A.paper, accent: B.accent }, seed: spec.seed || 7, W, H })
+    base = c.buf; report = c.report
+  }
   const buf = await sharp(base).composite([{ input: await grain(W, H, spec.seed || 7), blend: 'overlay' }]).jpeg({ quality }).toBuffer()
-  return { buf, items, width: W, height: H, ms: Date.now() - t0 }
+  return { buf, items, width: W, height: H, ms: Date.now() - t0, media: report }
 }

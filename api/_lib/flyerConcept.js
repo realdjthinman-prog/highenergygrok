@@ -110,12 +110,23 @@ export function tokenCheck(items, facts, spec) {
   return out
 }
 /** Deterministic proof: fit (inside the canvas / own box, legible size), contrast, tokens. -> { ok, fit, contrast, tokens } */
-export function proofCheck(items, facts, spec, W, H) {
+export function proofCheck(items, facts, spec, W, H, { requireNames = false } = {}) {
   const fit = [], con = []
+  // round 10: with custom media every entertainer (and a venue shown as a logo) must still be named: printed, or alt on a named logo
+  const missing = []
+  if (requireNames) {
+    for (const [field, name] of [...(facts.lineup || []).map(n => ['lineup', n]), ['venue', facts.venue?.name || '']].filter(([, n]) => n)) {
+      const need = tokens(name)
+      const printed = items.some(it => it.field === field && it.text && need.every(t => tokens(it.text).includes(t)))
+      const alt = items.some(it => it.field === field && it.media && it.named && tokens(it.alt).join(' ') === need.join(' '))
+      if (!printed && !alt) missing.push({ field, name })
+    }
+  }
   for (const it of items) {
     const b = it.bbox, bx = it.box || b
     if (b.x < -2 || b.y < -2 || b.x + b.w > W + 2 || b.y + b.h > H + 2) fit.push({ id: it.id, text: it.text, why: 'outside the canvas' })
     else if (b.w > bx.w + 2 && it.field !== 'title') fit.push({ id: it.id, text: it.text, why: 'wider than its box' })
+    if (it.media) continue
     if (it.size < 14) fit.push({ id: it.id, text: it.text, why: `too small (${it.size}px)` })
     if (!hexRgb(it.fill) || !hexRgb(it.bg)) continue
     const c = cr(it.fill, it.bg)
@@ -125,7 +136,7 @@ export function proofCheck(items, facts, spec, W, H) {
     if (c < need && !(big && outlined)) con.push({ id: it.id, text: it.text, ratio: Math.round(c * 100) / 100, need })
   }
   const tk = tokenCheck(items, facts, spec)
-  return { ok: !fit.length && !con.length && !tk.length, fit, contrast: con, tokens: tk }
+  return { ok: !fit.length && !con.length && !tk.length && !missing.length, fit, contrast: con, tokens: tk, missing }
 }
 
 // ---------- concepts: angles from the theme ----------

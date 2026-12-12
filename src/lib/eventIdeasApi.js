@@ -46,3 +46,5 @@ export const generateIdeaFlyer = (args) => ideasAction('flyer', args, { timeoutM
 export const publishIdeaDraft = (args) => ideasAction('publish', args)
 /** Concept flyers: { id, facts, avoid?: [{ template, name }] } -> { concepts: [x3 with preview], source, tags, history } (Grok pitch + small vector previews) */
 export const pitchIdeaConcepts = (args) => ideasAction('concepts', args, { timeoutMs: 60000 })
+/** Saved photo / logo per lineup person + the venue logo, and whether this admin may overwrite them ({ available: false } before SQL 20270102000000). */
+export const ideaPeopleMedia = (args) => ideasAction('people_media', args, { timeoutMs: 15000 })
