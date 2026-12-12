@@ -161,4 +161,4 @@ export function rememberDirection(id, key, storage = (typeof localStorage !== 'u
   try { storage?.setItem(dirKey(id), JSON.stringify(next)) } catch { /* private mode: fine */ }
   return next
 }
-export const directionLine = (direction) => (direction?.label ? `Style: ${direction.label}` : '')
+export const directionLine = (direction, details) => [direction?.label ? `Style: ${direction.label}` : '', details?.label ? `Details: ${details.label}` : ''].filter(Boolean).join(' · ')

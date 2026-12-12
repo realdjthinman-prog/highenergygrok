@@ -167,6 +167,7 @@ function IdeaFlyer({ idea }) {
   const [lastRefs, setLastRefs] = useState(null)
   const [lastSources, setLastSources] = useState([])
   const [lastPalette, setLastPalette] = useState(null)
+  const [lastDetails, setLastDetails] = useState(null)       // details style of the newest flyer (response.details_style)
   const [lastDirection, setLastDirection] = useState(null)   // art direction of the newest flyer (response.direction)
   const [creative, setCreative] = useState(false)   // bolder (still coherent) colour scheme for the next run
   const [overlayFailed, setOverlayFailed] = useState(false)
@@ -182,7 +183,7 @@ function IdeaFlyer({ idea }) {
     try {
       const r = await generateIdeaFlyer({ id: idea.id, style, text, format, ...(photos ? { photos: true } : {}), ...(creative ? { palette: 'creative' } : {}), avoid: recentDirections(idea.id), ...(note.trim() ? { note: note.trim() } : {}) })
       setMade(m => [{ url: r.url, style: r.style, format: r.format, text: r.text, width: r.width, height: r.height, saved: r.saved, local: true }, ...m])
-      setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || []); setLastPalette(r.palette || null); setLastDirection(r.direction || null); if (r.direction?.key) rememberDirection(idea.id, r.direction.key); setOverlayFailed(!!r.overlay?.error)
+      setShown(r.url); setLastRefs(r.refs || null); setLastSources(r.sources || []); setLastPalette(r.palette || null); setLastDirection(r.direction || null); setLastDetails(r.details_style || null); if (r.direction?.key) rememberDirection(idea.id, r.direction.key); setOverlayFailed(!!r.overlay?.error)
     } catch (e) { setError(flyerErrorText(e)) } finally { setBusy(false) }
   }
   if (!open) {
@@ -241,7 +242,7 @@ function IdeaFlyer({ idea }) {
         </a>
       ) : null}
       {current && !busy && lastRefs && refsNote(lastRefs) && <p className="text-[11px] text-gray-500" data-testid="idea-flyer-refs">{refsNote(lastRefs)}</p>}
-      {current && !busy && current === made[0]?.url && directionLine(lastDirection) && <p className="text-[12px] font-semibold text-gray-300" data-testid="idea-flyer-direction">{directionLine(lastDirection)}</p>}
+      {current && !busy && current === made[0]?.url && directionLine(lastDirection, lastDetails) && <p className="text-[12px] font-semibold text-gray-300" data-testid="idea-flyer-direction">{directionLine(lastDirection, lastDetails)}</p>}
       {current && !busy && current === made[0]?.url && paletteGroups(lastPalette).length > 0 && (
         <div data-testid="idea-flyer-palette" className="space-y-1"><p className="text-[11px] text-gray-500">{paletteTitle(lastPalette)}</p>
           {paletteGroups(lastPalette).map(g => (

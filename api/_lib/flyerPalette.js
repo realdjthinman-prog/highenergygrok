@@ -114,7 +114,7 @@ export function paletteLines(s) {
   return ['COLOUR SCHEME — build the whole flyer from these TWO matching palettes (an overall scheme, not random colours); small natural variations in tone, shading and highlights are fine:',
     ...one(s, 'PALETTE A', 'background and artwork, about 70%'),
     ...one(sec, 'PALETTE B', 'title lettering and small touches, about 30%'),
-    `Neutrals: ${c(s.light)} and ${c(s.dark)} for white and black areas. Keep the picture to these colour families: no extra rainbow hues, no random neon.`]
+    `Neutrals: ${c(s.light)} and ${c(s.dark)} for white and black. Stay in these colour families: no extra rainbow hues or random neon.`]
 }
 
 /** Cheap check on the finished art: share of vivid pixels whose hue is far from every scheme hue (+ neutrals). */

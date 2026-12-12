@@ -69,12 +69,41 @@ export function schemeDetailColors(sc) {
 
 export const DETAIL_VARIANTS = ['bars', 'pill']
 
+// ---- Detail treatments (round 6; user: "even the regular fonts sometimes get stylized, depending on the overall look of the flyer").
+// plain = clean caps, no boxes; banner = the paint-stroke / pill labels of rounds 3-5; shadow = bold caps with a dark outline and a hard
+// drop shadow in the accent; script = the weekday in a brush script accent, the rest plain; outline = hollow accent-stroked date.
+// Always on the palette, hard shadows only, never any glow.
+export const DETAIL_STYLES = {
+  plain: 'Plain clean caps', banner: 'Boxed banner labels', shadow: 'Bold caps with outline and shadow', script: 'Script weekday accent', outline: 'Outlined date',
+}
+// Likelihood per art direction: calm directions lean plain, print-like ones (retro, riso, cut-paper) lean styled.
+const DETAIL_WEIGHTS = {
+  'minimal-editorial': { plain: 45, script: 20, outline: 15, shadow: 10, banner: 10 },
+  'swiss-geometric': { plain: 25, outline: 25, banner: 25, shadow: 20, script: 5 },
+  'riso-screenprint': { banner: 30, shadow: 25, script: 15, plain: 15, outline: 15 },
+  'duotone-silhouette': { plain: 30, shadow: 25, outline: 20, script: 15, banner: 10 },
+  'retro-70s-80s': { banner: 30, script: 30, shadow: 25, outline: 10, plain: 5 },
+  'cut-paper-collage': { banner: 40, script: 20, shadow: 20, plain: 10, outline: 10 },
+  'painterly-brush': { script: 35, plain: 25, banner: 15, shadow: 15, outline: 10 },
+  'black-one-colour': { plain: 30, outline: 30, shadow: 20, banner: 10, script: 10 },
+}
+export const detailWeights = (directionKey) => DETAIL_WEIGHTS[directionKey] || { plain: 30, banner: 25, shadow: 20, script: 15, outline: 10 }
+/** One details style per flyer, weighted by the art direction. rand: () => [0,1). */
+export function pickDetailStyle(directionKey, rand = Math.random) {
+  const w = Object.entries(detailWeights(directionKey)); const total = w.reduce((a, [, n]) => a + n, 0)
+  let x = rand() * total
+  for (const [k, n] of w) { if ((x -= n) < 0) return k }
+  return w[w.length - 1][0]
+}
+const WEEKDAY = /^(sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/i
+
 /**
  * art: image with the AI title already on it, lower ~30% kept clear. words: { date, venue, lineup: [names] }.
- * opts: { palette (reference hex colours), variant: 'bars' | 'pill', seed, zoneTop (fraction, default 0.70) }
- * -> { jpg, width, height, variant, colors: { main, second, text }, scrim }
+ * opts: { palette (reference hex colours), variant: 'bars' | 'pill' (banner style), detail: 'plain' | 'banner' | 'shadow' | 'script' | 'outline', seed, zoneTop (fraction, default 0.70) }
+ * -> { jpg, width, height, variant, detail, colors: { main, second, text }, scrim }
  */
-export async function renderDetails(art, words = {}, { palette = [], variant = 'bars', seed = 7, zoneTop = 0.7, scheme = null } = {}) {
+export async function renderDetails(art, words = {}, { palette = [], variant = 'bars', seed = 7, zoneTop = 0.7, scheme = null, detail = 'banner' } = {}) {
+  if (!Object.hasOwn(DETAIL_STYLES, detail)) detail = 'banner'
   const meta = await sharp(art).metadata()
   const W = meta.width, H = meta.height
   const m = Math.round(W * 0.06), colW = W - 2 * m
@@ -89,7 +118,13 @@ export async function renderDetails(art, words = {}, { palette = [], variant = '
 
   // sizes, bottom-up stack inside the zone
   const rows = []
-  if (date) { const size = fitLine(anton, date, W * 0.072, colW * 0.82, 0.02); rows.push({ kind: 'date', f: anton, text: date, size, tr: 0.02 }) }
+  const kaushan = font('kaushan')
+  const dm = /^([A-Za-z]+),\s*(.+)$/.exec(String(words.date || ''))
+  if (date && detail === 'script' && dm && WEEKDAY.test(dm[1]) && kaushan) {
+    const rest = dm[2].toUpperCase()
+    rows.push({ kind: 'day', f: kaushan, text: dm[1], size: fitLine(kaushan, dm[1], W * 0.105, colW * 0.6, 0), tr: 0 })
+    rows.push({ kind: 'date', f: anton, text: rest, size: fitLine(anton, rest, W * 0.066, colW * 0.82, 0.04), tr: 0.04 })
+  } else if (date) { const size = fitLine(anton, date, W * 0.072, colW * 0.82, detail === 'banner' ? 0.02 : 0.04); rows.push({ kind: 'date', f: anton, text: date, size, tr: detail === 'banner' ? 0.02 : 0.04 }) }
   if (venue) { const size = fitLine(barlow, venue, W * 0.05, colW * 0.8, 0.03); rows.push({ kind: 'venue', f: barlow, text: venue, size, tr: 0.03 }) }
   if (names.length) {
     const sep = '  •  '
@@ -98,7 +133,7 @@ export async function renderDetails(art, words = {}, { palette = [], variant = '
     const lines = measure(barlow, one, base * 0.78, 0.02) <= colW || names.length < 3 ? [names] : [names.slice(0, Math.ceil(names.length / 2)), names.slice(Math.ceil(names.length / 2))]
     for (const l of lines) { const t = l.join(sep); rows.push({ kind: 'lineup', f: barlowSemi === null ? barlow : barlow, text: t, parts: l, size: fitLine(barlow, t, base, colW, 0.02), tr: 0.02 }) }
   }
-  const rowH = (r) => r.size * capHeight(r.f) * (r.kind === 'lineup' ? 1.75 : 2.35)
+  const rowH = (r) => r.size * capHeight(r.f) * (r.kind === 'lineup' ? 1.75 : r.kind === 'day' ? 1.5 : detail === 'banner' ? 2.35 : 2.0)
   const total = rows.reduce((a, r) => a + rowH(r), 0)
   let y = H - m * 0.9 - total
 
@@ -112,10 +147,42 @@ export async function renderDetails(art, words = {}, { palette = [], variant = '
   const shadowed = (d, fill, op = 0.6) => `<path d="${d}" fill="#000" fill-opacity="${op}" transform="translate(${sh.toFixed(1)},${sh.toFixed(1)})"/><path d="${d}" fill="${fill}"/>`
   const skew = variant === 'pill' ? 0 : 0.22
   const tilt = variant === 'bars' ? (seed % 2 ? -2 : 2) : 0
+  const LIGHT = toHex(inkLight), ACC = toHex(c.main), ACC2 = toHex(c.second || c.main), DARK = scheme ? toHex(scheme.dark.rgb) : '#0E0B10'
+  // outlined letters: a thick dark stroke underneath, the fill on top, and an optional hard offset shadow (never a glow)
+  const lettered = (d, { fill, edge = DARK, ew = 0, shadow = null, shadowOp = 0.6, off = sh }) => [
+    shadow ? `<path d="${d}" fill="${shadow}" fill-opacity="${shadowOp}" ${ew ? `stroke="${shadow}" stroke-opacity="${shadowOp}" stroke-width="${(ew * 2).toFixed(1)}" stroke-linejoin="round"` : ''} transform="translate(${off.toFixed(1)},${off.toFixed(1)})"/>` : '',
+    ew ? `<path d="${d}" fill="${edge}" stroke="${edge}" stroke-width="${(ew * 2).toFixed(1)}" stroke-linejoin="round"/>` : '',
+    `<path d="${d}" fill="${fill}"/>`].join('')
   for (const r of rows) {
     const ch = r.size * capHeight(r.f)
     const w = measure(r.f, r.text, r.size, r.tr)
-    if (r.kind === 'date') {
+    if (detail !== 'banner') {
+      // ---- plain / shadow / script / outline: no boxes
+      const base = y + rowH(r) / 2 + ch / 2, x0 = (W - w) / 2
+      const d = textPath(r.f, r.text, x0, base, r.size, r.tr)
+      const ew = r.size * 0.07
+      if (r.kind === 'day') {
+        svg.push(`<g transform="rotate(-4 ${W / 2} ${base})">${lettered(d, { fill: ACC, edge: DARK, ew: r.size * 0.05, shadow: '#000', shadowOp: 0.5 })}</g>`)
+      } else if (r.kind === 'date') {
+        if (detail === 'plain') svg.push(shadowed(d, LIGHT, 0.4), `<rect x="${(W / 2 - W * 0.07).toFixed(1)}" y="${(base + ch * 0.45).toFixed(1)}" width="${(W * 0.14).toFixed(1)}" height="${Math.max(3, W * 0.005).toFixed(1)}" fill="${ACC}"/>`)
+        else if (detail === 'shadow') svg.push(lettered(d, { fill: LIGHT, edge: DARK, ew, shadow: ACC, shadowOp: 1, off: sh * 1.1 }))
+        else if (detail === 'outline') svg.push(`<path d="${d}" fill="${DARK}" fill-opacity="0.55"/><path d="${d}" fill="none" stroke="${ACC}" stroke-width="${Math.max(2.5, r.size * 0.06).toFixed(1)}" stroke-linejoin="round"/>`)
+        else svg.push(shadowed(d, LIGHT, 0.4))   // script: the rest of the date stays plain
+      } else if (r.kind === 'venue') {
+        const ph = ch * 1.15, gap = r.size * 0.35, tw = ph * 0.8 + gap + w, bx = (W - tw) / 2
+        svg.push(`<path d="${pin(bx + ph * 0.4, y + (rowH(r) - ph) / 2, ph)}" fill="${ACC}"/>`)
+        const dv = textPath(r.f, r.text, bx + ph * 0.8 + gap, base, r.size, r.tr)
+        svg.push(detail === 'shadow' ? lettered(dv, { fill: LIGHT, edge: DARK, ew: r.size * 0.05, shadow: '#000', shadowOp: 0.5 }) : shadowed(dv, LIGHT, 0.4))
+      } else {
+        const parts = []; let x = x0
+        r.parts.forEach((n, i) => {
+          if (i) { const bw = measure(r.f, '  •  ', r.size, r.tr); parts.push(`<path d="${textPath(r.f, '  •  ', x, base, r.size, r.tr)}" fill="${ACC2}"/>`); x += bw }
+          const dn = textPath(r.f, n, x, base, r.size, r.tr)
+          parts.push(detail === 'shadow' ? lettered(dn, { fill: LIGHT, edge: DARK, ew: r.size * 0.05, shadow: '#000', shadowOp: 0.5 }) : shadowed(dn, LIGHT, 0.4)); x += measure(r.f, n, r.size, r.tr)
+        })
+        svg.push(parts.join(''))
+      }
+    } else if (r.kind === 'date') {
       const padX = r.size * 0.45, bh = ch * 1.75, bw = w + padX * 2
       const bx = (W - bw) / 2, by = y + (rowH(r) - bh) / 2
       const g = []
@@ -146,5 +213,5 @@ export async function renderDetails(art, words = {}, { palette = [], variant = '
   svg.push('</svg>')
   const jpg = await sharp(art).composite([{ input: Buffer.from(svg.join('')), top: 0, left: 0 }, { input: await grain(W, H, seed), top: 0, left: 0, blend: 'overlay' }])
     .jpeg({ quality: 90, mozjpeg: true }).toBuffer()
-  return { jpg, width: W, height: H, variant, colors: { main: toHex(c.main), second: c.second ? toHex(c.second) : null, text: toHex(c.onMain) }, scrim }
+  return { jpg, width: W, height: H, variant, detail, colors: { main: toHex(c.main), second: c.second ? toHex(c.second) : null, text: toHex(c.onMain) }, scrim }
 }

@@ -8,7 +8,7 @@
 //                                                 palette?: 'creative' for a bolder (still coherent) colour scheme, avoid?: the last 1-2 art direction keys used for this idea (so the next flyer looks different) }
 //        -> { id, url, key, width, height, style, text, format, model, prompt, refs: { mode, sent, total, photos, posters, failed?, fallback? },
 //             sources: [{ role, title, creator, license, license_url, url }] (attribution of the open images used), overlay: { layout, type, fonts } | null,
-//             palette: { name, harmony, creative, colors (primary), schemes: [{ label, name, colors: [{ role, name, hex }] } x2] } (the two schemes used), timing: { setup_ms, image_ms, total_ms, budget_ms }, direction?: { key, label } (the art direction, party mode), variation?: { run, treatment, focal, camera, zone, lead } (party), checks: { glow: { neon, peaks }, glowy, title: { read, ok } | null, retried, retry_reason },
+//             palette: { name, harmony, creative, colors (primary), schemes: [{ label, name, colors: [{ role, name, hex }] } x2] } (the two schemes used), timing: { setup_ms, image_ms, total_ms, budget_ms }, direction?: { key, label } (the art direction, party mode), details_style?: { key, label } (plain | banner | shadow | script | outline), variation?: { run, treatment, focal, camera, zone, lead } (party), checks: { glow: { neon, peaks }, glowy, title: { read, ok } | null, retried, retry_reason },
 //             saved, idea? }
 //           one proposed flyer (xAI image API -> R2). With references, their pictures are fetched server-side and sent to /v1/images/edits as style references;
 //           if that call is refused (HTTP 4xx) the same prompt goes to /v1/images/generations with the merged style notes instead (refs.mode 'text').
@@ -25,8 +25,9 @@ import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } fro
 import { computePatterns, localDate, LEAD_DAYS } from '../_lib/eventIdeas.js'
 import { generateSeeded, generateBatchWeb, normalizeSeed, horizonFor } from '../_lib/ideaSeed.js'
 import { makeGrok, grokKey, grokModel } from '../_lib/grok.js'
+import { pickDetailStyle, DETAIL_STYLES } from '../_lib/flyerDetails.js'
 import { buildFlyerPrompt, makeImageGen, imageModel, toJpeg, flyerKey, storeFlyer, loadRefImages, refHosts, FlyerError, mergeStyles, flyerWords,
-  loadOpenImages, shrinkDataUri, orderImages, glowScore, GLOW_RETRY_LINE, GLOW_LIMITS, PARTY_GLOW_RETRY_LINE, pickVariation, directionKeys, buildPartyPrompt, canvasImage,
+  loadOpenImages, shrinkDataUri, orderImages, glowScore, GLOW_RETRY_LINE, GLOW_LIMITS, PARTY_GLOW_RETRY_LINE, pickVariation, directionKeys, loadRefDetails, buildPartyPrompt, canvasImage,
   readTitle, titleRetryLine } from '../_lib/ideaFlyer.js'
 import { pickScheme, paletteLines, paletteDrift, publicScheme } from '../_lib/flyerPalette.js'
 import { renderDetails, DETAIL_VARIANTS } from '../_lib/flyerDetails.js'
@@ -219,18 +220,23 @@ const actions = {
     const run = (idea.flyers || []).length                 // Regenerate count -> a different variation every time
     const variation = party ? pickVariation(idea, style, run, { creative: q.palette === 'creative', avoid: q.avoid, rand: ctx.rand }) : null
     // ONE colour scheme per generation, chosen before prompting; the prompt, the details overlay and the UI swatches all use it.
+    const detailStyle = party ? pickDetailStyle(variation.direction.key, ctx.rand) : null
     const scheme = variation?.scheme || pickScheme(idea, style, { run, creative: q.palette === 'creative' })
     // In parallel: the references' own pictures and, only when an admin turns it on, 1-2 related openly licensed photos (Openverse).
     // No public posters any more: the user wants only our own flyers as inputs.
-    const [loaded, open] = await Promise.all([
+    const [loaded, open, refDet] = await Promise.all([
       refList.length ? loadRefImages(refList, { fetchImpl: ctx.fetch, allowHosts: refHosts(ctx.env) }) : { images: [], failed: [] },
       q.photos ? findOpenImages(idea, { fetchImpl: ctx.fetch, photos: 2, posters: 0, seed: `${idea.id}:${run}` })
         .then(async (f) => ({ photos: await loadOpenImages(f.photos, { fetchImpl: ctx.fetch }) }))
         .catch(() => ({ photos: [] })) : { photos: [] },
+      party && refList.length ? loadRefDetails(refList, { fetchImpl: ctx.fetch }).catch(() => new Map()) : new Map(),
     ])
     let refUris = await Promise.all(loaded.images.map(i => shrinkDataUri(i.dataUri, party ? 384 : 512)))
     // Rotate which reference leads, so no single flyer dominates every run.
-    if (refUris.length > 1) { const k = run % refUris.length; refUris = [...refUris.slice(k), ...refUris.slice(0, k)] }
+    // What each reference's own text says (title vs lineup / venue / date), in the same order as the images that are sent.
+    const typoOf = (id) => (style.refs || [style]).find(r => String(r.ref).toLowerCase() === String(id).toLowerCase())?.style?.typography
+    let refMeta = loaded.images.map(i => ({ ...(refDet.get(i.event_id) || { title: i.title }), title: refDet.get(i.event_id)?.title || i.title, typography: typoOf(i.event_id) }))
+    if (refUris.length > 1) { const k = run % refUris.length; refUris = [...refUris.slice(k), ...refUris.slice(0, k)]; refMeta = [...refMeta.slice(k), ...refMeta.slice(0, k)] }
     // The references' own glow level: the glow check only objects to MORE glow than our flyers already have.
     const refGlow = (await Promise.all(refUris.map(u => glowScore(Buffer.from(u.split(',')[1], 'base64')).catch(() => null)))).filter(Boolean)
     const glowLimit = { neon: Math.max(GLOW_LIMITS.neon, ...refGlow.map(g => g.neon + 0.03)), peaks: Math.max(GLOW_LIMITS.peaks, ...refGlow.map(g => g.peaks + 0.03)) }
@@ -250,7 +256,7 @@ const actions = {
       ...(canvas ? { canvas: true } : {}), ...(loaded.failed.length ? { failed: loaded.failed.length } : {}) }
     const build = (imgs, extra) => {
       const b = party
-        ? buildPartyPrompt(idea, style, { format: q.format, variation, refs: imgs ? counts.refs + counts.photos : 0, canvas: imgs && !!canvas, note: q.note })
+        ? buildPartyPrompt(idea, style, { format: q.format, variation, refs: imgs ? counts.refs + counts.photos : 0, canvas: imgs && !!canvas, note: q.note, refInfo: imgs ? [...open.photos.slice(0, counts.photos).map(() => ({ photo: true })), ...refMeta.slice(0, counts.refs)] : [] })
         : (() => { const b0 = buildFlyerPrompt(idea, style, { text: q.text, format: q.format, images: imgs ? counts : 0, note: q.note, layout }); return { ...b0, prompt: `${b0.prompt}\n\n${paletteLines(scheme).join('\n')}` } })()
       return extra ? { ...b, prompt: `${b.prompt}\n${extra}` } : b
     }
@@ -282,8 +288,8 @@ const actions = {
       try {
         if (party) {
           const w = flyerWords(idea)
-          const o = await renderDetails(a.jpg, { date: w.date, venue: w.venue, lineup: w.lineup }, { palette: merged.palette, variant: DETAIL_VARIANTS[run % DETAIL_VARIANTS.length], seed: run + 1, scheme })
-          return { jpg: o.jpg, width: o.width, height: o.height, overlay: { details: o.variant, colors: o.colors } }
+          const o = await renderDetails(a.jpg, { date: w.date, venue: w.venue, lineup: w.lineup }, { palette: merged.palette, variant: DETAIL_VARIANTS[run % DETAIL_VARIANTS.length], seed: run + 1, scheme, detail: detailStyle })
+          return { jpg: o.jpg, width: o.width, height: o.height, overlay: { details: o.variant, style: o.detail, colors: o.colors } }
         }
         const o = await renderOverlay(a.jpg, flyerWords(idea), { palette: scheme.colors.filter(c => /background|support|accent/.test(c.role)).map(c => c.hex), typography: merged.typography, layouts: merged.layouts }, { layout })
         return { jpg: o.jpg, width: o.width, height: o.height, overlay: { layout: o.layout, type: o.type, fonts: o.fonts } }
@@ -329,9 +335,9 @@ const actions = {
       if (!(e instanceof ApiError && e.code === 'missing_rpc')) ctx.log({ action: 'flyer', id: idea.id, save_error: String(e?.message || e).slice(0, 200) })
     }
     ctx.log({ action: 'flyer', id: idea.id, style: styleValue, text: q.text, format: q.format, refs: refs.mode, refs_sent: refs.sent, photos: refs.photos,
-      treatment: variation?.treatment, direction: variation?.direction.key, palette: scheme.pair || scheme.name, palette_off: drift.off, glow: glow.neon + '/' + glow.peaks, title_ok: title ? title.ok : null, retried: retryReason, note: !!q.note, bytes: jpg.byteLength, ms: ctx.now() - t0, setup_ms: tSetup, image_ms: tImage, total_ms: ctx.now() - start, saved })
+      treatment: variation?.treatment, direction: variation?.direction.key, details: detailStyle, ref_labels: refMeta.length, palette: scheme.pair || scheme.name, palette_off: drift.off, glow: glow.neon + '/' + glow.peaks, title_ok: title ? title.ok : null, retried: retryReason, note: !!q.note, bytes: jpg.byteLength, ms: ctx.now() - t0, setup_ms: tSetup, image_ms: tImage, total_ms: ctx.now() - start, saved })
     return { id: idea.id, url, ...meta, prompt: built.prompt, refs, sources, overlay, palette: publicScheme(scheme),
-      ...(variation ? { direction: { key: variation.direction.key, label: variation.direction.label }, variation: { run, direction: variation.direction.key, treatment: variation.treatment, focal: variation.focal, camera: variation.camera, zone: variation.zone, lead: variation.lead } } : {}),
+      ...(variation ? { direction: { key: variation.direction.key, label: variation.direction.label }, details_style: { key: detailStyle, label: DETAIL_STYLES[detailStyle] }, variation: { run, direction: variation.direction.key, treatment: variation.treatment, focal: variation.focal, camera: variation.camera, zone: variation.zone, lead: variation.lead } } : {}),
       checks: { glow: { neon: glow.neon, peaks: glow.peaks }, glowy: glow.glowy, title: title ? { read: title.read, ok: title.ok } : null, palette_off: drift.off, retried, retry_reason: retryReason },
       timing: { setup_ms: tSetup, image_ms: tImage, total_ms: ctx.now() - start, budget_ms: FLYER_BUDGET_MS },
       saved, ...(updated ? { idea: updated } : {}) }
