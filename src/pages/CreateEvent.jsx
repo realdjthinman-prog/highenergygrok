@@ -13,7 +13,7 @@ import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MA
 import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
 import { useAuth } from '../lib/auth'
 import SubmitResult from '../components/SubmitResult'
-import { describeResult, discardsUpload } from '../lib/submitResult'
+import { describeResult, discardsUpload, reactivatedText } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
 import { postedToast } from '../lib/moderation'
 import { TARGET_CHOICES, targetChoice } from '../lib/submitResult'
@@ -936,8 +936,17 @@ export default function CreateEvent() {
 
   async function chooseResult(choice) {
     setLoading(true); setError('')
-    try { await sendSubmit({ action: choice, event_id: result?.event_id, media_id: result?.flyer?.media_id || null }) }
-    catch (err) { setError(friendlyCreateError(err, 'publish').text) }
+    try {
+      // 'reactivate' = bring the matched cancelled / postponed / hidden / archived event back. Only offered to its owner or an admin; the database
+      // checks again and writes the audit log, then matches the flyer against the now-live event (already posted / add to promo flyers / ask about changes).
+      const title = result?.event?.title
+      await sendSubmit({ action: choice, event_id: result?.event_id, media_id: result?.flyer?.media_id || null })
+      if (choice === 'reactivate') showToast({ text: reactivatedText(title), ms: 5000 })
+    }
+    catch (err) {
+      if (choice === 'reactivate' && err?.code === '42501') setError('Only the event’s owner or an admin can bring it back.') // not "sign in again"
+      else setError(friendlyCreateError(err, 'publish').text)
+    }
     finally { setLoading(false) }
   }
 
