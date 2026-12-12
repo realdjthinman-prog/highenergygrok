@@ -5,6 +5,7 @@
 import { cleanTicketLinkCode, ticketLinkCodeProblem } from './ticketLinkCode.js'
 import { validateCapacity } from './rsvp.js'
 import { validateDiscount } from './ticketEngine.js'
+import { SELL_NEEDS_TIER, hasTier } from './tiers.js'
 
 export const BLANK_TIX = { rsvp_enabled: false, reserve_pay_later: false, rsvp_capacity: '', ticket_link_code: '', sell: false }
 
@@ -52,6 +53,8 @@ export function ticketProblems({ ticket_url, tiers, tix } = {}) {
       const d = validateDiscount(x?.price, x?.discount)
       if (d) { e.tiers = d; break }
     }
+    // Sell tickets needs at least one tier (a label alone counts); publishing without one is blocked.
+    if (t.sell === true && !hasTier(tiers)) e.tiers = SELL_NEEDS_TIER
   }
   return e
 }

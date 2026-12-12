@@ -6,11 +6,12 @@ import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import { getPayConfig } from '../lib/rsvpApi'
 import { newTierRow } from '../lib/myEvents'
+import { SELL_NEEDS_TIER, hasTier, isBlankNewTier, pruneBlankTiers } from '../lib/tiers'
 import { applyChoice, choiceOptions, ticketChoice } from '../lib/reviewTickets'
 import { TiersSheet } from './EditSheets'
 import { FlyerSays, TableReservations } from './TicketsNotes'
 import { Choice, reviewInput, round } from './ReviewParts'
-import { BackIcon, CloseIcon, ExternalIcon, HandIcon, LinkIcon, ListIcon, PlusIcon, UserIcon } from './Icons'
+import { BackIcon, CloseIcon, ExternalIcon, HandIcon, LinkIcon, ListIcon, PlusIcon, UserIcon, WarnIcon } from './Icons'
 
 export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers, tix, setTix, errors = {}, priceRaw, tableInfo }) {
   const { isAdmin } = useAuth()
@@ -31,6 +32,8 @@ export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers
     if (next.ticket_url !== ticketUrl) setTicketUrl(next.ticket_url)
     setTix(next.tix)
     setPicked(c)
+    // Sell needs a tier: choosing it opens one blank row to fill in (an empty row is dropped again when this sheet is left)
+    if (c === 'sell' && next.tix.sell === true && !hasTier(tiers)) setTiers(ts => (ts.some(isBlankNewTier) ? ts : [...ts, newTierRow()]))
   }
   const switchSide = (s) => { setSide(s); pick(s) }
   const setTier = (i, k, v) => setTiers(ts => ts.map((t, j) => (j === i ? { ...t, [k]: v } : t)))
@@ -40,8 +43,8 @@ export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers
   if (full) {
     return (
       <div data-testid="tiers-full">
-        <button type="button" onClick={() => setFull(false)} aria-label="Back to tickets" className={`${round} mb-2 h-10 w-10 bg-white/10 text-white/80`}><BackIcon width="18" height="18" /></button>
-        <TiersSheet form={{ tiers }} setForm={setForm} setTier={setTier} errors={errors} />
+        <button type="button" onClick={() => { setTiers(pruneBlankTiers); setFull(false) }} aria-label="Back to tickets" className={`${round} mb-2 h-10 w-10 bg-white/10 text-white/80`}><BackIcon width="18" height="18" /></button>
+        <TiersSheet form={{ tiers }} setForm={setForm} setTier={setTier} errors={errors} onDone={() => { setTiers(pruneBlankTiers); setFull(false) }} />
       </div>
     )
   }
@@ -90,7 +93,8 @@ export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers
             <button type="button" onClick={() => setTiers(ts => ts.filter((_, j) => j !== i))} aria-label={`Remove ${t.name || 'tier'}`} className={`${round} h-8 w-8 bg-white/10 text-white/60`}><CloseIcon width="14" height="14" /></button>
           </div>
         ))}
-        {errors.tiers && <p className="text-xs text-red-400" role="alert">{errors.tiers}</p>}
+        {errors.tiers && errors.tiers !== SELL_NEEDS_TIER && <p className="text-xs text-red-400" role="alert">{errors.tiers}</p>}
+        {value === 'sell' && !hasTier(tiers) && <p className="flex items-center gap-1.5 text-[13.5px] font-medium text-red-300" role="alert" data-testid="tier-hint"><WarnIcon width="16" height="16" />{SELL_NEEDS_TIER}</p>}
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => setTiers(ts => [...ts, newTierRow()])} aria-label="Add tier" data-testid="add-tier"
             className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl border border-dashed border-brand/50 text-[16px] text-brand"><PlusIcon width="18" height="18" />Tier</button>

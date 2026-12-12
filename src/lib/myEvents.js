@@ -1,5 +1,5 @@
 import { formInstants } from './tz.js'
-import { cleanTiers, tiersForSave, tiersWithQuantities, withTierIds, TIER_NOTES_MAX, TIER_MAX } from './tiers.js'
+import { SELL_NEEDS_TIER, cleanTiers, hasTier, tiersForSave, tiersWithQuantities, withTierIds, TIER_NOTES_MAX, TIER_MAX } from './tiers.js'
 import { parseNames } from './lineup.js'
 import { externalUrl } from './url.js'
 import { dateParts } from './eventTime.js'
@@ -237,6 +237,10 @@ export function validateEventForm(rawForm) {
     const d = t?.discount
     if (d !== '' && d !== null && d !== undefined && !(Number.isFinite(Number(d)) && Number(d) >= 0 && (p === '' || p === null || p === undefined || Number(d) <= Number(p)))) { e.tiers = 'A discount must be 0 or more and not above the price'; break }
   }
+  // Sell tickets needs at least one tier (a label alone counts). form.want_sell is the Edit screen's pending Sell switch (saved on Save).
+  // Soft rule (user, 2026-12-12): an event that was LOADED with Sell already on and no tier is only warned; its other edits still save.
+  // Only Sell newly turned on in this edit (form.sell_loaded_on !== true) with zero tiers blocks saving.
+  if (form.want_sell === true && form.sell_loaded_on !== true && !hasTier(form.tiers)) e.tiers = SELL_NEEDS_TIER
   return e
 }
 

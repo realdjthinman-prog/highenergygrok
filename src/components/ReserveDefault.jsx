@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { CardIcon, CheckIcon, ChevronRightIcon, HandIcon, LinkIcon, MoreIcon, PercentIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
+import { CardIcon, CheckIcon, ChevronRightIcon, HandIcon, LinkIcon, LockIcon, MoreIcon, PencilIcon, PercentIcon, PlusIcon, TagIcon, TicketIcon, UsersIcon, WarnIcon } from './Icons'
 import { Chip, Row, Stepper } from './EditUi'
 import { doorLine, printedPrices } from '../lib/reserveDefault'
+import { SELL_NEEDS_TIER, cleanTiers, priceOf } from '../lib/tiers'
 
 // Create > Tickets when the flyer reading found NO outside ticket link: a prompt card asks the promoter to allow RSVP (the starting choice;
 // a reservation, pay at the door) or to sell tickets here. One tap on OK is the whole job; the spot count and ⋯ (tiers & prices, door deal,
@@ -30,11 +31,50 @@ function Tile({ icon: Icon, title, sub, note, on, onClick, testid, disabled }) {
   )
 }
 
+// The tier entry, always on the card (it used to hide under ⋯ > Tiers & prices). No tiers: one big dashed gold row (ticket + plus); with tiers:
+// the printed rows (label, and a price only when there is one; a label alone shows no price) and a small add row. needTier = Sell is on
+// with no tier: the row turns red with a short hint.
+function TierBlock({ tiers, needTier, onAdd, onOpen }) {
+  const list = cleanTiers(tiers)
+  if (!list.length) {
+    return (
+      <div className="px-3.5 pb-1 pt-3" data-testid="tier-block">
+        <button type="button" onClick={onAdd} aria-label="Add a ticket tier" data-testid="tier-add-big"
+          className={`flex h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl ring-1 ring-dashed ${needTier ? 'bg-red-400/[0.08] text-red-300 ring-red-400/70' : 'bg-brand/[0.07] text-brand shadow-[0_0_24px_rgb(232_186_48/0.12)] ring-brand/60'}`}>
+          <PlusIcon width="22" height="22" /><TicketIcon width="26" height="26" />
+        </button>
+        {needTier && <p className="mt-2 flex items-center justify-center gap-1.5 text-[13.5px] font-medium text-red-300" role="alert" data-testid="tier-hint"><WarnIcon width="16" height="16" />{SELL_NEEDS_TIER}</p>}
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-2 px-3.5 pb-1 pt-3" data-testid="tier-block">
+      {list.map((t, i) => {
+        const p = priceOf(t)
+        return (
+          <button key={t.id || i} type="button" onClick={onOpen} aria-label={`Edit ${t.name || (p !== null ? `$${p}` : 'tier')}`} data-testid="tier-card"
+            className="flex w-full items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 text-left ring-1 ring-white/10">
+            <span className="min-w-0 flex-1 truncate text-base font-semibold text-white">{t.name || `$${Number.isInteger(p) ? p : p.toFixed(2)}`}</span>
+            {t.name && p !== null ? <span className="shrink-0 rounded-full bg-brand/15 px-3 py-1 text-base font-bold text-brand ring-1 ring-brand/30">{p === 0 ? 'Free' : `$${Number.isInteger(p) ? p : p.toFixed(2)}`}</span> : null}
+            <PencilIcon width="16" height="16" className="shrink-0 text-white/35" />
+          </button>
+        )
+      })}
+      <button type="button" onClick={onAdd} aria-label="Add a ticket tier" data-testid="tier-add-big" className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl text-brand ring-1 ring-dashed ring-brand/45"><PlusIcon width="18" height="18" /><TicketIcon width="21" height="21" /></button>
+    </div>
+  )
+}
+
 // sell = Sell is chosen. canSell = this person can turn selling on (admin, payments set up); sellNote = why not, shown tiny under Sell.
-export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, canSell, sellNote, onOk, onTiers, onLink, done }) {
+// onAddTier = add one blank tier and open the tier sheet; onTiers = open the sheet as it is.
+// softSell = the event was loaded with Sell already on: the red warning still shows, but OK is not locked (other edits save).
+export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, canSell, sellNote, onOk, onTiers, onAddTier, onLink, done, softSell = false }) {
   const [edit, setEdit] = useState(false)
   const [more, setMore] = useState(false)
   const door = doorLine(tiers)
+  const hasTiers = cleanTiers(tiers).length > 0
+  const needTier = sell && !hasTiers
+  const pickSell = () => { setSell(true); if (!hasTiers) (onAddTier || onTiers)?.() }   // choosing Sell opens one blank tier
   const prices = printedPrices(tiers)
   const rsvpSub = door || 'Hold a spot, pay at the door'
   const summary = [sell ? 'Sell' : 'RSVP', sell ? '' : spots || '∞', sell ? prices : door || prices].filter(Boolean).join(' · ')
@@ -60,8 +100,9 @@ export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, 
       </div>
       <div className="grid grid-cols-2 gap-2 px-3.5 pt-3" role="radiogroup" aria-label="RSVP or Sell">
         <Tile icon={HandIcon} title="RSVP" sub={rsvpSub} on={!sell} onClick={() => setSell(false)} testid="choice-rsvp" />
-        <Tile icon={CardIcon} title="Sell" sub="Sell tickets here" note={canSell ? '' : sellNote} on={sell} onClick={() => setSell(true)} disabled={!canSell} testid="choice-sell" />
+        <Tile icon={CardIcon} title="Sell" sub="Sell tickets here" note={canSell ? '' : sellNote} on={sell} onClick={pickSell} disabled={!canSell} testid="choice-sell" />
       </div>
+      <TierBlock tiers={tiers} needTier={needTier} onAdd={onAddTier || onTiers} onOpen={onTiers} />
       <div className="flex flex-wrap items-center gap-2 px-3.5 pb-3 pt-3">
         {sell
           ? prices && <span className="inline-flex h-9 items-center rounded-full bg-brand/15 px-3.5 text-[15px] font-bold text-brand ring-1 ring-brand/30" data-testid="reserve-price">{prices}</span>
@@ -87,8 +128,11 @@ export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, 
         </div>
       )}
       <div className={`px-3.5 pb-2 ${more ? 'pt-3.5' : ''}`}>
-        <button type="button" onClick={onOk} data-testid="reserve-ok" aria-label="OK"
-          className="flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-brand text-[18px] font-bold text-brand-fg shadow-[0_6px_24px_rgb(232_186_48/0.25)] active:scale-[0.98]"><CheckIcon width="22" height="22" />OK</button>
+        {needTier && !softSell
+          ? <button type="button" onClick={onAddTier || onTiers} data-testid="reserve-ok" aria-disabled="true" aria-label="OK. Add a tier first"
+              className="flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-white/[0.08] text-[18px] font-bold text-white/40 ring-1 ring-white/10"><LockIcon width="22" height="22" />OK</button>
+          : <button type="button" onClick={onOk} data-testid="reserve-ok" aria-label="OK"
+              className="flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-brand text-[18px] font-bold text-brand-fg shadow-[0_6px_24px_rgb(232_186_48/0.25)] active:scale-[0.98]"><CheckIcon width="22" height="22" />OK</button>}
       </div>
       <div className="pb-1 text-center">
         <button type="button" onClick={onLink} data-testid="reserve-add-link" className="inline-flex min-h-[40px] items-center gap-1.5 px-3 text-[13px] text-white/50 underline decoration-white/25 underline-offset-4"><LinkIcon width="14" height="14" />Have a ticket link? Add it</button>

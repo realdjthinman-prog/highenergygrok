@@ -12,7 +12,8 @@ import { DescriptionSheet, DetailsSheet, LineupSheet, PromoterSheet, StatusSheet
 import { entertainmentSummary, firstProblemRow, moreSummary, rowsWithProblems, summaries, ticketMode, ticketsSectionSummary } from '../lib/editRows'
 import { SECTION_OF_ROW, accuracyOf, openSections, sectionMarked } from '../lib/editAccuracy'
 import { sectionStartsOpen } from '../lib/formSections'
-import { namesFromText } from '../lib/myEvents'
+import { namesFromText, newTierRow } from '../lib/myEvents'
+import { hasTier, isBlankNewTier, pruneBlankTiers } from '../lib/tiers'
 import { hasTierQuantities, loadEditTierQuantities } from '../lib/editTierQuantities'
 import { buildLineupMap } from '../lib/lineup'
 import { statusSummaryWithVisibility } from '../lib/eventVisibility'
@@ -84,7 +85,10 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   // The same sections start open as on Create (Lineup and Tickets); any other one opens when a field in it is marked.
   const [open, setOpen] = useState(() => { const o = openSections({ marks: accuracy.marks }); return { ...o, lineup: o.lineup || sectionStartsOpen('lineup'), tickets: o.tickets || sectionStartsOpen('tickets') } })
   const [picked, setPicked] = useState(null)
+  // Sell is only CHOSEN here; the call goes out on Save (sell.commit), after the tiers are saved, and never with zero tiers.
   const sell = useSellTickets(ev, (v) => {
+    onPatched?.({ ...ev, sell_tickets: v, ...(v ? { rsvp_enabled: true } : {}) })
+  }, (v) => {
     // Sell tickets on opens booking (database trigger 09_sell_opens_booking does the same on save): show it in the form now, so the
     // check button saves nothing stale. Sell off leaves booking as it is.
     // An outside ticket link hides in-app booking for guests (rsvpOffered), so it is cleared in the form, as picking "Sell or Reserve" does;
@@ -94,15 +98,23 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
       if (f.rsvp_enabled === true && !clearLink) return f
       return { ...f, rsvp_enabled: true, ...(clearLink ? { ticket_url: '' } : {}) }
     })
-    onPatched?.({ ...ev, sell_tickets: v, ...(v ? { rsvp_enabled: true } : {}) })
   })
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const setDate = (i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))
   const setTier = (i, k, v) => setForm(f => ({ ...f, tiers: f.tiers.map((t, j) => (j === i ? { ...t, [k]: v } : t)) }))
-  const closeSheet = useCallback(() => setOpenRow(r => { if (r) setReviewed(x => new Set(x).add(r)); return null }), [])
+  // Closing the tiers sheet drops tiers that were added and left empty (they would only block saving).
+  const closeSheet = useCallback(() => setOpenRow(r => { if (r) setReviewed(x => new Set(x).add(r)); if (r === 'tiers') setForm(f => ({ ...f, tiers: pruneBlankTiers(f.tiers) })); return null }), [])
+  // One blank tier, then the tiers sheet: what choosing Sell and the add-tier row do.
+  const openNewTier = () => { setForm(f => (f.tiers.some(isBlankNewTier) ? f : { ...f, tiers: [...f.tiers, newTierRow()] })); setOpenRow('tiers') }
   const toggle = (id) => setOpen(o => ({ ...o, [id]: !o[id] }))
 
-  const dirty = useMemo(() => { if (JSON.stringify(form) !== first.current) return true; try { return hasChanges(editRequest(ev, form, people)) } catch { return true } }, [ev, form, people])
+  // Sell on with no tier: the tier row turns red ("Add a tier to sell").
+  const sellNoTier = sell.isAdmin && sell.on && !hasTier(form.tiers)
+  // Loaded with Sell already on (an existing event like that): warn only, Save and OK stay usable so other edits save (user, 2026-12-12).
+  const sellLoadedOn = ev.sell_tickets === true
+  // Sell newly turned on in this edit with zero tiers: Save and OK are locked.
+  const sellBlocked = sellNoTier && !sellLoadedOn
+  const dirty = useMemo(() => { if (sell.dirty || JSON.stringify(form) !== first.current) return true; try { return hasChanges(editRequest(ev, form, people)) } catch { return true } }, [ev, form, people, sell.dirty])
   const bad = useMemo(() => rowsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {}), [errors, reasonErr])
   const marks = useMemo(() => Object.fromEntries(Object.entries(accuracy.marks).filter(([r]) => !reviewed.has(r))), [accuracy, reviewed])
   const mode = ticketMode({ sell: sell.on, ticket_url: form.ticket_url, picked, reserve: form.rsvp_enabled === true })
@@ -133,7 +145,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   // at once by the admin-only call; an admin picking Sell or Reserve on a Stripe-ready site switches it on, as before.
   const pickMode = (m) => {
     if (m === 'sell') {
-      if (sell.isAdmin && sell.cfg?.payments && !sell.on) sell.flip(true)
+      if (sell.isAdmin && sell.cfg?.payments && !sell.on) { sell.flip(true); if (!hasTier(form.tiers)) setForm(f => (f.tiers.some(isBlankNewTier) ? f : { ...f, tiers: [...f.tiers, newTierRow()] })) }
       if (form.ticket_url) set('ticket_url', '')
       if (!form.rsvp_enabled) set('rsvp_enabled', true)
       setPicked('sell')
@@ -147,7 +159,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
 
   async function save(e) {
     e?.preventDefault?.()
-    const problems = validateEventForm(form)
+    const problems = validateEventForm({ ...form, want_sell: sell.isAdmin && sell.on, sell_loaded_on: sellLoadedOn })
     setErrors(problems)
     const noReason = !Object.keys(problems).length && reasonMissing(ev, form)
     if (Object.keys(problems).length || noReason) {
@@ -161,13 +173,27 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
     }
     setReasonErr(false)
     const req = editRequest(ev, form, people)
-    if (!hasChanges(req)) return onCancel()
+    if (!hasChanges(req) && !sell.dirty) return onCancel()
     setBusy(true); setError('')
-    const { data, error: err } = await supabase.rpc('edit_event', { p_event_id: ev.id, p_patch: req.patch, p_lineup: req.lineup })
+    let data = null
+    if (hasChanges(req)) {
+      const res = await supabase.rpc('edit_event', { p_event_id: ev.id, p_patch: req.patch, p_lineup: req.lineup })
+      if (res.error) {
+        setBusy(false)
+        const err = res.error
+        return setError(/42501|only the event|sign in/i.test(`${err.code} ${err.message}`) ? 'Only the event’s owner or an admin can edit this.' : err.message || 'Could not save')
+      }
+      data = res.data
+    }
+    // Sell tickets goes out only now, after the tiers are saved (and only with at least one tier: Save is locked otherwise).
+    let committed = null
+    if (sell.dirty) {
+      committed = await sell.commit()
+      if (committed === null) { setBusy(false); return setError('Saved, but Sell tickets did not switch. Try Save again.') }
+    }
     setBusy(false)
-    if (err) return setError(/42501|only the event|sign in/i.test(`${err.code} ${err.message}`) ? 'Only the event’s owner or an admin can edit this.' : err.message || 'Could not save')
     // Booking switched off turns Sell tickets off (trigger 09): the saved row is the truth, not the switch as it was when the editor opened.
-    const savedSell = data && typeof data === 'object' && 'sell_tickets' in data ? data.sell_tickets === true : sell.on
+    const savedSell = committed !== null ? committed : data && typeof data === 'object' && 'sell_tickets' in data ? data.sell_tickets === true : sell.on
     onSaved({ ...applySaved(ev, data, req.patch, req.lineup), sell_tickets: savedSell })
   }
   const requestClose = useCallback(() => { if (dirty && !busy) setConfirmClose(true); else onCancel() }, [dirty, busy, onCancel])
@@ -193,7 +219,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
     venue: <VenueSheet {...{ form, set, errors, analysed }} />,
     promoter: <PromoterSheet {...{ form, set, analysed }} />,
     lineup: <LineupSheet {...{ form, set, analysed }} />,
-    tiers: <TiersSheet {...{ form, setForm, setTier, errors }} />,
+    tiers: (close) => <TiersSheet {...{ form, setForm, setTier, errors }} onDone={close} />,
     description: <DescriptionSheet {...{ form, set, analysed }} />,
     details: <DetailsSheet {...{ form, set, errors, analysed }} />,
     status: <StatusSheet {...{ form, set, errors, reasonErr, clearReasonErr: () => setReasonErr(false), ev, onPatched }} />,
@@ -236,10 +262,10 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
           )}
         </Section>
 
-        <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets')}>
+        <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets') || sellNoTier}>
           {String(ev.ticket_price_raw ?? '').trim() && <div className="px-3.5 py-3"><FlyerSays value={ev.ticket_price_raw} /></div>}
           {!cardLink ? (
-            <ReserveDefault tiers={form.tiers} spots={cardSpotsValue} setSpots={v => setCardSpots(v)} sell={cardSell} setSell={v => setCardChoice(v ? 'sell' : 'rsvp')}
+            <ReserveDefault tiers={form.tiers} spots={cardSpotsValue} setSpots={v => setCardSpots(v)} sell={cardSell} setSell={v => { setCardChoice(v ? 'sell' : 'rsvp'); sell.flip(v) }} onAddTier={openNewTier} softSell={sellLoadedOn}
               canSell={sell.ready && sell.cfg?.payments === true} sellNote={sellNote} done={cardDone}
               onOk={() => { if (!cardDone) applyCard(cardSell, cardSpotsValue); setCardDone(d => !d) }}
               onTiers={() => setOpenRow('tiers')} onLink={() => pickMode('link')} />
@@ -258,7 +284,9 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
       {error && <p className="mt-3 px-2 text-sm text-red-400" role="alert">{error}</p>}
 
       {/* the only save: the round check, shown once something changed (the same button, same place as Create's) */}
-      {dirty && <FloatingActions type="submit" busy={busy} label="Save changes" testid="edit-save" />}
+      {dirty && (sellBlocked
+        ? <FloatingActions blocked onClick={openNewTier} label="Save changes. Add a ticket tier first" testid="edit-save" />
+        : <FloatingActions type="submit" busy={busy} label="Save changes" testid="edit-save" />)}
 
       {openRow && (sheets[openRow] || extra(openRow)) && (
         <FloatSheet label={extra(openRow)?.label || openRow} onClose={closeSheet} testid={`edit-sheet-${openRow}`}>

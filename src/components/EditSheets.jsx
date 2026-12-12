@@ -1,10 +1,10 @@
-import { useState } from 'react'
-import { CalendarIcon, CalendarPlusIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CloseIcon, FilterIcon, FlagIcon, MapPinIcon, MusicIcon, NoteIcon, PencilIcon, PlusIcon, TicketIcon, TrashIcon, UsersIcon, ZapIcon } from './Icons'
+import { useEffect, useRef, useState } from 'react'
+import { CalendarIcon, CalendarPlusIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, ClockIcon, CloseIcon, FilterIcon, FlagIcon, MapPinIcon, MoreIcon, MusicIcon, NoteIcon, PencilIcon, PlusIcon, TicketIcon, TrashIcon, UsersIcon, ZapIcon } from './Icons'
 import { Chip, ErrorText, PickTile, SheetHead, bad, fieldCls } from './EditUi'
 import { formatDay, formatTime } from '../lib/eventTime'
 import AdminVisibility from './AdminVisibility'
 import { STATUS_CHOICES, addDateRow, moveTier, namesFromText, newTierRow, removeDateRow, textFromNames } from '../lib/myEvents'
-import { TIER_MAX, TIER_NOTES_MAX } from '../lib/tiers'
+import { SELL_NEEDS_TIER, TIER_MAX, TIER_NOTES_MAX } from '../lib/tiers'
 
 // The focused sheets of the app-like Edit screen. Each one holds ONLY its section's controls and writes straight into the one form
 // state the screen owns (nothing is saved until the check button). Same fields, same validation messages as the old stacked form.
@@ -152,42 +152,71 @@ export function PromoterSheet({ form, set, analysed }) {
   )
 }
 
-export function TiersSheet({ form, setForm, setTier, errors }) {
+export function TiersSheet({ form, setForm, setTier, errors, onDone }) {
   const n = form.tiers.length
+  const last = form.tiers[n - 1]
+  // The ✓ confirms the tiers (needs one with a label or a price); + adds another once the last one is filled in.
+  const ready = form.tiers.some(t => String(t.name ?? '').trim() !== '' || String(t.price ?? '').trim() !== '')
+  const lastFilled = !last || String(last.name ?? '').trim() !== '' || String(last.price ?? '').trim() !== ''
+  const addTier = () => setForm(f => ({ ...f, tiers: [...f.tiers, newTierRow()] }))
+  const done = () => { if (ready) onDone?.() }
   return (
     <>
       <SheetHead icon={TicketIcon}>Ticket tiers</SheetHead>
       <div data-testid="tier-editor">
         {form.tiers.map((t, i) => (
-          <div key={t.id || `row${i}`} className="mb-3 rounded-3xl bg-white/[0.06] p-3 ring-1 ring-white/10" data-testid="tier-row">
-            <div className="flex items-center gap-2">
-              <input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={e => setTier(i, 'name', e.target.value)} maxLength={200} placeholder="Label" className="h-12 min-w-0 flex-1 rounded-2xl bg-transparent px-1 text-lg font-semibold text-white outline-none placeholder:text-white/30" data-testid="tier-name" />
-              <span className="relative w-28 shrink-0">
-                <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-brand" aria-hidden="true">$</span>
-                <input aria-label={`Tier ${i + 1} price`} type="number" inputMode="decimal" min="0" step="any" value={t.price ?? ''} onChange={e => setTier(i, 'price', e.target.value)} placeholder="—" className="h-12 w-full rounded-full bg-brand/15 pl-8 pr-3 text-lg font-bold text-brand outline-none ring-1 ring-brand/30 placeholder:text-brand/40 focus:ring-brand" data-testid="tier-price" />
-              </span>
-            </div>
-            <span className="relative mt-1.5 block">
-              <NoteIcon width="16" height="16" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-white/35" />
-              <input aria-label={`Tier ${i + 1} fine print`} value={t.notes || ''} onChange={e => setTier(i, 'notes', e.target.value)} maxLength={TIER_NOTES_MAX} placeholder="Fine print" className="h-11 w-full rounded-full bg-white/[0.06] pl-10 pr-3 text-sm text-white/85 outline-none placeholder:text-white/30 focus:ring-1 focus:ring-brand/60" data-testid="tier-notes" />
-            </span>
-            <div className="mt-2 flex items-center gap-2">
-              <input aria-label={`Tier ${i + 1} quantity available (optional)`} type="number" inputMode="numeric" min="1" step="1" value={t.quantity ?? ''} onChange={e => setTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)"
-                className="h-11 w-[128px] shrink-0 rounded-full bg-white/[0.06] px-4 text-sm tabular-nums text-white/85 outline-none placeholder:text-white/30 focus:ring-1 focus:ring-brand/60" data-testid="tier-sheet-quantity" />
-              <span className="flex-1" />
-              <button type="button" aria-label={`Move tier ${i + 1} up`} disabled={i === 0} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, -1) }))} className="flex h-11 w-14 items-center justify-center rounded-full bg-white/10 text-white disabled:opacity-25"><ChevronUpIcon width="20" height="20" /></button>
-              <button type="button" aria-label={`Move tier ${i + 1} down`} disabled={i === n - 1} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, 1) }))} className="flex h-11 w-14 items-center justify-center rounded-full bg-white/10 text-white disabled:opacity-25"><ChevronDownIcon width="20" height="20" /></button>
-              <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="flex h-11 w-14 items-center justify-center rounded-full bg-red-400/15 text-red-300"><TrashIcon width="20" height="20" /></button>
-            </div>
-          </div>
+          <TierSheetRow key={t.id || `row${i}`} t={t} i={i} n={n} setTier={setTier} setForm={setForm} autoFocus={i === n - 1 && !!t._new && !String(t.name ?? '').trim()} onEnter={done} />
         ))}
-        <ErrorText>{errors.tiers}</ErrorText>
-        {n < TIER_MAX && (
-          <button type="button" onClick={() => setForm(f => ({ ...f, tiers: [...f.tiers, newTierRow()] }))} aria-label="Add a ticket tier" data-testid="tier-add"
-            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-3xl text-brand ring-1 ring-dashed ring-brand/45"><PlusIcon width="18" height="18" /><TicketIcon width="22" height="22" /></button>
-        )}
+        <ErrorText>{errors.tiers !== SELL_NEEDS_TIER ? errors.tiers : ''}</ErrorText>
+        <div className="sticky -bottom-4 -mx-1 flex items-center gap-3 bg-gradient-to-t from-[rgb(14_11_6)] via-[rgb(14_11_6/0.92)] to-transparent px-1 pb-1 pt-4" data-testid="tier-footer">
+          {n < TIER_MAX && (
+            <button type="button" onClick={addTier} disabled={!lastFilled} aria-label="Add a ticket tier" data-testid="tier-add"
+              className="flex h-14 min-w-0 flex-1 items-center justify-center gap-2 rounded-full text-brand ring-1 ring-dashed ring-brand/45 disabled:opacity-35"><PlusIcon width="20" height="20" /><TicketIcon width="22" height="22" /></button>
+          )}
+          {n >= TIER_MAX && <span className="flex-1" />}
+          <button type="button" onClick={done} disabled={!ready} aria-label="Done" data-testid="tier-done"
+            className="flex h-14 w-20 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_10px_30px_rgb(0_0_0/0.55),0_0_0_1px_rgb(255_255_255/0.25)_inset] disabled:bg-white/10 disabled:text-white/30 disabled:shadow-none"><CheckIcon width="28" height="28" /></button>
+        </div>
       </div>
     </>
+  )
+}
+
+// One tier in the sheet: label + price + fine print; quantity, order and remove sit behind the three dots.
+function TierSheetRow({ t, i, n, setTier, setForm, autoFocus, onEnter }) {
+  const [more, setMore] = useState(() => t.quantity !== '' && t.quantity !== null && t.quantity !== undefined)
+  const enter = (e) => { if (e.key === 'Enter') { e.preventDefault(); onEnter?.() } }
+  // The sheet takes focus itself as it opens, so the blank tier's label is focused just after that.
+  const nameRef = useRef(null)
+  useEffect(() => { if (!autoFocus) return undefined; const id = setTimeout(() => nameRef.current?.focus({ preventScroll: true }), 80); return () => clearTimeout(id) }, [autoFocus])
+  return (
+    <div className="mb-3 rounded-3xl bg-white/[0.06] p-3 ring-1 ring-white/10" data-testid="tier-row">
+      <div className="flex items-center gap-2">
+        <input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={e => setTier(i, 'name', e.target.value)} maxLength={200} placeholder="Label" ref={nameRef} enterKeyHint="next" className="h-12 min-w-0 flex-1 rounded-2xl bg-transparent px-1 text-lg font-semibold text-white outline-none placeholder:text-white/30 focus:bg-white/[0.06] focus:px-3 focus:ring-1 focus:ring-brand/60" data-testid="tier-name" />
+        <span className="relative w-28 shrink-0">
+          <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-brand" aria-hidden="true">$</span>
+          <input aria-label={`Tier ${i + 1} price`} type="number" inputMode="decimal" min="0" step="any" value={t.price ?? ''} onChange={e => setTier(i, 'price', e.target.value)} onKeyDown={enter} enterKeyHint="done" placeholder="—" className="h-12 w-full rounded-full bg-brand/15 pl-8 pr-3 text-lg font-bold text-brand outline-none ring-1 ring-brand/30 placeholder:text-brand/40 focus:ring-brand" data-testid="tier-price" />
+        </span>
+      </div>
+      <div className="mt-1.5 flex items-center gap-2">
+        <span className="relative block min-w-0 flex-1">
+          <NoteIcon width="16" height="16" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-white/35" />
+          <input aria-label={`Tier ${i + 1} fine print`} value={t.notes || ''} onChange={e => setTier(i, 'notes', e.target.value)} onKeyDown={enter} maxLength={TIER_NOTES_MAX} placeholder="Fine print" className="h-11 w-full rounded-full bg-white/[0.06] pl-10 pr-3 text-sm text-white/85 outline-none placeholder:text-white/30 focus:ring-1 focus:ring-brand/60" data-testid="tier-notes" />
+        </span>
+        <button type="button" onClick={() => setMore(m => !m)} aria-expanded={more} aria-label={`More for tier ${i + 1}`} data-testid="tier-sheet-more"
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${more ? 'bg-brand/20 text-brand' : 'bg-white/10 text-white/70'}`}><MoreIcon width="20" height="20" /></button>
+      </div>
+      {more && (
+        <div className="mt-2 flex items-center gap-2" data-testid="tier-sheet-more-row">
+          <input aria-label={`Tier ${i + 1} quantity available (optional)`} type="number" inputMode="numeric" min="1" step="1" value={t.quantity ?? ''} onChange={e => setTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)"
+            className="h-11 w-[128px] shrink-0 rounded-full bg-white/[0.06] px-4 text-sm tabular-nums text-white/85 outline-none placeholder:text-white/30 focus:ring-1 focus:ring-brand/60" data-testid="tier-sheet-quantity" />
+          <span className="flex-1" />
+          <button type="button" aria-label={`Move tier ${i + 1} up`} disabled={i === 0} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, -1) }))} className="flex h-11 w-12 items-center justify-center rounded-full bg-white/10 text-white disabled:opacity-25"><ChevronUpIcon width="20" height="20" /></button>
+          <button type="button" aria-label={`Move tier ${i + 1} down`} disabled={i === n - 1} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, 1) }))} className="flex h-11 w-12 items-center justify-center rounded-full bg-white/10 text-white disabled:opacity-25"><ChevronDownIcon width="20" height="20" /></button>
+          <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="flex h-11 w-12 items-center justify-center rounded-full bg-red-400/15 text-red-300"><TrashIcon width="20" height="20" /></button>
+        </div>
+      )}
+    </div>
   )
 }
 

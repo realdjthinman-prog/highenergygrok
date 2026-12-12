@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CardIcon, ClipboardIcon, CloseIcon, HandIcon, LinkIcon, MinusIcon, MoreIcon, PencilIcon, PercentIcon, PlusIcon, SparkleIcon, TagIcon, TicketIcon, UsersIcon, LayersIcon } from './Icons'
+import { CardIcon, ClipboardIcon, CloseIcon, HandIcon, LinkIcon, MinusIcon, MoreIcon, PencilIcon, PercentIcon, PlusIcon, SparkleIcon, TagIcon, TicketIcon, UsersIcon, LayersIcon, WarnIcon } from './Icons'
 import { CheckMark, Chip, ErrorText, ModeTabs, Row, Stepper, Switch, bad, fieldCls } from './EditUi'
 import { Hint } from './EditSheets'
 import { useAuth } from '../lib/auth'
@@ -7,25 +7,31 @@ import { getPayConfig, setSellTickets } from '../lib/rsvpApi'
 import { tierLine } from '../lib/editRows'
 import { newTierRow } from '../lib/myEvents'
 import { fromPrice, tierDeal, toCents, usd, validateDiscount } from '../lib/ticketEngine'
-import { cleanTiers, priceOf } from '../lib/tiers'
+import { SELL_NEEDS_TIER, cleanTiers, hasTier, isBlankNewTier, priceOf } from '../lib/tiers'
 import { TICKET_LINK_CODE_MAX } from '../lib/ticketLinkCode'
 import { tierOverride } from '../../api/_lib/ticketMath.js'
 
 // Sell tickets (paid checkout by card, Stripe): ADMINS ONLY, saved at once on its own (not part of edit_event, which owners use).
 // Hidden for everyone else; disabled when the Stripe keys are not set on the server. Same rules as before, now chosen as a "Sell here" mode.
-export function useSellTickets(ev, onChange) {
+// The Sell switch only CHOOSES now (local state, nothing is sent): the call goes out from commit(), which the form runs on Save after the
+// tiers are saved, and only when at least one tier exists (the form blocks Save otherwise). onWant(v) lets the form follow the choice
+// (booking on, outside link cleared); onChange(v) runs after the server accepted it.
+export function useSellTickets(ev, onChange, onWant) {
   const { isAdmin } = useAuth()
   const [cfg, setCfg] = useState(null)
-  const [on, setOn] = useState(ev.sell_tickets === true)
+  const [saved, setSaved] = useState(ev.sell_tickets === true)   // what the server has
+  const [on, setOn] = useState(ev.sell_tickets === true)         // what the person chose
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { if (isAdmin) getPayConfig().then(setCfg, () => setCfg({ payments: false })) }, [isAdmin])
-  const flip = async (next) => {
+  const flip = (next) => { setError(''); setOn(next === true); onWant?.(next === true) }
+  // -> the value the server now has, or null when the call failed (error is set).
+  const commit = async () => {
+    if (on === saved) return saved
     setBusy(true); setError('')
-    try { const out = await setSellTickets(ev.id, next); setOn(out.sell_tickets === true); onChange?.(out.sell_tickets === true) } catch (e) { setError(e.message || 'Could not save') }
-    setBusy(false)
+    try { const out = await setSellTickets(ev.id, on); const v = out.sell_tickets === true; setSaved(v); setOn(v); onChange?.(v); setBusy(false); return v } catch (e) { setError(e.message || 'Could not save'); setBusy(false); return null }
   }
-  return { isAdmin, cfg, on, busy, error, flip, ready: isAdmin && !!cfg }
+  return { isAdmin, cfg, on, saved, dirty: on !== saved, busy, error, flip, commit, ready: isAdmin && !!cfg }
 }
 
 // The printed tiers as compact cards (Prices only / Sell here): the printed label and price, no price = none shown. Tap = the tiers sheet.
@@ -174,8 +180,9 @@ function SellBody({ form, set, errors, sell, readFromFlyer }) {
       </div>
       {sell.isAdmin && (
         <Row icon={CardIcon} label="Sell tickets" badge={test} value={sell.cfg?.payments ? (sell.on ? 'Card checkout on' : 'Off · reserve only') : 'Stripe keys not set'} muted={!sell.cfg?.payments || !sell.on}
-          trailing={sell.busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-white" aria-label="Saving" /> : <Switch checked={sell.on} disabled={!sell.cfg?.payments && !sell.on} onChange={sell.flip} label="Sell tickets" testid="sell-tickets-toggle" />} />
+          trailing={sell.busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-white" aria-label="Saving" /> : <Switch checked={sell.on} disabled={!sell.cfg?.payments && !sell.on} onChange={v => { sell.flip(v); if (v && !hasTier(tiers) && !tiers.some(isBlankNewTier)) set('tiers', [...tiers, newTierRow()]) }} label="Sell tickets" testid="sell-tickets-toggle" />} />
       )}
+      {sell.isAdmin && sell.on && !hasTier(tiers) && <p className="flex items-center gap-1.5 px-4 pb-2.5 text-[13.5px] font-medium text-red-300" role="alert" data-testid="tier-hint"><WarnIcon width="16" height="16" />{SELL_NEEDS_TIER}</p>}
       {sell.isAdmin && (
         <p className="px-4 pb-2.5 text-[12.5px] leading-snug text-white/45" data-testid="sell-booking-note">
           Turning on Sell tickets also opens booking, and clears an outside ticket link when you save. Switching to Link or Prices turns booking and Sell tickets off.
