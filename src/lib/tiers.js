@@ -66,6 +66,13 @@ export function cleanTiers(tiers) {
   return out
 }
 
+// A row the owner added ("+ tier", or Sell opening one) and has not filled in: no label, no price, no fine print, no quantity.
+export const isBlankNewTier = (t) => !!t?._new && !String(t.name ?? '').trim() && priceOf(t) === null && !String(t.notes ?? '').trim() && (t.quantity === '' || t.quantity === null || t.quantity === undefined)
+// Closing the tier editor drops those empty rows (they would only block saving). Real tiers are never touched.
+export const pruneBlankTiers = (tiers) => (Array.isArray(tiers) ? tiers.filter(t => !isBlankNewTier(t)) : [])
+// Sell tickets needs at least one tier with a printed label or price: a label alone ("Door") counts, and shows no price.
+export const hasTier = (tiers) => cleanTiers(tiers).length > 0
+export const SELL_NEEDS_TIER = 'Add a tier to sell'
 // "Free" only for a price of exactly 0 (printed FREE). A price of null is "not listed", never Free.
 export const tierPriceText = (t) => { const p = priceOf(t); return p === null ? 'price not listed' : p === 0 ? 'Free' : `$${Number.isInteger(p) ? p : p.toFixed(2)}` }
 
