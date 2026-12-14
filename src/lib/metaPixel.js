@@ -34,7 +34,10 @@ export const publicUrl = (path) => {
 // deps (tests): env, win, hostname, nav, storage, cookie (string), now, rand
 export function createMetaPixel(d = {}) {
   const w = d.win ?? (typeof window !== 'undefined' ? window : null)
-  const env = d.env ?? (typeof import.meta !== 'undefined' ? import.meta.env : null) ?? {}
+  // The id must be read as a direct static member: Vite only reliably inlines import.meta.env.VITE_X written that way
+  // (reading the whole import.meta.env object through a ternary compiled to an empty {} in the production bundle).
+  const viteId = import.meta.env?.VITE_META_PIXEL_ID
+  const env = d.env ?? { VITE_META_PIXEL_ID: viteId }
   const id = String(env?.VITE_META_PIXEL_ID || '').trim()
   const st = { loaded: false, failed: false, loading: false, queue: [], seenContent: new Set(), lastPage: '' }
 
