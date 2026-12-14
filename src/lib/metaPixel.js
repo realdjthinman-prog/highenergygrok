@@ -131,7 +131,8 @@ export function createMetaPixel(d = {}) {
       const key = String(pathname)
       if (st.lastPage === key) return false
       st.lastPage = key
-      send(here(), () => w.fbq('track', 'PageView'))
+      // trackSingle, not track: fbevents sends only the FIRST PageView of a page load through 'track', so in-app route changes were silently dropped (verified live). trackSingle sends every one.
+      send(here(), () => w.fbq('trackSingle', id, 'PageView'))
       return true
     } catch { return false }
   }
