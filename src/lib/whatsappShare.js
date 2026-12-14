@@ -14,6 +14,7 @@
 //   1 emoji prefixes, 2 times, 3 venues, 4 long titles cut with "…".
 import { eventTitle } from './text.js'
 import { formatDateRange, formatTime } from './eventTime.js'
+import { SHARE_SOURCES } from './shareSource.js'
 
 // Links always use the public site (never a *.vercel.app address), the same origin the backend's share captions use.
 export const WA_SITE_ORIGIN = 'https://highenergy.app'
@@ -24,7 +25,8 @@ export const WA_BASE = 'https://api.whatsapp.com/send?text='
 
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
 export const whatsappUrl = (text) => `${WA_BASE}${encodeURIComponent(text)}`
-export const eventLink = (ev, origin = WA_SITE_ORIGIN) => (ev?.id ? `${String(origin || WA_SITE_ORIGIN).replace(/\/+$/, '')}/e/${encodeURIComponent(ev.id)}` : '')
+// src: optional ?src= channel tag (see shareSource.js); '' (the default, and the admin multi-event share) leaves the link bare.
+export const eventLink = (ev, origin = WA_SITE_ORIGIN, src = '') => (ev?.id ? `${String(origin || WA_SITE_ORIGIN).replace(/\/+$/, '')}/e/${encodeURIComponent(ev.id)}${SHARE_SOURCES.includes(src) ? `?src=${encodeURIComponent(src)}` : ''}` : '')
 const waTitle = (t) => { const s = oneLine(t).replace(/\*/g, ''); return s ? `*${s}*` : '' }
 
 function venueOf(ev) {
@@ -37,7 +39,7 @@ function venueOf(ev) {
 const FULL = { emoji: true, time: true, venue: true, titleMax: 0 }
 const STEPS = [FULL, { ...FULL, emoji: false }, { ...FULL, emoji: false, time: false }, { ...FULL, emoji: false, time: false, venue: false }, { emoji: false, time: false, venue: false, titleMax: 32 }]
 
-export function eventBlock(ev, { origin = WA_SITE_ORIGIN, now = new Date(), detail = FULL } = {}) {
+export function eventBlock(ev, { origin = WA_SITE_ORIGIN, now = new Date(), detail = FULL, src = '' } = {}) {
   let title = oneLine(eventTitle(ev)).replace(/\*/g, '')
   if (detail.titleMax && Array.from(title).length > detail.titleMax) title = Array.from(title).slice(0, detail.titleMax - 1).join('').trimEnd() + '…'
   const date = formatDateRange(ev, now)
@@ -48,16 +50,16 @@ export function eventBlock(ev, { origin = WA_SITE_ORIGIN, now = new Date(), deta
     title && `*${title}*`,
     when && `${detail.emoji ? '📅 ' : ''}${when}`,
     venue && `${detail.emoji ? '📍 ' : ''}${venue}`,
-    eventLink(ev, origin),
+    eventLink(ev, origin, src),
   ].filter(Boolean).join('\n')
 }
 
 /** -> { text, url, trimmed, tooLong } for the picked events (full rows), in picked order. Rows without an id are skipped. */
-export function buildWhatsAppShare(events, { origin = WA_SITE_ORIGIN, now = new Date(), maxUrl = WA_URL_MAX } = {}) {
+export function buildWhatsAppShare(events, { origin = WA_SITE_ORIGIN, now = new Date(), maxUrl = WA_URL_MAX, src = '' } = {}) {
   const evs = (events || []).filter(e => e && e.id)
   let text = ''; let level = 0
   for (level = 0; level < STEPS.length; level++) {
-    text = evs.map(e => eventBlock(e, { origin, now, detail: STEPS[level] })).join('\n\n')
+    text = evs.map(e => eventBlock(e, { origin, now, detail: STEPS[level], src })).join('\n\n')
     if (whatsappUrl(text).length <= maxUrl) break
   }
   if (level === STEPS.length) level = STEPS.length - 1
@@ -78,8 +80,8 @@ export function reserveWhatsAppTab() {
 
 /** Build and open. `events` = full event rows. Falls back to copying the message when the browser blocks the new tab.
  *  -> 'opened' | 'copied' | 'blocked' | 'empty' */
-export async function shareOnWhatsApp(events, { win = null, now = new Date() } = {}) {
-  const r = buildWhatsAppShare(events, { now })
+export async function shareOnWhatsApp(events, { win = null, now = new Date(), src = '' } = {}) {
+  const r = buildWhatsAppShare(events, { now, src })
   if (!r.text) { try { win?.close() } catch { /* ignore */ } return 'empty' }
   if (openWhatsApp(r.url, win) === 'opened') return 'opened'
   const ok = await navigator.clipboard?.writeText(r.text).then(() => true, () => false)

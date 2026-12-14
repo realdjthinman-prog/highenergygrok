@@ -35,6 +35,7 @@ import SignInSheet from './SignInSheet'
 import { ShareIcon, CalendarIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { shareOnWhatsApp } from '../lib/whatsappShare'
+import { trackAction } from '../lib/trackAction'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
 import { setCurrentEvent } from '../lib/currentEvent'
@@ -258,7 +259,8 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
 
   const share = useCallback(async (ev) => {
     markCueSeen()
-    const r = await shareLink(buildEventShare(ev, new Date()))
+    const r = await shareLink(buildEventShare(ev, new Date(), undefined, 'share'))
+    if (r === 'shared' || r === 'copied') trackAction('share', { eventId: ev.id, channel: r === 'shared' ? 'native' : 'copy', ref: 'card' })
     if (r === 'copied') say('Link copied. Paste it anywhere')
     else if (r === 'failed') say('Couldn’t share this event')
     return r
@@ -267,6 +269,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   const saveImage = useCallback(async (ev) => {
     say('Preparing the flyer…')
     const r = await saveFlyer(ev)
+    if (r === 'downloaded' || r === 'shared') trackAction('share', { eventId: ev.id, channel: 'flyer_image', ref: 'card' })
     if (r === 'downloaded') say('Flyer saved to your downloads')
     else if (r === 'shared') setNotice('')
     else if (r === 'failed') say('Couldn’t save this flyer')
@@ -277,13 +280,15 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // Called straight from the tap, so the new tab opens before any await (pop-up blockers allow it).
   const whatsApp = useCallback(async (ev) => {
     markCueSeen()
-    const r = await shareOnWhatsApp([ev])
+    const r = await shareOnWhatsApp([ev], { src: 'wa' })
+    if (r === 'opened' || r === 'copied') trackAction('share', { eventId: ev.id, channel: 'whatsapp', ref: 'card' })
     if (r === 'copied') say('WhatsApp didn’t open. The message is copied; paste it in WhatsApp')
     else if (r === 'blocked' || r === 'empty') say('Couldn’t open WhatsApp. Allow pop-ups and try again')
   }, [markCueSeen, say])
 
   const copyLink = useCallback(async (ev) => {
-    const ok = await copyText(buildEventShare(ev, new Date()).copyText)
+    const ok = await copyText(buildEventShare(ev, new Date(), undefined, 'copy').copyText)
+    if (ok) trackAction('share', { eventId: ev.id, channel: 'copy', ref: 'card' })
     say(ok ? 'Copied' : 'Couldn’t copy the link')
   }, [say])
 
@@ -304,6 +309,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   const pillAnimOff = pillAnimDisabled(`?${searchParams.toString()}`)   // ?pillAnim=off for tests / debugging
   const openReserve = useCallback(() => {
     setShareOpen(false); setTicketOpen(false)
+    trackAction('reserve_tap', { eventId: actEv?.id, channel: 'card' })
     if (!user) { setSignInOpen(true); return }
     setReserveOpen(true)
   }, [user, actEv, navigate])
@@ -328,9 +334,9 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     else if (link?.kind === 'external' && link.href) window.open(link.href, '_blank', 'noopener,noreferrer')
   }, [navigate])
   const onTickets = useCallback(() => {
-    if (actTicket.mode === 'sheet') { setShareOpen(false); setTicketOpen(o => !o) }
-    else if (actTicket.mode === 'link') goTicketLink(actTicket.link)
-  }, [actTicket, goTicketLink])
+    if (actTicket.mode === 'sheet') { setShareOpen(false); if (!ticketOpen) trackAction('ticket_tap', { eventId: actEv?.id, channel: 'sheet' }); setTicketOpen(o => !o) }
+    else if (actTicket.mode === 'link') { trackAction('ticket_tap', { eventId: actEv?.id, channel: 'link' }); goTicketLink(actTicket.link) }
+  }, [actTicket, goTicketLink, ticketOpen, actEv])
 
   // Search result picked (Events passes { id, n }): jump the carousel to that event.
   useEffect(() => {
@@ -393,9 +399,9 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           {isRsvp ? (
             <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</button>
           ) : isInternal ? (
-            <Link to={actTicket.link.path} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</Link>
+            <Link to={actTicket.link.path} onClick={() => trackAction('ticket_tap', { eventId: actEv?.id, channel: 'link' })} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</Link>
           ) : isExternal ? (
-            <a href={actTicket.link.href} target="_blank" rel="noopener noreferrer" aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</a>
+            <a href={actTicket.link.href} target="_blank" rel="noopener noreferrer" onClick={() => trackAction('ticket_tap', { eventId: actEv?.id, channel: 'link' })} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</a>
           ) : (
             <button type="button" ref={ticketBtnRef} onClick={onTickets} aria-expanded={actTicket.mode === 'sheet' ? ticketOpen : undefined} aria-controls={ticketOpen ? 'ticket-sheet' : undefined} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</button>
           )}
@@ -477,7 +483,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       {flyer && <MediaViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} />}
 
       {ticketOpen && actEv && actTicket.mode === 'sheet' && (
-        <TicketSheet tiers={actTicket.tiers} link={actTicket.link} rsvpPath={actTicket.rsvpPath} onReserve={actTicket.rsvp ? openReserve : null} onClose={closeTickets} returnFocusRef={ticketBtnRef} codeChip={actTicket.codeChip} />
+        <TicketSheet onGet={() => trackAction('ticket_tap', { eventId: actEv?.id, channel: 'sheet_get' })} tiers={actTicket.tiers} link={actTicket.link} rsvpPath={actTicket.rsvpPath} onReserve={actTicket.rsvp ? openReserve : null} onClose={closeTickets} returnFocusRef={ticketBtnRef} codeChip={actTicket.codeChip} />
       )}
       {editing && <EventEditSheet ev={editing} onClose={closeEdit} onChanged={editChanged} />}
       {shareOpen && actEv && (
