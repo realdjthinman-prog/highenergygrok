@@ -16,7 +16,7 @@ function world({ path = '/', search = '', hostname = 'highenergy.app', env = { V
   }
   return { px, w, loc, calls, scripts, loadScript, nav: (p, s = '') => { loc.pathname = p; loc.search = s } }
 }
-const tracks = (x) => x.calls.filter(c => c.args[0] === 'track')
+const tracks = (x) => x.calls.filter(c => c.args[0] === 'track' || c.args[0] === 'trackSingle')
 
 // --- no id: nothing at all ---
 let x = world({ env: {} })
@@ -43,7 +43,7 @@ assert.equal(x.px.pageView('/signin'), false); assert.equal(x.px.pageView('/admi
 assert.equal(x.px.pageView('/'), true); assert.equal(x.scripts.length, 1); assert.equal(x.scripts[0].src, 'https://connect.facebook.net/en_US/fbevents.js')
 assert.equal(x.px.pageView('/'), false, 'same page twice = once'); assert.equal(x.w.fbq.disablePushState, true, 'no automatic history PageViews')
 assert.deepEqual(x.w.fbq.queue.map(a => Array.from(a)).slice(0, 2), [['set', 'autoConfig', false, '123456789012345'], ['init', '123456789012345']], 'automatic events off, init')
-assert.equal(tracks(x).length, 0, 'nothing is sent before the script has loaded'); x.loadScript(); assert.equal(tracks(x).length, 1); assert.deepEqual(tracks(x)[0].args, ['track', 'PageView'])
+assert.equal(tracks(x).length, 0, 'nothing is sent before the script has loaded'); x.loadScript(); assert.equal(tracks(x).length, 1); assert.deepEqual(tracks(x)[0].args, ['trackSingle', '123456789012345', 'PageView'])
 x.nav('/calendar'); assert.equal(x.px.pageView('/calendar'), true); assert.equal(tracks(x).length, 2, 'after load, sent at once')
 
 // --- ViewContent ---
