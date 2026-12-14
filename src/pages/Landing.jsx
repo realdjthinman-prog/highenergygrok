@@ -12,6 +12,7 @@ import { eventTitle } from '../lib/text.js'
 import { formatShortDate, formatTimeShort } from '../lib/eventTime.js'
 import { useFollows, normalizeName } from '../lib/follow.js'
 import { shareLink } from '../lib/share.js'
+import { trackAction } from '../lib/trackAction.js'
 import { showToast } from '../lib/toast.js'
 import { useAuth } from '../lib/auth.jsx'
 import { ShareIcon, LinkIcon, InstagramIcon, CheckIcon, PlusIcon, MapPinIcon, CalendarIcon } from '../components/Icons.jsx'
@@ -108,11 +109,11 @@ function ShareButtons({ title, path }) {
   const url = SITE_ORIGIN + path
   return (
     <>
-      <button type="button" onClick={() => shareLink({ title, text: title, url })} aria-label="Share"
+      <button type="button" onClick={async () => { const r = await shareLink({ title, text: title, url }); if (r === 'shared' || r === 'copied') trackAction('share', { channel: r === 'shared' ? 'native' : 'copy', ref: path }) }} aria-label="Share"
         className="flex h-11 items-center gap-1.5 rounded-full bg-raised px-4 text-sm font-medium text-foreground active:scale-95 transition-transform" data-testid="landing-share">
         <ShareIcon width="17" height="17" /> Share
       </button>
-      <button type="button" onClick={() => copyText(url)} aria-label="Copy link"
+      <button type="button" onClick={() => { copyText(url); trackAction('share', { channel: 'copy', ref: path }) }} aria-label="Copy link"
         className="flex h-11 w-11 items-center justify-center rounded-full bg-raised text-foreground active:scale-95 transition-transform" data-testid="landing-copy">
         <LinkIcon width="17" height="17" />
       </button>

@@ -2,7 +2,9 @@ import { SITE_ORIGIN } from './eventSeo.js'
 
 // Where a visit came from, carried as ?src= on share links so it can be counted later (no analytics is built here).
 //   story: the Instagram Story share card      qr: a printed / downloaded QR code
-export const SHARE_SOURCES = ['story', 'qr']
+//   wa: the WhatsApp message   copy: the Copy link button   share: the phone's share sheet (or its copy fallback)
+// The visit is counted as a 'share_open' action in App.jsx (ShareRedirect). The canonical URL never carries it (it is built from the path).
+export const SHARE_SOURCES = ['story', 'qr', 'wa', 'copy', 'share']
 
 // The event's clean share link, always on the public site (never a preview host), with an optional ?src=.
 export function eventLink(id, src = '') {

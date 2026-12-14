@@ -1,7 +1,8 @@
 import { useEffect, useState, lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom'
-import { focusTarget } from './lib/shareSource'
+import { focusTarget, SHARE_SOURCES } from './lib/shareSource'
 import { supabase } from './lib/supabase'
+import { trackAction } from './lib/trackAction'
 import { resolveEventId } from './lib/eventMerge'
 import { useCanonical } from './lib/canonical'
 import AppShell from './components/AppShell'
@@ -43,7 +44,13 @@ function ShareRedirect() {
   const location = useLocation()
   const [to, setTo] = useState(null)
   // a merged duplicate's old link goes to the event it was merged into
-  useEffect(() => { let live = true; resolveEventId(id, (fn, args) => supabase.rpc(fn, args)).then(r => { if (live) setTo(r) }); return () => { live = false } }, [id])
+  useEffect(() => { let live = true; resolveEventId(id, (fn, args) => supabase.rpc(fn, args)).then(r => {
+    if (!live) return
+    // a visit that came in through a tagged share link (?src=wa | copy | share | story | qr): counted as 'share_open'
+    const src = new URLSearchParams(location.search).get('src')
+    if (src && SHARE_SOURCES.includes(src)) trackAction('share_open', { eventId: r, channel: src })
+    setTo(r)
+  }); return () => { live = false } }, [id])
   if (to === null) return null
   // ?src=story / ?src=qr (Story cards, QR codes) rides along so the source can be counted later
   return <Navigate to={focusTarget(to, location.search)} replace />

@@ -10,6 +10,7 @@ import { flyerSrc } from '../../lib/flyer'
 import { seatView, usd, SEND_BLOCK_TEXT, sharePayload } from '../../lib/ticketEngine'
 import { revokeSeat, transferSeat, ticketErrorText } from '../../lib/ticketApi'
 import { shareLink, canNativeShare } from '../../lib/share'
+import { trackAction } from '../../lib/trackAction'
 import { downloadIcs } from '../../lib/calendar'
 import { showToast } from '../../lib/toast'
 import { usePayAtDoor, withDoor } from '../../lib/usePayAtDoor'
@@ -50,7 +51,11 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
     } catch (e) { showToast({ text: ticketErrorText(e) }) }
   }
   const onSend = () => { if (!online) showToast({ text: 'Sending needs a connection', ms: 2500 }); else if (v.shareMode === 'send') setSheet('send'); else if (v.sendBlock === 'unpaid') return; else showToast({ text: SEND_BLOCK_TEXT[v.sendBlock] || 'Can’t be sent', ms: 2500 }) }
-  const shareEvent = () => shareLink({ title: ev.title, url: `${window.location.origin}/e/${ev.id}` })
+  const shareEvent = async () => {
+    const r = await shareLink({ title: ev.title, url: `${window.location.origin}/e/${ev.id}?src=share` })
+    if (r === 'shared' || r === 'copied') trackAction('share', { eventId: ev.id, channel: r === 'shared' ? 'native' : 'copy', ref: 'ticket' })
+    return r
+  }
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const sheets = (<>
     {sheet === 'send' && <SendSheet seat={seat} onClose={() => setSheet('')} onSent={(s) => s && setSeat(s)} onShareFallback={(p) => { setShareData(p); setSheet('share') }} />}

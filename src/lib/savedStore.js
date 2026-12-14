@@ -4,6 +4,7 @@
 //   table missing/denied -> stays on the device (mode 'local') so the button still works
 import { useSyncExternalStore } from 'react'
 import { loadSavedIds, toggleSaved, saveMany, toPush, missingTable, withSaved } from './savedEvents.js'
+import { trackAction } from './trackAction.js'
 
 const KEY = 'he-saved-v1'
 const memory = { raw: null }
@@ -51,10 +52,12 @@ export const savedStore = {
     set({ ids: withSaved(state.ids, eventId, !was) })
     if (state.mode !== 'remote' || !state.uid) {
       writeLocal(state.ids)
+      if (!was) trackAction('calendar_save', { eventId, channel: 'device' }, { client })   // counted once per save, never an un-save
       return { saved: !was, where: 'local', error: null }
     }
     const r = await toggleSaved(client, { userId: state.uid, eventId, saved: was })
     if (r.error) { set({ ids: withSaved(state.ids, eventId, was) }); return { saved: was, where: 'remote', error: r.error } }
+    if (!was) trackAction('calendar_save', { eventId, channel: 'account' }, { client })
     return { saved: !was, where: 'remote', error: null }
   },
   _reset() { attachSeq++; memory.raw = null; try { localStorage.removeItem(KEY) } catch { /* none */ } state = { ids: new Set(), mode: 'local', uid: null, ready: false, synced: 0 } },

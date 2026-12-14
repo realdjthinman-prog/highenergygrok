@@ -3,6 +3,7 @@ import FloatSheet from './FloatSheet'
 import { ShareIcon, DownloadIcon } from './Icons'
 import { canShareStoryFile, downloadStory, makeStoryBlob, shareStoryFile, storyFile, storyStickerLink } from '../lib/storyImage'
 import { copyText } from '../lib/clipboard'
+import { trackAction } from '../lib/trackAction'
 
 // "Share to Story": shows the 1080x1920 Story picture (flyer, title, date, venue, High Energy brand, short link) and
 // offers it to the phone's share sheet (pick Instagram -> Story) where files can be shared. The picture is made as soon
@@ -34,11 +35,13 @@ export default function StoryShareSheet({ ev, onClose }) {
     if (state.status !== 'ready') return
     copyLink() // fire-and-forget: the clipboard gets the sticker link while the share sheet opens
     const r = await shareStoryFile(storyFile(state.blob, ev), ev)
+    if (r === 'shared') trackAction('share', { eventId: ev.id, channel: 'story', ref: 'story-sheet' })
     if (r === 'unsupported' || r === 'failed') { downloadStory(state.blob, ev); setNote('Story image downloaded. In Instagram, add a link sticker and paste the event link (copied).') }
   }
   const onDownload = () => {
     if (state.status !== 'ready') return
     downloadStory(state.blob, ev)
+    trackAction('share', { eventId: ev.id, channel: 'story_download', ref: 'story-sheet' })
     copyLink()
   }
 

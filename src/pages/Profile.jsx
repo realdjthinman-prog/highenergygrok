@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInstallState, promptInstall } from '../lib/install'
 import { shareLink } from '../lib/share'
+import { trackAction } from '../lib/trackAction'
 import { UserIcon, ShareIcon, StarIcon } from '../components/Icons'
 import { useFollows, nextEventFor } from '../lib/follow'
 import { loadEvents } from '../lib/events'
@@ -92,6 +93,7 @@ export default function Profile() {
 
   async function share() {
     const r = await shareLink({ title: 'High Energy Events', text: 'Detroit nightlife, past, now and next.', url: window.location.origin })
+    if (r === 'shared' || r === 'copied') trackAction('share', { channel: r === 'shared' ? 'native' : 'copy', ref: 'site' })
     if (r === 'copied') { setNote('Link copied'); setTimeout(() => setNote(''), 1800) }
   }
 
