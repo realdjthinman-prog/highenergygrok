@@ -6,6 +6,7 @@ import { myTicketsStore } from '../lib/myTicketsStore'
 import { useAuth } from '../lib/auth'
 import { CardIcon } from '../components/Icons'
 import { engineOn } from '../lib/ticketApi'
+import { metaPixel } from '../lib/metaPixel'
 
 const POLL_MS = 2000, POLL_FOR_MS = 90000
 
@@ -58,6 +59,12 @@ export default function Ticket() {
     load(params.get('paid') === '1')
     return () => { live = false; clearTimeout(timer) }
   }, [token, canceled]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Meta Pixel Purchase (legacy RSVP checkout): once the ticket is paid on the return from Stripe; same event id as the server's (&sid=). No-op unless configured.
+  useEffect(() => {
+    if (state.status !== 'ok' || state.waiting || state.ticket?.pay_status !== 'paid' || params.get('paid') !== '1') return
+    metaPixel.purchase({ sid: params.get('sid'), cents: params.get('pv'), currency: params.get('pc'), eventId: state.ticket?.event?.id || state.ticket?.event_id, title: state.ticket?.event?.title })
+  }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (canceled || state.status === 'loading') return <div className="mx-auto max-w-sm py-6" aria-busy="true" aria-label="Loading ticket"><div className="skeleton h-96" /></div>
   if (state.status === 'ok' && state.waiting) {

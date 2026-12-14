@@ -8,6 +8,7 @@ import { verifyCode, parseQr, newAccessKey, accessHash, VIEW_ID } from './ticket
 import { presentScan, scanRefusal, day } from './ticketScan.js'
 import { splitRefund, capProblem, heldCounts } from './ticketMath.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
+import { attrMeta, purchaseReturnPath } from './metaCapi.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -91,7 +92,7 @@ export function makeTicketActions(h) {
       metadata: meta,
       payment_intent_data: { metadata: meta },
       expires_at: expiresAt,
-      success_url: `${origin}${successPath}`,
+      success_url: `${origin}${purchaseReturnPath(successPath, meta, lines.filter((l) => l.qty > 0 && l.unit_cents > 0).reduce((n, l) => n + l.qty * l.unit_cents, 0), 'usd')}`,
       cancel_url: `${origin}${cancelPath}`,
     }, idemKey ? { idempotencyKey: idemKey } : undefined)
     return { session, expiresAt }
@@ -306,7 +307,7 @@ export function makeTicketActions(h) {
       let checkoutUrl = null
       if (b.mode === 'pay' && ids.length) {
         const first = ans.first_view_id
-        const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event' }),
+        const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', ...attrMeta(req, b, b.event_id) }),
           successPath: `/t/${first}?paid=1`, cancelPath: `/t/${first}?checkout=cancel`, idemKey: `book-${ans.order_id}`, releaseArgs: { p_user_id: user.id } })
         checkoutUrl = c.url
       }
@@ -341,7 +342,7 @@ export function makeTicketActions(h) {
       const payIds = p.seat_ids || []
       const first = p.first_view_id
       const c = await checkoutFor(req, ctx, svc, { line_items: p.line_items, title: p.title, email: p.email }, {
-        ids: payIds, meta: seatMeta(payIds, { kind: seats[0].kind }), successPath: `/t/${first}?paid=1`, cancelPath: `/t/${first}?checkout=cancel`,
+        ids: payIds, meta: seatMeta(payIds, { kind: seats[0].kind, ...attrMeta(req, b, seats[0].event_id) }), successPath: `/t/${first}?paid=1`, cancelPath: `/t/${first}?checkout=cancel`,
         idemKey: null, releaseArgs: user ? { p_user_id: user.id } : { p_access_hash: ak } })
       return { ok: true, checkout_url: c.url, amount_cents: p.amount_cents, seats: p.seats || [] }
     },
@@ -601,7 +602,7 @@ export function makeTicketActions(h) {
       if (!ids.length) throw new ApiError(409, 'already_paid', 'Already paid')
       const first = ans.first_view_id
       const frag = user ? '' : `#a=${ak}`
-      const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, pay_link_id: ans.pay_link_id, kind: 'link' }),
+      const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, pay_link_id: ans.pay_link_id, kind: 'link', ...attrMeta(req, b) }),
         successPath: `/t/${first}?paid=1${frag}`, cancelPath: `/t/${first}?checkout=cancel${frag}`, idemKey: null, releaseArgs: {} })
       if (c.paid) throw new ApiError(409, 'already_paid', 'Already paid')
       return { ok: true, checkout_url: c.url, order_id: ans.order_id, amount_cents: ans.total_due_cents }

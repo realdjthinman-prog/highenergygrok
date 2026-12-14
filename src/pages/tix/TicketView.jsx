@@ -11,7 +11,8 @@ import { CheckIcon, KeyIcon, LockIcon, ZapIcon, CardIcon, RefundIcon, CloseIcon,
 import { flyerSrc } from '../../lib/flyer'
 import { supabase } from '../../lib/supabase'
 import { useSaved } from '../../lib/savedStore'
-import { shouldSavePaid, viewEventId, ensureSaved } from '../../lib/paidCalendar'
+import { shouldSavePaid, viewEventId, ensureSaved, paidState } from '../../lib/paidCalendar'
+import { metaPixel } from '../../lib/metaPixel'
 import { CalendarCheckIcon } from '../../components/Icons'
 
 const POLL_MS = 2000, POLL_FOR_MS = 30000
@@ -71,6 +72,12 @@ export default function TicketView() {
     try { if (sessionStorage.getItem(k)) { setPaidEvent(''); return } ; sessionStorage.setItem(k, '1') } catch { /* no storage: save anyway */ }
     ensureSaved(supabase, paidEvent)
   }, [paidEvent, id])
+  // Meta Pixel Purchase, once the view itself says the ticket is paid on the return from Stripe. The event id is the Checkout Session id from the
+  // return link (&sid=), the same id the server's Conversions API Purchase uses, so Meta counts it once. No-op unless the Pixel is configured.
+  useEffect(() => {
+    if (state.status !== 'ok' || state.waiting || params.get('paid') !== '1' || paidState(state.r) !== 'paid') return
+    metaPixel.purchase({ sid: params.get('sid'), cents: params.get('pv'), currency: params.get('pc'), eventId: viewEventId(state.r), title: state.r?.event?.title || state.r?.seat?.event?.title })
+  }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
   const calSaved = useSaved().ids.has(paidEvent) && !!paidEvent
 
   if (state.status === 'loading') return <div className="mx-auto max-w-sm py-6" aria-busy="true" aria-label="Loading ticket"><div className="skeleton h-96" /></div>

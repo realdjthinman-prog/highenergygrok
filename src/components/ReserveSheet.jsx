@@ -1,3 +1,4 @@
+import { metaPixel } from '../lib/metaPixel'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
@@ -71,13 +72,15 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
     setBusy(true); setError('')
     if (pay) {
       try {
-        const out = await startCheckout({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', tier_id: tier.key })
+        const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: (Number(tier.price) || 0) * party, count: party, kind: 'ticket' })   // no-op unless the Pixel is configured
+        const out = await startCheckout({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', tier_id: tier.key, ...(attr ? { attr } : {}) })
         try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
         window.location.assign(out.url)   // Stripe's hosted page; the spinner stays until the browser leaves
       } catch (err) { setError(reserveErrorText(err.code, err.message)); setBusy(false) }
       return
     }
     try {
+      metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, count: party, kind: 'reserve' })   // free reservation: no value; no-op unless the Pixel is configured
       const out = await reserve({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', ...(tier ? { tier_id: tier.key } : {}) })
       try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
       // the ticket as the server stored it (the tier snapshot); an older server returns no tier fields, then show what was picked

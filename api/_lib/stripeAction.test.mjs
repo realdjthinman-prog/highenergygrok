@@ -92,6 +92,15 @@ assert.equal(params.line_items[0].price_data.unit_amount, 1500, 'price from the 
 assert.equal(params.line_items[0].price_data.product_data.name, 'Best Night · GA')
 assert.deepEqual(params.metadata, { reservation_id: RES, event_id: EV, tier_id: 'ga' })
 assert.deepEqual(params.payment_intent_data.metadata, params.metadata)
+// Meta Pixel attribution (body.attr) rides in the metadata; without it nothing is added (asserted above)
+{
+  const st2 = fakeStripe()
+  const r2 = await call(w, 'POST', 'checkout', { token: MEMBER, headers: { 'x-real-ip': '198.51.100.7', 'user-agent': 'UA/2' }, body: { event_id: EV, name: 'Ada', email: 'ada@example.com', party_size: 2, tier_id: 'ga', attr: { eid: 'ic-abcdef1234', fbp: 'fb.1.1765000000000.99' } } }, { stripe: st2 })
+  assert.equal(r2.statusCode, 200, r2.body)
+  const p2 = st2.log.find(x => x[0] === 'create')[1]
+  assert.deepEqual(p2.metadata, { reservation_id: RES, event_id: EV, tier_id: 'ga', m_eid: 'ic-abcdef1234', m_fbp: 'fb.1.1765000000000.99', m_ip: '198.51.100.7', m_ua: 'UA/2', m_ev: EV })
+  assert.equal(p2.success_url, 'https://highenergygrok.vercel.app/ticket/' + TOKEN + '?paid=1&sid={CHECKOUT_SESSION_ID}&pv=3000&pc=usd')
+}
 assert.equal(params.client_reference_id, RES)
 assert.equal(params.customer_email, 'ada@example.com')
 assert.equal(params.success_url, `https://highenergygrok.vercel.app/ticket/${TOKEN}?paid=1`)

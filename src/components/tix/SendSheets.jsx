@@ -9,6 +9,7 @@ import FlyerImage from '../FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
 import { transferSeat, paySeats, ticketErrorText } from '../../lib/ticketApi'
 import { showToast } from '../../lib/toast'
+import { metaPixel } from '../../lib/metaPixel'
 
 // "Send 1 ticket to a friend" (tix-06): confirm, then the phone's own share sheet (navigator.share) with the /claim link; copy-link where
 // Web Share isn't available. Never a screenshot. The link works 48 h or until the event starts; one hop; revocable until claimed.
@@ -64,7 +65,8 @@ export function PayButton({ seats, cents, label, className = '' }) {
   const go = async () => {
     setBusy(true); setError('')
     try {
-      const out = await paySeats(seats.map(s => s.seat_id))
+      const attr = metaPixel.beginCheckout({ value: (Number(cents) || 0) / 100, kind: 'ticket' })   // no-op unless the Pixel is configured
+      const out = await paySeats(seats.map(s => s.seat_id), attr)
       if (out.checkout_url) { window.location.assign(out.checkout_url); return }
       showToast({ text: 'Checkout opens here once card payments are live', ms: 3000 })
     } catch (e) { setError(ticketErrorText(e)) }

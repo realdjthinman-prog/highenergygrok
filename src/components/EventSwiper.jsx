@@ -36,6 +36,7 @@ import { ShareIcon, CalendarIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardI
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { shareOnWhatsApp } from '../lib/whatsappShare'
 import { trackAction } from '../lib/trackAction'
+import { metaPixel } from '../lib/metaPixel'
 import MediaViewer from './MediaViewer'
 import EventEditSheet from './EventEditSheet'
 import { setCurrentEvent } from '../lib/currentEvent'
@@ -296,6 +297,12 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // The floating bar acts on the occurrence on screen (falls back to the selected event until the slide reports in).
   const actEv = activeEv && activeEv.index === selected ? activeEv.ev : cur
   useEffect(() => { setCurrentEvent(actEv, openEdit); return () => setCurrentEvent(null, null) }, [actEv, openEdit])
+  // Meta Pixel ViewContent: the event has been on screen for a moment (not every card swiped past). No-op unless the Pixel is configured.
+  useEffect(() => {
+    if (!actEv?.id) return undefined
+    const t = setTimeout(() => metaPixel.viewContent({ id: actEv.id, title: actEv.title }), 1200)
+    return () => clearTimeout(t)
+  }, [actEv?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const actUpcoming = actEv ? eventStatus(actEv, now) !== 'past' : false
   const actTicket = actEv ? ticketAction(actEv, typeof window !== 'undefined' ? window.location.origin : '') : { show: false, label: '', mode: 'noop', tiers: [], link: { kind: 'none' } }
   const pill = 'fill-pill pointer-events-auto relative flex h-14 min-w-0 flex-1 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'

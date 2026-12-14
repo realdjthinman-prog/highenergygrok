@@ -102,6 +102,20 @@ assert.deepEqual(cp.line_items, [{ quantity: 2, price_data: { currency: 'usd', u
 assert.equal(cp.metadata.seat_ids, `${S1},${S2}`); assert.equal(cp.metadata.order_id, ORDER)
 assert.equal(cp.success_url, `https://highenergygrok.vercel.app/t/${VIEW}?paid=1`); assert.equal(cp.cancel_url, `https://highenergygrok.vercel.app/t/${VIEW}?checkout=cancel`)
 assert.deepEqual(cp.allowed_payment_method_types, ['card'])
+assert.ok(!Object.keys(cp.metadata).some((k) => k.startsWith('m_')), 'no Meta keys without body.attr (Pixel off)')
+// Meta Pixel (body.attr): attribution lands in the session metadata, the return link carries the session id + amount for the browser Purchase
+{
+  const stM = fakeStripe()
+  const rM = await call(w, 'POST', 'book', { token: MEMBER, headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1', 'user-agent': 'UA/1.0' },
+    body: { ...good, idempotency_key: 'tap-0002-xyz', attr: { eid: 'ic-12345678', fbp: 'fb.1.1765000000000.1234567890', fbc: 'fb.1.1765000000000.AbC-1' } } }, { stripe: stM })
+  assert.equal(rM.statusCode, 200, rM.body)
+  const pM = stM.log.find((x) => x[0] === 'create')[1]
+  assert.deepEqual({ ...pM.metadata, seat_ids: undefined, order_id: undefined }, { seat_ids: undefined, order_id: undefined, event_id: EV, kind: 'event', m_eid: 'ic-12345678', m_fbp: 'fb.1.1765000000000.1234567890', m_fbc: 'fb.1.1765000000000.AbC-1', m_ip: '203.0.113.9', m_ua: 'UA/1.0', m_ev: EV })
+  assert.deepEqual(pM.payment_intent_data.metadata, pM.metadata)
+  assert.equal(pM.success_url, 'https://highenergygrok.vercel.app/t/' + VIEW + '?paid=1&sid={CHECKOUT_SESSION_ID}&pv=3000&pc=usd'); assert.equal(pM.cancel_url, 'https://highenergygrok.vercel.app/t/' + VIEW + '?checkout=cancel')
+  const rO = await call(w, 'POST', 'book', { token: MEMBER, body: { ...good, idempotency_key: 'tap-0003-xyz', attr: { off: 1 } } }, { stripe: stM })
+  assert.equal(rO.statusCode, 200); const pO = stM.log.filter((x) => x[0] === 'create')[1][1]; assert.equal(pO.metadata.m_off, '1'); assert.ok(!('m_eid' in pO.metadata)); assert.ok(!pO.success_url.includes('sid='))
+}
 assert.deepEqual(w.did('tkt_attach_session')[0].body.p_seat_ids, [S1, S2]); assert.equal(w.did('tkt_attach_session')[0].body.p_session_id, 'cs_new')
 // reserve: no Stripe at all
 st = fakeStripe()

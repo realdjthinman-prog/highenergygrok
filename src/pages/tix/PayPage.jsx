@@ -7,6 +7,7 @@ import { Stepper, GoldButton, Empty } from '../../components/tix/TixUi'
 import { ZapIcon, UserIcon, CoinIcon, CalendarIcon, MailIcon, CardIcon, QrIcon } from '../../components/Icons'
 import { formatShortDate } from '../../lib/eventTime'
 import { showToast } from '../../lib/toast'
+import { metaPixel } from '../../lib/metaPixel'
 
 // /pay/<slug> (tix-19): a pay link (invoice). Anyone can pay with just an email, no account, and there is no reserve. Stripe sends the
 // payer back to /t/<view_id>?paid=1#a=<access_key>, which is the receipt plus the QR (email sending isn't set up yet, so nothing is sent).
@@ -32,7 +33,8 @@ export default function PayPage() {
     if (!okEmail) { setPayErr('Enter your email'); return }
     setBusy(true); setPayErr('')
     try {
-      const out = await payLink({ slug, qty, email: email.trim() })
+      const attr = metaPixel.beginCheckout({ value: total / 100, kind: 'pay_link' })   // no-op unless the Pixel is configured
+      const out = await payLink({ slug, qty, email: email.trim(), attr })
       if (out.checkout_url) { window.location.assign(out.checkout_url); return }
       showToast({ text: 'Checkout opens here once card payments are live', ms: 3000 })
     } catch (e) { setPayErr(ticketErrorText(e)) }
