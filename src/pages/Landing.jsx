@@ -16,6 +16,14 @@ import { trackAction } from '../lib/trackAction.js'
 import { showToast } from '../lib/toast.js'
 import { useAuth } from '../lib/auth.jsx'
 import { ShareIcon, LinkIcon, InstagramIcon, CheckIcon, PlusIcon, MapPinIcon, CalendarIcon } from '../components/Icons.jsx'
+import { loadFeatured } from '../lib/featuredApi.js'
+
+// Featured events (lib/featured.js): ids featured right now. Empty until it loads, or when nothing is featured / the SQL is not applied.
+function useFeaturedIds() {
+  const [ids, setIds] = useState(() => new Set())
+  useEffect(() => { let live = true; loadFeatured().then(f => { if (live) setIds(f.ids) }); return () => { live = false } }, [])
+  return ids
+}
 
 const KIND_OF = { dj: 'dj', venue: 'venue', p: 'promoter' }
 const FOLLOW_KIND = { dj: 'entertainer', venue: 'venue', promoter: 'promoter' }
@@ -42,7 +50,7 @@ function initials(name) {
 
 function venueName(ev) { return String(ev.venue_info?.name || ev.venue || '').trim() }
 
-function FlyerTile({ ev }) {
+function FlyerTile({ ev, featured = false }) {
   const [broken, setBroken] = useState(false)
   const src = ev.flyer_url && !broken ? flyerSrc(ev.flyer_url, { w: 480 }) : ''
   const time = formatTimeShort(ev.start_time)
@@ -57,6 +65,8 @@ function FlyerTile({ ev }) {
         </span>
       </div>
       <div className="p-2.5">
+        {/* Featured: a small badge under the flyer (never over the flyer or its date chip); the tile keeps its place in date order. */}
+        {featured && <span className="mb-1 inline-flex items-center gap-0.5 rounded-full bg-primary/15 px-1.5 py-px text-[10px] font-bold uppercase tracking-[0.06em] text-primary ring-1 ring-primary/40" data-testid="landing-featured"><span aria-hidden="true">★</span> Featured</span>}
         <p className="line-clamp-2 font-display text-[15px] font-semibold leading-tight text-foreground">{eventTitle(ev)}</p>
         <p className="mt-1 truncate text-xs text-muted-foreground">{[time, venueName(ev)].filter(Boolean).join(' · ')}</p>
       </div>
@@ -80,6 +90,7 @@ function PastRow({ ev }) {
 
 function EventSections({ upcoming, past, emptyText }) {
   const [showAll, setShowAll] = useState(false)
+  const featured = useFeaturedIds()
   const pastShown = showAll ? past : past.slice(0, 10)
   return (
     <>
@@ -89,7 +100,7 @@ function EventSections({ upcoming, past, emptyText }) {
           {upcoming.length > 0 && <span className="text-sm font-normal text-muted-foreground">{upcoming.length}</span>}
         </h2>
         {upcoming.length
-          ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{upcoming.map(ev => <FlyerTile key={ev.id} ev={ev} />)}</div>
+          ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{upcoming.map(ev => <FlyerTile key={ev.id} ev={ev} featured={featured.has(ev.id)} />)}</div>
           : <p className="rounded-card border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">{emptyText}</p>}
       </section>
       {past.length > 0 && (

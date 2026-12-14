@@ -12,6 +12,8 @@ import MonthGrid from '../components/calendar/MonthGrid'
 import CalEventRow from '../components/calendar/CalEventRow'
 import { useSaveToggle } from '../components/calendar/useSaveToggle'
 import { CloseIcon, SearchIcon } from '../components/Icons'
+import { loadFeatured } from '../lib/featuredApi'
+import { calendarFeatured } from '../lib/featured'
 
 const LONG = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
 // Today / Tomorrow / Yesterday only (the feed's words); other days already read as a date.
@@ -80,9 +82,13 @@ export default function EventCalendar() {
   const [filters, setFilters] = useState({})
   const [sheet, setSheet] = useState(null)
   const [selected, setSelected] = useState(today)
+  // Featured events: a small pill + gold border on at most 3 rows a day (rotating per visit). Nothing else on the calendar changes.
+  const [featured, setFeatured] = useState(() => new Set())
+  const [seed] = useState(() => Math.random())
   useEffect(() => {
     let live = true
     loadCalendarEvents().then(r => { if (!live) return; setAll(r.events); setError(r.error) })
+    loadFeatured().then(f => { if (live) setFeatured(f.ids) })
     return () => { live = false }
   }, [])
 
@@ -110,6 +116,7 @@ export default function EventCalendar() {
   }, [byDay, today])
 
   const dayEvents = byDay.get(selected) || []
+  const dayFeatured = useMemo(() => calendarFeatured(dayEvents, featured, { seed }), [dayEvents, featured, seed])
   const dayHolidays = holidaysOn(selected)
   const rel = relDay(selected, today)
   const active = FILTER_KINDS.filter(k => filters[k.kind])
@@ -151,7 +158,7 @@ export default function EventCalendar() {
         </div>
         {dayEvents.length ? (
           <ul className="space-y-2">
-            {dayEvents.map(ev => <CalEventRow key={ev.id} ev={ev} day={selected} saved={savedIds.has(ev.id)} onToggleSave={toggleSave} />)}
+            {dayEvents.map(ev => <CalEventRow key={ev.id} ev={ev} day={selected} saved={savedIds.has(ev.id)} onToggleSave={toggleSave} featured={dayFeatured.has(ev.id)} />)}
           </ul>
         ) : all !== null && <p className="px-1 py-3 text-sm text-muted-foreground">{active.length ? 'No matching events this day.' : 'No events this day.'}</p>}
       </section>

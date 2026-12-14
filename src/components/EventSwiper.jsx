@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
-import { initialIndex, eventStatus, cardDateLine } from '../lib/eventTime'
+import { eventStatus, cardDateLine } from '../lib/eventTime'
 import { useFollows } from '../lib/follow'
 import { buildEventShare } from '../lib/eventShare'
 import { shareLink } from '../lib/share'
@@ -42,6 +42,7 @@ import EventEditSheet from './EventEditSheet'
 import { setCurrentEvent } from '../lib/currentEvent'
 import StickyHeadingBar from './StickyHeadingBar'
 import { buildTabs } from '../lib/timelineTabs'
+import { openingIndex, realIndexOf, slideKey, tabsWithPins } from '../lib/featured'
 import { FEED_SNAP_DURATION as SNAP_DURATION, FEED_RELEASE_DURATION as RELEASE_DURATION } from '../lib/swipeFeel'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
@@ -55,10 +56,9 @@ const NO_VERIFIED = { people: new Set() }
 
 export default function EventSwiper({ events, focusId, onEventChanged, matchNotes = null, jumpTo = null }) {
   const [now, setNow] = useState(() => new Date())
-  const [home] = useState(() => {
-    const f = focusId ? events.findIndex(e => e.id === focusId) : -1
-    return f >= 0 ? f : initialIndex(events)
-  })
+  // A shared link / search pick (focusId) opens that event's own card; else the first featured pin (Events.jsx adds them); else the
+  // live / next event as before.
+  const [home] = useState(() => openingIndex(events, { focusId }))
   // Reduced-motion users get a near-instant snap instead of the slide animation.
   const [reduced] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
   const [emblaRef, embla] = useEmblaCarousel({
@@ -195,7 +195,13 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
 
   const cur = events[selected]
   const curStatus = cur ? eventStatus(cur, now) : 'upcoming'
-  const tabs = useMemo(() => buildTabs(events, now), [events, now])
+  // Headings are built on the cards without the featured pins; the pins get their own "featured" heading (the ★ FEATURED pill).
+  const tabs = useMemo(() => {
+    const pinStart = events.findIndex(e => e.__pin)
+    if (pinStart < 0) return buildTabs(events, now)
+    const pinCount = events.filter(e => e.__pin).length
+    return tabsWithPins(buildTabs(events.filter(e => !e.__pin), now), pinStart, pinCount)
+  }, [events, now])
 
   // The pinned heading follows the event on screen (same groups and labels as the old TimelineTabs).
 
@@ -348,7 +354,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // Search result picked (Events passes { id, n }): jump the carousel to that event.
   useEffect(() => {
     if (!jumpTo?.id || !embla) return
-    const i = events.findIndex(e => e.id === jumpTo.id)
+    const i = realIndexOf(events, jumpTo.id)
     if (i < 0) return
     embla.scrollTo(i, true)      // an instant jump emits no 'settle', so commit the selection here
     setSelected(i)
@@ -463,7 +469,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
               <div className="embla-track flex h-full items-stretch" ref={trackRef} data-testid="embla-track">
                 {events.map((ev, i) => (
                   <div
-                    key={ev.id}
+                    key={slideKey(ev)}
                     className="h-full min-w-0 w-full flex-shrink-0 px-0 sm:px-2"
                     role="group"
                     aria-roledescription="slide"

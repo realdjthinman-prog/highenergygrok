@@ -102,7 +102,9 @@ globalThis.fetch = async (url, init) => {
   }
   if (u.includes('/rpc/resolve_event_id')) return new Response(JSON.stringify(JSON.parse(init.body).p_id), { status: 200 })
   if (u.includes('/rest/v1/events?id=eq.') && !u.includes('id=eq.' + ev.id)) return new Response('[]', { status: 200 })
-  if (u.includes('/rest/v1/events?select=') || u.includes('/rest/v1/events?id=eq.')) return new Response(JSON.stringify([ev]), { status: 200 })
+  // the home page lists upcoming events by the real clock: keep the fixture in the future so this test does not expire (it failed after Dec 12, 2026)
+  if (u.includes('/rest/v1/events?select=')) return new Response(JSON.stringify([{ ...ev, event_date: '2099-12-12' }]), { status: 200 })
+  if (u.includes('/rest/v1/events?id=eq.')) return new Response(JSON.stringify([ev]), { status: 200 })
   return new Response('[]', { status: 200 })
 }
 const req = (path, ua = 'Mozilla/5.0 (iPhone) Safari', host = 'https://highenergy.app') => new Request(host + path, { headers: { 'user-agent': ua } })

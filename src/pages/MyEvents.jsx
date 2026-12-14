@@ -21,6 +21,8 @@ import { SelectGrid, SelectBar } from '../components/share/ShareSelect'
 import { shareSelection, useShareSelection, useShareStatus, toShareItem } from '../lib/shareStore'
 import { SHARE_MOCK, mockEventsFor } from '../lib/socialShareApi'
 import { shareBlock } from '../lib/socialShare'
+import FeaturePanel, { canFeature } from '../components/FeaturePanel'
+import { cancelFeature } from '../lib/featuredApi'
 
 // Content flags: strikes / paused posting, as one small badge next to the title (tap = what it means).
 function StandingBadge() {
@@ -97,6 +99,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress
         {state !== 'removed' && <Link to={`/create?event=${encodeURIComponent(ev.id)}`} className="touch rounded-control bg-raised px-3 text-sm">Add or replace flyer</Link>}
         {state !== 'removed' && <button type="button" onClick={() => toggle('flyers')} aria-expanded={panel === 'flyers'} className="touch rounded-control bg-raised px-3 text-sm">Flyers{ev.media_count > 0 ? ` (${ev.media_count + 1})` : ''}</button>}
         {state !== 'removed' && ev.flyer_url && <button type="button" onClick={() => toggle('reread')} aria-expanded={panel === 'reread'} className="touch rounded-control bg-raised px-3 text-sm">Re-read flyer</button>}
+        {state === 'live' && canFeature(ev) && <button type="button" onClick={() => toggle('feature')} aria-expanded={panel === 'feature'} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="feature-open"><span className="text-primary" aria-hidden="true">★</span> Feature this event</button>}
         {state !== 'removed' && <button type="button" onClick={() => toggle('lineup')} aria-expanded={panel === 'lineup'} className="touch rounded-control bg-raised px-3 text-sm">Lineup</button>}
         {admin && <VisibilityControls ev={ev} onChange={onChange} />}
         {admin && <button type="button" onClick={() => toggle('owner')} aria-expanded={panel === 'owner'} className="touch rounded-control bg-raised px-3 text-sm">Owner</button>}
@@ -106,6 +109,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress
       </div>
       {error && <p className="px-3 pb-3 text-sm text-red-400" role="alert">{error}</p>}
       {panel === 'flyers' && <PromoFlyersEditor ev={ev} onCoverChange={onChange} onAdded={onChange} />}
+      {panel === 'feature' && <FeaturePanel ev={ev} onClose={() => setPanel(null)} />}
       {panel === 'lineup' && <LineupEditor eventId={ev.id} onChange={onChange} />}
       {panel === 'owner' && <OwnerPicker ev={ev} onDone={() => { setPanel(null); onChange() }} />}
       {panel === 'reread' && <RereadPanel ev={ev} onClose={() => setPanel(null)} onApplied={() => { setPanel(null); onChange() }} />}
@@ -119,6 +123,10 @@ export default function MyEvents() {
   const { user, isAdmin, canCreate } = useAuth()
   const [params] = useSearchParams()
   const reread = params.get('reread')
+  // Back from Stripe's page after "Feature this event" (?featured=paid|cancel&fid=<id>). Leaving the page frees the days at once.
+  const featuredReturn = params.get('featured')
+  const featuredId = params.get('fid')
+  useEffect(() => { if (featuredReturn === 'cancel' && featuredId) cancelFeature(featuredId).catch(() => {}) }, [featuredReturn, featuredId])
   const [scope, setScope] = useState(params.get('tab') === 'pending' ? 'pending' : 'mine')
   const { unread, markRead, reload: reloadNotes } = useNotifications(user.id)
   const [rows, setRows] = useState(null)
@@ -152,6 +160,8 @@ export default function MyEvents() {
           </div>
         )}
       </div>
+      {featuredReturn === 'paid' && <p className="rounded-control border border-primary/40 bg-primary/10 p-3 text-sm text-gray-200" role="status" data-testid="featured-paid"><span className="font-semibold text-primary">Payment received.</span> Your event shows as Featured in a moment.</p>}
+      {featuredReturn === 'cancel' && <p className="rounded-control border border-white/10 bg-raised p-3 text-sm text-gray-300" role="status" data-testid="featured-cancel">Checkout cancelled. Nothing was charged.</p>}
       {sel.selecting && <p className="-mt-2 px-0.5 text-sm text-gray-400" data-testid="select-hint">Tap flyers to share them to Instagram and Facebook. The order you pick is the order they post.</p>}
       {!sel.selecting && shareStatus?.enabled && !canCreate && (
         <p className="rounded-control border border-primary/30 bg-primary/10 p-3 text-[13px] leading-snug text-gray-200" data-testid="share-needs-access"><span className="font-semibold text-primary">Sharing needs posting access.</span> You can still edit your events. Ask for access from your profile to share them to Instagram and Facebook. <Link to="/create" className="font-semibold text-primary underline">Request access</Link></p>
