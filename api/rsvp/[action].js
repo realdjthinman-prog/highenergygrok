@@ -26,6 +26,7 @@
 // The browser never touches the reservations table (RLS on, no policy): every write and read goes through the rsvp_* functions
 // with SUPABASE_SERVICE_ROLE_KEY, a server-only env var (the one the other API routes already use). No email is sent.
 import Stripe from 'stripe'
+import { attrMeta, purchaseReturnPath, sendPurchase } from '../_lib/metaCapi.js'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { makeTicketActions } from '../_lib/ticketActions.js'
 
@@ -234,7 +235,8 @@ const actions = {
     const o = await svc('rsvp_checkout_start', { p_event_id: b.event_id, p_name: text(b.name, 200), p_email: text(b.email, 300), p_party_size: party, p_user_id: user.id, p_tier_id: tierId })
     const origin = siteOrigin(req, ctx.env)
     const expiresAt = Math.floor(ctx.now() / 1000) + 31 * 60   // Stripe's shortest: 30 minutes
-    const meta = { reservation_id: o.reservation_id, event_id: o.event_id, tier_id: o.tier_id || '' }
+    // Meta Pixel attribution from the browser (only when its Pixel is on): fbp / fbc / InitiateCheckout id + this request's IP and browser
+    const meta = { reservation_id: o.reservation_id, event_id: o.event_id, tier_id: o.tier_id || '', ...attrMeta(req, b, o.event_id) }
     let session
     try {
       session = await stripe.checkout.sessions.create({
@@ -250,7 +252,7 @@ const actions = {
         metadata: meta,
         payment_intent_data: { metadata: meta },
         expires_at: expiresAt,
-        success_url: `${origin}/ticket/${o.token}?paid=1`,
+        success_url: `${origin}${purchaseReturnPath(`/ticket/${o.token}?paid=1`, meta, Number(o.unit_amount) * Number(o.party_size), o.currency)}`,
         cancel_url: `${origin}/ticket/${o.token}?checkout=cancel`,
       }, { idempotencyKey: `checkout-${o.reservation_id}` })
     } catch (e) {
@@ -319,6 +321,10 @@ const actions = {
       })
     }
     if (out?.late) ctx.log({ action: 'webhook', late_payment: out.reservation_id })
+    // Meta Conversions API Purchase (off unless META_PIXEL_ID + META_CAPI_TOKEN are set). Never throws; at most ~3 s; the 2xx below does not depend on it.
+    if (event.type === 'checkout.session.completed' && o.payment_status === 'paid' && out?.status !== 'ignored') {
+      await sendPurchase(o, { env: ctx.env, fetch: ctx.fetch, log: ctx.log, livemode: event.livemode !== false, origin: 'https://highenergy.app' })
+    }
     return { received: true, status: out?.status || 'ignored' }
   },
 

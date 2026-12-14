@@ -58,8 +58,9 @@ const idem = () => (globalThis.crypto?.randomUUID?.() || `${Date.now().toString(
 // ── guests: booking and paying (§6.2-6.4) ──
 export const getQuote = (eventId) => call('quote', { query: { event_id: eventId }, auth: true })
 // items: [{ tier_id, qty }]; mode 'pay' | 'reserve'. -> { order_id, seats, total_due_cents, checkout_url, ticket_path }
-export const book = ({ eventId, mode, items, name, email }) => call('book', { method: 'POST', body: { event_id: eventId, mode, items, name, email, idempotency_key: idem() } })
-export const paySeats = (seatIds) => call('pay', { method: 'POST', body: { seat_ids: seatIds, idempotency_key: idem() } })
+// attr (optional): Meta Pixel attribution from src/lib/metaPixel.js beginCheckout(); undefined when the Pixel is off (then nothing extra is sent)
+export const book = ({ eventId, mode, items, name, email, attr }) => call('book', { method: 'POST', body: { event_id: eventId, mode, items, name, email, idempotency_key: idem(), ...(attr ? { attr } : {}) } })
+export const paySeats = (seatIds, attr) => call('pay', { method: 'POST', body: { seat_ids: seatIds, idempotency_key: idem(), ...(attr ? { attr } : {}) } })
 export const cancelHold = (body) => call('cancel', { method: 'POST', body })
 // Cancel unpaid seats (reserved / pending / free; §6.4a, v1.1): they become void and the spots go back on sale. Shown only when
 // seat.actions.cancel is set. Errors: 409 already_paid / not_cancelable / event_ended, 403, 404. A pay-link guest sends the access key.
@@ -92,7 +93,7 @@ export const getDoorGuests = ({ eventId, linkId, q }) => call('guests', { query:
 export const refundSeats = (seatIds, amountCents = null) => call('refund', { method: 'POST', body: { seat_ids: seatIds, amount_cents: amountCents, idempotency_key: idem() } })
 // ── pay links (§6.20) ──
 export const getLink = (slug) => call('link', { query: { slug }, auth: false })
-export const payLink = ({ slug, qty, email, name }) => call('link-pay', { method: 'POST', body: { slug, qty, email, name, idempotency_key: idem() }, auth: false })
+export const payLink = ({ slug, qty, email, name, attr }) => call('link-pay', { method: 'POST', body: { slug, qty, email, name, idempotency_key: idem(), ...(attr ? { attr } : {}) }, auth: false })
 export const createLink = (b) => call('link-create', { method: 'POST', body: b })
 export const updateLink = (linkId, fields) => call('link-update', { method: 'POST', body: { link_id: linkId, ...fields } })
 export const closeLink = (linkId, reopen = false) => call('link-close', { method: 'POST', body: { link_id: linkId, reopen } })

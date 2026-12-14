@@ -1,3 +1,4 @@
+import { metaPixel } from '../../lib/metaPixel'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import FloatSheet from '../FloatSheet'
@@ -136,7 +137,9 @@ export default function TierPickerSheet({ ev, onClose }) {
     const who = accountPrefill(user)
     try {
       const items = plain ? [{ tier_id: null, qty: qty.plain || 1 }] : cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
-      const out = await book({ eventId: ev.id, mode, items, name: accountBookingName(user) || undefined, email: who.email || undefined })
+      // Meta Pixel: InitiateCheckout (a card payment carries its value; a free reservation does not). attr is undefined when the Pixel is off.
+      const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: mode === 'pay' ? cart.net : 0, count, kind: mode === 'pay' ? 'ticket' : 'reserve' })
+      const out = await book({ eventId: ev.id, mode, items, name: accountBookingName(user) || undefined, email: who.email || undefined, attr })
       if (out.checkout_url) { window.location.assign(out.checkout_url); return }
       if (mode === 'reserve') {
         // Reserve: the confirmation shows in this sheet, over the event (like the earlier reserve sheet); closing it leaves the guest on the event.

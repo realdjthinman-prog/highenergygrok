@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-do
 import { focusTarget, SHARE_SOURCES } from './lib/shareSource'
 import { supabase } from './lib/supabase'
 import { trackAction } from './lib/trackAction'
+import { metaPixel } from './lib/metaPixel'
 import { resolveEventId } from './lib/eventMerge'
 import { useCanonical } from './lib/canonical'
 import AppShell from './components/AppShell'
@@ -81,6 +82,9 @@ function LegacyEventRedirect() {
 
 export default function App() {
   useCanonical()
+  // Meta Pixel PageView on public pages only; does nothing unless VITE_META_PIXEL_ID is set (src/lib/metaPixel.js)
+  const { pathname } = useLocation()
+  useEffect(() => { metaPixel.pageView(pathname) }, [pathname])
   return (
     <AppShell>
       <Routes>
