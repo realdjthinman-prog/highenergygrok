@@ -59,3 +59,35 @@ export function buildAnalytics(rows, days, today) {
 
 export const VERCEL_ANALYTICS_URL = 'https://vercel.com/energy-b257/highenergygrok/analytics'
 export const SEARCH_CONSOLE_URL = 'https://search.google.com/search-console?resource_id=sc-domain:highenergy.app'
+
+// ---- paid tickets (public.admin_ticket_sales_summary / admin_ticket_sales_top_events, migration 20270104000000) ----
+export const money = (cents) => (Number(cents || 0) / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
+
+// rows: { day, paid_orders, paid_tickets, gross_cents, refunded_tickets, refunded_cents } for 2 x days days. Same split as buildAnalytics.
+export function buildSales(rows, days, today) {
+  const list = Array.isArray(rows) ? rows : []
+  const keys = dayKeys(days, today)
+  const curSet = new Set(keys)
+  const prevSet = new Set(dayKeys(days, addDaysKey(today, -days)))
+  const idx = new Map(keys.map((k, i) => [k, i]))
+  const fields = ['paid_orders', 'paid_tickets', 'gross_cents', 'refunded_tickets', 'refunded_cents']
+  const cur = {}, prev = {}
+  for (const f of fields) { cur[f] = 0; prev[f] = 0 }
+  const series = { tickets: keys.map(() => 0), revenue: keys.map(() => 0) }
+  for (const r of list) {
+    const day = String(r?.day || '').slice(0, 10)
+    const bucket = curSet.has(day) ? cur : prevSet.has(day) ? prev : null
+    if (!bucket) continue
+    for (const f of fields) bucket[f] += Number(r[f]) || 0
+    if (bucket === cur) { series.tickets[idx.get(day)] += Number(r.paid_tickets) || 0; series.revenue[idx.get(day)] += Number(r.gross_cents) || 0 }
+  }
+  const change = {}
+  for (const f of fields) change[f] = pctChange(cur[f], prev[f])
+  return { cur, prev, change, series, empty: fields.every(f => cur[f] === 0 && prev[f] === 0) }
+}
+
+// Funnel for the period: link opens -> ticket taps -> paid orders. pct = share of the previous step (null when the previous step is 0).
+export function buildFunnel(opens, taps, paidOrders) {
+  const steps = [{ key: 'share_open', label: 'Link opens', n: Number(opens) || 0 }, { key: 'ticket_tap', label: 'Ticket taps', n: Number(taps) || 0 }, { key: 'paid_orders', label: 'Paid orders', n: Number(paidOrders) || 0 }]
+  return steps.map((s, i) => ({ ...s, pct: i === 0 ? null : (steps[i - 1].n > 0 ? Math.round((s.n / steps[i - 1].n) * 100) : null) }))
+}

@@ -30,3 +30,22 @@ for (const bad of [[], null, undefined, 'x']) { const e = buildAnalytics(bad, 7,
 assert.equal(ACTIONS.length, 5)
 assert.equal(channelLabel('wa'), 'WhatsApp link'); assert.equal(channelLabel('zzz'), 'zzz'); assert.equal(channelLabel(null), 'No channel')
 console.log('adminAnalytics tests passed')
+
+// paid tickets
+import { buildSales, buildFunnel, money } from './adminAnalytics.js'
+const sales = [
+  { day: '2026-12-14', paid_orders: 2, paid_tickets: 3, gross_cents: 5000, refunded_tickets: 1, refunded_cents: 2000 },
+  { day: '2026-12-13', paid_orders: '1', paid_tickets: '1', gross_cents: '1500', refunded_tickets: 0, refunded_cents: 0 },
+  { day: '2026-12-10', paid_orders: 1, paid_tickets: 2, gross_cents: 3000, refunded_tickets: 0, refunded_cents: 0 },
+  { day: '2026-12-01', paid_orders: 9, paid_tickets: 9, gross_cents: 99999, refunded_tickets: 0, refunded_cents: 0 },
+]
+const s = buildSales(sales, 3, '2026-12-14')
+assert.equal(s.cur.paid_tickets, 4); assert.equal(s.cur.paid_orders, 3); assert.equal(s.cur.gross_cents, 6500); assert.equal(s.cur.refunded_cents, 2000)
+assert.equal(s.prev.paid_tickets, 2); assert.equal(s.change.paid_tickets, 100); assert.equal(s.change.gross_cents, 117)
+assert.deepEqual(s.series.tickets, [0, 1, 3]); assert.deepEqual(s.series.revenue, [0, 1500, 5000])
+assert.equal(s.empty, false); assert.equal(buildSales(null, 7, '2026-12-14').empty, true)
+assert.equal(money(6500), '$65.00'); assert.equal(money(0), '$0.00'); assert.equal(money(123456), '$1,234.56')
+const f = buildFunnel(106, 95, 3)
+assert.deepEqual(f.map(x => x.n), [106, 95, 3]); assert.equal(f[1].pct, 90); assert.equal(f[2].pct, 3); assert.equal(f[0].pct, null)
+assert.equal(buildFunnel(0, 0, 0)[1].pct, null)
+console.log('adminAnalytics sales tests passed')
