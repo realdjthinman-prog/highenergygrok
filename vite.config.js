@@ -42,8 +42,9 @@ export default defineConfig({
         // Share links (/e/<id>) are plain navigations the app redirects client-side; never let the worker
         // treat the Vercel middleware / preview assets as app shell.
         // Legal pages are standalone static HTML: let the browser fetch them from the network instead of the app shell.
+        // /_vercel/insights/* (Vercel Web Analytics) is never app shell.
         // Old-site addresses go to the network so the server can redirect them (src/lib/seoHtml.js legacyRoute).
-        navigateFallbackDenylist: [/^\/api\//, /^\/events\/[^/]+\/?(\?|$)/, /^\/(about|help|rentals|users)(\/|\?|$)/, /^\/sitemap/, /^\/og-default\.png$/, /^\/(privacy|privacy-policy|terms|terms-of-service)\/?(\?|$)/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/_vercel\//, /^\/events\/[^/]+\/?(\?|$)/, /^\/(about|help|rentals|users)(\/|\?|$)/, /^\/sitemap/, /^\/og-default\.png$/, /^\/(privacy|privacy-policy|terms|terms-of-service)\/?(\?|$)/],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
