@@ -103,8 +103,14 @@ export function notFoundHtml({ gone = false } = {}) {
 
 // ---- routes ----
 // App routes (src/App.jsx) that are not crawler pages: always the app, for everyone.
-const APP_ROUTE = /^\/(?:create|import|shares|signin|reset-password|calendar|tickets|profile|admin(?:\/.*)?|me\/.+|reserve\/[^/]+|ticket\/[^/]+|t\/[^/]+|claim\/[^/]+|pay\/[^/]+|door\/.+|events\/[^/]+\/recap|memorial\/[^/]+)\/?$/
+// /unsubscribe (email opt-out links) is an app route too.
+const APP_ROUTE = /^\/(?:create|import|shares|signin|reset-password|calendar|tickets|profile|admin(?:\/.*)?|me\/.+|reserve\/[^/]+|ticket\/[^/]+|t\/[^/]+|claim\/[^/]+|pay\/[^/]+|door\/.+|events\/[^/]+\/recap|memorial\/[^/]+|unsubscribe)\/?$/
 export const isAppRoute = (path) => APP_ROUTE.test(String(path || ''))
+
+// Static legal pages (public/privacy.html, public/terms.html, served by the vercel.json rewrites). Crawlers must get the
+// real page, not the crawler 404: the home page and landing pages link to /privacy and /terms.
+const STATIC_PAGE = /^\/(?:privacy|privacy-policy|terms|terms-of-service)\/?$/i
+export const isStaticPage = (path) => STATIC_PAGE.test(String(path || ''))
 
 // Old-site addresses Google still knows. -> { kind: 'event-slug', slug } | { kind: 'redirect', to } | { kind: 'gone' } | null
 export function legacyRoute(path) {

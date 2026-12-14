@@ -16,7 +16,7 @@ import { ogVideoUrl } from './src/lib/flyerMedia.js'
 import { withPrimaryMedia } from './src/lib/primaryMedia.js'
 import { SITE_ORIGIN, absoluteHttps, eventJsonLd, isIndexableEvent, isPastEvent, safeJsonLd, seoDescription, seoTitle, EVENT_PUBLIC_COLUMNS } from './src/lib/eventSeo.js'
 import { EVENT_SELECT, SUPABASE_URL, SUPABASE_ANON_KEY, anonHeaders, restGet, loadLineups, attachLineups, loadPublicEvents } from './src/lib/seoData.js'
-import { canonicalUrl, homeHtml, notFoundHtml, isAppRoute, legacyRoute } from './src/lib/seoHtml.js'
+import { canonicalUrl, homeHtml, notFoundHtml, isAppRoute, isStaticPage, legacyRoute } from './src/lib/seoHtml.js'
 import { loadLandingData } from './src/lib/seoData.js'
 import { buildEntities, findEntity, genrePages, personKey, venueKey } from './src/lib/landing.js'
 import { genreBySlug, genresOf } from './src/lib/genres.js'
@@ -337,6 +337,7 @@ export default async function middleware(request) {
   // www -> the bare domain, for everyone (vercel.json does the same; this covers any path it misses)
   if (url.hostname === 'www.' + CANONICAL_HOST) return redirect(`${SITE_ORIGIN}${path}${url.search}`, 308)
   if (isAppRoute(path)) return passThrough(url)
+  if (isStaticPage(path)) return passThrough(url)
   const legacy = legacyRoute(path)
   if (legacy) return handleLegacy(legacy, url)
 
