@@ -21,6 +21,8 @@
 //   POST /api/rsvp/sell              admin  { event_id, on } switch paid checkout for an event (needs the Stripe keys to switch on)
 //   GET  /api/rsvp/orders?event_id=  admin  paid orders with gross amounts (to pay promoters)
 //   POST /api/rsvp/refund            admin  { token } full refund through Stripe; the webhook (and this answer) mark the ticket refunded
+// Featured events (api/_lib/featuredActions.js): GET featured, POST featured-start / featured-cancel, GET featured-mine, GET|POST featured-admin;
+// the webhook hands sessions with metadata.kind = 'featured' to featured_stripe_apply.
 // Owner / admin = a signed-in Supabase user for whom he_can_manage(event) is true (the event's owner, or app_admins). That is
 // the same check edit_event uses, and it is made in the database as the caller, never in this file.
 // The browser never touches the reservations table (RLS on, no policy): every write and read goes through the rsvp_* functions
@@ -29,6 +31,7 @@ import Stripe from 'stripe'
 import { attrMeta, purchaseReturnPath, sendPurchase } from '../_lib/metaCapi.js'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { makeTicketActions } from '../_lib/ticketActions.js'
+import { makeFeaturedActions } from '../_lib/featuredActions.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[0-9a-f]{32}$/
@@ -165,6 +168,7 @@ async function bookingBody(req) {
 
 const tix = makeTicketActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson })
 const { maybe, isDbMissing, applyCompleted, seatIdsOf, piOf, access } = tix._internal
+const feat = makeFeaturedActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, readJson })
 const UUIDS = (v) => Array.isArray(v) && v.length >= 1 && v.length <= 10 && v.every((x) => UUID.test(String(x)))
 
 const actions = {
@@ -301,6 +305,9 @@ const actions = {
     try { event = ctx.stripe().webhooks.constructEvent(raw, sig, ctx.env.STRIPE_WEBHOOK_SECRET) } catch { throw new ApiError(400, 'bad_signature', 'Bad signature') }
     const svc = needSvc(ctx)
     const o = event?.data?.object || {}
+    // a "Feature this event" payment (metadata.kind = 'featured'): its own table, never the ticket path
+    const featured = await feat.webhook(ctx, svc, event)
+    if (featured) return { received: true, status: featured?.status || 'ignored' }
     let out = { status: 'ignored' }
     // engine sessions (book / pay / link-pay) carry metadata.seat_ids and are applied per seat; older sessions (the legacy checkout) go
     // through rsvp_stripe_apply as before, and the seat-sync trigger copies the result onto their seats
@@ -319,6 +326,11 @@ const actions = {
         p_stripe_event: event.id, p_type: 'charge.refunded', p_payment_intent: typeof o.payment_intent === 'string' ? o.payment_intent : (o.payment_intent?.id || null),
         p_amount_refunded: Number.isInteger(o.amount_refunded) ? o.amount_refunded : null, p_fully_refunded: o.refunded === true,
       })
+    }
+    // a refund made in the Stripe dashboard on a featured payment whose charge carries no metadata: mark that feature refunded (no log row: the event is already logged)
+    if (event.type === 'charge.refunded' && (!out || out.status === 'ignored') && piOf(o)) {
+      const f = await svc('featured_stripe_apply', { p_stripe_event: null, p_type: 'charge.refunded', p_payment_intent: piOf(o) }).catch(() => null)
+      if (f?.status === 'refunded') out = f
     }
     if (out?.late) ctx.log({ action: 'webhook', late_payment: out.reservation_id })
     // Meta Conversions API Purchase (off unless META_PIXEL_ID + META_CAPI_TOKEN are set). Never throws; at most ~3 s; the 2xx below does not depend on it.
@@ -398,6 +410,8 @@ async function legacyGuests(req, ctx) {
   }
 }
 
+Object.assign(actions, feat.actions)
+
 Object.assign(actions, {
   async checkin(req, ctx) {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
@@ -446,7 +460,12 @@ export default async function handler(req, res, deps = {}) {
   if (!fn) return sendJson(res, 404, { error: 'not_found', message: 'unknown action' })
   const ctx = ctxFor(deps)
   try {
-    const out = await fn(req, ctx)
+    const out = await fn(req, ctx, res)
+    // a public, cacheable answer (GET /api/rsvp/featured): the edge may keep it briefly
+    if (out && typeof out === 'object' && typeof out.__cache === 'string') {
+      const { __cache, ...body } = out
+      res.statusCode = 200; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', __cache); return res.end(JSON.stringify(body))
+    }
     return sendJson(res, 200, out)
   } catch (e) {
     if (e instanceof ApiError) return sendJson(res, e.status, { error: e.code, message: e.message, ...(e.extra || {}) })

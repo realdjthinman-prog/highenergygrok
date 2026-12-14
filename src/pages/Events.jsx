@@ -11,6 +11,8 @@ import { chipLabel, matchesChip } from '../lib/searchDates'
 import PullToRefresh from '../components/PullToRefresh'
 import EventsTopControls from '../components/EventsTopControls'
 import { pullFocusId } from '../lib/pullRefresh'
+import { loadFeatured } from '../lib/featuredApi'
+import { insertPins } from '../lib/featured'
 
 // The original's page shell: fixed inset-0 with 64px (+ notch) above for the header and the bottom tab bar below,
 // overflow hidden, a flex column of [tab strip + scrolling card]. (Deviations: the compact search bar is gone, search is
@@ -53,7 +55,12 @@ export default function Events() {
     return m
   }, [shown, fq])
 
-  const filtered = shown
+  // Featured events (paid / free "Feature this event"): up to 2 pinned COPIES just before today's card, and the swiper opens on the first
+  // one. Never during a search or a date chip. Nothing featured (or the featured SQL not applied yet) = the list exactly as before.
+  const [featured, setFeatured] = useState(() => new Set())
+  const [pinSeed, setPinSeed] = useState(() => Math.random())   // which 2 when more are featured: a new pick each time the app opens / refreshes
+  const pinned = useMemo(() => insertPins(events, featured, { seed: pinSeed }).list, [events, featured, pinSeed])
+  const filtered = fq || chip ? shown : pinned
 
   // A shared link (?focus=<id>) only applies to the first load; Refresh goes back to "now".
   const [focusId, setFocusId] = useState(() => params.get('focus'))
@@ -63,7 +70,8 @@ export default function Events() {
   const loadedAt = useRef(Date.now())
   const load = useCallback(async (focus = null, quiet = false) => {
     if (!quiet) { setLoading(true); setError('') }
-    const r = await loadEvents({ focusId: focus })
+    const [r, f] = await Promise.all([loadEvents({ focusId: focus }), loadFeatured({ fresh: quiet })])
+    setFeatured(f.ids); if (quiet) setPinSeed(Math.random())
     if (r.error) { if (!quiet) setError(r.error) }
     else if (r.redirect && !quiet) { navigate(r.redirect, { replace: true }); return }
     else { setEvents(r.events); setMemorials(r.memorials || []); if (r.focusId && r.focusId !== focus) setFocusId(r.focusId); if (quiet) setEpoch(n => n + 1) }
@@ -77,8 +85,9 @@ export default function Events() {
   // Pull-to-refresh: re-run the same fetch, then remount the swiper (bump `epoch`) with no focus, so it opens where the screen
   // opens by default: the event happening now, else the next upcoming one. It does NOT keep the card that was on screen.
   const pullRefresh = useCallback(async () => {
-    const r = await loadEvents()
+    const [r, f] = await Promise.all([loadEvents(), loadFeatured({ fresh: true })])
     if (r.error) return // keep showing what we had
+    setFeatured(f.ids); setPinSeed(Math.random())
     setEvents(r.events)
     setMemorials(r.memorials || [])
     setFocusId(pullFocusId())

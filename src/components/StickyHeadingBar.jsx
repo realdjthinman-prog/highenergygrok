@@ -1,6 +1,7 @@
 import { forwardRef } from 'react'
 import { proximityTone } from '../lib/eventTime'
 import { headingNeighbors } from '../lib/headingNav'
+import { FEATURED_TAB_ID } from '../lib/featured'
 
 const TONE = {
   past: 'text-white',
@@ -37,7 +38,13 @@ const StickyHeadingBar = forwardRef(function StickyHeadingBar({ ev, now, tabs, s
           <Chevron dir="left" />
         </button>
         <div className="min-w-0 flex-1 px-1 text-center pointer-events-none">
-          {label && (
+          {current?.id === FEATURED_TAB_ID ? (
+            // A featured (pinned) card is on screen: the gold pill takes the date label's place; the next normal card brings the date back.
+            <span key={current.id} className="inline-flex items-center gap-1 rounded-full bg-primary [text-shadow:none] px-3 py-[3px] text-[12px] font-bold uppercase tracking-[0.06em] text-primary-foreground shadow-[0_2px_10px_rgb(0_0_0/0.35)]"
+              data-testid="heading-featured" aria-label="Featured event">
+              <span aria-hidden="true">★</span> Featured
+            </span>
+          ) : label && (
             <span
               key={current.id}
               className={`sticky-day-label inline-block max-w-full truncate px-2 text-[14px] font-bold tracking-[0.02em] ${TONE[tone] || TONE.later}`}
