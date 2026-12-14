@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { genresOf, primaryGenre } from './genres.js'
 import { eventJsonLd, isPastEvent, seoTitle, seoDescription, placeLd, orderForSitemap, sitemapIndexXml, eventDatesIso, EVENT_PUBLIC_COLUMNS } from './eventSeo.js'
-import { legacyRoute, isAppRoute, homeHtml, notFoundHtml, siteJsonLd } from './seoHtml.js'
+import { legacyRoute, isAppRoute, isStaticPage, homeHtml, notFoundHtml, siteJsonLd } from './seoHtml.js'
 const { default: middleware, findEventIdBySlug } = await import('../../middleware.js')
 const sitemap = await import('../../api/sitemap.js')
 
@@ -75,6 +75,9 @@ assert.equal(legacyRoute('/events/abc/recap'), null, 'the app route /events/<id>
 assert.equal(legacyRoute('/'), null)
 for (const p of ['/calendar', '/signin', '/admin/ideas', '/events/x/recap', '/me/events', '/pay/abc', '/memorial/1']) assert.ok(isAppRoute(p), p)
 for (const p of ['/', '/e/x', '/nope', '/events/x']) assert.ok(!isAppRoute(p), p)
+assert.ok(isAppRoute('/unsubscribe'), '/unsubscribe')
+for (const p of ['/privacy', '/privacy/', '/privacy-policy', '/terms', '/terms/', '/terms-of-service/']) assert.ok(isStaticPage(p), p)
+for (const p of ['/', '/privacyx', '/e/privacy', '/terms/extra']) assert.ok(!isStaticPage(p), p)
 
 // ---- home / 404 html ----
 const home = homeHtml({ upcoming: [ev], now })
