@@ -60,7 +60,7 @@ assert.ok(ld, 'JSON-LD present')
 assert.equal(ld['@type'], 'Event'); assert.equal(ld.name, 'Good Vybz Only')
 assert.equal(ld.startDate, '2026-11-14T20:00:00-05:00'); assert.equal(ld.endDate, '2026-11-15T02:00:00-05:00')
 assert.deepEqual(ld.location, { '@type': 'Place', name: 'Club Caribbean', address: { '@type': 'PostalAddress', streetAddress: '15331 Fenkell Ave' } })
-assert.equal(ld.image.length, 1); assert.match(ld.image[0], /^https:\/\/highenergy\.app\/api\/flyer\?r=.*og=1$/)
+assert.equal(ld.image.length, 2, 'compressed preview + the full flyer'); assert.equal(ld.image[1], R2); assert.match(ld.image[0], /^https:\/\/highenergy\.app\/api\/flyer\?r=.*og=1$/)
 assert.deepEqual(ld.performer.map(p => p.name), ['Papa Joshua', 'HES'])
 assert.deepEqual(ld.organizer, [{ '@type': 'Organization', name: 'High Energy Sound' }])
 assert.deepEqual(ld.offers, { '@type': 'Offer', url: 'https://jerkxjollof.com/', price: 15, priceCurrency: 'USD' })
@@ -129,5 +129,23 @@ assert.ok(indexableEventsQuery().includes('memorial_group_id=is.null') && indexa
   }
   assert.deepEqual(await loadIndexableEvents(stub), [{ id: 'x' }])
   assert.equal(calls.length, 2, 'retries without moderation_status when the column is missing')
+}
+// ---- offers (Google Event rich result) ----
+{
+  const now = new Date('2026-12-09T12:00:00Z')
+  const up = { ...base, event_date: '2026-12-19T00:00:00+00:00', ticket_url: null, ticket_pricing_tiers: null }
+  const offersOf = (patch, n = now) => eventJsonLd({ ...up, ...patch }, { pageUrl: 'https://highenergy.app/e/x', image: '', now: n }).offers
+  assert.equal(offersOf({}), undefined, 'nothing printed, no RSVP -> no offer')
+  assert.deepEqual(offersOf({ rsvp_enabled: true }), { '@type': 'Offer', url: 'https://highenergy.app/e/x', name: 'Free RSVP', price: 0, priceCurrency: 'USD', availability: 'https://schema.org/InStock' }, 'free RSVP = price 0')
+  assert.equal(offersOf({ rsvp_enabled: false }), undefined)
+  assert.equal(offersOf({ rsvp_enabled: true, ticket_url: 'https://tix.example/e' }).price, undefined, 'an outside ticket link wins over RSVP (as the Reserve button does)')
+  assert.equal(offersOf({ rsvp_enabled: true, ticket_pricing_tiers: [{ name: '', price: 5, notes: 'AT THE DOOR' }] }).price, 5, 'printed price beats the free RSVP')
+  assert.equal(offersOf({ ticket_pricing_tiers: [{ name: 'GA', price: 20 }] }).availability, 'https://schema.org/InStock')
+  assert.ok(!('availability' in offersOf({ rsvp_enabled: true }, new Date('2027-02-01T12:00:00Z'))), 'past -> no availability')
+  assert.equal(offersOf({ rsvp_enabled: true, status: 'cancelled' }).availability, 'https://schema.org/Discontinued')
+  const multi = offersOf({ ticket_pricing_tiers: [{ name: 'Early', price: 10 }, { name: 'VIP', price: 40 }, { name: 'VIP', price: 40 }] })
+  assert.deepEqual(multi.map(o => [o.name, o.price]), [['Early', 10], ['VIP', 40]], 'one offer per distinct priced tier')
+  const tix = offersOf({ ticket_url: 'https://tix.example/e' })
+  assert.ok(!('price' in tix) && !('priceCurrency' in tix), 'link with no printed price: no price, no currency')
 }
 console.log('eventSeo tests OK')

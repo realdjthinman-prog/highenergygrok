@@ -21,7 +21,7 @@ export const EVENT_PUBLIC_COLUMNS = [
   'ticket_url', 'category', 'promoter', 'performers', 'special_details', 'slug', 'status', 'updated_at', 'event_tz', 'starts_at',
   'ends_at', 'is_hidden', 'is_discontinued', 'removed_at', 'main_page_status', 'moderation_status', 'memorial_group_id', 'venue_id',
   'flyer_width', 'flyer_height', 'flyer_media_type', 'flyer_media_url', 'video_url', 'primary_media_id', 'end_date', 'event_dates',
-  'ticket_pricing_tiers', 'ticket_price_raw', 'recurring_group_id', 'status_changed_at',
+  'ticket_pricing_tiers', 'ticket_price_raw', 'recurring_group_id', 'status_changed_at', 'rsvp_enabled', 'rsvp_capacity',
 ].join(',')
 // The venue row, embedded through events.venue_id (no phone: not public).
 export const VENUE_EMBED = 'venue_info:venues(id,name,address,city,state,zip,lat,lng,logo_url,website,socials)'
@@ -244,7 +244,7 @@ export function seoDescription(ev, now = new Date()) {
   return [status, when, where, genres.length ? genres.join(' & ') : '', who].filter(Boolean).join(' · ')
 }
 
-export function eventJsonLd(ev, { pageUrl, image, title, now = new Date(), venueUrl = '', performerUrl = null }) {
+export function eventJsonLd(ev, { pageUrl, image, images = [], title, now = new Date(), venueUrl = '', performerUrl = null }) {
   const name = title || String(ev?.title || '').trim()
   const { startDate, endDate } = eventDatesIso(ev)
   const ld = { '@context': 'https://schema.org', '@type': 'Event', name }
@@ -254,27 +254,44 @@ export function eventJsonLd(ev, { pageUrl, image, title, now = new Date(), venue
   ld.eventAttendanceMode = 'https://schema.org/OfflineEventAttendanceMode'
   const place = placeLd(ev, { venueUrl })
   if (place) ld.location = place
-  const img = absoluteHttps(image)
-  if (img) ld.image = [img]
+  // Google likes several pictures (different crops / sizes) of the same flyer: the compressed preview first, then the full flyer.
+  const imgs = [...new Set([image, ...(images || [])].map(u => absoluteHttps(u)).filter(Boolean))]
+  if (imgs.length) ld.image = imgs
   const desc = String(ev?.description || '').replace(/\s+/g, ' ').trim()
   if (desc) ld.description = desc
   const performers = entertainersOf(ev).map(e => e.name).filter(Boolean)
   if (performers.length) ld.performer = performers.map(n => { const u = performerUrl ? performerUrl(n) : ''; return { '@type': 'PerformingGroup', name: n, ...(u ? { url: u } : {}) } })
   const orgs = promoterNames(ev)
   if (orgs.length) ld.organizer = orgs.map(n => ({ '@type': 'Organization', name: n }))
-  const ticket = ticketHref(ev)
-  const prices = printedPrices(ev)
-  const past = isPastEvent(ev, now)
-  if (ticket || prices.length) {
-    const offer = { '@type': 'Offer', url: ticket || pageUrl }
-    if (prices.length) { offer.price = Math.min(...prices); offer.priceCurrency = 'USD' }
-    // Availability only where it is known: a cancelled event sells nothing; an upcoming one with a ticket link is on sale.
-    if (ev?.status === 'cancelled') offer.availability = 'https://schema.org/Discontinued'
-    else if (!past && ticket) offer.availability = 'https://schema.org/InStock'
-    ld.offers = offer
-  }
+  const offers = offersLd(ev, { pageUrl, past: isPastEvent(ev, now) })
+  if (offers) ld.offers = offers
   if (pageUrl) ld.url = pageUrl
   return ld
+}
+
+// schema.org offers. Only what the event says: printed tier prices, or a free reservation (RSVP on and no outside ticket link:
+// the same rule as the app's Reserve button, src/lib/rsvp.js rsvpOffered) with nothing printed = a free RSVP, price 0.
+// Availability: InStock while the event is upcoming, Discontinued once cancelled, left out for past events (Google ignores those).
+function offersLd(ev, { pageUrl, past }) {
+  const ticket = ticketHref(ev)
+  const tiers = (Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers : []).map(t => ({ n: String(t?.name ?? t?.label ?? '').trim(), p: priceOf(t) })).filter(t => t.p !== null)
+  const prices = printedPrices(ev)
+  const freeRsvp = !prices.length && !ticket && ev?.rsvp_enabled === true
+  if (!ticket && !prices.length && !freeRsvp) return null
+  const availability = ev?.status === 'cancelled' ? 'https://schema.org/Discontinued' : !past ? 'https://schema.org/InStock' : ''
+  const make = (price, offerName = '') => {
+    const o = { '@type': 'Offer', url: ticket || pageUrl }
+    if (offerName) o.name = offerName
+    if (price !== undefined) { o.price = price; o.priceCurrency = 'USD' }
+    if (availability) o.availability = availability
+    return o
+  }
+  if (freeRsvp) return make(0, 'Free RSVP')
+  // Several different priced tiers -> one offer each (labelled); otherwise one offer at the lowest printed price.
+  const seen = new Set(), distinct = []
+  for (const t of tiers) { const k = t.n.toLowerCase() + '|' + t.p; if (!seen.has(k)) { seen.add(k); distinct.push(t) } }
+  if (distinct.length > 1) return distinct.map(t => make(t.p, t.n))
+  return make(prices.length ? Math.min(...prices) : undefined)
 }
 
 // ---- sitemap ----
