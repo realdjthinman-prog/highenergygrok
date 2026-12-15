@@ -79,7 +79,7 @@ export function AnalyticsView({ days, onDays, rows, error, today, topAction, onT
               <p className="mt-1 text-gray-400">Tracking started {TRACKING_STARTED}. Shares, link opens, ticket and Reserve taps and calendar saves appear here as people use the site.</p>
             </div>
           )}
-          <section className="grid grid-cols-2 gap-2" aria-label="Totals">
+          <section className="grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="Totals">
             {ACTIONS.map((a, i) => <Tile key={a.key} label={a.label} value={data.cur[a.key]} change={data.change[a.key]} wide={!sales && i === ACTIONS.length - 1} />)}
             {sales && <Tile label="Paid tickets" value={sales.cur.paid_tickets} change={sales.change.paid_tickets} testId="paid-tickets-tile" />}
             {sales && <Tile label="Revenue" value={sales.cur.gross_cents} change={sales.change.gross_cents} format={money} testId="revenue-tile" />}

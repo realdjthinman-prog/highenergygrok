@@ -32,6 +32,8 @@ import FloatingActions from '../components/FloatingActions'
 import { FlyerSays, TableReservations } from '../components/TicketsNotes'
 import CreateStatusSheet, { GOLD_GLASS } from '../components/CreateStatusSheet'
 import FormSection from '../components/FormSection'
+import { FORM_GRID, FORM_MAIN, FORM_MEDIA, FORM_WIDE } from '../lib/formLayout'
+import { pt } from '../lib/pointerCopy'
 import CreateTickets from '../components/CreateTickets'
 import { BLANK_TIX, applyTicketsPlan, planIsEmpty, ticketProblems, ticketsPlan, ticketsReviewLine } from '../lib/createTickets'
 import { setSellTickets } from '../lib/rsvpApi'
@@ -1007,7 +1009,7 @@ export default function CreateEvent() {
   )
 
   return (
-    <div className="max-w-2xl mx-auto pb-8">
+    <div className={`max-w-2xl mx-auto pb-8 ${step === 4 ? FORM_WIDE : 'lg:max-w-3xl'}`}>
       {step >= 4 ? (
         // Review / success: a compact header (title + ✓ ✓ 3) so the flyer and the rows get the screen
         <div className="mb-2.5 flex items-center justify-between gap-3">
@@ -1076,15 +1078,15 @@ export default function CreateEvent() {
               dragOver ? 'border-brand bg-brand/10' : 'border-brand/50 bg-surface'
             }`}
           >
-            <p className="text-xl">Drop a flyer here, or tap to choose one</p>
+            <p className="text-xl">{pt('Drop a flyer here, or tap to choose one')}</p>
             <p className="text-gray-400 mt-2 text-sm">{FLYER_ACCEPT_LABEL}. Portrait 4:5 looks best.</p>
             <p className="text-gray-500 mt-1 text-xs">Videos: up to {formatDuration(FLYER_VIDEO_MAX_SECONDS)} and {formatBytes(FLYER_MEDIA_MAX_BYTES)}.</p>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 [@media(hover:hover)_and_(pointer:fine)]:grid-cols-1">
             <button
               type="button"
               onClick={() => cameraRef.current?.click()}
-              className="px-4 min-h-[48px] bg-raised rounded-control text-sm font-medium"
+              className="px-4 min-h-[48px] bg-raised rounded-control text-sm font-medium [@media(hover:hover)_and_(pointer:fine)]:hidden"
             >
               Take photo
             </button>
@@ -1270,9 +1272,11 @@ export default function CreateEvent() {
         return (
           <div className="pb-28" data-testid="review">
             {importCtx && <div className="mb-3"><ImportSourceBanner source={importCtx.source} /></div>}
+          <div className={FORM_GRID}>
+            <div className={FORM_MEDIA}>
             {/* the flyer: about 42% of the screen height, never cropped; tap = full screen; the round button picks another flyer */}
             {preview && (
-              <div className="relative mb-3 flex h-[42dvh] items-center justify-center overflow-hidden rounded-[1.4rem] bg-white/[0.035] ring-1 ring-white/10" data-testid="flyer-box">
+              <div className="relative mb-3 flex h-[42dvh] lg:h-[min(72dvh,46rem)] items-center justify-center overflow-hidden rounded-[1.4rem] bg-white/[0.035] ring-1 ring-white/10" data-testid="flyer-box">
                 <button type="button" onClick={() => setViewer(true)} aria-label="Flyer: view full screen" className="flex h-full w-full items-center justify-center" data-testid="flyer-open">
                   <FlyerPreview src={preview} isVideo={previewIsVideo} className="max-h-full max-w-full object-contain" />
                 </button>
@@ -1282,6 +1286,8 @@ export default function CreateEvent() {
                 )}
               </div>
             )}
+            </div>
+            <div className={FORM_MAIN}>
             {reusedRead && <p className="mb-2 text-gray-400 text-xs" data-testid="reused-read">Reused the earlier read of this flyer, so there was no new AI read.</p>}
 
             <div className="divide-y divide-white/[0.07] overflow-hidden rounded-[1.4rem] bg-white/[0.045] ring-1 ring-white/10 backdrop-blur-xl" data-testid="review-rows">
@@ -1413,6 +1419,8 @@ export default function CreateEvent() {
               )}
             </div>
 
+            </div>
+          </div>
             {!sheet && (
               <FloatingActions aboveTabbar label={loading ? 'Publishing…' : 'Confirm & Publish'} onClick={publish} busy={loading} testid="create-publish"
                 back={{ label: 'Back', icon: BackIcon, onClick: () => { setEditing(''); if (importId) nav('/import'); else setStep(1) }, testid: 'create-back' }} />
