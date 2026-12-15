@@ -15,7 +15,7 @@
       "maxDuration": 10
     },
     "api/rsvp/[action].js": {
-      "maxDuration": 10
+      "maxDuration": 30
     },
     "api/social/[action].js": {
       "maxDuration": 60,
@@ -42,6 +42,10 @@
     {
       "path": "/api/social-import/tick",
       "schedule": "30 13 * * *"
+    },
+    {
+      "path": "/api/rsvp/email-reminders",
+      "schedule": "0 20 * * *"
     }
   ],
   "redirects": [

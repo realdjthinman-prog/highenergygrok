@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { OPT_IN_HINT, OPT_IN_LABEL } from '../lib/emailMarketing'
 import { useAuth } from '../lib/auth'
 import {
   emailFieldProps, passwordFieldProps, isEmail,
@@ -22,6 +23,7 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [marketing, setMarketing] = useState(false) // "Email me about upcoming High Energy events": optional, never pre-ticked
   const [error, setError] = useState('')
   const [checkBlurb, setCheckBlurb] = useState('')
   const [phoneMode, setPhoneMode] = useState(false)   // the phone steps replace the email form while they are open
@@ -48,7 +50,7 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
       if (mode === 'signin') {
         await auth.signInWithPassword(email, password, captchaToken || undefined)
       } else if (mode === 'signup') {
-        const result = await auth.signUp(email, password, next !== '/' ? next : undefined, captchaToken || undefined)
+        const result = await auth.signUp(email, password, next !== '/' ? next : undefined, captchaToken || undefined, marketing)
         if (result?.needsEmailConfirm) {
           setCheckBlurb(`Check ${email.trim()} to confirm your account, then come back and sign in.`)
           setMode('check-email')
@@ -96,6 +98,12 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
                 className={fieldClass} aria-describedby={mode === 'signup' ? 'signup-password-rules' : undefined} />
               {mode === 'signup' && <PasswordChecklist password={password} id="signup-password-rules" />}
             </div>
+          )}
+          {mode === 'signup' && (
+            <label className="flex items-start gap-3 text-[13.5px] leading-snug text-gray-300" data-testid="marketing-optin">
+              <input type="checkbox" checked={marketing} onChange={e => setMarketing(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[hsl(var(--brand))]" data-testid="marketing-optin-box" />
+              <span>{OPT_IN_LABEL}<span className="mt-0.5 block text-[12px] text-gray-500">{OPT_IN_HINT}</span></span>
+            </label>
           )}
           {captchaOn && <Captcha key={mode} ref={captchaRef} siteKey={TURNSTILE_SITE_KEY} onToken={setCaptchaToken} onError={() => setError(CAPTCHA_LOAD_FAILED)} />}
           <button type="submit" disabled={busy || (mode === 'signup' && !passwordMeetsRules(password))} className={btnClass}>

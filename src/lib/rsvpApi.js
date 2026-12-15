@@ -10,7 +10,7 @@ async function accessToken() {
   return data?.session?.access_token || ''
 }
 
-async function call(action, { method = 'GET', query = '', body, auth = false } = {}) {
+export async function call(action, { method = 'GET', query = '', body, auth = false } = {}) {
   const headers = { 'content-type': 'application/json' }
   if (auth) headers.authorization = `Bearer ${await accessToken()}`
   let res

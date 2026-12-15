@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { parseEmails, emailEnv, adminRecipients, sendEmail, esc, DEFAULT_FROM } from './email.js'
+import { parseEmails, emailEnv, adminRecipients, sendEmail, sendBatch, esc, DEFAULT_FROM } from './email.js'
 
 // ── parsing / env ──
 assert.deepEqual(parseEmails(' A@x.com, b@y.org;a@x.com\nnot-an-email, c@d '), ['a@x.com', 'b@y.org'])
@@ -53,6 +53,27 @@ const msg = { to: ['admin@x.com'], subject: 'Hello', html: '<b>hi</b>', text: 'h
   assert.equal(rNet.ok, false); assert.equal(rNet.retryable, true); assert.ok(!rNet.error.includes('re_secretkey123'))
   const rBadLog = await sendEmail(msg, { env: ENV, fetch: mk(200, { id: 'x' }), log: () => { throw new Error('log broke') } })
   assert.equal(rBadLog.ok, false, 'a throwing logger is caught too (the call still never throws)')
+}
+// ── headers pass through (List-Unsubscribe) ──
+{
+  let sentBody = null
+  await sendEmail({ ...msg, headers: { 'List-Unsubscribe': '<https://x.test/u>' } }, { env: ENV, fetch: async (u, i) => { sentBody = JSON.parse(i.body); return Response.json({ id: 'x' }) }, log })
+  assert.deepEqual(sentBody.headers, { 'List-Unsubscribe': '<https://x.test/u>' })
+}
+// ── batch: order kept, a rejected one does not sink the rest, nothing leaves without a key, never throws ──
+{
+  const m = (to) => ({ to, subject: 'S', html: '<p>x</p>', headers: { 'List-Unsubscribe': '<https://x.test/u>' } })
+  assert.equal((await sendBatch([m('a@x.com')], { env: {}, fetch: async () => { throw new Error('no network') }, log })).skipped, 'no_resend_key')
+  let call = null
+  const ok = await sendBatch([m('a@x.com'), m('b@x.com')], { env: ENV, idempotencyKey: 'k', log, fetch: async (u, i) => { call = { u, i, body: JSON.parse(i.body) }; return Response.json({ data: [{ id: 'one' }, { id: 'two' }] }) } })
+  assert.match(call.u, /\/emails\/batch$/); assert.equal(call.i.headers['x-batch-validation'], 'permissive'); assert.equal(call.i.headers['Idempotency-Key'], 'k')
+  assert.deepEqual(ok.results, [{ ok: true, id: 'one' }, { ok: true, id: 'two' }]); assert.deepEqual(call.body[1].headers, { 'List-Unsubscribe': '<https://x.test/u>' })
+  const mixed = await sendBatch([m('a@x.com'), m('not-an-address'), m('c@x.com')], { env: ENV, log, fetch: async (u, i) => Response.json({ data: [{ id: 'one' }], errors: [{ index: 1, message: 'bounced before' }] }) })
+  assert.deepEqual(mixed.results.map((r) => r.ok), [true, false, false]); assert.equal(mixed.results[1].retryable, false); assert.equal(mixed.results[2].error, 'bounced before')
+  const limited = await sendBatch([m('a@x.com')], { env: ENV, log, fetch: async () => Response.json({ message: 'slow down re_secretkey123' }, { status: 429 }) })
+  assert.equal(limited.results[0].retryable, true); assert.ok(!JSON.stringify(limited).includes('re_secretkey123'))
+  const boom = await sendBatch([m('a@x.com')], { env: ENV, log, fetch: async () => { throw new Error('socket') } }); assert.equal(boom.results[0].retryable, true)
+  assert.deepEqual((await sendBatch([], { env: ENV, log })).results, [])
 }
 assert.ok(!logs.join('\n').includes('re_secretkey123'), 'the API key is never logged')
 assert.ok(!logs.join('\n').includes('admin@x.com'), 'recipient addresses are never logged')

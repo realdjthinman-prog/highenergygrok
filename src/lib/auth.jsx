@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { recordMarketingConsent } from './emailApi'
 import { supabase } from './supabase'
 import {
   authRedirectUrl, friendlyAuthError, captchaOptions,
@@ -40,6 +41,18 @@ export function AuthProvider({ children }) {
     supabase.rpc('he_is_admin').then(({ data }) => { if (live) setIsAdmin(data === true) }, () => {})
     return () => { live = false }
   }, [uid, mock])
+
+  // A sign-up that ticked "Email me about upcoming High Energy events" carries the choice in user_metadata until there is a session; save it once, then mark it done.
+  const metaOptIn = user?.user_metadata?.marketing_opt_in === true && user?.user_metadata?.marketing_synced !== true
+  const syncedFor = useRef('')
+  useEffect(() => {
+    if (mock || !uid || !metaOptIn || syncedFor.current === uid) return
+    syncedFor.current = uid
+    recordMarketingConsent({ optIn: true, source: 'signup' }).then((r) => {
+      if (r?.ok) supabase.auth.updateUser({ data: { marketing_synced: true } }).catch(() => {})
+      else syncedFor.current = ''   // the e-mail tools are not live yet: try again on the next visit
+    })
+  }, [uid, mock, metaOptIn])
 
   // events.owner_id is private: learn which events are mine once per sign-in (and clear on sign-out). Cards re-render when it lands.
   useEffect(() => { if (!mock) refreshOwnedIds() }, [uid, mock])
@@ -92,8 +105,8 @@ export function AuthProvider({ children }) {
     async signInWithPassword(email, password, captchaToken) {
       await signInWithPasswordCall(supabase, email, password, captchaToken)
     },
-    async signUp(email, password, next, captchaToken) {
-      return signUpWithPasswordCall(supabase, email, password, window.location.origin, next, captchaToken)
+    async signUp(email, password, next, captchaToken, marketing) {
+      return signUpWithPasswordCall(supabase, email, password, window.location.origin, next, captchaToken, marketing)
     },
     async resetPassword(email, captchaToken) {
       await requestPasswordResetCall(supabase, email, window.location.origin, captchaToken)

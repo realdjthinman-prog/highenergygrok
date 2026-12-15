@@ -12,6 +12,8 @@ import FlyerImage from '../../components/FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
 import { CloseIcon, MapPinIcon, QrIcon, LockIcon, CheckIcon, TicketIcon, GiftIcon, SendIcon, ClockIcon, CalendarPlusIcon } from '../../components/Icons'
 import { downloadIcs } from '../../lib/calendar'
+import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
+import MarketingOptIn from '../../components/MarketingOptIn'
 import { dollars, headline, LINK_STATE_TEXT } from '../../lib/passes'
 
 // /p/<name or token>: the page a pass link opens. Public to look at; claiming needs sign-in. The price shown comes from the database and was locked when the
@@ -79,6 +81,7 @@ export default function PassLink({ fallback = null }) {
   const [sp] = useSearchParams()
   const nav = useNavigate()
   const { ready, user } = useAuth()
+  const opt = useMarketingOptIn(user, 'claim')   // unchecked by default
   const [info, setInfo] = useState(null)
   const [err, setErr] = useState('')
   const [done, setDone] = useState(null)       // { seat, paid }
@@ -130,6 +133,7 @@ export default function PassLink({ fallback = null }) {
   const start = async () => {
     if (!requireContact(user)) throw new Error('Add your email to continue.')
     const r = mine?.state === 'pay' ? await passPay({ seatId: mine.seat_id, key }) : await passClaim({ key, name: fname, email: accountPrefill(user).email })
+    opt.record(undefined, 'claim')
     if (r.pay?.mode === 'hosted') { window.location.assign(r.pay.checkout_url); return { redirect: true } }
     if (r.state === 'claimed' || r.state === 'already') return { done: true, seat: r.seat }
     return { client_secret: r.pay?.client_secret, seat_id: r.seat_id || r.pay?.seat_id }
@@ -147,7 +151,7 @@ export default function PassLink({ fallback = null }) {
   const claimBundle = async () => {
     if (!requireContact(user)) return
     setBusy(true); setError('')
-    try { await passClaim({ key, name: fname, email: accountPrefill(user).email }); nav('/me/passes') } catch (e) { setError(ticketErrorText(e)) }
+    try { await passClaim({ key, name: fname, email: accountPrefill(user).email }); opt.record(undefined, 'claim'); nav('/me/passes') } catch (e) { setError(ticketErrorText(e)) }
     setBusy(false)
   }
   const afterPay = async (r) => {
@@ -198,6 +202,7 @@ export default function PassLink({ fallback = null }) {
               <span className="min-w-0 flex-1 truncate text-[13.5px] text-white/70">Signed in · {accountContactLine(user)}</span>
             </div>
             {!firstName(user) && <label className="block"><span className="mb-1 block px-1 text-[12.5px] text-white/55">Your name (it goes on the ticket)</span><input value={name} onChange={(e) => setName(e.target.value.slice(0, 80))} placeholder="Your name" aria-label="Your name" autoComplete="name" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] text-white outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>}
+            <MarketingOptIn opt={opt} tone="sheet" />
             {bundle
               ? <GoldButton icon={SendIcon} busy={busy} disabled={!fname} onClick={claimBundle} data-testid="pass-take">Take my {info.left || pass.qty} passes</GoldButton>
               : express

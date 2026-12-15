@@ -20,6 +20,8 @@ import { showToast } from '../../lib/toast'
 import LiveQr from './LiveQr'
 import QrCode from '../QrCode'
 import BirthdayPackage from './BirthdayPackage'
+import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
+import MarketingOptIn from '../MarketingOptIn'
 import { packageOf, PACKAGE_TYPES, bookingsClosed, packageCutoff, dayLabel } from '../../lib/partyPackage'
 import { GiftIcon } from '../Icons'
 
@@ -84,6 +86,7 @@ function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = t
 export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const nav = useNavigate()
   const { user } = useAuth()
+  const opt = useMarketingOptIn(user, 'rsvp')   // unchecked by default; separate from the booking
   const [q, setQ] = useState(null)
   const [error, setError] = useState('')
   const [qty, setQty] = useState({})
@@ -158,7 +161,12 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
       // Meta Pixel: InitiateCheckout (a card payment carries its value; a free reservation does not). attr is undefined when the Pixel is off.
       const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: mode === 'pay' ? cart.net : 0, count, kind: mode === 'pay' ? 'ticket' : 'reserve' })
       const out = await book({ eventId: ev.id, mode, items, name: accountBookingName(user) || undefined, email: who.email || undefined, attr })
-      if (out.checkout_url) { window.location.assign(out.checkout_url); return }
+      if (out.checkout_url) {
+        await Promise.race([opt.record(who.email, 'checkout'), new Promise((r) => setTimeout(r, 1500))])   // saved before we leave for Stripe (never longer than 1.5 s)
+        window.location.assign(out.checkout_url)
+        return
+      }
+      opt.record(who.email, 'rsvp')   // a reservation: only if the box is ticked; never blocks the confirmation
       if (mode === 'reserve') {
         // Reserve: the confirmation shows in this sheet, over the event (like the earlier reserve sheet); closing it leaves the guest on the event.
         // The reservation stays in My Tickets.
@@ -255,6 +263,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
         )}
         {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
         {nothingOffered && !error && <p className="mt-3 text-center text-[14px] text-white/55" data-testid="picker-closed">{ticketErrorText({ code: 'reserve_off' })}</p>}
+        {q && (tiers.length > 0 || plain) && !nothingOffered && <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />}
         {q && (tiers.length > 0 || plain) && (
           <div className="mt-3 flex gap-2.5">
             {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}

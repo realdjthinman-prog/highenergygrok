@@ -13,6 +13,8 @@ import { emailFieldProps, passwordFieldProps, isEmail, captchaEnabled, CAPTCHA_W
 import Captcha, { TURNSTILE_SITE_KEY } from '../../components/Captcha'
 import SocialSignIn from '../../components/SocialSignIn'
 import { downloadIcs } from '../../lib/calendar'
+import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
+import MarketingOptIn from '../../components/MarketingOptIn'
 import { possessive } from '../../lib/partyPackage'
 
 // /claim/<token> (tix-09 claim, tix-10 "It's yours", tix-21 sign in, tix-22/23 the error states): the friend a ticket was sent to. Public
@@ -109,6 +111,7 @@ export default function Claim() {
   const { token } = useParams()
   const nav = useNavigate()
   const { ready, user } = useAuth()
+  const opt = useMarketingOptIn(user, 'claim')   // unchecked by default
   const [p, setP] = useState(null)
   const [err, setErr] = useState('')
   const [agree, setAgree] = useState(false)
@@ -124,7 +127,7 @@ export default function Claim() {
   // the sign-in card is replaced by the terms box once the sign-in lands (the page stays on this link)
   const claim = async () => {
     setBusy(true); setError('')
-    try { setDone(await claimSeat(token, (isPkg ? guestName.trim() : '') || user?.user_metadata?.full_name || user?.user_metadata?.name || '')) } catch (e) { if (claimErrorView(e.code, p || {})) setErr(e.code); else setError(ticketErrorText(e)) }
+    try { const out = await claimSeat(token, (isPkg ? guestName.trim() : '') || user?.user_metadata?.full_name || user?.user_metadata?.name || ''); setDone(out); opt.record(undefined, 'claim') } catch (e) { if (claimErrorView(e.code, p || {})) setErr(e.code); else setError(ticketErrorText(e)) }
     setBusy(false)
   }
   if (err || (p && p.state !== 'open' && !done)) {
@@ -201,6 +204,7 @@ export default function Claim() {
               I agree to the <a href="/terms" className="underline">ticket terms</a>
             </label>
             {error && <p className="text-center text-sm text-red-300" role="alert">{error}</p>}
+            <MarketingOptIn opt={opt} tone="sheet" />
             <GoldButton icon={TicketIcon} disabled={!agree || (isPkg && !guestName.trim())} busy={busy} onClick={claim} data-testid="claim-go">Claim</GoldButton>
           </>
         ) : ready ? <ClaimSignIn token={token} /> : null}
