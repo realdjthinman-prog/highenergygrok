@@ -7,6 +7,7 @@ import { DEFAULT_SPOTS } from '../lib/reserveDefault'
 import FloatSheet from './FloatSheet'
 import { InlineContext, Row, Section, SheetHead } from './EditUi'
 import FloatingActions from './FloatingActions'
+import { FORM_GRID, FORM_MAIN, FORM_MEDIA } from '../lib/formLayout'
 import { FlyerSays, TableReservations } from './TicketsNotes'
 import { DescriptionSheet, DetailsSheet, LineupSheet, PromoterSheet, StatusSheet, TiersSheet, TitleSheet, VenueSheet, WhenSheet } from './EditSheets'
 import { entertainmentSummary, firstProblemRow, moreSummary, rowsWithProblems, summaries, ticketMode, ticketsSectionSummary } from '../lib/editRows'
@@ -228,18 +229,18 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   const statusLabel = STATUS_CHOICES.find(s => s.value === form.status)?.label || 'On'
 
   return (
-    <form onSubmit={save} className="relative px-3 pb-24 pt-3" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-form" noValidate>
+    <form onSubmit={save} className={`relative px-3 pb-24 pt-3 lg:px-8 lg:pt-8 ${FORM_GRID}`} aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-form" noValidate>
       {/* header: the flyer and the title (rename it in Title), close */}
-      <div className="flex items-center gap-3.5 px-1 pb-4 pt-1">
-        {thumb ? <img src={thumb} alt="" className="h-[88px] w-[66px] shrink-0 rounded-xl object-cover ring-1 ring-white/15" /> : <span className="flex h-[88px] w-[66px] shrink-0 items-center justify-center rounded-xl bg-white/10 text-brand"><ImageIcon width="24" height="24" /></span>}
+      <div className={`flex items-center gap-3.5 px-1 pb-4 pt-1 lg:flex-col lg:items-start lg:gap-4 lg:px-0 ${FORM_MEDIA}`}>
+        {thumb ? <img src={thumb} alt="" className="h-[88px] w-[66px] shrink-0 rounded-xl object-cover ring-1 ring-white/15 lg:h-auto lg:w-full lg:max-w-[22rem] lg:rounded-2xl" /> : <span className="flex h-[88px] w-[66px] shrink-0 items-center justify-center rounded-xl bg-white/10 text-brand"><ImageIcon width="24" height="24" /></span>}
         <div className="min-w-0 flex-1">
           <h2 className={`m-0 line-clamp-3 font-display text-xl font-bold uppercase leading-tight tracking-wide ${bad.has('title') ? 'text-red-300' : 'text-white'}`} data-testid="edit-title">{title}</h2>
           {form.status !== 'active' && <span className={`mt-1.5 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${form.status === 'cancelled' ? 'bg-red-400/20 text-red-300' : 'bg-amber-400/20 text-amber-200'}`}>{statusLabel}</span>}
         </div>
-        <button type="button" onClick={requestClose} aria-label="Close" data-testid="edit-close" className="flex h-11 w-11 shrink-0 items-center justify-center self-start rounded-full bg-white/10 text-white/70"><CloseIcon width="19" height="19" /></button>
+        <button type="button" onClick={requestClose} aria-label="Close" data-testid="edit-close" className="flex h-11 w-11 shrink-0 items-center justify-center self-start rounded-full lg:fixed lg:right-8 lg:top-6 lg:z-10 bg-white/10 text-white/70"><CloseIcon width="19" height="19" /></button>
       </div>
 
-      <div className="space-y-3">
+      <div className={`space-y-3 ${FORM_MAIN}`}>
         {/* The same six sections, in the same order, as Create. Short fields are typed straight into the section; longer ones keep their sheet. */}
         <Section id="title" icon={PencilIcon} title="Title" summary={sum.title} open={!!open.title} onToggle={() => toggle('title')} marked={sectionMarked(marks, 'title')} problem={secBad('title')}>
           <Inline>{sheets.title}</Inline>
@@ -281,7 +282,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
         </Section>
       </div>
 
-      {error && <p className="mt-3 px-2 text-sm text-red-400" role="alert">{error}</p>}
+      {error && <p className="mt-3 px-2 text-sm text-red-400 lg:col-start-2" role="alert">{error}</p>}
 
       {/* the only save: the round check, shown once something changed (the same button, same place as Create's) */}
       {dirty && (sellBlocked

@@ -4,6 +4,7 @@
 //   TallSheet  - the floating sheet (gold edge, inset) about 78% tall, with the top of the flyer pinned above it so it stays in view
 //   Choice     - the compact RSVP / Tiers / Sell (or Link / Tiers / Sell) pills
 import { useEffect, useRef, useState } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { createPortal } from 'react-dom'
 import { useExit } from './FloatSheet'
 import { useSheetPresence } from '../lib/sheetPresence'
@@ -43,7 +44,7 @@ export function ReviewRow({ icon: Icon, name, low = false, problem = '', editing
             <DoneButtons onDone={onDone} onCancel={onCancel} />
           </>
         ) : (
-          <button type="button" onClick={onOpen} aria-label={`${name}${problem ? ` (${problem})` : low ? ' (check this)' : ''}: tap to ${sheet ? 'open' : 'edit'}`}
+          <button type="button" onClick={onOpen} aria-label={pt(`${name}${problem ? ` (${problem})` : low ? ' (check this)' : ''}: tap to ${sheet ? 'open' : 'edit'}`)}
             aria-haspopup={sheet ? 'dialog' : undefined} className="block min-h-[40px] w-full text-left">{view}</button>
         )}
       </div>

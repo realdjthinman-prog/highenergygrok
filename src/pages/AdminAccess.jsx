@@ -52,7 +52,7 @@ export default function AdminAccess() {
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
       {rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
         : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'pending' ? 'All caught up. No requests waiting.' : `No ${tab} requests yet.`}</div>
-        : <ul className="space-y-3">{rows.map(r => <RequestCard key={r.id} r={r} onDone={load} />)}</ul>}
+        : <ul className="space-y-3 xl:grid xl:grid-cols-2 xl:items-start xl:gap-3 xl:space-y-0">{rows.map(r => <RequestCard key={r.id} r={r} onDone={load} />)}</ul>}
       {isMockMode() && <p className="text-center text-[11px] text-gray-500">Preview data. Nothing is saved.</p>}
     </div>
   )

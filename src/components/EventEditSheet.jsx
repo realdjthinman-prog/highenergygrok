@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { eventTitle } from '../lib/text'
 import { withPrimaryMedia } from '../lib/primaryMedia'
 import EventEditForm from './EventEditForm'
+import { FORM_WIDE } from '../lib/formLayout'
 import RsvpGuests from './RsvpGuests'
 import { PromoFlyersEditor } from './OwnerMedia'
 import { ImageIcon, UsersIcon } from './Icons'
@@ -27,7 +28,7 @@ export default function EventEditSheet({ ev, onClose, onChanged }) {
   return createPortal(
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-ink animate-page-in" role="dialog" aria-modal="true" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-sheet">
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 h-64 bg-[radial-gradient(60%_100%_at_50%_0%,hsl(var(--brand)/0.16),transparent)]" />
-      <div className="relative mx-auto min-h-full w-full max-w-md pt-[env(safe-area-inset-top)]">
+      <div className={`relative mx-auto min-h-full w-full max-w-md ${FORM_WIDE} pt-[env(safe-area-inset-top)]`}>
         <EventEditForm ev={ev} extras={extras} onCancel={onClose} onPatched={(next) => onChanged?.(next)} onSaved={(next) => { onChanged?.(next); showToast({ text: 'Event updated' }); onClose() }} />
       </div>
     </div>,
