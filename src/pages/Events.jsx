@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { useDesktop } from '../lib/useMedia'
 import { loadEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
 import MemorialBanner from '../components/MemorialBanner'
@@ -14,6 +15,9 @@ import { pullFocusId } from '../lib/pullRefresh'
 import { loadFeatured } from '../lib/featuredApi'
 import { insertPins } from '../lib/featured'
 
+// lg+ shows a grid of flyer cards instead of the phone's swiper (EventGrid); phones and tablets never download it.
+const EventGrid = lazy(() => import('../components/EventGrid'))
+
 // The original's page shell: fixed inset-0 with 64px (+ notch) above for the header and the bottom tab bar below,
 // overflow hidden, a flex column of [tab strip + scrolling card]. (Deviations: the compact search bar is gone, search is
 // an icon in the top bar; and the bottom reserve is the tab bar's real height including the home-indicator inset.)
@@ -26,6 +30,7 @@ export default function Events() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [params] = useSearchParams()
+  const desktop = useDesktop()
   const { query, chip, results } = useEventSearch()
   // Phones: typing no longer filters the carousel; submitting opens the results sheet (SearchResultsSheet). Desktop keeps the
   // header search filtering the feed as you type.
@@ -61,6 +66,7 @@ export default function Events() {
   const [pinSeed, setPinSeed] = useState(() => Math.random())   // which 2 when more are featured: a new pick each time the app opens / refreshes
   const pinned = useMemo(() => insertPins(events, featured, { seed: pinSeed }).list, [events, featured, pinSeed])
   const filtered = fq || chip ? shown : pinned
+  const gridNow = useMemo(() => new Date(), [events]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A shared link (?focus=<id>) only applies to the first load; Refresh goes back to "now".
   const [focusId, setFocusId] = useState(() => params.get('focus'))
@@ -79,7 +85,8 @@ export default function Events() {
     if (!quiet) setLoading(false)
   }, [])
 
-  useEffect(() => { load(focusId) }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
+  // lg+: a ?focus=<id> link is the event page (below), not a feed load.
+  useEffect(() => { if (desktop && focusId) return; load(focusId) }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = () => { setFocusId(null); load() }
 
   // Pull-to-refresh: re-run the same fetch, then remount the swiper (bump `epoch`) with no focus, so it opens where the screen
@@ -112,6 +119,22 @@ export default function Events() {
     document.documentElement.classList.add('no-ptr')
     return () => document.documentElement.classList.remove('no-ptr')
   }, [])
+
+  // lg+: a shared / saved ?focus=<id> link opens that event's own page (/e/<id>), keeping a package or reserve hint.
+  if (desktop && params.get('focus')) {
+    const pkgSlug = (params.get('package') || '').toLowerCase()
+    return <Navigate replace to={'/e/' + encodeURIComponent(params.get('focus')) + (pkgSlug ? '/' + encodeURIComponent(pkgSlug) : '') + (params.get('reserve') === '1' ? '?reserve=1' : '')} />
+  }
+
+  if (loading && desktop) {
+    return (
+      <div className={SHELL} aria-busy="true" aria-label="Loading events">
+        <div className="mx-auto grid w-full max-w-[96rem] grid-cols-3 gap-5 px-6 pt-8 xl:grid-cols-4 2xl:grid-cols-5">
+          {Array.from({ length: 10 }, (_, i) => <div key={i} className="skeleton aspect-[4/5] !rounded-2xl" />)}
+        </div>
+      </div>
+    )
+  }
 
   if (loading) {
     return (
@@ -163,6 +186,8 @@ export default function Events() {
           <p className="px-4 py-10 pt-48 text-center text-sm text-muted-foreground md:pt-10" data-testid="no-match">
             {fq && chip ? <>No events match “{query.trim()}” for {chipLabel(chip).toLowerCase()}.</> : chip ? <>No events {chipLabel(chip).toLowerCase()}.</> : <>No events match “{query.trim()}”.</>}
           </p>
+        ) : desktop ? (
+          <Suspense fallback={null}><EventGrid events={shown} now={gridNow} matchNotes={matchNotes} filtered={!!(fq || chip)} /></Suspense>
         ) : (
           <EventSwiper key={`${epoch}:${fq}:${chip || ''}`} events={filtered} matchNotes={matchNotes} focusId={fq || chip ? null : (jump?.id || focusId)} jumpTo={jump} onEventChanged={onEventChanged} />
         )}

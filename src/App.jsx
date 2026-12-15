@@ -1,4 +1,5 @@
 import { useEffect, useState, lazy, Suspense } from 'react'
+import { useDesktop } from './lib/useMedia'
 import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom'
 import { focusTarget, SHARE_SOURCES } from './lib/shareSource'
 import { supabase } from './lib/supabase'
@@ -49,10 +50,12 @@ import PassAdmin from './pages/passes/PassAdmin'
 const AdminShare = lazy(() => import('./pages/AdminShare'))
 const AdminAnalytics = lazy(() => import('./pages/AdminAnalytics'))
 
-// Clean share link /e/<id> -> the swiper, opened on that event.
+// Clean share link /e/<id> -> the swiper, opened on that event. On desktop (lg+) it is the event's own two-column page instead.
+const EventPage = lazy(() => import('./pages/EventPage'))
 function ShareRedirect() {
   const { id, slug } = useParams()
   const location = useLocation()
+  const desktop = useDesktop()
   const [to, setTo] = useState(null)
   // a merged duplicate's old link goes to the event it was merged into
   useEffect(() => { let live = true; resolveEventId(id, (fn, args) => supabase.rpc(fn, args)).then(r => {
@@ -63,6 +66,7 @@ function ShareRedirect() {
     setTo(r)
   }); return () => { live = false } }, [id])
   if (to === null) return null
+  if (desktop) return <Suspense fallback={null}><EventPage id={to} pkg={slug ? slug.toLowerCase() : ''} /></Suspense>
   // ?src=story / ?src=qr (Story cards, QR codes) rides along so the source can be counted later
   // /e/<id>/<slug> (a package's share link, e.g. /e/<id>/birthday) opens the event with that package's form ready (EventSwiper reads ?package=)
   const target = focusTarget(to, location.search)

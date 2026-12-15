@@ -15,14 +15,16 @@ import { refreshOwnedIds } from './ownedEvents'
 //   entertainer -> ev.performers (the chips; falls back to the events.performers text already on the row)
 // The spelling on this flyer (raw_name) wins over the shared people.name, so the card mimics the flyer. If the query
 // fails, cards simply use events.promoter / events.performers.
-async function peopleMap() {
+async function peopleMap(onlyEventId = null) {
   const rows = []
   try {
     for (let from = 0; from < 20000; from += 1000) {
-      const { data, error } = await supabase
+      let q = supabase
         .from('event_people')
         .select('event_id, role, person_id, billing_order, raw_name, people(name)')
         .in('role', ['promoter', 'entertainer']).eq('status', 'confirmed')
+      if (onlyEventId) q = q.eq('event_id', onlyEventId)   // the event page needs one event's people, not the whole feed's
+      const { data, error } = await q
         // id is the tie-break: most migrated rows have no billing_order, and paging over ties can repeat or skip rows
         .order('billing_order', { ascending: true, nullsFirst: false }).order('id', { ascending: true })
         .range(from, from + 999)
@@ -73,6 +75,20 @@ export async function loadEvents({ focusId: askedId } = {}) {
     if (one && one.status !== 'removed' && !one.removed_at && (one.is_hidden !== true || await canSeeHidden(supabase, one))) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
   }
   return { events: sortChronological(rows, new Date()), memorials, error: '', focusId }
+}
+
+// ONE event for the desktop event page (/e/:id at lg+), with the same people, cover and visibility rules the feed applies.
+// -> { ev } | { ev: null } (missing / removed / hidden from this viewer) | { redirect } (a memorial part) | { error }
+export async function loadEventById(askedId) {
+  const id = await resolveEventId(askedId, (fn, args) => supabase.rpc(fn, args))
+  refreshOwnedIds()
+  const { data: one, error } = await supabase.from('events').select(EVENT_SELECT).eq('id', id).maybeSingle()
+  if (error) return { ev: null, error: error.message || 'Could not load this event' }
+  if (!one || one.status === 'removed' || one.removed_at) return { ev: null }
+  if (one.memorial_group_id) return { ev: null, redirect: memorialPath(one.memorial_group_id) }
+  if (one.is_hidden === true && !(await canSeeHidden(supabase, one))) return { ev: null }
+  const [row] = withPeople(await applyPrimaryMedia(supabase, [one]), await peopleMap(one.id))
+  return { ev: row || null }
 }
 
 // Belt and braces for admin-hidden events, in case the database read policy is older: the owner and admins may see one, nobody else.
