@@ -135,30 +135,18 @@ export function longDescription(c, link, { max = 0, words = 0, compact = false }
   if (max && out.length > max) { const room = max - facts.length - 2; out = room > 40 && body ? clip(body, room) + '\n\n' + facts : clip(out, max) }
   return out
 }
-// One or two plain sentences (no line breaks): "<title>: Friday, Jan 8 at 10 PM at <venue>, <city>. Free RSVP. <link>"
-export function shortDescription(c, link, max = 0) {
-  const when = [dateShortOf(c.day), c.start ? 'at ' + c.start : ''].filter(Boolean).join(' ')
-  const where = c.venue ? 'at ' + c.venue + (c.city ? ', ' + c.city : '') : ''
-  const head = [c.title + (when || where ? ':' : ''), when, where].filter(Boolean).join(' ').replace(/:\s*$/, '')
-  const full = head + '. ' + c.price.line + (link ? '. ' + link : '.')
-  if (!max || full.length <= max) return full
-  const tail = '. ' + c.price.line + '.'
-  return clip(head, max - tail.length) + tail.replace(/\.\.$/, '.') // the link is dropped when it would not fit: it has its own field
-}
-
 // ---- field builders: each returns { value, max?, maxWords?, note?, multiline? } ----
 const lim = (site, k) => site.limits?.[k] || 0
 export const FIELD_LABELS = {
-  title: 'Event title', raTitle: 'Event title (RA rules)', dateLong: 'Date', dateUS: 'Date (MM/DD/YYYY)', dateISO: 'Date (YYYY-MM-DD)',
+  title: 'Event title', dateLong: 'Date', dateUS: 'Date (MM/DD/YYYY)', dateISO: 'Date (YYYY-MM-DD)',
   startTime: 'Start time', endTime: 'End time', startTime12: 'Start time (HH:MM AM/PM)', endTime12: 'End time (HH:MM AM/PM)',
   venue: 'Venue name', address: 'Venue address', streetAddress: 'Street address', cityState: 'City, state',
-  shortDesc: 'Short description', shortWords: 'Description (100 words max)', longDesc: 'Full description', detailsDesc: 'What attendees should know',
+  shortWords: 'Description (100 words max)', longDesc: 'Full description', detailsDesc: 'What attendees should know',
   ticketLink: 'Ticket / RSVP link', eventLink: 'Event page link', priceLine: 'Price', priceNumber: 'Lowest ticket price (number)', priceRange: 'Price',
   ageLine: 'Age policy', category: 'Category', promoter: 'Promoter / organizer', genres: 'Music', lineupLine: 'Lineup', ticketType: 'Ticket link type',
 }
 export const FIELD_BUILDERS = {
   title: (c, s) => ({ value: c.title, max: lim(s, 'title') }),
-  raTitle: (c) => ({ value: oneLine(c.title.replace(/\b(free (entry|tickets?)|free rsvp)\b/ig, '').replace(/[^\p{L}\p{N}\s&'’:+\-.,!?/]/gu, '').replace(/\s{2,}/g, ' ')), note: 'No venue, date, emoji or "free entry" in the title.' }),
   dateLong: (c) => ({ value: dateLongOf(c.day) }),
   dateUS: (c) => ({ value: dateUsOf(c.day) }),
   dateISO: (c) => ({ value: c.day }),
@@ -170,7 +158,6 @@ export const FIELD_BUILDERS = {
   address: (c) => ({ value: c.addr, note: c.addr ? '' : 'No address on the event.' }),
   streetAddress: (c) => ({ value: c.street }),
   cityState: (c) => ({ value: c.cityState, note: c.city ? '' : 'No city on the event or its venue.' }),
-  shortDesc: (c, s, link) => ({ value: shortDescription(c, '', lim(s, 'short')), max: lim(s, 'short'), multiline: false }),
   shortWords: (c, s, link) => ({ value: longDescription(c, link, { words: lim(s, 'words'), compact: true }), maxWords: lim(s, 'words'), multiline: true }),
   longDesc: (c, s, link) => ({ value: longDescription(c, link), multiline: true }),
   detailsDesc: (c, s, link) => ({ value: [c.desc ? clip(c.desc, 900) : '', c.lineup.length ? 'Lineup: ' + lineupText(c) : '', c.age ? 'Age: ' + c.age : '', 'Entry: ' + c.price.line + (c.price.range && !c.price.free ? ' (' + c.price.range + ')' : ''), 'RSVP: ' + link].filter(Boolean).join('\n'), multiline: true }),

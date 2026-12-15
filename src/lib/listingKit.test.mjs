@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SITES, LINK_SITES, RESTRICTED_SITES, siteById } from './listingSites.js'
+import { SITES, siteById } from './listingSites.js'
 import * as K from './listingKit.js'
 import * as I from './listingImage.js'
 import * as S from './listingStatus.js'
@@ -18,19 +18,19 @@ const EV = {
 }
 
 // ---- registry sanity ----
-assert.equal(SITES.length, LINK_SITES.length + RESTRICTED_SITES.length)
+assert.equal(SITES.length, 11)
+assert.ok(!SITES.some(s => ['eventbrite', 'resident-advisor'].includes(s.id)), 'Eventbrite and RA skipped by the user, Dec 15 2026')
 assert.equal(new Set(SITES.map(s => s.id)).size, SITES.length, 'unique ids')
 assert.deepEqual(SITES.map(s => s.rank), SITES.map((_, i) => i + 1), 'ranks are 1..n in order')
 for (const s of SITES) {
   assert.match(s.submitUrl, /^https:\/\//, s.id)
   assert.ok(s.sources.length > 0 && s.sources.every(u => /^https:\/\//.test(u)), s.id + ' sources')
-  assert.ok(['link', 'restricted'].includes(s.group), s.id)
+  assert.equal(s.group, 'link', s.id)
   assert.ok(s.linkOut && s.summary && s.review, s.id + ' text')
   for (const f of s.fields) assert.ok(K.FIELD_BUILDERS[f], s.id + ' field ' + f)
   assert.match(s.id, /^[a-z0-9][a-z0-9-]{0,39}$/, 'ids fit the table check')
   if (s.how === 'email') assert.ok(s.email?.to, s.id)
 }
-assert.deepEqual(RESTRICTED_SITES.map(s => s.id), ['eventbrite', 'resident-advisor'])
 assert.equal(siteById('nope'), null)
 
 // ---- text helpers ----
@@ -97,15 +97,14 @@ assert.match(get('facebook-events', 'longDesc'), /When: Thursday, January 7, 202
 assert.match(get('facebook-events', 'longDesc'), /Age: 21\+/)
 assert.match(get('facebook-events', 'longDesc'), /Entry: Free RSVP/)
 assert.equal(get('facebook-events', 'endTime'), '2:00 AM')
-const eb = K.siteKit(EV, 'eventbrite')
-assert.ok(eb.fields.find(f => f.key === 'title').max === 75)
-const ebShort = eb.fields.find(f => f.key === 'shortDesc'); assert.ok(ebShort.value.length <= 140 && ebShort.max === 140, ebShort.value)
-const ra = get('resident-advisor', 'raTitle')
-assert.equal(K.siteKit({ ...EV, title: 'Afro Plus Dancehall 🔥 (free entry)' }, 'resident-advisor').fields.find(f => f.key === 'raTitle').value, 'Afro Plus Dancehall')
-assert.equal(ra, 'Afro Plus Dancehall')
+const fb = K.siteKit(EV, 'facebook-events')
+assert.equal(fb.fields.find(f => f.key === 'title').max, 64)
+assert.equal(siteById('facebook-events').imagesFirst, true)
+assert.deepEqual(siteById('facebook-events').images.map(i => [i.w, i.h]), [[1920, 1005]])
+assert.match(siteById('facebook-events').submitUrl, /facebook\.com\/events\/create/)
 
 // too-long titles are flagged, not silently cut
-const longTitle = K.siteKit({ ...EV, title: 'A very long event title '.repeat(5) }, 'eventbrite').fields.find(f => f.key === 'title')
+const longTitle = K.siteKit({ ...EV, title: 'A very long event title '.repeat(5) }, 'facebook-events').fields.find(f => f.key === 'title')
 assert.equal(longTitle.over, true)
 // a long flyer description is cut to the limit, the facts and the link stay
 const bigDesc = 'word '.repeat(400)

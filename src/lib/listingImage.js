@@ -1,5 +1,5 @@
 // The flyer sized for one outside calendar (Listing kit). Made in the browser with a canvas, from the same-origin flyer proxy
-// (/api/flyer, which resizes and is readable by a canvas). A fixed size (Facebook 1920×1005, Eventbrite 2160×1080, ...) never crops
+// (/api/flyer, which resizes and is readable by a canvas). A fixed size (Facebook 1920×1005, ...) never crops
 // the flyer: the WHOLE flyer sits centred over a blurred, enlarged copy of itself (the same look as the Instagram Story card). A
 // spec with no size keeps the flyer's own shape and only shrinks it (long edge <= NATIVE_MAX). JPEG, with the quality stepped down until
 // the file fits the site's size cap.

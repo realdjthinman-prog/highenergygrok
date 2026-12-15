@@ -1,6 +1,6 @@
 # Listing kit: posting each event to outside calendars
 
-Researched **Dec 15, 2026**. Every limit below comes from the site's own page (linked) unless it says otherwise. Sites change their forms: if a field has moved, the copy in the kit is still right, just paste it where it now lives.
+Researched **Dec 15, 2026**. Eventbrite and Resident Advisor were removed the same day at the user's request. Every limit below comes from the site's own page (linked) unless it says otherwise. Sites change their forms: if a field has moved, the copy in the kit is still right, just paste it where it now lives.
 
 ## How to use it
 
@@ -37,25 +37,36 @@ Nothing is posted for you. The kit never creates accounts or sends email: the tw
 | 10 | **Bandsintown** (bandsintown) | [artists.bandsintown.com](https://artists.bandsintown.com) | Once (DJ's artist page) | Not stated | **Yes**, ticket link + type (Tickets / RSVP / Free); they rewrite it to count clicks | Only for a DJ who has or claims an artist page; add the date to each DJ's page |
 | 11 | **Detroit Hub** (detroit-hub) | [thedethub.com/submit](https://thedethub.com/submit/) | **None** (email) | A person checks it | **Yes**, they verify against your link | Leans to free and community events; they never mark an event free unless told; low reach |
 
-**Restricted: the RSVP stays on their site.** Shown in a separate block in the kit. Use only on purpose.
-
-| # | Site (id) | Submit | Account | Why restricted |
-|---|---|---|---|---|
-| 12 | **Eventbrite** (eventbrite) | [eventbrite.com/create](https://www.eventbrite.com/create) | Once | "It must use Eventbrite to offer valid free or paid registrations or tickets", so a free event cannot send people to an outside RSVP ([policy](https://www.eventbrite.com/help/en-us/articles/387904/what-is-eventbrites-policy-on-non-events/)). Title under 75, summary up to 140, image 2160×1080 (2:1) JPG/PNG up to 10 MB ([Eventbrite blog](https://www.eventbrite.com/blog/how-to-create-an-event-page-that-attendees-love/)). Guests who RSVP there are not in our guest list. |
-| 13 | **Resident Advisor** (resident-advisor) | [ra.co/pro/event/create](https://ra.co/pro/event/create) | Once (free RA user account; promoter page optional) | Free to list, approved in about 24 h, electronic-music events only (Afrobeats, Afro house, amapiano and dancehall are on RA's genre list). Tickets run through RA; an outside ticket link was not confirmed, so ours goes in the description. Title: no venue, date, emoji or "free entry". Date, time and venue cannot be changed after 3 days ([submitting events](https://support.ra.co/article/12-submitting-events), [promoter FAQ](https://support.ra.co/article/496-promoter-faqs)). |
-
 ### Which need an account set up once
 
-Facebook (with the High Energy page, so the Ticket link button shows), AllEvents, 313 Current, Bandsintown (only if a DJ has an artist page), Eventbrite, Resident Advisor. **No account at all:** Metro Times, 313.events, Social Scene, Visit Detroit, Live Reggae Music, Reggae Lime, Detroit Hub.
+Facebook (with the High Energy page, so the Ticket link button shows), AllEvents, 313 Current, Bandsintown (only if a DJ has an artist page). **No account at all:** Metro Times, 313.events, Social Scene, Visit Detroit, Live Reggae Music, Reggae Lime, Detroit Hub.
 
 ### Best first pass (most reach for the least work)
 
 Facebook Events, AllEvents, Metro Times, 313.events, Social Scene. Add Live Reggae Music (and Reggae Lime for dancehall nights) for the genre fans. Visit Detroit only for bigger, earlier-planned nights.
 
+## Facebook Events: can the Meta connection create the event?
+
+**No.** Researched Dec 15, 2026 against Meta's current docs:
+
+- The Graph API [Event reference](https://developers.facebook.com/docs/graph-api/reference/event/) says "Access to Events on Users and Pages is only available to Facebook Marketing Partners", and its Creating and Deleting sections read "You can't perform this operation on this endpoint." There is no Page-events edge in the [Page reference](https://developers.facebook.com/docs/graph-api/reference/page/) either (the page for `/{page-id}/events` is a 404).
+- The one way to create events from software is the [Official Events API](https://developers.facebook.com/products/official-events-api/), for partner platforms. Meta's page says it is for approved partners and that onboarding of new partners is paused.
+- Meta removed event management from the API long ago ([v3.3 endpoint deprecations](https://developers.facebook.com/docs/graph-api/changelog/4-30-2019-endpoint-deprecations/)).
+- So it does not matter that our app is in Development mode or that the system-user token is a Page admin's: there is no permission to request. Our token has the Page-posting permissions (pages_manage_posts, pages_read_engagement, pages_show_list, instagram_basic, instagram_content_publish; see docs/admin-social/META_SETUP.md); none of them covers events. I did not call Meta (the token lives only in Vercel).
+
+**What our connection can still do once the event exists (not built):**
+
+- Reading the event back to fill in the Posted address: **no** (same Event limitation). Paste the address by hand; the Posted box takes it.
+- Posting the event's link to the Page feed: **yes in principle**. `POST /{page-id}/feed` with `link` or `message` needs a Page token and pages_manage_posts ([Page feed reference](https://developers.facebook.com/docs/graph-api/reference/page/feed/)), which the admin posting code already uses for Page posts. Automatic Facebook / Instagram posting is parked until App Review, so this is only a description. Doing it by hand: open the event → Share → Share to a Page.
+
+**Fastest manual path (what the kit's Facebook block does):** Open submission page (facebook.com/events/create) → switch to the High Energy page → cover first (download at 1920×1005) → copy fields top to bottom → Ticket link = our tagged address → paste the event's address into Posted. The order of Facebook's form could not be fetched (Meta's help pages time out), so it is from memory.
+
 ## Looked at and left out
 
 | Site | Why |
 |---|---|
+| Eventbrite | User chose to skip, Dec 15, 2026. (Notes kept: its policy says events "must use Eventbrite to offer valid free or paid registrations or tickets", so no outside RSVP; [policy](https://www.eventbrite.com/help/en-us/articles/387904/what-is-eventbrites-policy-on-non-events/).) |
+| Resident Advisor | User chose to skip, Dec 15, 2026. (Notes kept: electronic-music events only, tickets run through RA, an outside ticket link was not confirmed; [submitting events](https://support.ra.co/article/12-submitting-events).) |
 | Posh | A listing on Posh can link out, but only to an approved ticketing platform (Eventbrite, Partiful, Dice, Ticketmaster): highenergy.app would be refused. Posh RSVP would split the guest list. [Posh help](https://support.posh.vip/en/articles/17299835-third-party-links-list-your-event-elsewhere-share-them-on-posh) |
 | Luma | Registration happens on Luma; no external-link registration. Mostly tech and community events, little nightlife reach. [Luma help](https://help.luma.com/p/creating-an-event) |
 | Dice | Promoters apply and sell on Dice; no external link. [Dice promoters](https://dice.fm/partners/work-with-us/promoters) |

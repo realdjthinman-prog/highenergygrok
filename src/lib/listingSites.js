@@ -2,9 +2,8 @@
 // where to submit, what it costs, what it takes, the limits, the image size, whether it may link back to highenergy.app.
 // Researched Dec 15 2026; the sources are in docs/marketing/LISTING_KIT.md. Pure data, no React.
 //
-//   group    'link'       : the listing may point to highenergy.app for the RSVP / tickets (a ticket-URL or RSVP-link field)
-//            'restricted' : the site wants the RSVP / tickets on ITS OWN checkout. We still prepare the copy (with our link in the text where
-//                           allowed) but the page says so loudly. Use these only when the user is fine splitting RSVPs.
+//   group    'link': the listing may point to highenergy.app for the RSVP / tickets (a ticket-URL or RSVP-link field). Eventbrite and Resident Advisor
+//            (RSVP only on their own checkout) were left out on purpose: the user chose to skip them, Dec 15 2026.
 //   account  true = the user creates a free account ONCE; false = no account needed.
 //   how      'form' (web form), 'email' (a prefilled email the user sends), 'dashboard' (a logged-in event builder)
 //   limits   { title, short, words }: the site's stated caps (chars, chars, words); a key is absent when the site publishes none.
@@ -18,12 +17,13 @@ export const SITES = [
     id: 'facebook-events', rank: 1, group: 'link', name: 'Facebook Events', how: 'dashboard', account: true,
     submitUrl: 'https://www.facebook.com/events/create', free: true, review: 'Not stated (normally live at once)',
     linkOut: 'Yes: the Ticket link field (page events). Free events can use it too.',
-    summary: 'Biggest reach for a Detroit party. Create it as an event on the High Energy page (not a personal profile) so the Ticket link button shows.',
+    summary: 'Biggest reach for a Detroit party, and still a by-hand job: Meta’s Graph API does not let apps create Page events (see docs/marketing/LISTING_KIT.md). Switch to the High Energy page first (profile menu, Switch to the Page) so the event is hosted by the page and the Ticket link button shows. Fields below follow the form top to bottom, cover first.',
     limits: { title: 64 },
     images: [{ id: 'cover', label: 'Event cover 1920×1005', w: 1920, h: 1005, maxBytes: 8 * MB }],
     fields: ['title', 'dateLong', 'startTime', 'endTime', 'venue', 'address', 'longDesc', 'ticketLink', 'ageLine', 'priceLine', 'category'],
+    imagesFirst: true, urlHint: 'Paste the event’s address (facebook.com/events/…)',
     sources: ['https://sproutsocial.com/insights/facebook-event-cover-photos/', 'https://www.facebook.com/help/152853131746337', 'https://www.facebook.com/business/help/307523053476429'],
-    notes: ['Meta’s help pages timed out when fetched; the title cap (64) and cover size come from Facebook Help via search and Sprout Social. The field is labelled "Ticket link" / "Tickets URL".', 'Posting to the page from the web, not the app, shows every field.'],
+    notes: ['Cover photo: 1920×1005 (download it below). Event name max 64 characters.', 'Add the Ticket link (our tagged address) in the Tickets / ticket link field; it works for free events too. Pick Free in admission if Facebook asks.', 'Meta’s help pages timed out when fetched; the 64-character name and the cover size come from Facebook Help via search and Sprout Social, and the order of the form is from memory, so a field may sit one box away from where it is listed.', 'When it is live, copy the event’s address into Posted below. Our Meta connection cannot read it back or create it (Meta limits event access to Marketing Partners).'],
   },
   {
     id: 'allevents', rank: 2, group: 'link', name: 'AllEvents', how: 'dashboard', account: true,
@@ -140,31 +140,7 @@ export const SITES = [
     sources: ['https://thedethub.com/submit/'],
     notes: ['They never mark an event free unless you say so; say "Free RSVP" plainly.'],
   },
-  // ---- restricted: the site wants the RSVP / tickets on its own checkout ----
-  {
-    id: 'eventbrite', rank: 12, group: 'restricted', name: 'Eventbrite', how: 'dashboard', account: true,
-    submitUrl: 'https://www.eventbrite.com/create', free: true, review: 'Not stated (normally live at once)',
-    linkOut: 'No. Eventbrite’s policy: an event must use Eventbrite to offer its free or paid registrations.',
-    summary: 'Large audience, but RSVP happens on Eventbrite, not highenergy.app. Free events cost nothing. Use it only if you are happy to run RSVPs there (guests then won’t be in our guest list).',
-    limits: { title: 75, short: 140 },
-    images: [{ id: 'cover', label: 'Image 2160×1080', hint: '2:1 · JPG or PNG · 10 MB max', w: 2160, h: 1080, maxBytes: 10 * MB }],
-    fields: ['title', 'shortDesc', 'dateLong', 'startTime', 'endTime', 'venue', 'address', 'longDesc', 'ageLine', 'priceLine'],
-    sources: ['https://www.eventbrite.com/help/en-us/articles/387904/what-is-eventbrites-policy-on-non-events/', 'https://www.eventbrite.com/blog/how-to-create-an-event-page-that-attendees-love/'],
-    notes: ['The description may mention our link, but the ticket / registration step has to be Eventbrite’s. If you use it, set quantity high and tell people in the text to RSVP at highenergy.app so we still get the guest list.'],
-  },
-  {
-    id: 'resident-advisor', rank: 13, group: 'restricted', name: 'Resident Advisor', how: 'dashboard', account: true,
-    submitUrl: 'https://ra.co/pro/event/create', free: true, review: 'About 24 hours',
-    linkOut: 'Not confirmed. RA sells tickets through RA; a link in the description is our only sure route.',
-    summary: 'The club-night listing for electronic music. Afrobeats, amapiano and dancehall are on RA’s genre list, but it must be a DJ/club-led night. Duplicates are removed, so list each night once.',
-    limits: { },
-    images: [{ id: 'flyer', label: 'Flyer', w: null, h: null, maxBytes: 10 * MB }],
-    fields: ['raTitle', 'dateLong', 'startTime', 'endTime', 'venue', 'longDesc', 'lineupLine', 'promoter', 'ageLine'],
-    sources: ['https://support.ra.co/article/12-submitting-events', 'https://support.ra.co/article/496-promoter-faqs'],
-    notes: ['Title rules: simple, no venue, no date, no emojis, no "free entry". You can’t change the date, time or venue after submitting (3 days with no sales), so check them first.', 'Tag artists who have RA pages, and add your promoter page. Needs a free RA user account.'],
-  },
 ]
 
 export const siteById = (id) => SITES.find((s) => s.id === id) || null
 export const LINK_SITES = SITES.filter((s) => s.group === 'link')
-export const RESTRICTED_SITES = SITES.filter((s) => s.group === 'restricted')
