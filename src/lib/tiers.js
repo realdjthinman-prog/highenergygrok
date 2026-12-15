@@ -1,4 +1,5 @@
 import { tierOverride } from '../../api/_lib/ticketMath.js'
+import { packageOf } from './partyPackage.js'
 // Ticket tiers: ONLY what the flyer prints. Pure helpers (no React, no Supabase).
 // Rules (user, 2026-12-05): the event mimics the flyer exactly; the only inference allowed is the year. So:
 //   - no tiers on the flyer -> no tiers saved (never a made-up "General Admission, free, 100 tickets")
@@ -61,6 +62,8 @@ export function cleanTiers(tiers) {
       ...(discountOf(t, price) ? { discount: discountOf(t, price) } : {}),
       // the creator's own per-person cap for this tier (1 to 10); absent = automatic (free 2, paid 10, reserve-only 2)
       ...(tierOverride(t) !== null ? { max_per_person: tierOverride(t) } : {}),
+      // a Birthday Package (party packages): seats, link slug and which fields the form asks for. Quantity is then packages per night x seats.
+      ...(packageOf(t) ? { package: packageOf(t) } : {}),
     })
   }
   return out

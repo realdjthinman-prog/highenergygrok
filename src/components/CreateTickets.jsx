@@ -15,7 +15,7 @@ import { newTierRow } from '../lib/myEvents'
 // Create's own state stays in CreateEvent (ticket_url, tiers, tix); nothing is saved here. The booking choices and Sell tickets are applied
 // right after the event is posted (lib/createTickets.js), because the event has no id until then. Sell tickets is admin-only, as in Edit:
 // here it is only a switch that is applied after posting.
-export default function CreateTickets({ ticketUrl, setTicketUrl, tiers, setTiers, tix, setTix, errors = {}, marks = {}, readLink = false, readTiers = false }) {
+export default function CreateTickets({ ticketUrl, setTicketUrl, tiers, setTiers, tix, setTix, errors = {}, marks = {}, readLink = false, readTiers = false, eventDate = '' }) {
   const { isAdmin } = useAuth()
   const [cfg, setCfg] = useState(null)
   const [picked, setPicked] = useState(null)
@@ -74,7 +74,7 @@ export default function CreateTickets({ ticketUrl, setTicketUrl, tiers, setTiers
         done={done} onOk={() => setDone(d => !d)} onTiers={() => setSheet(true)} onLink={() => pickMode('link')} /> : <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setSheet(true)} readLink={readLink} readTiers={readTiers} />}
       {sheet && (
         <FloatSheet label="Ticket tiers" onClose={closeTiers} testid="create-sheet-tiers">
-          {(close) => <TiersSheet form={{ tiers }} setForm={setForm} setTier={setTier} errors={errors} onDone={close} />}
+          {(close) => <TiersSheet form={{ tiers }} setForm={setForm} setTier={setTier} errors={errors} onDone={close} eventDate={eventDate} />}
         </FloatSheet>
       )}
     </div>

@@ -23,6 +23,8 @@ import { SHARE_MOCK, mockEventsFor } from '../lib/socialShareApi'
 import { shareBlock } from '../lib/socialShare'
 import FeaturePanel, { canFeature } from '../components/FeaturePanel'
 import { cancelFeature } from '../lib/featuredApi'
+import MyPackages from '../components/tix/PackageParts'
+import { packageTiers } from '../lib/partyPackage'
 
 // Content flags: strikes / paused posting, as one small badge next to the title (tap = what it means).
 function StandingBadge() {
@@ -47,6 +49,9 @@ function StandingBadge() {
     </>
   )
 }
+
+// the event's tiers as a list (the row carries an array, or JSON text)
+const rawTiers = (v) => { if (typeof v === 'string') { try { return JSON.parse(v) } catch { return [] } } return Array.isArray(v) ? v : [] }
 
 const BADGE = { removed: 'bg-red-500/15 text-red-300', cancelled: 'bg-amber-500/15 text-amber-300', postponed: 'bg-amber-500/15 text-amber-300', live: 'bg-brand/15 text-brand' }
 const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Postponed', live: 'Live' }
@@ -100,6 +105,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress
         {state !== 'removed' && <button type="button" onClick={() => toggle('flyers')} aria-expanded={panel === 'flyers'} className="touch rounded-control bg-raised px-3 text-sm">Flyers{ev.media_count > 0 ? ` (${ev.media_count + 1})` : ''}</button>}
         {state !== 'removed' && ev.flyer_url && <button type="button" onClick={() => toggle('reread')} aria-expanded={panel === 'reread'} className="touch rounded-control bg-raised px-3 text-sm">Re-read flyer</button>}
         {state === 'live' && canFeature(ev) && <button type="button" onClick={() => toggle('feature')} aria-expanded={panel === 'feature'} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="feature-open"><span className="text-primary" aria-hidden="true">★</span> Feature this event</button>}
+        {state !== 'removed' && packageTiers(rawTiers(ev.ticket_pricing_tiers)).length > 0 && <Link to={`/me/events/${encodeURIComponent(ev.id)}/packages`} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="packages-open">Birthday packages</Link>}
         {state !== 'removed' && <button type="button" onClick={() => toggle('lineup')} aria-expanded={panel === 'lineup'} className="touch rounded-control bg-raised px-3 text-sm">Lineup</button>}
         {admin && <VisibilityControls ev={ev} onChange={onChange} />}
         {admin && <button type="button" onClick={() => toggle('owner')} aria-expanded={panel === 'owner'} className="touch rounded-control bg-raised px-3 text-sm">Owner</button>}
@@ -149,6 +155,7 @@ export default function MyEvents() {
 
   return (
     <div className="mx-auto max-w-xl space-y-4">
+      <MyPackages />
       <div className="flex items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">{sel.selecting ? 'Select events' : <>My events <StandingBadge /></>}</h1>
         {sel.selecting ? (

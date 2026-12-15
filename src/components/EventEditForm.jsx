@@ -219,7 +219,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
     venue: <VenueSheet {...{ form, set, errors, analysed }} />,
     promoter: <PromoterSheet {...{ form, set, analysed }} />,
     lineup: <LineupSheet {...{ form, set, analysed }} />,
-    tiers: (close) => <TiersSheet {...{ form, setForm, setTier, errors }} onDone={close} />,
+    tiers: (close) => <TiersSheet {...{ form, setForm, setTier, errors }} onDone={close} eventDate={form.event_date} />,
     description: <DescriptionSheet {...{ form, set, analysed }} />,
     details: <DetailsSheet {...{ form, set, errors, analysed }} />,
     status: <StatusSheet {...{ form, set, errors, reasonErr, clearReasonErr: () => setReasonErr(false), ev, onPatched }} />,

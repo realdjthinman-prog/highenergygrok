@@ -105,9 +105,23 @@ export const partyRequest = ({ eventId, guests, note, name, email }) => call('pa
 export const listPartyRequests = (status) => call('party-requests', { query: { status } })
 export const setPartyRequest = ({ id, status, adminNote }) => call('party-request-set', { method: 'POST', body: { id, status, admin_note: adminNote || undefined } })
 
+// ── party packages (the Birthday Package; api/_lib/partyPackages.js, supabase/deploy/birthday-packages) ──
+// partyPhoto: files [{ kind: 'orig' | 'thumb', contentType, size }] -> { files: [{ kind, key, uploadUrl, headers }] } (PUT each to uploadUrl with those headers)
+export const partyPhoto = (files) => call('party-photo', { method: 'POST', body: { files } })
+// b: { eventId, tierId, name, email, honoree_name, honoree_birthday, names, note, consent, photo: { key, thumb_key, name, mime, bytes, w, h }, attr, key }
+// -> { party_id, order_id, checkout_url, package_path, total_due_cents, cutoff }. 'key' keeps one idempotency key across retries of the same form.
+export const partyBook = ({ eventId, tierId, key, attr, ...b }) => call('party-book', { method: 'POST', body: { event_id: eventId, tier_id: tierId, ...b, idempotency_key: key || idem(), ...(attr ? { attr } : {}) } })
+export const getMyPackages = () => call('party-mine')
+export const getEventPackages = (eventId) => call('party-packages', { query: { event_id: eventId } })
+export const partyPhotoUrl = (id, size = 'orig') => call('party-photo-url', { query: { id, size } })
+export const partyFlyerSend = (id, flyerUrl) => call('party-stage', { method: 'POST', body: { id, op: 'flyer', flyer_url: flyerUrl } })
+export const partyCancel = (id) => call('party-stage', { method: 'POST', body: { id, op: 'cancel' } })
+export const partyDecide = (id, approve, note) => call('party-decide', { method: 'POST', body: { id, approve: approve === true, ...(note ? { note } : {}) } })
+export const partyLabel = (id, seatNo, label) => call('party-label', { method: 'POST', body: { id, seat_no: seatNo, label } })
+
 // Error -> the guest's words. The API's own message is plain text already; these cover the codes the screens branch on.
 const TEXT = {
-  network: 'No connection. Try again.', engine_pending: 'Tickets are being upgraded. Try again soon.', unpaid: 'Pay first to send',
+  network: 'No connection. Try again.', not_ready: 'Not switched on yet', over_limit: 'You already booked this package', payments_off: 'Birthday packages are not open for payment yet', gone: 'That photo was deleted', engine_pending: 'Tickets are being upgraded. Try again soon.', unpaid: 'Pay first to send',
   already_sent: 'Already sent once · can’t be sent again', already_paid: 'Already paid · ask the host for a refund', not_cancelable: 'This ticket can’t be cancelled', already_entered: 'Used for entry · can’t be sent', event_ended: 'Event ended',
   already_claimed: 'Already claimed', own_ticket: 'This is already your ticket', expired: 'This link expired', revoked: 'The sender took this ticket back',
   sold_out: 'Sold out', tier_sold_out: 'That ticket just sold out. Pick another.', not_ready: 'Party requests aren’t on yet. Try again soon.', closed: 'This link is closed', over_limit: 'That’s more than the limit for one payer', over_cap: 'That’s over the $500 limit per payer',

@@ -84,7 +84,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // Verified promoters / venues on this page of cards: ONE batched lookup per events list, never per card.
   const [verified, setVerified] = useState(NO_VERIFIED)
   useEffect(() => { let live = true; verifiedForCards(events).then(v => { if (live) setVerified(v) }, () => {}); return () => { live = false } }, [events])
-  const { user, isAdmin, canCreate } = useAuth()
+  const { user, isAdmin, canCreate, ready: authReady } = useAuth()
   const uid = user?.id || null
   const owned = useOwnedIds()
   const shareStatus = useShareStatus(!!uid && canCreate)
@@ -319,6 +319,8 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // RSVP pill: signed in -> the compact sheet over the card; signed out -> sign in, which comes back to /reserve/:id and on to
   // this card with the sheet open (?reserve=1).
   const rsvpQuery = searchParams.get('reserve') === '1'
+  // a package link (/e/<id>/birthday -> /?focus=<id>&package=birthday): signed in, the picker opens on that package; signed out, the sign-in sheet first
+  const packageQuery = (searchParams.get('package') || '').toLowerCase()
   const pillAnimOff = pillAnimDisabled(`?${searchParams.toString()}`)   // ?pillAnim=off for tests / debugging
   const openReserve = useCallback(() => {
     setShareOpen(false); setTicketOpen(false)
@@ -332,15 +334,21 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   const closeSignIn = useCallback(() => setSignInOpen(false), [])
   const closeReserve = useCallback(() => {
     setReserveOpen(false)
-    if (searchParams.get('reserve')) { const next = new URLSearchParams(searchParams); next.delete('reserve'); setSearchParams(next, { replace: true }) }
+    if (searchParams.get('reserve') || searchParams.get('package')) { const next = new URLSearchParams(searchParams); next.delete('reserve'); next.delete('package'); setSearchParams(next, { replace: true }) }
   }, [searchParams, setSearchParams])
   useEffect(() => {
     if (rsvpQuery && user && actEv && actTicket.rsvp) setReserveOpen(true)
   }, [rsvpQuery, user, actEv, actTicket.rsvp])
+  const packageAsked = useRef(false)
+  useEffect(() => {
+    if (!packageQuery || !actEv || !authReady || packageAsked.current || !engineOn()) return
+    packageAsked.current = true
+    if (user) setReserveOpen(true); else setSignInOpen(true)
+  }, [packageQuery, actEv, user, authReady]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!user || !signInOpen) return
     setSignInOpen(false)
-    if (actEv && actTicket.rsvp) setReserveOpen(true)
+    if (actEv && (actTicket.rsvp || packageQuery)) setReserveOpen(true)
   }, [user, signInOpen]) // eslint-disable-line react-hooks/exhaustive-deps
   const goTicketLink = useCallback((link) => {
     if (link?.kind === 'internal' && link.path) navigate(link.path)
@@ -524,7 +532,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           onClose={() => setQrOpen(false)}
         />
       )}
-      {reserveOpen && actEv && user && (engineOn() ? <TierPickerSheet ev={actEv} onClose={closeReserve} /> : <ReserveSheet ev={actEv} onClose={closeReserve} />)}
+      {reserveOpen && actEv && user && (engineOn() ? <TierPickerSheet ev={actEv} onClose={closeReserve} initialPackage={packageQuery} /> : <ReserveSheet ev={actEv} onClose={closeReserve} />)}
       {signInOpen && !user && <SignInSheet onClose={closeSignIn} />}
     </section>
   )

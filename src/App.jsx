@@ -38,12 +38,14 @@ import PayPage from './pages/tix/PayPage'
 import Door from './pages/tix/Door'
 import { PayLinkList, PayLinkNew, PayLinkDetail } from './pages/tix/PayLinks'
 import PartyRequests from './pages/tix/PartyRequests'
+import PackagePage from './pages/tix/PackagePage'
+import EventPackages from './pages/tix/EventPackages'
 const AdminShare = lazy(() => import('./pages/AdminShare'))
 const AdminAnalytics = lazy(() => import('./pages/AdminAnalytics'))
 
 // Clean share link /e/<id> -> the swiper, opened on that event.
 function ShareRedirect() {
-  const { id } = useParams()
+  const { id, slug } = useParams()
   const location = useLocation()
   const [to, setTo] = useState(null)
   // a merged duplicate's old link goes to the event it was merged into
@@ -56,7 +58,9 @@ function ShareRedirect() {
   }); return () => { live = false } }, [id])
   if (to === null) return null
   // ?src=story / ?src=qr (Story cards, QR codes) rides along so the source can be counted later
-  return <Navigate to={focusTarget(to, location.search)} replace />
+  // /e/<id>/<slug> (a package's share link, e.g. /e/<id>/birthday) opens the event with that package's form ready (EventSwiper reads ?package=)
+  const target = focusTarget(to, location.search)
+  return <Navigate to={slug ? `${target}${target.includes('?') ? '&' : '?'}package=${encodeURIComponent(slug.toLowerCase())}` : target} replace />
 }
 
 // Old-site event address /events/<slug> (the server redirects it; this covers an installed app that answers offline-first).
@@ -91,6 +95,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Events />} />
         <Route path="/e/:id" element={<ShareRedirect />} />
+        <Route path="/e/:id/:slug" element={<ShareRedirect />} />
         <Route path="/create" element={<CreateGate />} />
         <Route path="/admin/access" element={<RequireAuth title="Sign in" blurb=""><AdminAccess /></RequireAuth>} />
         <Route path="/admin/moderation" element={<RequireAuth title="Sign in" blurb=""><AdminModeration /></RequireAuth>} />
@@ -110,6 +115,9 @@ export default function App() {
         {/* ticket engine (API_CONTRACT §5): the standalone seat page, the claim link, the payer's pay-link page, the door, admin pay links */}
         <Route path="/t/:id" element={<TicketView />} />
         <Route path="/claim/:token" element={<Claim />} />
+        {/* birthday packages: the host's page (QR, invites, flyer approval, digital flyer) and the promoter's list for one event */}
+        <Route path="/me/packages/:id" element={<RequireAuth title="Sign in" blurb=""><PackagePage /></RequireAuth>} />
+        <Route path="/me/events/:id/packages" element={<RequireAuth title="Sign in" blurb=""><EventPackages /></RequireAuth>} />
         <Route path="/pay/:slug" element={<PayPage />} />
         <Route path="/door/:id" element={<RequireAuth title="Sign in" blurb=""><Door /></RequireAuth>} />
         <Route path="/door/link/:linkId" element={<RequireAuth title="Sign in" blurb=""><Door /></RequireAuth>} />

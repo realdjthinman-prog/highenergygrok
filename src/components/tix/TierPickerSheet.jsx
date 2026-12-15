@@ -18,6 +18,9 @@ import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
 import LiveQr from './LiveQr'
 import QrCode from '../QrCode'
+import BirthdayPackage from './BirthdayPackage'
+import { packageOf, PACKAGE_TYPES, bookingsClosed, packageCutoff, dayLabel } from '../../lib/partyPackage'
+import { GiftIcon } from '../Icons'
 
 // "Already have n" for a tier: the booked mint (same as the card's booked pill and the old reserve sheet's ✓ chip), check + count.
 function HeldBadge({ n, className = '' }) {
@@ -77,13 +80,14 @@ function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = t
 // 2026-12-09), so each tier shows ONE price, with the printed price crossed out beside it. Reserve = pay later, any time before or at the
 // door (no pay-by date). Only real tier data: a tier the server quotes without a price isn't sold here. Prices come from `quote`;
 // the server recomputes every amount on `book`.
-export default function TierPickerSheet({ ev, onClose }) {
+export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const nav = useNavigate()
   const { user } = useAuth()
   const [q, setQ] = useState(null)
   const [error, setError] = useState('')
   const [qty, setQty] = useState({})
   const [busy, setBusy] = useState('')
+  const [pkgOpen, setPkgOpen] = useState(null)   // the Birthday Package form (a package tier's id) replaces the picker inside the same sheet
   const [party, setParty] = useState(false)   // the party request (5+ guests) replaces the picker inside the same sheet
   const [held, setHeld] = useState(null)   // { total, byTier }: tickets the account already holds for this event; null while loading
   const [heldSeats, setHeldSeats] = useState([])   // those tickets (engine seats), so a guest who is already at the limit can still get to their QR
@@ -102,11 +106,14 @@ export default function TierPickerSheet({ ev, onClose }) {
   // cap per person: free 2, paid 10, reserve-only 2, or the creator's own "Per person" on the tier (read from the event's tiers)
   const raw = useMemo(() => rawTierMap(ev.ticket_pricing_tiers), [ev.ticket_pricing_tiers])
   const flags = { sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }
-  const tiers = useMemo(() => (q?.tiers || []).map(t => ({ key: t.id, id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100,
+  const isPkg = (t) => !!packageOf(raw.get(t.id))
+  const tiers = useMemo(() => (q?.tiers || []).filter(t => !isPkg(t)).map(t => ({ key: t.id, id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100,
     cap: perPersonCap({ tier: raw.get(t.id), dueCents: t.due_cents ?? (t.price_cents - (t.discount_cents || 0)), sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }),
     // stock comes from the quote only (sold_out for everyone; remaining only when the server sends it to the owner / an admin)
     stock: { sold_out: t.sold_out === true, remaining: t.remaining } })), [q, raw])
-  const plain = q && !tiers.length   // no tiers: one plain reservation with a guest count
+  // package tiers (Birthday Package) are not steppers: each is a card that opens its own form. Shown only when the server says a package could be paid for.
+  const pkgCards = useMemo(() => (q?.party_packages === true && q?.sell_tickets === true && q?.payments ? (q?.tiers || []).filter(isPkg).map(t => ({ id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, package: packageOf(raw.get(t.id)), soldOut: t.sold_out === true })) : []), [q, raw]) // eslint-disable-line react-hooks/exhaustive-deps
+  const plain = q && !(q.tiers || []).length   // no tiers at all: one plain reservation with a guest count
   const cart = cartTotal(tiers, qty)
   const count = plain ? (qty.plain || 0) : cart.count
   const allFree = tiers.length > 0 && cart.lines.every(l => l.net === 0)
@@ -129,8 +136,17 @@ export default function TierPickerSheet({ ev, onClose }) {
   // At the per-person limit already (e.g. 2 door reservations): the picker has nothing to add, so show the reservation they hold (its QR) instead of a greyed-out Reserve.
   const canAddMore = plain ? Math.min(max, plainLeft) > 0 : tiers.some(t => !tierSoldOut(t.stock) && Math.min(max, capLeft(t)) > 0)
   const showHeld = started && !!held && heldSeats.length > 0 && !canAddMore
-  const nothingOffered = !!q && started && !canPay && !canReserve && !showHeld   // card checkout and reserve are both off for this event: say so, not an empty sheet
+  const nothingOffered = !!q && started && !canPay && !canReserve && !showHeld && !pkgCards.length   // card checkout and reserve are both off for this event: say so, not an empty sheet
   const heldOwes = heldSeats.reduce((n, x) => n + (x.pay_at_door === true ? Math.max(0, Number(x.owes_cents) || 0) : 0), 0)
+  const pkgOpenCard = pkgOpen ? pkgCards.find(c => c.id === pkgOpen) || null : null
+  // a package link (/e/<id>/birthday) opens straight on that package's form, once
+  const autoOpened = useRef(false)
+  useEffect(() => {
+    if (autoOpened.current || !initialPackage || !pkgCards.length) return
+    autoOpened.current = true
+    const hit = pkgCards.find(c => c.package.slug === initialPackage)
+    if (hit) setPkgOpen(hit.id)
+  }, [initialPackage, pkgCards])
   const setOne = (k, n) => setQty(x => ({ ...x, [k]: n }))
   const go = async (mode) => {
     setBusy(mode); setError('')
@@ -159,9 +175,9 @@ export default function TierPickerSheet({ ev, onClose }) {
     setBusy('')
   }
   return (
-    <FloatSheet label={confirmed || showHeld ? 'Reserved' : party ? 'Party request' : 'Tickets'} onClose={onClose} testid={confirmed ? 'reserve-confirmed' : showHeld ? 'reserve-held' : 'tier-picker'}>
+    <FloatSheet label={confirmed || showHeld ? 'Reserved' : pkgOpenCard ? (PACKAGE_TYPES[pkgOpenCard.package.type]?.label || 'Package') : party ? 'Party request' : 'Tickets'} onClose={onClose} testid={confirmed ? 'reserve-confirmed' : showHeld ? 'reserve-held' : 'tier-picker'}>
       {(close) => (showHeld && !confirmed && !party ? <ReservedConfirmation ev={ev} guests={heldSeats.length} doorNote={heldOwes > 0 ? `${usd(heldOwes)} at the door` : ''} seat={heldSeats[0]} auto={false}
-        onTickets={() => { close(); setTimeout(() => nav('/tickets'), 0) }} onOk={close} /> : confirmed ? <ReservedConfirmation ev={ev} guests={confirmed.guests} doorNote={confirmed.doorNote} seat={confirmed.seat} path={confirmed.path} onOk={close} /> : party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
+        onTickets={() => { close(); setTimeout(() => nav('/tickets'), 0) }} onOk={close} /> : confirmed ? <ReservedConfirmation ev={ev} guests={confirmed.guests} doorNote={confirmed.doorNote} seat={confirmed.seat} path={confirmed.path} onOk={close} /> : pkgOpenCard ? <BirthdayPackage ev={ev} tier={pkgOpenCard} onBack={() => setPkgOpen(null)} /> : party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
         <div className="mb-3 flex items-center gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><TicketIcon width="22" height="22" /></span>
           <span className="min-w-0 flex-1"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
@@ -205,6 +221,30 @@ export default function TierPickerSheet({ ev, onClose }) {
             )
           })}
         </div>
+        {started && pkgCards.length > 0 && (
+          <div className={`space-y-2 ${tiers.length || plain ? 'mt-2' : ''}`} data-testid="picker-packages">
+            {pkgCards.map(c => {
+              const closed = bookingsClosed(ev.event_date)
+              const off = c.soldOut || closed
+              return (
+                <div key={c.id} className={`rounded-2xl p-3 ring-1 ${off ? 'bg-white/[0.03] ring-white/10 opacity-70' : 'bg-brand/[0.07] ring-brand/45'}`} data-testid="picker-package" data-slug={c.package.slug}>
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand text-brand-fg"><GiftIcon width="22" height="22" /></span>
+                    <span className="min-w-0 flex-1"><span className="flex items-center gap-1.5"><span className="truncate text-[17px] font-semibold leading-tight">{c.name || PACKAGE_TYPES[c.package.type]?.label}</span><span className="rounded bg-brand/20 px-1.5 text-[10px] font-bold uppercase text-brand">Package</span></span>
+                      <span className="block truncate text-[12.5px] text-white/50">{c.notes || `Entry for ${c.package.seats}`}</span></span>
+                    <span className="font-display text-[22px] font-bold text-brand">{usd(c.price * 100)}</span>
+                  </div>
+                  {c.soldOut ? <SoldOutChip className="mt-2 inline-block" /> : closed ? <p className="mt-2 text-[12.5px] text-white/55" data-testid="picker-package-closed">Closed {dayLabel(packageCutoff(ev.event_date))}</p> : (
+                    <>
+                      <GoldButton icon={GiftIcon} onClick={() => setPkgOpen(c.id)} className="mt-2.5 !h-12 !text-[16px]" data-testid="picker-package-open">Book {(PACKAGE_TYPES[c.package.type]?.short || 'package').toLowerCase()} package</GoldButton>
+                      <p className="mt-1.5 text-center text-[11.5px] text-white/45">Bookings close {dayLabel(packageCutoff(ev.event_date))} · 2 business days to process</p>
+                    </>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
         {cart.count > 0 && !nothingOffered && (
           <div className="mt-3 flex items-center justify-between px-1">
             <span className="flex items-center gap-2 text-[13px] text-white/55"><TicketIcon width="15" height="15" className="text-brand" />{cartLine(cart)}{cart.off > 0 && <s className="text-white/35">{usd(cart.full)}</s>}</span>
@@ -213,7 +253,7 @@ export default function TierPickerSheet({ ev, onClose }) {
         )}
         {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
         {nothingOffered && !error && <p className="mt-3 text-center text-[14px] text-white/55" data-testid="picker-closed">{ticketErrorText({ code: 'reserve_off' })}</p>}
-        {q && (
+        {q && (tiers.length > 0 || plain) && (
           <div className="mt-3 flex gap-2.5">
             {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
             {canReserve && (door
