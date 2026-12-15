@@ -20,6 +20,7 @@ import { canonicalUrl, homeHtml, notFoundHtml, isAppRoute, isStaticPage, legacyR
 import { loadLandingData } from './src/lib/seoData.js'
 import { buildEntities, findEntity, genrePages, personKey, venueKey } from './src/lib/landing.js'
 import { genreBySlug, genresOf } from './src/lib/genres.js'
+import { packagePreview, invitePreview } from './src/lib/packagePreview.js'
 import { entityPageHtml, genrePageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
 
 // Every page path except API routes, built assets and files (anything with a dot: /sitemap.xml, /robots.txt, images).
@@ -110,12 +111,14 @@ export const describeEvent = (ev, now = new Date()) => seoDescription(ev, now)
 const SEARCH_ENGINE = /googlebot|google-inspectiontool|storebot-google|googleother|bingbot|bingpreview|duckduckbot|yandex|baiduspider|slurp/i
 export const isSearchEngine = (ua) => SEARCH_ENGINE.test(ua || '')
 
-export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect = true, links = null }) {
+// override (a Birthday Package page or an invite): { title, description, path, open } replaces the event's own title / description / address;
+// such a page is never indexed and carries no structured data.
+export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect = true, links = null, override = null }) {
   const found = !!ev
-  const title = found ? eventTitle(ev) || SITE : SITE
-  const description = found ? describeEvent(ev, now) || TAGLINE : TAGLINE
+  const title = found ? override?.title || eventTitle(ev) || SITE : SITE
+  const description = found ? override?.description || describeEvent(ev, now) || TAGLINE : TAGLINE
   // <title> for search results: "Event · Genre · Venue, City" (og:title stays the plain event name for link previews)
-  const docTitle = found ? seoTitle(ev, title) || title : SITE
+  const docTitle = found ? (override ? title : seoTitle(ev, title) || title) : SITE
   // Legacy rows hold a site-relative path that lives on highenergy.app; flyerAbsolute makes it absolute.
   const flyer = found ? flyerAbsolute(ev.flyer_url) : ''
   // og:image is our compressed copy of the flyer (JPEG, long edge <= 800 px, < 250 KB): WhatsApp drops or shrinks thumbnails over
@@ -129,12 +132,12 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect =
   const imgType = isOurs ? 'image/jpeg' : (proxied ? '' : 'image/png')
   const video = found ? ogVideoUrl(ev) : ''
   // canonical / og:url always name the production site, whichever host (www, *.vercel.app) answered
-  const url = found ? canonicalUrl(`/e/${encodeURIComponent(id)}`) : SITE_ORIGIN + '/'
+  const url = found ? (override?.path ? canonicalUrl(override.path) : canonicalUrl(`/e/${encodeURIComponent(id)}`)) : SITE_ORIGIN + '/'
   const imageAlt = flyer ? `Flyer for ${title}` : SITE
-  const open = found ? `/?focus=${encodeURIComponent(id)}&app=1` : '/?app=1'
+  const open = found ? override?.open || `/?focus=${encodeURIComponent(id)}&app=1` : '/?app=1'
   const t = esc(found ? `${docTitle} · ${SITE}` : SITE)
   // structured data only names a picture when the event has a flyer (never the branded fallback card)
-  const seo = { ...seoParts({ ev, title, url, image: proxied ? image : '', now, links }), script: redirect ? `\n<script>location.replace(${JSON.stringify(open)})</script>` : '' }
+  const seo = { ...seoParts({ ev: override ? { ...ev, __noLd: true } : ev, title, url, image: proxied ? image : '', now, links }), script: redirect ? `\n<script>location.replace(${JSON.stringify(open)})</script>` : '' }
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -181,7 +184,7 @@ ${seo.body}<p><a href="${esc(open)}" style="color:#e6a817">Open in ${SITE}</a> �
 // `links` (optional): { venue: {path,label}, genres: [{path,label}], people: [{path,label}], performerUrl(name), venueUrl }
 function seoParts({ ev, title, url, image, now, links }) {
   if (!ev) return { head: '', body: `<h1>${esc(title)}</h1>\n<p>${esc(TAGLINE)}</p>\n` }
-  const indexable = isIndexableEvent(ev)
+  const indexable = isIndexableEvent(ev) && !ev.__noLd
   const ld = indexable ? eventJsonLd(ev, { pageUrl: url, image, title, now, venueUrl: links?.venueUrl || '', performerUrl: links?.performerUrl || null }) : null
   const head = ld ? `<script type="application/ld+json">${safeJsonLd(ld)}</script>\n` : ''
   const status = ev.status === 'cancelled' ? 'Cancelled' : ev.status === 'postponed' ? 'Postponed' : ''
@@ -331,11 +334,39 @@ async function landingPage(path, { origin, searchEngine }) {
   return null
 }
 
+// The invite card: package_invite_preview(token) (anon; only for an open invite) + the event row for its flyer. -> a Response, or null
+export async function invitePage(token, origin, fetchImpl = fetch) {
+  const info = await rpcPreview(token, fetchImpl)
+  if (!info?.event_id || !ID.test(info.event_id)) return null
+  const ev = await fetchEvent(info.event_id, fetchImpl)
+  if (!ev) return null
+  const over = invitePreview(info, ev, token)
+  const page = renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override })
+  return html(page, 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+}
+async function rpcPreview(token, fetchImpl = fetch) {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 2500)
+  try {
+    const res = await fetchImpl(`${SUPABASE_URL}/rest/v1/rpc/package_invite_preview`, { method: 'POST', signal: ctl.signal, headers: anonHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ p_token: token }) })
+    if (!res.ok) return null
+    const j = await res.json()
+    return j && typeof j === 'object' && !Array.isArray(j) ? j : null
+  } catch { return null } finally { clearTimeout(timer) }
+}
+
 export default async function middleware(request) {
   const url = new URL(request.url)
   const path = url.pathname
   // www -> the bare domain, for everyone (vercel.json does the same; this covers any path it misses)
   if (url.hostname === 'www.' + CANONICAL_HOST) return redirect(`${SITE_ORIGIN}${path}${url.search}`, 308)
+  // a Birthday Package invite (/claim/<token>) shared into a chat: crawlers get a card with the honoree's first name and the approved flyer. Anyone else, an
+  // unknown / used / revoked link, or a crawler told to open the app gets the app as before.
+  const inv = path.match(/^\/claim\/([A-Za-z0-9_-]{16,80})\/?$/)
+  if (inv && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
+    const page = await invitePage(inv[1], url.origin)
+    if (page) return page
+  }
   if (isAppRoute(path)) return passThrough(url)
   if (isStaticPage(path)) return passThrough(url)
   const legacy = legacyRoute(path)
@@ -351,6 +382,19 @@ export default async function middleware(request) {
     const [upcoming, data] = await Promise.all([loadUpcoming(), loadLandingData().catch(() => null)])
     const browse = data ? browseLinks(data.events, buildEntities(data.events, data.peopleRows)) : []
     return html(homeHtml({ upcoming, browse, redirect: searchEngine ? '' : '/?app=1' }), 200, { 'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' })
+  }
+
+  // a Birthday Package's share page: /e/<id>/<slug>
+  const pk = path.match(/^\/e\/([^/]+)\/([a-z0-9][a-z0-9-]{0,38}[a-z0-9])\/?$/)
+  if (pk) {
+    let pid = ''
+    try { pid = decodeURIComponent(pk[1]) } catch { /* generic card */ }
+    const pev = ID.test(pid) ? await applyLineup(await applyCover(await fetchEvent(pid))) : null
+    const over = pev ? packagePreview(pev, pk[2], origin) : null
+    const noindex = { 'x-robots-tag': 'noindex' }
+    if (over) return html(renderPreviewHtml({ ev: pev, id: pid, origin, redirect: !searchEngine, override: over }), 200, { 'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600', ...noindex })
+    // not a package of this event: the event's own page (or the generic card)
+    return html(renderPreviewHtml({ ev: pev, id: pid, origin, redirect: !searchEngine, links: pev ? await eventLinks(pev) : null }), 200, { 'cache-control': pev ? 'public, max-age=0, s-maxage=300' : 'public, max-age=0, s-maxage=60', ...(robotsTag(pev) ? { 'x-robots-tag': robotsTag(pev) } : {}) })
   }
 
   const m = path.match(/^\/e\/([^/]+)\/?$/)

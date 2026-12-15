@@ -11,6 +11,7 @@ import { SendSheet } from './SendSheets'
 import LiveQr from './LiveQr'
 import { usePayAtDoor, withDoor } from '../../lib/usePayAtDoor'
 import FlyerImage from '../FlyerImage'
+import MyPackages from './PackageParts'
 import { flyerSrc } from '../../lib/flyer'
 import { TicketIcon, QrIcon, ShareIcon, CheckIcon, HandIcon, ClockIcon, CardIcon, ChevronDownIcon, CloseIcon } from '../Icons'
 
@@ -46,6 +47,7 @@ export default function MySeats() {
         <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand text-brand-fg"><TicketIcon width="22" height="22" /></span>
         <h1 className="font-display text-[26px] font-semibold">My Tickets</h1>
       </div>
+      <MyPackages className="mb-4" />
       {data === null && <div className="space-y-3" aria-busy="true">{[0, 1].map(i => <div key={i} className="skeleton h-24" />)}</div>}
       {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
       {data && !error && !seats.length && <p className="py-8 text-center text-white/55" data-testid="my-seats-empty">No tickets yet</p>}

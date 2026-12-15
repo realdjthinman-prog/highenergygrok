@@ -5,6 +5,8 @@ import { formatDay, formatTime } from '../lib/eventTime'
 import AdminVisibility from './AdminVisibility'
 import { STATUS_CHOICES, addDateRow, moveTier, namesFromText, newTierRow, removeDateRow, textFromNames } from '../lib/myEvents'
 import { SELL_NEEDS_TIER, TIER_MAX, TIER_NOTES_MAX } from '../lib/tiers'
+import { useAuth } from '../lib/auth'
+import PackagePanel from './PackagePanel'
 
 // The focused sheets of the app-like Edit screen. Each one holds ONLY its section's controls and writes straight into the one form
 // state the screen owns (nothing is saved until the check button). Same fields, same validation messages as the old stacked form.
@@ -152,7 +154,8 @@ export function PromoterSheet({ form, set, analysed }) {
   )
 }
 
-export function TiersSheet({ form, setForm, setTier, errors, onDone }) {
+export function TiersSheet({ form, setForm, setTier, errors, onDone, eventDate = '' }) {
+  const { isAdmin } = useAuth()           // packages need Sell, which is admin-only today: only admins see the package switch
   const n = form.tiers.length
   const last = form.tiers[n - 1]
   // The ✓ confirms the tiers (needs one with a label or a price); + adds another once the last one is filled in.
@@ -165,7 +168,7 @@ export function TiersSheet({ form, setForm, setTier, errors, onDone }) {
       <SheetHead icon={TicketIcon}>Ticket tiers</SheetHead>
       <div data-testid="tier-editor">
         {form.tiers.map((t, i) => (
-          <TierSheetRow key={t.id || `row${i}`} t={t} i={i} n={n} setTier={setTier} setForm={setForm} autoFocus={i === n - 1 && !!t._new && !String(t.name ?? '').trim()} onEnter={done} />
+          <TierSheetRow key={t.id || `row${i}`} t={t} i={i} n={n} setTier={setTier} setForm={setForm} autoFocus={i === n - 1 && !!t._new && !String(t.name ?? '').trim()} onEnter={done} canPackage={isAdmin} eventDate={eventDate} />
         ))}
         <ErrorText>{errors.tiers !== SELL_NEEDS_TIER ? errors.tiers : ''}</ErrorText>
         <div className="sticky -bottom-4 -mx-1 flex items-center gap-3 bg-gradient-to-t from-[rgb(14_11_6)] via-[rgb(14_11_6/0.92)] to-transparent px-1 pb-1 pt-4" data-testid="tier-footer">
@@ -183,8 +186,9 @@ export function TiersSheet({ form, setForm, setTier, errors, onDone }) {
 }
 
 // One tier in the sheet: label + price + fine print; quantity, order and remove sit behind the three dots.
-function TierSheetRow({ t, i, n, setTier, setForm, autoFocus, onEnter }) {
-  const [more, setMore] = useState(() => t.quantity !== '' && t.quantity !== null && t.quantity !== undefined)
+function TierSheetRow({ t, i, n, setTier, setForm, autoFocus, onEnter, canPackage = false, eventDate = '' }) {
+  const isPkg = !!t.package
+  const [more, setMore] = useState(() => (t.quantity !== '' && t.quantity !== null && t.quantity !== undefined) || !!t.package)
   const enter = (e) => { if (e.key === 'Enter') { e.preventDefault(); onEnter?.() } }
   // The sheet takes focus itself as it opens, so the blank tier's label is focused just after that.
   const nameRef = useRef(null)
@@ -207,14 +211,17 @@ function TierSheetRow({ t, i, n, setTier, setForm, autoFocus, onEnter }) {
           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${more ? 'bg-brand/20 text-brand' : 'bg-white/10 text-white/70'}`}><MoreIcon width="20" height="20" /></button>
       </div>
       {more && (
+        <>
         <div className="mt-2 flex items-center gap-2" data-testid="tier-sheet-more-row">
-          <input aria-label={`Tier ${i + 1} quantity available (optional)`} type="number" inputMode="numeric" min="1" step="1" value={t.quantity ?? ''} onChange={e => setTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)"
-            className="h-11 w-[128px] shrink-0 rounded-full bg-white/[0.06] px-4 text-sm tabular-nums text-white/85 outline-none placeholder:text-white/30 focus:ring-1 focus:ring-brand/60" data-testid="tier-sheet-quantity" />
+          {!isPkg && <input aria-label={`Tier ${i + 1} quantity available (optional)`} type="number" inputMode="numeric" min="1" step="1" value={t.quantity ?? ''} onChange={e => setTier(i, 'quantity', e.target.value)} placeholder="Qty (optional)"
+            className="h-11 w-[128px] shrink-0 rounded-full bg-white/[0.06] px-4 text-sm tabular-nums text-white/85 outline-none placeholder:text-white/30 focus:ring-1 focus:ring-brand/60" data-testid="tier-sheet-quantity" />}
           <span className="flex-1" />
           <button type="button" aria-label={`Move tier ${i + 1} up`} disabled={i === 0} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, -1) }))} className="flex h-11 w-12 items-center justify-center rounded-full bg-white/10 text-white disabled:opacity-25"><ChevronUpIcon width="20" height="20" /></button>
           <button type="button" aria-label={`Move tier ${i + 1} down`} disabled={i === n - 1} onClick={() => setForm(f => ({ ...f, tiers: moveTier(f.tiers, i, 1) }))} className="flex h-11 w-12 items-center justify-center rounded-full bg-white/10 text-white disabled:opacity-25"><ChevronDownIcon width="20" height="20" /></button>
           <button type="button" aria-label={`Remove tier ${i + 1}`} onClick={() => setForm(f => ({ ...f, tiers: f.tiers.filter((_, j) => j !== i) }))} className="flex h-11 w-12 items-center justify-center rounded-full bg-red-400/15 text-red-300"><TrashIcon width="20" height="20" /></button>
         </div>
+        {canPackage && <PackagePanel t={t} i={i} setTier={setTier} eventDate={eventDate} />}
+        </>
       )}
     </div>
   )

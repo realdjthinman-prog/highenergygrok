@@ -12,6 +12,7 @@ import { showToast } from '../../lib/toast'
 import { emailFieldProps, passwordFieldProps, isEmail, captchaEnabled, CAPTCHA_WAIT, CAPTCHA_LOAD_FAILED } from '../../lib/authCore'
 import Captcha, { TURNSTILE_SITE_KEY } from '../../components/Captcha'
 import { downloadIcs } from '../../lib/calendar'
+import { possessive } from '../../lib/partyPackage'
 
 // /claim/<token> (tix-09 claim, tix-10 "It's yours", tix-21 sign in, tix-22/23 the error states): the friend a ticket was sent to. Public
 // preview (event, "from J. D.", tier); the claim itself needs sign-in and the terms box. Claiming moves the seat to them (one hop: it can't
@@ -109,12 +110,16 @@ export default function Claim() {
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(null)
   const [error, setError] = useState('')
+  const [guestName, setGuestName] = useState('')
   useEffect(() => { const m = document.createElement('meta'); m.name = 'robots'; m.content = 'noindex, nofollow'; document.head.appendChild(m); return () => m.remove() }, [])
   useEffect(() => { let live = true; claimPreview(token).then(r => { if (live) setP(r) }, e => { if (live) setErr(e.code === 'not_found' || e.status === 404 ? 'not_found' : 'error') }); return () => { live = false } }, [token])
+  const pk = p?.package || null   // a Birthday Package invite: the honoree's first name, the flyer once approved, and the guest's name for the list
+  const isPkg = !!pk
+  useEffect(() => { if (isPkg && !guestName) setGuestName(user?.user_metadata?.full_name || user?.user_metadata?.name || '') }, [isPkg, user]) // eslint-disable-line react-hooks/exhaustive-deps
   // the sign-in card is replaced by the terms box once the sign-in lands (the page stays on this link)
   const claim = async () => {
     setBusy(true); setError('')
-    try { setDone(await claimSeat(token, user?.user_metadata?.full_name || user?.user_metadata?.name || '')) } catch (e) { if (claimErrorView(e.code, p || {})) setErr(e.code); else setError(ticketErrorText(e)) }
+    try { setDone(await claimSeat(token, (isPkg ? guestName.trim() : '') || user?.user_metadata?.full_name || user?.user_metadata?.name || '')) } catch (e) { if (claimErrorView(e.code, p || {})) setErr(e.code); else setError(ticketErrorText(e)) }
     setBusy(false)
   }
   if (err || (p && p.state !== 'open' && !done)) {
@@ -124,18 +129,19 @@ export default function Claim() {
   }
   if (!p) return <div className="mx-auto max-w-sm py-6" aria-busy="true"><div className="skeleton h-96" /></div>
   const ev = p.event || {}
+  const invFlyer = isPkg && pk.flyer_url ? pk.flyer_url : ev.flyer_url
   if (done) {
     const s = done.seat || {}
     return (
       <div className="mx-auto flex min-h-[70dvh] max-w-sm flex-col pb-6" data-testid="claim-done">
         <div className="flex flex-col items-center pt-10 text-center">
           <span className="flex h-24 w-24 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_0_50px_rgb(232_186_48/0.35)]"><CheckIcon width="40" height="40" /></span>
-          <h1 className="mt-5 font-display text-[30px] font-bold">It’s yours</h1>
+          <h1 className="mt-5 font-display text-[30px] font-bold">{isPkg ? `You’re on the list${guestName.trim() ? ', ' + guestName.trim().split(/\s+/)[0] : ''}` : 'It’s yours'}</h1>
           <p className="text-[13px] text-white/50">Added to My Tickets</p>
         </div>
         <div className="mt-7 rounded-[20px] border border-brand/25 bg-brand/[0.04] p-3">
           <div className="flex gap-3">
-            {ev.flyer_url && <span className="block h-[70px] w-[56px] shrink-0 overflow-hidden rounded-lg"><FlyerImage src={flyerSrc(ev.flyer_url, { w: 160 })} alt="" className="h-full w-full object-cover" /></span>}
+            {invFlyer && <span className="block h-[70px] w-[56px] shrink-0 overflow-hidden rounded-lg"><FlyerImage src={flyerSrc(invFlyer, { w: 160 })} alt="" className="h-full w-full object-cover" /></span>}
             <div className="min-w-0">
               <p className="font-display text-[16px] font-semibold uppercase leading-tight">{ev.title}</p>
               <p className="text-[13px] text-brand">{evWhen(ev)}</p>
@@ -158,12 +164,14 @@ export default function Claim() {
   return (
     <div className="mx-auto max-w-sm pb-6" data-testid="claim-page">
       <div className="relative -mx-4 -mt-4 h-[300px] overflow-hidden sm:mx-0 sm:mt-0 sm:rounded-3xl">
-        {ev.flyer_url && <img src={flyerSrc(ev.flyer_url, { w: 640 })} alt="" className="absolute inset-0 h-full w-full object-cover object-top" />}
+        {invFlyer && <img src={flyerSrc(invFlyer, { w: 640 })} alt="" className="absolute inset-0 h-full w-full object-cover object-top" />}
         <div className="absolute inset-x-0 bottom-0 h-28" style={{ background: 'linear-gradient(180deg, transparent, hsl(var(--ink)))' }} />
         <div className="absolute left-3 top-3"><RoundBtn icon={CloseIcon} label="Close" to="/" /></div>
         <span className="absolute bottom-3 left-4 inline-flex items-center gap-1.5 rounded-full bg-brand px-3 py-1.5 text-[13px] font-bold text-brand-fg"><ShareIcon width="14" height="14" />from {p.from_short}</span>
       </div>
-      <h1 className="mt-3 font-display text-[24px] font-semibold uppercase leading-tight">{ev.title}</h1>
+      {isPkg && <p className="mt-3 inline-flex items-center rounded-full bg-brand/15 px-3 py-1 text-[12px] font-bold uppercase tracking-wide text-brand ring-1 ring-brand/35" data-testid="claim-invited">You’re invited</p>}
+      <h1 className="mt-2 font-display text-[24px] font-semibold uppercase leading-tight">{isPkg && pk.honoree_first ? `Celebrate ${possessive(pk.honoree_first)} birthday` : ev.title}</h1>
+      {isPkg && pk.honoree_first && <p className="text-[13px] text-white/60">{ev.title}</p>}
       <p className="mt-1 text-[15px] text-white/85">{ev.venue}</p>
       {ev.venue_address && <p className="flex items-center gap-1 text-[12.5px] text-white/50"><MapPinIcon width="13" height="13" />{ev.venue_address}</p>}
       <p className="mt-1 font-display text-[14px] font-semibold uppercase text-brand">{evWhen(ev)}</p>
@@ -182,12 +190,13 @@ export default function Claim() {
         ) : null}
         {ready && user ? (
           <>
+            {isPkg && <label className="block"><span className="mb-1 block px-1 text-[12.5px] text-white/55">Your name (so the host knows it’s you)</span><input value={guestName} onChange={e => setGuestName(e.target.value.slice(0, 80))} placeholder="Your name" aria-label="Your name" autoComplete="name" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] text-white outline-none ring-1 ring-white/10 placeholder:text-white/35 focus:ring-brand/60" data-testid="claim-name" /></label>}
             <label className="flex items-center gap-3 px-1 text-[13.5px] text-white/70">
               <input type="checkbox" checked={agree} onChange={e => setAgree(e.target.checked)} className="h-5 w-5 accent-[hsl(var(--brand))]" data-testid="claim-terms" />
               I agree to the <a href="/terms" className="underline">ticket terms</a>
             </label>
             {error && <p className="text-center text-sm text-red-300" role="alert">{error}</p>}
-            <GoldButton icon={TicketIcon} disabled={!agree} busy={busy} onClick={claim} data-testid="claim-go">Claim</GoldButton>
+            <GoldButton icon={TicketIcon} disabled={!agree || (isPkg && !guestName.trim())} busy={busy} onClick={claim} data-testid="claim-go">Claim</GoldButton>
           </>
         ) : ready ? <ClaimSignIn token={token} /> : null}
       </div>

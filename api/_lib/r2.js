@@ -181,5 +181,15 @@ export function makeR2(cfg, fetchImpl = fetch) {
         accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, service: 's3', region: 'auto', signQuery: true, allHeaders: true })
       return (await signer.sign()).url.toString()
     },
+    // Presigned GET for a PRIVATE bucket (the guest photo): valid for `expires` seconds (default 5 minutes). With a filename the browser saves it
+    // as an attachment with that name. Nothing is public: without this link the object cannot be read.
+    async presignGet(key, { expires = 300, filename = '' } = {}) {
+      const u = new URL(objUrl(key))
+      u.searchParams.set('X-Amz-Expires', String(Math.max(1, Math.min(3600, Number(expires) || 300))))
+      const name = String(filename || '').replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 100)
+      if (name) u.searchParams.set('response-content-disposition', `attachment; filename="${name}"`)
+      const signer = new AwsV4Signer({ method: 'GET', url: u.toString(), accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, service: 's3', region: 'auto', signQuery: true })
+      return (await signer.sign()).url.toString()
+    },
   }
 }

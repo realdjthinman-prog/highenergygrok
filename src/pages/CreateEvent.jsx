@@ -1230,7 +1230,7 @@ export default function CreateEvent() {
             <FlyerSays value={dateMeta?.ticket_price_raw} />
             <CreateTickets ticketUrl={form.ticket_url} setTicketUrl={v => updateField('ticket_url', v)} tiers={tiers} setTiers={setTiers} tix={tix} setTix={setTix}
               errors={ticketProblems({ ticket_url: form.ticket_url, tiers, tix })} marks={{ link: lowConf('ticket_url'), tiers: lowConf('ticket_pricing_tiers') }}
-              readLink={!!original?.ticket_url} readTiers={tiers.length > 0 && tiers.every(t => !t.id)} />
+              readLink={!!original?.ticket_url} readTiers={tiers.length > 0 && tiers.every(t => !t.id)} eventDate={eff.event_date} />
             <TableReservations info={dateMeta?.table_reservation_info} />
           </FormSection>
           <FormSection id="details" icon={FilterIcon} title="Details" summary={detailsSummary(form)} problem={bad.has('details')}>
@@ -1421,7 +1421,7 @@ export default function CreateEvent() {
             {sheet === 'tickets' && (
               <TallSheet title="Tickets" icon={TicketIcon} onClose={() => setSheet('')} peek={preview} peekIsVideo={previewIsVideo} testid="sheet-tickets">
                 <ReviewTickets ticketUrl={form.ticket_url} setTicketUrl={v => updateField('ticket_url', v)} tiers={tiers} setTiers={setTiers} tix={tix} setTix={setTix}
-                  errors={tixErrors} priceRaw={dateMeta?.ticket_price_raw} tableInfo={dateMeta?.table_reservation_info} />
+                  errors={tixErrors} priceRaw={dateMeta?.ticket_price_raw} tableInfo={dateMeta?.table_reservation_info} eventDate={eff.event_date} />
               </TallSheet>
             )}
             {sheet === 'people' && (

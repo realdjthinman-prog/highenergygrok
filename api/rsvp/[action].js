@@ -21,6 +21,8 @@
 //   POST /api/rsvp/sell              admin  { event_id, on } switch paid checkout for an event (needs the Stripe keys to switch on)
 //   GET  /api/rsvp/orders?event_id=  admin  paid orders with gross amounts (to pay promoters)
 //   POST /api/rsvp/refund            admin  { token } full refund through Stripe; the webhook (and this answer) mark the ticket refunded
+// Party packages (api/_lib/partyPackages.js): POST party-photo / party-book / party-stage / party-decide / party-label, GET party-mine / party-packages /
+// party-photo-url; transfer and claim are wrapped for package entries. Stripe test mode only unless PARTY_PACKAGES_LIVE=on.
 // Featured events (api/_lib/featuredActions.js): GET featured, POST featured-start / featured-cancel, GET featured-mine, GET|POST featured-admin;
 // the webhook hands sessions with metadata.kind = 'featured' to featured_stripe_apply.
 // Owner / admin = a signed-in Supabase user for whom he_can_manage(event) is true (the event's owner, or app_admins). That is
@@ -32,6 +34,7 @@ import { attrMeta, purchaseReturnPath, sendPurchase } from '../_lib/metaCapi.js'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { makeTicketActions } from '../_lib/ticketActions.js'
 import { makeFeaturedActions } from '../_lib/featuredActions.js'
+import { makePartyActions } from '../_lib/partyPackages.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[0-9a-f]{32}$/
@@ -73,7 +76,7 @@ function ctxFor(deps) {
   const key = env.SUPABASE_SERVICE_ROLE_KEY
   let stripe = deps.stripe || null
   return {
-    env, fetch: fetchImpl, log, now: deps.now || (() => Date.now()), svc: key ? (fn, body) => rpc(fetchImpl, key, fn, body) : null,
+    env, fetch: fetchImpl, log, privateR2: deps.privateR2 || null, now: deps.now || (() => Date.now()), svc: key ? (fn, body) => rpc(fetchImpl, key, fn, body) : null,
     // the Stripe client, made on first use (never when the keys are missing)
     stripe() { if (!stripe && env.STRIPE_SECRET_KEY) stripe = new Stripe(env.STRIPE_SECRET_KEY); return stripe },
   }
@@ -169,6 +172,7 @@ async function bookingBody(req) {
 const tix = makeTicketActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson })
 const { maybe, isDbMissing, applyCompleted, seatIdsOf, piOf, access } = tix._internal
 const feat = makeFeaturedActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, readJson })
+const party = makePartyActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, readJson }, tix)
 const UUIDS = (v) => Array.isArray(v) && v.length >= 1 && v.length <= 10 && v.every((x) => UUID.test(String(x)))
 
 const actions = {
@@ -411,6 +415,9 @@ async function legacyGuests(req, ctx) {
 }
 
 Object.assign(actions, feat.actions)
+// Party packages (api/_lib/partyPackages.js): the party-* actions, and transfer / claim wrapped so a package entry's invite lasts until the night
+Object.assign(actions, party.actions)
+for (const [name, wrap] of Object.entries(party.wrappers)) actions[name] = wrap(actions[name])
 
 Object.assign(actions, {
   async checkin(req, ctx) {

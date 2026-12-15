@@ -13,7 +13,7 @@ import { FlyerSays, TableReservations } from './TicketsNotes'
 import { Choice, reviewInput, round } from './ReviewParts'
 import { BackIcon, CloseIcon, ExternalIcon, HandIcon, LinkIcon, ListIcon, PlusIcon, UserIcon, WarnIcon } from './Icons'
 
-export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers, tix, setTix, errors = {}, priceRaw, tableInfo }) {
+export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers, tix, setTix, errors = {}, priceRaw, tableInfo, eventDate = '' }) {
   const { isAdmin } = useAuth()
   const [cfg, setCfg] = useState(null)
   useEffect(() => { if (isAdmin) getPayConfig().then(setCfg, () => setCfg({ payments: false })) }, [isAdmin])
@@ -44,7 +44,7 @@ export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers
     return (
       <div data-testid="tiers-full">
         <button type="button" onClick={() => { setTiers(pruneBlankTiers); setFull(false) }} aria-label="Back to tickets" className={`${round} mb-2 h-10 w-10 bg-white/10 text-white/80`}><BackIcon width="18" height="18" /></button>
-        <TiersSheet form={{ tiers }} setForm={setForm} setTier={setTier} errors={errors} onDone={() => { setTiers(pruneBlankTiers); setFull(false) }} />
+        <TiersSheet form={{ tiers }} setForm={setForm} setTier={setTier} errors={errors} onDone={() => { setTiers(pruneBlankTiers); setFull(false) }} eventDate={eventDate} />
       </div>
     )
   }
