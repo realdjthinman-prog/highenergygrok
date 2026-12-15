@@ -660,6 +660,6 @@ export function makeTicketActions(h) {
     },
 
     // used by the merged legacy actions in [action].js
-    _internal: { applyCompleted, seatIdsOf, piOf, maybe, isDbMissing, access },
+    _internal: { applyCompleted, seatIdsOf, piOf, maybe, isDbMissing, access, checkoutFor, seatMeta, canManage, eventTiers, text, UUID },
   }
 }
