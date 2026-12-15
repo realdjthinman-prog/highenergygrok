@@ -31,7 +31,7 @@ export default function PassStats() {
   const load = useCallback(() => getPassStats(id).then(setD, (e) => setErr(e.status === 403 || e.status === 404 ? 'forbidden' : 'error')), [id])
   useEffect(() => { load() }, [load])
   if (err) return <Empty title={err === 'forbidden' ? 'Not available' : 'Could not open this'}>{err === 'forbidden' ? 'These stats are only for the person who made the link, an admin, or the partner it was shared with.' : 'Check your connection and try again.'}</Empty>
-  if (!d) return <div className="mx-auto max-w-md py-6" aria-busy="true"><div className="skeleton h-80" /></div>
+  if (!d) return <div className="page-compact mx-auto py-6" aria-busy="true"><div className="skeleton h-80" /></div>
   const { pass, counts: c, event: ev, claims = [], by_day: days = [], links, units } = d
   const owner = d.role === 'owner'
   const act = async (op) => { setBusy(op); try { await passManage(id, op); await load() } catch (e) { showToast({ text: ticketErrorText(e) }) } setBusy('') }
@@ -41,7 +41,7 @@ export default function PassStats() {
   const mainLink = (links || []).find((l) => l.kind === 'multi')
   const u = countUnits(units)
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="pass-stats" data-role={d.role}>
+    <div className="page-compact mx-auto pb-8" data-testid="pass-stats" data-role={d.role}>
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} /><h1 className="min-w-0 flex-1 truncate font-display text-[22px] font-semibold">{pass.label}</h1>
         {!owner && <Chip tone="grey" icon={EyeIcon}>View only</Chip>}</div>
       <div className="rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10">

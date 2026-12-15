@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { Link, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
@@ -157,7 +158,7 @@ export default function MyEvents() {
   const tabs = [['mine', 'Mine'], ['listed', 'Listed on'], ['pending', `Waiting for you${unread.length ? ` (${unread.length})` : ''}`], ...(isAdmin ? [['all', 'All events'], ['queue', 'All waiting']] : [])]
 
   return (
-    <div className="mx-auto max-w-xl space-y-4">
+    <div className="page-content mx-auto space-y-4">
       <MyPackages />
       <div className="flex items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">{sel.selecting ? 'Select events' : <>My events <StandingBadge /></>}</h1>
@@ -172,7 +173,7 @@ export default function MyEvents() {
       </div>
       {featuredReturn === 'paid' && <p className="rounded-control border border-primary/40 bg-primary/10 p-3 text-sm text-gray-200" role="status" data-testid="featured-paid"><span className="font-semibold text-primary">Payment received.</span> Your event shows as Featured in a moment.</p>}
       {featuredReturn === 'cancel' && <p className="rounded-control border border-white/10 bg-raised p-3 text-sm text-gray-300" role="status" data-testid="featured-cancel">Checkout cancelled. Nothing was charged.</p>}
-      {sel.selecting && <p className="-mt-2 px-0.5 text-sm text-gray-400" data-testid="select-hint">Tap flyers to share them to Instagram and Facebook. The order you pick is the order they post.</p>}
+      {sel.selecting && <p className="-mt-2 px-0.5 text-sm text-gray-400" data-testid="select-hint">{pt("Tap flyers to share them to Instagram and Facebook. The order you pick is the order they post.")}</p>}
       {!sel.selecting && shareStatus?.enabled && !canCreate && (
         <p className="rounded-control border border-primary/30 bg-primary/10 p-3 text-[13px] leading-snug text-gray-200" data-testid="share-needs-access"><span className="font-semibold text-primary">Sharing needs posting access.</span> You can still edit your events. Ask for access from your profile to share them to Instagram and Facebook. <Link to="/create" className="font-semibold text-primary underline">Request access</Link></p>
       )}

@@ -30,10 +30,10 @@ export default function AdminAccess() {
   useEffect(() => { if (auth.isAdmin && tab !== 'pending') listRoleRequests('pending', 100, 0).then(r => setCounts(c => ({ ...c, pending: r.length })), () => {}) }, [tab, auth.isAdmin])
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
-  if (!auth.isAdmin) return <div className="mx-auto max-w-xl card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
+  if (!auth.isAdmin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
 
   return (
-    <div className="mx-auto max-w-xl space-y-4" data-testid="admin-access">
+    <div className="page-content mx-auto space-y-4" data-testid="admin-access">
       <div>
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
         <div className="mt-1 flex items-center justify-between gap-3"><h1 className="text-2xl font-semibold tracking-tight">Access requests</h1>

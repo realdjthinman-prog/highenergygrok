@@ -161,7 +161,7 @@ export default function AppShell({ children }) {
       {!bare && <TopBar />}
       {!bare && pathname !== '/' && <PageTopControls />}
       {/* key restarts the fade/slide-in on every route change; reduced-motion users get none (see index.css). */}
-      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : bare ? 'animate-page-in max-w-5xl px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)]' : 'animate-page-in max-w-5xl px-4 pt-[calc(env(safe-area-inset-top)+3.5rem)] pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 md:pt-6'}`}>
+      <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : bare ? 'animate-page-in max-w-5xl px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)]' : 'animate-page-in max-w-5xl lg:max-w-6xl px-4 pt-[calc(env(safe-area-inset-top)+3.5rem)] pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 md:pt-6'}`}>
         {children}
       </main>
       <InstallPrompt />

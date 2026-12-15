@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { pt } from '../../lib/pointerCopy'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
 import { closeLink, createLink, getLinkPayments, getMyLinks, refundSeats, ticketErrorText } from '../../lib/ticketApi'
@@ -32,7 +33,7 @@ export function PayLinkList() {
   if (gate) return gate
   const t = d?.totals
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="pay-links">
+    <div className="page-compact mx-auto pb-8" data-testid="pay-links">
       <div className="mb-4 flex items-center gap-3">
         <RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} />
         <h1 className="flex-1 font-display text-[22px] font-semibold">Pay links</h1>
@@ -107,7 +108,7 @@ export function PayLinkNew() {
   if (made) {
     const url = made.url || payLinkUrl(window.location.origin, made.slug)
     return (
-      <div className="mx-auto max-w-md py-10 text-center" data-testid="pay-link-made">
+      <div className="page-compact mx-auto py-10 text-center" data-testid="pay-link-made">
         <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-brand text-brand-fg"><LinkIcon width="34" height="34" /></span>
         <h1 className="mt-4 font-display text-[26px] font-semibold">Link ready</h1>
         <p className="mt-1 font-mono text-[13px] text-white/60">/pay/{made.slug}</p>
@@ -121,7 +122,7 @@ export function PayLinkNew() {
   const lab = (I, t, extra) => <p className="mb-1.5 flex items-center gap-2 px-0.5 text-[11px] font-medium uppercase tracking-wide text-white/45"><I width="15" height="15" className="text-brand" />{t}{extra}</p>
   const field = 'min-h-[52px] w-full rounded-2xl bg-white/[0.07] px-4 text-[16px] outline-none ring-1 ring-white/10 placeholder:text-white/30 focus:ring-brand/60'
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="pay-link-form">
+    <div className="page-compact mx-auto pb-8" data-testid="pay-link-form">
       <div className="mb-4 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} /><h1 className="flex-1 font-display text-[22px] font-semibold">New pay link</h1><AdminBadge /></div>
       <div className="space-y-4">
         <div>{lab(PencilIcon, 'Title')}<input value={f.title} onChange={e => set('title', e.target.value)} maxLength={120} className={field} placeholder="What it’s for" data-testid="pl-title" /></div>
@@ -169,7 +170,7 @@ export function PayLinkDetail() {
   const pct = l?.quantity_total ? Math.min(100, Math.round(((l.quantity_total - (l.quantity_left ?? 0)) / l.quantity_total) * 100)) : 0
   const [st, tone] = STATUS[l?.status] || STATUS.closed
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="pay-link-detail">
+    <div className="page-compact mx-auto pb-8" data-testid="pay-link-detail">
       <div className="mb-4 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back" onClick={() => nav('/admin/pay-links')} /><h1 className="min-w-0 flex-1 truncate font-display text-[22px] font-semibold">{l?.title || 'Pay link'}</h1>{l && <Chip tone={tone}>{st}</Chip>}</div>
       {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
       {!d && !error && <div className="skeleton h-40" />}
@@ -198,7 +199,7 @@ export function PayLinkDetail() {
           </li>
         ))}
       </ul>
-      {d && <p className="mt-6 flex items-center gap-2 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/50 ring-1 ring-white/10"><RefundIcon width="15" height="15" className="text-brand" />Tap a paid payment to refund it · admin only</p>}
+      {d && <p className="mt-6 flex items-center gap-2 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/50 ring-1 ring-white/10"><RefundIcon width="15" height="15" className="text-brand" />{pt("Tap a paid payment to refund it · admin only")}</p>}
       {refunding && <RefundSheet payment={refunding} link={l} onClose={() => setRefunding(null)} onDone={(status) => { setD(x => ({ ...x, payments: x.payments.map(q => (q.order_id === refunding.order_id ? { ...q, status } : q)) })); setRefunding(null) }} />}
     </div>
   )

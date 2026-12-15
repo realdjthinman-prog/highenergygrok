@@ -29,11 +29,11 @@ export default function AdminFlags() {
   useEffect(() => { if (admin) { setRows(null); load() } }, [load, admin])
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
-  if (!admin) return <div className="mx-auto max-w-xl card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
+  if (!admin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
   const open = rows?.filter(r => r.status === 'open').length || 0
 
   return (
-    <div className="mx-auto max-w-xl space-y-4" data-testid="admin-flags">
+    <div className="page-content mx-auto space-y-4" data-testid="admin-flags">
       <div>
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
         <h1 className="mt-1 flex items-center gap-2 text-2xl font-semibold tracking-tight"><FlagIcon width="22" height="22" className="text-primary" /> Flags</h1>

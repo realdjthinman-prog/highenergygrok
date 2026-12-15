@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { getMine } from '../lib/rsvpApi'
 import { tierChip, payState } from '../lib/rsvp'
 import { myTicketsStore } from '../lib/myTicketsStore'
@@ -53,11 +54,11 @@ function LegacyMyTickets() {
   if (!user) return <div className="mx-auto max-w-xl"><SignInPanel next="/tickets" title="Sign in to see your tickets" blurb="Your reservations are saved to your account." /></div>
 
   return (
-    <div className="mx-auto max-w-2xl" data-testid="my-tickets">
+    <div className="page-content mx-auto" data-testid="my-tickets">
       <h1 className="mb-5 text-2xl font-bold text-brand sm:text-3xl">My Tickets</h1>
       {list === null && <div className="space-y-4" aria-busy="true" aria-label="Loading tickets">{[0, 1].map(i => <div key={i} className="skeleton h-28" />)}</div>}
       {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
-      {list && !error && list.length === 0 && <p className="text-gray-400">No tickets yet. Open an event with RSVP and tap Reserve.</p>}
+      {list && !error && list.length === 0 && <p className="text-gray-400">{pt("No tickets yet. Open an event with RSVP and tap Reserve.")}</p>}
       <div className="space-y-3">
         {(list || []).map(t => {
           const ev = t.event || {}

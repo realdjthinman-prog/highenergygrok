@@ -37,7 +37,7 @@ export default function PartyRequests() {
   const shown = (rows || []).filter(r => r.status === tab)
   const count = (k) => (rows || []).filter(r => r.status === k).length
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="party-requests">
+    <div className="page-compact mx-auto pb-8" data-testid="party-requests">
       <div className="mb-4 flex items-center gap-3">
         <RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} />
         <h1 className="flex-1 font-display text-[22px] font-semibold">Party requests</h1>

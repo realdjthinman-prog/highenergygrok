@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { useShareStatus } from '../lib/shareStore'
@@ -77,7 +78,7 @@ export default function ShareHistory() {
   }, [all])
   useEffect(() => { if (status?.enabled) { setRows(null); load() } }, [status?.enabled, load])
 
-  if (!auth.ready || !status) return <p className="mx-auto max-w-xl p-6 text-sm text-gray-400" role="status">Loading…</p>
+  if (!auth.ready || !status) return <p className="page-content mx-auto p-6 text-sm text-gray-400" role="status">Loading…</p>
   if (!status.enabled) return (
     <div className="mx-auto max-w-md space-y-5" data-testid="shares-off">
       <Hero title="Sharing is coming soon">Sharing your events to Instagram and Facebook isn’t switched on yet.</Hero>
@@ -86,7 +87,7 @@ export default function ShareHistory() {
   )
   const groups = groupShares(rows)
   return (
-    <div className="mx-auto max-w-xl space-y-4" data-testid="share-history">
+    <div className="page-content mx-auto space-y-4" data-testid="share-history">
       <div>
         <Link to="/profile#accounts" className="text-sm text-gray-400">← Profile</Link>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">Shares</h1>
@@ -106,7 +107,7 @@ export default function ShareHistory() {
         <div className="card flex flex-col items-center px-6 py-9 text-center" data-testid="history-empty">
           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-raised text-brand"><ShareIcon width="22" height="22" /></span>
           <h2 className="mt-3 font-display text-lg font-bold">Nothing shared yet</h2>
-          <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-gray-400">Pick your events on My events, tap Share, and they’ll show up here with a link to each post.</p>
+          <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-gray-400">{pt("Pick your events on My events, tap Share, and they’ll show up here with a link to each post.")}</p>
           <Link to="/me/events" className="mt-4 flex min-h-[44px] items-center rounded-control bg-brand px-5 text-sm font-bold text-brand-fg">Pick events to share</Link>
         </div>
       ) : (

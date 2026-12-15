@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { Link } from 'react-router-dom'
 
 // Any path the app has no route for (old Replit-era links, typos). The server still answers 200 for unknown
@@ -18,7 +19,7 @@ export default function NotFound() {
       <section className="card p-5 space-y-4" aria-label="Page not found" data-testid="not-found">
         <div>
           <h2 className="font-display text-xl font-bold">Page not found</h2>
-          <p className="mt-1 text-sm text-gray-400">That page doesn't exist (anymore). Swipe through what's happening in Detroit instead.</p>
+          <p className="mt-1 text-sm text-gray-400">{pt("That page doesn't exist (anymore). Swipe through what's happening in Detroit instead.")}</p>
         </div>
         <Link className="inline-flex min-h-[48px] items-center rounded-control bg-brand px-4 font-bold text-brand-fg" to="/">See events</Link>
       </section>

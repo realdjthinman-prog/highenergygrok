@@ -18,7 +18,7 @@ function Ready({ made, ev, nav }) {
   const share = async (l) => { const how = await shareLink(passShare({ pass, event: ev }, l.url, '')); if (how === 'copied') showToast({ text: 'Link copied', ms: 2500 }) }
   const copy = async (l) => { try { await navigator.clipboard.writeText(l.url); showToast({ text: 'Link copied', ms: 2500 }) } catch { showToast({ text: l.url }) } }
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="pass-ready">
+    <div className="page-compact mx-auto pb-8" data-testid="pass-ready">
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back to passes" to={'/me/events/' + pass.event_id + '/passes'} /><h1 className="flex-1 font-display text-[22px] font-semibold">{pass.kind === 'link' ? (pass.label || 'Your') + '’s link is live' : pass.kind === 'bundle' ? 'Your batch is ready' : 'Your passes are ready'}</h1></div>
       <div className={card}>
         <p className="text-[12.5px] text-white/55">{pass.kind === 'bundle' ? 'Send this one link to the person who hands them out' : pass.kind === 'person' ? 'One link for each guest' : 'Post this link anywhere'}</p>
@@ -94,7 +94,7 @@ export default function PassNew() {
 
   if (err === 'forbidden') return <Empty title="Not your event">Only the event’s owner or an admin can make passes.</Empty>
   if (err) return <Empty title="Could not open this">Check your connection and try again.</Empty>
-  if (!q || !settings) return <div className="mx-auto max-w-md py-6" aria-busy="true"><div className="skeleton h-96" /></div>
+  if (!q || !settings) return <div className="page-compact mx-auto py-6" aria-busy="true"><div className="skeleton h-96" /></div>
   if (!settings.can_create) return <Empty title="Passes are not turned on yet">Promoter passes are not open for your account yet.</Empty>
   const ev = q.event || {}
   if (made) return <Ready made={made} ev={ev} nav={nav} />
@@ -114,7 +114,7 @@ export default function PassNew() {
   const KindIcon = { link: LinkIcon, bundle: GiftIcon, person: UsersIcon }
 
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="pass-new">
+    <div className="page-compact mx-auto pb-8" data-testid="pass-new">
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} /><h1 className="flex-1 font-display text-[22px] font-semibold">New pass</h1></div>
       <div className={'mb-3 ' + card}><p className="font-display text-[16px] font-semibold uppercase">{ev.title}</p><p className="text-[12.5px] text-white/55">{evWhen(ev)}{ev.venue ? ' · ' + ev.venue : ''}</p></div>
 

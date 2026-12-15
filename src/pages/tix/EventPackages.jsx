@@ -108,7 +108,7 @@ export default function EventPackages() {
   const count = (k) => (rows || []).filter((p) => inTab(p, k)).length
   const shown = (rows || []).filter((p) => inTab(p, tab))
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="event-packages">
+    <div className="page-compact mx-auto pb-8" data-testid="event-packages">
       <div className="mb-3 flex items-center gap-3">
         <RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} />
         <h1 className="flex-1 font-display text-[22px] font-semibold">Birthday packages</h1>

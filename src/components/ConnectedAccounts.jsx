@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { createPortal } from 'react-dom'
 import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
@@ -164,7 +165,7 @@ export default function ConnectedAccounts() {
             {shareOn && staleShare.length > 0 && (
               <div className="border-t border-white/10 p-4" data-testid="share-reconnect-note">
                 <div className="rounded-control border border-orange-400/35 bg-orange-500/10 p-3.5 text-[13px] leading-snug text-orange-100">
-                  <p><span className="font-semibold">Turn on sharing.</span> Reconnect once so High Energy can post when you tap Post.</p>
+                  <p><span className="font-semibold">Turn on sharing.</span> {pt("Reconnect once so High Energy can post when you tap Post.")}</p>
                   {canCreate ? <div className="mt-3"><ShareConnectButton label="Reconnect to enable sharing" onDone={share.reload} onError={setConnectError} /></div> : <p className="mt-2 text-orange-200/80">Sharing needs posting access. Request it below.</p>}
                 </div>
               </div>

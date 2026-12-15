@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { Link } from 'react-router-dom'
 import { eventStatus, minPriceLabel, cardDateLine, proximityTone, dateLines } from '../lib/eventTime'
 import { directionsUrl } from '../lib/maps'
@@ -118,7 +119,7 @@ function EventSlide({
   const hasMore = entertainers.length > 0 || !!(ev.description || ev.special_details) || canReport
   const allFollowed = entertainers.length > 0 && followedN === entertainers.length
   const followLabel = allFollowed
-    ? `Following ${entertainers.length === 1 ? entertainers[0].name : `${entertainers.length} entertainers`}. Tap to unfollow`
+    ? pt(`Following ${entertainers.length === 1 ? entertainers[0].name : `${entertainers.length} entertainers`}. Tap to unfollow`)
     : `Follow ${entertainers.length === 1 ? entertainers[0].name : `all ${entertainers.length} entertainers`}`
 
   // The floating action bar follows the occurrence on screen (a series card can step to another date).
@@ -315,7 +316,7 @@ function PromoterLink({ name, verified, sep }) {
       ) : <span className="min-w-0 truncate">{name}</span>}
       {verified && <VerifiedMark size={10} className="ml-0.5 shrink-0" />}
       <button type="button" onClick={() => (on ? f.unfollow(key, 'promoter') : f.follow({ key, name }, 'promoter'))} aria-pressed={on}
-        aria-label={on ? `Following ${name}. Tap to unfollow` : `Follow ${name}`} data-testid="slide-promoter-follow"
+        aria-label={on ? pt(`Following ${name}. Tap to unfollow`) : `Follow ${name}`} data-testid="slide-promoter-follow"
         className={`relative ml-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-1 transition active:scale-95 before:absolute before:-inset-3 before:content-[''] ${on ? 'bg-brand/20 text-brand ring-brand/40' : 'bg-white/10 text-white/70 ring-white/15'}`}>
         {on ? <CheckIcon width="10" height="10" /> : <PlusIcon width="10" height="10" />}
       </button>

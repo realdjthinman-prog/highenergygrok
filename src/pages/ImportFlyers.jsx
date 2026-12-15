@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { listItems, dismissItem, restoreItem, syncNow, IMPORT_MOCK } from '../lib/socialImportApi'
@@ -230,7 +231,7 @@ export default function ImportFlyers() {
   const returnNote = banner ? <ImportErrorNote code={banner} onDismiss={() => setBanner('')} /> : null
   if (!auth.ready || !auth.accessReady || !status) {
     return (
-      <div className="mx-auto max-w-xl space-y-4 p-6">
+      <div className="page-content mx-auto space-y-4 p-6">
         {returnNote}
         <p className="text-sm text-gray-400" role="status">Checking your access…</p>
       </div>
@@ -291,7 +292,7 @@ export default function ImportFlyers() {
           <div className="flex flex-col items-center text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-full border border-primary/40 bg-primary/10 text-primary"><ImportIcon width="22" height="22" /></span>
             <h2 className="mt-3 text-lg font-semibold">Connect your accounts</h2>
-            <p className="mt-1 max-w-sm text-sm text-gray-400">Connect the Facebook Page you manage and its Instagram account. We’ll pull in the posts that look like flyers. {shareSt?.enabled ? 'We only post when you tap Post.' : 'We never post for you.'}</p>
+            <p className="mt-1 max-w-sm text-sm text-gray-400">Connect the Facebook Page you manage and its Instagram account. We’ll pull in the posts that look like flyers. {shareSt?.enabled ? pt('We only post when you tap Post.') : 'We never post for you.'}</p>
           </div>
           <BusinessOnlyNotice />
           {allowed ? <div><ConnectButton onError={setBanner} /></div> : (

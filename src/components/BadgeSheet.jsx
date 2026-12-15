@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useFocusTrap } from '../lib/focusTrap'
 import { STANDARD_BADGES, MAX_BADGES, BADGE_MAX_LEN, normalizeBadges, toggleStandard, addCustom, moveBadge, checkCustomBadge, roleErrorText } from '../lib/roles'
 import { setMyBadges } from '../lib/rolesApi'
 import { CloseIcon, PlusIcon } from './Icons'
@@ -11,6 +12,7 @@ export default function BadgeSheet({ badges: initial, standard = STANDARD_BADGES
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const panelRef = useRef(null)
+  useFocusTrap(panelRef)
 
   useEffect(() => {
     const id = requestAnimationFrame(() => panelRef.current?.focus())

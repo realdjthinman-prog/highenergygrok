@@ -98,7 +98,7 @@ export default function Profile() {
   }
 
   return (
-    <div className="mx-auto max-w-xl space-y-4">
+    <div className="page-content mx-auto space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Profile</h1>
 
       <section className="card p-5">

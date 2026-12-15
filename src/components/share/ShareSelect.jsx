@@ -1,4 +1,5 @@
 import { shareSelection, useShareSelection, toShareItem } from '../../lib/shareStore'
+import { pt } from '../../lib/pointerCopy'
 import { shareBlock, pickNumber, SHARE_MAX_ITEMS } from '../../lib/socialShare'
 import { shareImg } from '../../lib/socialShareApi'
 import { eventTitle } from '../../lib/text'
@@ -52,7 +53,7 @@ export function SelectBar() {
         <button type="button" onClick={() => shareSelection.clear()} aria-label="Cancel selecting" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-gray-300" data-testid="select-cancel"><CloseIcon width="18" height="18" /></button>
         <div className="min-w-0 flex-1 leading-tight">
           <p className="truncate text-[15px] font-semibold" data-testid="select-count">{n === 0 ? 'Select events' : `${n} selected`}</p>
-          <p className={`truncate text-xs ${full ? 'text-orange-300' : 'text-gray-400'}`}>{full ? `That’s the most (${SHARE_MAX_ITEMS})` : n === 0 ? `Tap flyers, up to ${SHARE_MAX_ITEMS}` : 'Posts in the order you picked'}</p>
+          <p className={`truncate text-xs ${full ? 'text-orange-300' : 'text-gray-400'}`}>{full ? `That’s the most (${SHARE_MAX_ITEMS})` : n === 0 ? pt(`Tap flyers, up to ${SHARE_MAX_ITEMS}`) : 'Posts in the order you picked'}</p>
         </div>
         <button type="button" onClick={() => shareSelection.open()} disabled={n === 0} className="flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl bg-brand px-5 text-[15px] font-bold text-brand-fg disabled:opacity-40" data-testid="select-share">
           <ShareIcon width="18" height="18" /> Share
