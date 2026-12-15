@@ -7,6 +7,7 @@ import { flyerSrc } from './flyer.js'
 import { eventTitle, calmTitle } from './text.js'
 import { cardDateLine } from './eventTime.js'
 import { eventLink, eventLinkLabel } from './shareSource.js'
+import { makeAttribution } from './shareAttribution.js'
 import { triggerDownload, supportsFileShare, slugTitle } from './shareFlyer.js'
 
 export const STORY_W = 1080
@@ -205,8 +206,8 @@ export function storyFile(blob, ev, deps = {}) {
   return new FileImpl([blob], `${slugTitle(ev)}-story.jpg`, { type: 'image/jpeg' })
 }
 
-// The link for the Instagram link sticker: the event's short link, tagged ?src=story.
-export const storyStickerLink = (ev) => eventLink(ev.id, 'story')
+// The link for the Instagram link sticker: the event's short link, tagged utm_source=instagram&utm_medium=story (+ the sharer's ref).
+export const storyStickerLink = (ev, ref = '') => eventLink(ev.id, makeAttribution('instagram', ev, ref))
 
 // Can this browser hand an image file to the phone's share sheet (where Instagram appears)?
 export function canShareStoryFile(deps = {}) {

@@ -7,6 +7,8 @@ import { ClaimSignIn } from '../tix/Claim'
 import { BackIcon, ClipboardIcon, EyeIcon } from '../../components/Icons'
 import { showToast } from '../../lib/toast'
 import { dollars, headline, partnerKey, countUnits, UNIT_LABEL } from '../../lib/passes'
+import ShareLinkRow from '../../components/ShareLinkRow'
+import { passRef } from '../../lib/shareAttribution'
 
 // /me/passes/stats/<id>: one deal's numbers. The owner (and an admin) sees names, every link and the controls. A partner (the link's person, e.g. Benga) opens the
 // stats key the owner shared at /pass-stats?k=...: it is READ ONLY: counts, revenue, and first names only. The server decides what a viewer may see.
@@ -39,6 +41,7 @@ export default function PassStats() {
   const origin = window.location.origin
   const partnerUrl = owner && pass.view_token ? origin + '/pass-stats?k=' + pass.view_token : ''
   const mainLink = (links || []).find((l) => l.kind === 'multi')
+  const mainKey = mainLink ? new URL(mainLink.url, window.location.origin).pathname.split('/').pop() : ''
   const u = countUnits(units)
   return (
     <div className="page-compact mx-auto pb-8" data-testid="pass-stats" data-role={d.role}>
@@ -48,6 +51,12 @@ export default function PassStats() {
         <div className="flex items-center justify-between gap-2"><span className="font-display text-[15px] font-semibold uppercase">{ev?.title}</span><Chip tone={pass.status === 'open' ? 'green' : 'red'}>{pass.status}</Chip></div>
         <p className="text-[12.5px] text-white/55">{ev ? evWhen(ev) : ''} · {pass.tier_name || 'Ticket'} · {headline(pass)} (regular {dollars(pass.face_cents)})</p>
         {mainLink && <button type="button" onClick={() => copy(mainLink.url, 'Link copied')} className="mt-2 flex w-full items-center justify-between rounded-xl bg-black/25 px-3 py-2 ring-1 ring-white/10"><span className="truncate font-mono text-[12.5px] text-brand">{mainLink.url.replace(/^https?:\/\//, '')}</span><ClipboardIcon width="16" height="16" className="text-white/55" /></button>}
+        {owner && mainLink && (
+          <div className="mt-2.5" data-testid="pass-share">
+            <p className="mb-1.5 text-[12px] text-white/50">Share this link. Each button is tracked, so you can see which one brings people.</p>
+            <ShareLinkRow path={new URL(mainLink.url, window.location.origin).pathname} text={[pass.label, ev?.title].filter(Boolean).join(' · ')} campaign={ev?.slug || ev?.title || 'pass'} eventId={ev?.id || null} refCode={passRef(pass.slug || (/^[0-9a-f]{32}$/i.test(mainKey) ? '' : mainKey))} />
+          </div>
+        )}
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2" data-testid="stat-tiles">
         {[['Opens', pass.opens ?? 0, 'opens'], ['Claims', c.claimed, 'claims'], ['Revenue', dollars(c.collected_cents), 'revenue'], ['Discount', dollars(c.discount_cents), 'discount'], ['Left', Math.max(0, pass.qty - c.claimed), 'left'], ['Scanned', c.scanned, 'scanned']].map(([k, v, t]) => <div key={k} className="rounded-xl bg-white/[0.04] py-2.5 text-center ring-1 ring-white/10" data-testid={'stat-' + t}><p className="font-display text-[22px] font-bold leading-none">{v}</p><p className="mt-1 text-[10.5px] uppercase tracking-wide text-white/45">{k}</p></div>)}

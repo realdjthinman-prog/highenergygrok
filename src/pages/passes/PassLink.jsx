@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
 import { accountPrefill } from '../../lib/rsvp'
 import { requireContact, accountContactLine } from '../../lib/phoneAuth'
+import { passRef, parseAttribution, rememberTouch } from '../../lib/shareAttribution'
 import { getPassLink, passClaim, passPay, passConfirm, ticketErrorText } from '../../lib/ticketApi'
 import { Chip, GoldButton, RoundBtn, evWhen, Empty } from '../../components/tix/TixUi'
 import PassPay from '../../components/tix/PassPay'
@@ -87,6 +88,15 @@ export default function PassLink({ fallback = null }) {
   const [name, setName] = useState('')
   const [wait, setWait] = useState(false)
   useEffect(() => { const m = document.createElement('meta'); m.name = 'robots'; m.content = 'noindex, nofollow'; document.head.appendChild(m); return () => m.remove() }, [])
+  // Remember that this device came in on this pass link (and through which button, if the link says), so the claim is credited to the link and its sharer.
+  const evId = info?.event?.id
+  useEffect(() => {
+    if (!evId) return
+    const att = parseAttribution(sp.toString())
+    const slug = info?.pass?.slug || (/^[0-9a-f]{32}$/i.test(key) ? '' : key)
+    const ref = att?.ref || passRef(slug)
+    if (att || ref) rememberTouch(evId, { source: att?.source || 'link', medium: att?.medium || 'link', ref })
+  }, [evId]) // eslint-disable-line react-hooks/exhaustive-deps
   const load = useCallback(() => getPassLink(key).then(setInfo, (e) => setErr(e.code === 'not_found' || e.status === 404 ? 'not_found' : 'error')), [key])
   useEffect(() => { if (ready) load() }, [ready, user?.id, key]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (user && !name) setName(firstName(user)) }, [user]) // eslint-disable-line react-hooks/exhaustive-deps

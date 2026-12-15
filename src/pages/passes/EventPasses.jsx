@@ -5,6 +5,7 @@ import { Chip, RoundBtn, Empty } from '../../components/tix/TixUi'
 import { BackIcon, GiftIcon, PlusIcon, LinkIcon, ClipboardIcon, UsersIcon } from '../../components/Icons'
 import { showToast } from '../../lib/toast'
 import { dollars, headline, UNIT_LABEL } from '../../lib/passes'
+import ShareResults from '../../components/ShareResults'
 
 // /me/events/<id>/passes: the event's passes (a manager sees every one, a promoter theirs). The giveaway meter is the discount given away against the event's
 // limit. Each pass shows the chain: who made it, who holds a batch, which guest got which unit and whether they claimed and came in.
@@ -73,6 +74,7 @@ export default function EventPasses() {
       </div>
       {(d.passes || []).length === 0 ? <Empty title="No passes yet">Make a pass link with a price for a partner, or a batch for a DJ to hand out.</Empty>
         : <ul className="space-y-3">{d.passes.map((p) => <PassCard key={p.id} p={p} onChange={load} />)}</ul>}
+      <div className="mt-3"><ShareResults mode="mine" eventId={id} days={90} title="What your shares brought in" /></div>
     </div>
   )
 }

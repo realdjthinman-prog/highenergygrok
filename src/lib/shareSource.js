@@ -1,4 +1,5 @@
 import { SITE_ORIGIN } from './eventSeo.js'
+import { attributedEventUrl, isAttribution } from './shareAttribution.js'
 
 // Where a visit came from, carried as ?src= on share links so it can be counted later (no analytics is built here).
 //   story: the Instagram Story share card      qr: a printed / downloaded QR code
@@ -7,7 +8,9 @@ import { SITE_ORIGIN } from './eventSeo.js'
 export const SHARE_SOURCES = ['story', 'qr', 'wa', 'copy', 'share']
 
 // The event's clean share link, always on the public site (never a preview host), with an optional ?src=.
+// `src` is a legacy tag ('story' ...) or an attribution object from shareAttribution.js (utm_source / utm_medium / utm_campaign / ref).
 export function eventLink(id, src = '') {
+  if (isAttribution(src)) return attributedEventUrl(id, src, SITE_ORIGIN)
   const base = `${SITE_ORIGIN}/e/${encodeURIComponent(id)}`
   return SHARE_SOURCES.includes(src) ? `${base}?src=${encodeURIComponent(src)}` : base
 }

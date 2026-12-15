@@ -6,9 +6,7 @@ import useEmblaCarousel from 'embla-carousel-react'
 import EventSlide from './EventSlide'
 import { eventStatus, cardDateLine } from '../lib/eventTime'
 import { useFollows } from '../lib/follow'
-import { buildEventShare } from '../lib/eventShare'
-import { shareLink } from '../lib/share'
-import { copyText } from '../lib/clipboard'
+import { useShareActions } from '../lib/useShareActions'
 import { saveFlyer } from '../lib/shareFlyer'
 import { eventTitle, calmTitle } from '../lib/text'
 import { ticketAction } from '../lib/ticketAction'
@@ -34,7 +32,6 @@ import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
 import SignInSheet from './SignInSheet'
 import { ShareIcon, CalendarIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
-import { shareOnWhatsApp } from '../lib/whatsappShare'
 import { trackAction } from '../lib/trackAction'
 import { metaPixel } from '../lib/metaPixel'
 import MediaViewer from './MediaViewer'
@@ -264,41 +261,18 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     }
   }, [follows, say])
 
-  const share = useCallback(async (ev) => {
-    markCueSeen()
-    const r = await shareLink(buildEventShare(ev, new Date(), undefined, 'share'))
-    if (r === 'shared' || r === 'copied') trackAction('share', { eventId: ev.id, channel: r === 'shared' ? 'native' : 'copy', ref: 'card' })
-    if (r === 'copied') say('Link copied. Paste it anywhere')
-    else if (r === 'failed') say('Couldn’t share this event')
-    return r
-  }, [markCueSeen, say])
+  // Send / WhatsApp / Facebook / X / Text / Copy: tagged links (utm + the promoter's ref) and counted taps (lib/useShareActions.js)
+  const sharer = useShareActions({ say, markCueSeen })
 
   const saveImage = useCallback(async (ev) => {
     say('Preparing the flyer…')
     const r = await saveFlyer(ev)
-    if (r === 'downloaded' || r === 'shared') trackAction('share', { eventId: ev.id, channel: 'flyer_image', ref: 'card' })
+    if (r === 'downloaded' || r === 'shared') trackAction('share', { eventId: ev.id, channel: 'flyer_image', ref: sharer.ref })
     if (r === 'downloaded') say('Flyer saved to your downloads')
     else if (r === 'shared') setNotice('')
     else if (r === 'failed') say('Couldn’t save this flyer')
     else setNotice('')
-  }, [say])
-
-  // WhatsApp: the event's name, date, venue and link in one message; WhatsApp builds the picture card from the link.
-  // Called straight from the tap, so the new tab opens before any await (pop-up blockers allow it).
-  const whatsApp = useCallback(async (ev) => {
-    markCueSeen()
-    const r = await shareOnWhatsApp([ev], { src: 'wa' })
-    if (r === 'opened' || r === 'copied') trackAction('share', { eventId: ev.id, channel: 'whatsapp', ref: 'card' })
-    if (r === 'copied') say('WhatsApp didn’t open. The message is copied; paste it in WhatsApp')
-    else if (r === 'blocked' || r === 'empty') say('Couldn’t open WhatsApp. Allow pop-ups and try again')
-  }, [markCueSeen, say])
-
-  const copyLink = useCallback(async (ev) => {
-    const ok = await copyText(buildEventShare(ev, new Date(), undefined, 'copy').copyText)
-    if (ok) trackAction('share', { eventId: ev.id, channel: 'copy', ref: 'card' })
-    say(ok ? 'Copied' : 'Couldn’t copy the link')
-  }, [say])
-
+  }, [say, sharer.ref])
 
   // The floating bar acts on the occurrence on screen (falls back to the selected event until the slide reports in).
   const actEv = activeEv && activeEv.index === selected ? activeEv.ev : cur
@@ -510,11 +484,14 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       {shareOpen && actEv && (
         <ShareSheet
           hasFlyer={!!actEv.flyer_url}
-          onFriend={() => share(actEv)}
+          onFriend={() => sharer.send(actEv)}
           onSave={() => saveImage(actEv)}
-          onCopy={() => copyLink(actEv)}
+          onCopy={() => sharer.copy(actEv)}
           onSocial={shareStatus?.enabled && canCreate && canManageEvent(actEv, { userId: uid, isAdmin, owned }) && !shareBlock(actEv) ? () => shareSelection.open([toShareItem(actEv)]) : null}
-          onWhatsApp={actEv?.id ? () => whatsApp(actEv) : null}
+          onWhatsApp={actEv?.id ? () => sharer.whatsapp(actEv) : null}
+          onFacebook={actEv?.id ? () => sharer.facebook(actEv) : null}
+          onX={actEv?.id ? () => sharer.x(actEv) : null}
+          onSms={actEv?.id ? () => sharer.sms(actEv) : null}
           onStory={actEv?.id ? () => setStoryOpen(true) : null}
           onQr={actEv?.id && canGetEventQr(actEv, { userId: uid, isAdmin, owned }) ? () => setQrOpen(true) : null}
           onClose={closeShare}

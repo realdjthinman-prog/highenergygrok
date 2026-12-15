@@ -1,7 +1,9 @@
 import { useEffect, useState, lazy, Suspense } from 'react'
 import { useDesktop } from './lib/useMedia'
 import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom'
-import { focusTarget, SHARE_SOURCES } from './lib/shareSource'
+import { focusTarget } from './lib/shareSource'
+import { parseAttribution, rememberTouch } from './lib/shareAttribution'
+import AttributionTracker, { seenThisSession } from './components/AttributionTracker'
 import { supabase } from './lib/supabase'
 import { trackAction } from './lib/trackAction'
 import { metaPixel } from './lib/metaPixel'
@@ -61,9 +63,13 @@ function ShareRedirect() {
   // a merged duplicate's old link goes to the event it was merged into
   useEffect(() => { let live = true; resolveEventId(id, (fn, args) => supabase.rpc(fn, args)).then(r => {
     if (!live) return
-    // a visit that came in through a tagged share link (?src=wa | copy | share | story | qr): counted as 'share_open'
-    const src = new URLSearchParams(location.search).get('src')
-    if (src && SHARE_SOURCES.includes(src)) trackAction('share_open', { eventId: r, channel: src })
+    // a visit that came in through a tagged share link (?utm_source=...&ref=..., or the older ?src=wa | copy | share | story | qr): counted as 'share_open',
+    // and remembered on this device so a later RSVP / ticket / pass is credited to the channel and the promoter (lib/shareAttribution.js)
+    const att = parseAttribution(location.search)
+    if (att) {
+      if (!seenThisSession(r + '|' + att.source + '|' + att.ref)) trackAction('share_open', { eventId: r, channel: att.source, ref: att.ref })
+      rememberTouch(r, att)
+    }
     setTo(r)
   }); return () => { live = false } }, [id])
   if (to === null) return null
@@ -105,6 +111,7 @@ export default function App() {
   useEffect(() => { metaPixel.pageView(pathname) }, [pathname])
   return (
     <AppShell>
+      <AttributionTracker />
       <Routes>
         <Route path="/" element={<Events />} />
         <Route path="/e/:id" element={<ShareRedirect />} />

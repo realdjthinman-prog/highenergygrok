@@ -1,0 +1,45 @@
+import { useMemo } from 'react'
+import { attributedUrl, makeAttribution } from '../lib/shareAttribution'
+import { canOpenSms, facebookShareUrl, smsHref, xIntentUrl } from '../lib/shareIntents'
+import { whatsappUrl } from '../lib/whatsappShare'
+import { shareLink } from '../lib/share'
+import { copyText } from '../lib/clipboard'
+import { trackAction } from '../lib/trackAction'
+import { showToast } from '../lib/toast'
+import { useShareRef } from '../lib/useShareRef'
+import { SITE_ORIGIN } from '../lib/eventSeo'
+import { FacebookIcon, WhatsAppIcon, XLogoIcon, ChatIcon, LinkIcon, ShareIcon } from './Icons'
+
+// A row of share buttons for any page address (a pass link, a promoter page): WhatsApp, Facebook, X, Text, Copy and the phone's share sheet.
+// Every link is tagged (utm_source / utm_medium / utm_campaign + ref) and every tap is counted as a 'share' with its channel.
+//   path: "/p/benga"   text: the message   campaign: the event's slug (or a page name)   eventId: the event this link is for (optional)   refCode: the link's own code (default: the signed-in promoter's)
+const btn = 'touch flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.07] text-white/85 ring-1 ring-white/10 active:scale-95 transition-transform'
+export default function ShareLinkRow({ path, text = '', campaign = 'link', eventId = null, refCode = '', origin }) {
+  const mine = useShareRef()
+  const ref = refCode || mine
+  const urlFor = useMemo(() => (ch) => attributedUrl(path, makeAttribution(ch, { slug: campaign }, ref), origin || SITE_ORIGIN), [path, campaign, ref, origin])
+  const count = (ch) => trackAction('share', { eventId, channel: ch, ref })
+  const open = (ch, href) => { let ok = false; try { ok = !!window.open(href, '_blank', 'noopener') } catch { /* blocked */ } if (ok) count(ch); else showToast({ text: 'Couldn’t open it. Allow pop-ups and try again', ms: 2600 }) }
+  const msg = (ch) => [text, urlFor(ch)].filter(Boolean).join('\n')
+  const items = [
+    { key: 'whatsapp', label: 'WhatsApp', Icon: WhatsAppIcon, run: () => open('whatsapp', whatsappUrl(msg('whatsapp'))) },
+    { key: 'facebook', label: 'Facebook', Icon: FacebookIcon, run: () => open('facebook', facebookShareUrl(urlFor('facebook'))) },
+    { key: 'x', label: 'X', Icon: XLogoIcon, run: () => open('x', xIntentUrl({ text, url: urlFor('x') })) },
+    { key: 'sms', label: 'Text', Icon: ChatIcon, run: async () => {
+      if (canOpenSms()) { count('sms'); window.location.href = smsHref(msg('sms')); return }
+      if (await copyText(msg('sms'))) { count('sms'); showToast({ text: 'Message copied. Paste it into a text', ms: 2400 }) }
+    } },
+    { key: 'copy', label: 'Copy link', Icon: LinkIcon, run: async () => { const ok = await copyText(urlFor('copy')); if (ok) count('copy'); showToast({ text: ok ? 'Link copied' : 'Couldn’t copy the link', ms: 2000 }) } },
+    { key: 'native', label: 'More', Icon: ShareIcon, run: async () => {
+      const r = await shareLink({ title: text || 'High Energy Events', text, url: urlFor('native'), copyText: msg('copy') })
+      if (r === 'shared') count('native'); else if (r === 'copied') { count('copy'); showToast({ text: 'Link copied', ms: 2000 }) }
+    } },
+  ]
+  return (
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Share this link" data-testid="share-link-row">
+      {items.map(it => (
+        <button key={it.key} type="button" onClick={it.run} aria-label={it.label} title={it.label} data-testid={'sharerow-' + it.key} className={btn}><it.Icon width="20" height="20" /></button>
+      ))}
+    </div>
+  )
+}

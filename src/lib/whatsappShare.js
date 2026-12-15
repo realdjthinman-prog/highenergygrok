@@ -15,6 +15,7 @@
 import { eventTitle } from './text.js'
 import { formatDateRange, formatTime } from './eventTime.js'
 import { SHARE_SOURCES } from './shareSource.js'
+import { attributedEventUrl, isAttribution } from './shareAttribution.js'
 
 // Links always use the public site (never a *.vercel.app address), the same origin the backend's share captions use.
 export const WA_SITE_ORIGIN = 'https://highenergy.app'
@@ -26,7 +27,7 @@ export const WA_BASE = 'https://api.whatsapp.com/send?text='
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
 export const whatsappUrl = (text) => `${WA_BASE}${encodeURIComponent(text)}`
 // src: optional ?src= channel tag (see shareSource.js); '' (the default, and the admin multi-event share) leaves the link bare.
-export const eventLink = (ev, origin = WA_SITE_ORIGIN, src = '') => (ev?.id ? `${String(origin || WA_SITE_ORIGIN).replace(/\/+$/, '')}/e/${encodeURIComponent(ev.id)}${SHARE_SOURCES.includes(src) ? `?src=${encodeURIComponent(src)}` : ''}` : '')
+export const eventLink = (ev, origin = WA_SITE_ORIGIN, src = '') => (ev?.id && isAttribution(src) ? attributedEventUrl(ev.id, src, String(origin || WA_SITE_ORIGIN)) : ev?.id ? `${String(origin || WA_SITE_ORIGIN).replace(/\/+$/, '')}/e/${encodeURIComponent(ev.id)}${SHARE_SOURCES.includes(src) ? `?src=${encodeURIComponent(src)}` : ''}` : '')
 const waTitle = (t) => { const s = oneLine(t).replace(/\*/g, ''); return s ? `*${s}*` : '' }
 
 function venueOf(ev) {

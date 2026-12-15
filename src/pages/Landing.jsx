@@ -17,6 +17,8 @@ import { showToast } from '../lib/toast.js'
 import { useAuth } from '../lib/auth.jsx'
 import { ShareIcon, LinkIcon, InstagramIcon, CheckIcon, PlusIcon, MapPinIcon, CalendarIcon } from '../components/Icons.jsx'
 import { loadFeatured } from '../lib/featuredApi.js'
+import { attributedUrl, makeAttribution } from '../lib/shareAttribution.js'
+import { useShareRef } from '../lib/useShareRef.js'
 
 // Featured events (lib/featured.js): ids featured right now. Empty until it loads, or when nothing is featured / the SQL is not applied.
 function useFeaturedIds() {
@@ -116,15 +118,18 @@ function EventSections({ upcoming, past, emptyText }) {
   )
 }
 
+// The page's link is tagged (utm_source / utm_medium / utm_campaign = the page, + the signed-in promoter's ref) so visits from it are counted by channel.
 function ShareButtons({ title, path }) {
-  const url = SITE_ORIGIN + path
+  const ref = useShareRef()
+  const tagged = (ch) => attributedUrl(path, makeAttribution(ch, { slug: path.split('/').filter(Boolean).join('-') }, ref), SITE_ORIGIN)
+  const url = tagged('native')
   return (
     <>
-      <button type="button" onClick={async () => { const r = await shareLink({ title, text: title, url }); if (r === 'shared' || r === 'copied') trackAction('share', { channel: r === 'shared' ? 'native' : 'copy', ref: path }) }} aria-label="Share"
+      <button type="button" onClick={async () => { const r = await shareLink({ title, text: title, url }); if (r === 'shared' || r === 'copied') trackAction('share', { channel: r === 'shared' ? 'native' : 'copy', ref }) }} aria-label="Share"
         className="flex h-11 items-center gap-1.5 rounded-full bg-raised px-4 text-sm font-medium text-foreground active:scale-95 transition-transform" data-testid="landing-share">
         <ShareIcon width="17" height="17" /> Share
       </button>
-      <button type="button" onClick={() => { copyText(url); trackAction('share', { channel: 'copy', ref: path }) }} aria-label="Copy link"
+      <button type="button" onClick={() => { copyText(tagged('copy')); trackAction('share', { channel: 'copy', ref }) }} aria-label="Copy link"
         className="flex h-11 w-11 items-center justify-center rounded-full bg-raised text-foreground active:scale-95 transition-transform" data-testid="landing-copy">
         <LinkIcon width="17" height="17" />
       </button>

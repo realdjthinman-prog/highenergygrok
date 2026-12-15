@@ -4,16 +4,20 @@ import { ShareIcon, DownloadIcon } from './Icons'
 import { canShareStoryFile, downloadStory, makeStoryBlob, shareStoryFile, storyFile, storyStickerLink } from '../lib/storyImage'
 import { copyText } from '../lib/clipboard'
 import { trackAction } from '../lib/trackAction'
+import { useShareRef } from '../lib/useShareRef'
 
 // "Share to Story": shows the 1080x1920 Story picture (flyer, title, date, venue, High Energy brand, short link) and
 // offers it to the phone's share sheet (pick Instagram -> Story) where files can be shared. The picture is made as soon
 // as the sheet opens, so the Share tap can open the share sheet straight away (iOS needs a fresh tap for that).
 // Where file sharing is not available the picture downloads instead, with a one-line hint about the link sticker.
+// Where the phone's share sheet can't take a picture (most desktops), the picture downloads and the link is copied: this says what to do next.
+const DESKTOP_NOTE = 'Story image saved and the event link copied. Open Instagram on your phone, post the image to your Story, then add a link sticker and paste the link.'
 export default function StoryShareSheet({ ev, onClose }) {
   const [state, setState] = useState({ status: 'making', blob: null, url: '', hasFlyer: true })
   const [canShare] = useState(() => canShareStoryFile())
   const [note, setNote] = useState('')
-  const link = storyStickerLink(ev)
+  const ref = useShareRef()
+  const link = storyStickerLink(ev, ref)
 
   useEffect(() => {
     let live = true
@@ -35,13 +39,13 @@ export default function StoryShareSheet({ ev, onClose }) {
     if (state.status !== 'ready') return
     copyLink() // fire-and-forget: the clipboard gets the sticker link while the share sheet opens
     const r = await shareStoryFile(storyFile(state.blob, ev), ev)
-    if (r === 'shared') trackAction('share', { eventId: ev.id, channel: 'story', ref: 'story-sheet' })
-    if (r === 'unsupported' || r === 'failed') { downloadStory(state.blob, ev); setNote('Story image downloaded. In Instagram, add a link sticker and paste the event link (copied).') }
+    if (r === 'shared') trackAction('share', { eventId: ev.id, channel: 'instagram', ref })
+    if (r === 'unsupported' || r === 'failed') { downloadStory(state.blob, ev); trackAction('share', { eventId: ev.id, channel: 'instagram', ref }); setNote(DESKTOP_NOTE) }
   }
   const onDownload = () => {
     if (state.status !== 'ready') return
     downloadStory(state.blob, ev)
-    trackAction('share', { eventId: ev.id, channel: 'story_download', ref: 'story-sheet' })
+    trackAction('share', { eventId: ev.id, channel: 'instagram', ref })
     copyLink()
   }
 
@@ -68,7 +72,9 @@ export default function StoryShareSheet({ ev, onClose }) {
           </button>
         </div>
         <p className="text-center text-[13px] leading-snug text-white/70" data-testid="story-hint">
-          {note || <>Tip: in Instagram, add a link sticker pointing to<br /><span className="break-all font-semibold text-primary">{link.replace(/^https:\/\//, '')}</span></>}
+          {note || (canShare
+            ? <>Tip: in Instagram, add a link sticker pointing to<br /><span className="break-all font-semibold text-primary">{link.replace(/^https:\/\//, '')}</span></>
+            : <>On a computer: save the image, then post it to your Instagram Story from your phone. The event link is copied for the link sticker.<br /><span className="break-all font-semibold text-primary">{link.replace(/^https:\/\//, '').split('?')[0]}</span></>)}
         </p>
         <button type="button" onClick={copyLink} className="touch text-[13px] font-semibold text-white/80 underline" data-testid="story-copy-link">Copy event link</button>
       </div>
