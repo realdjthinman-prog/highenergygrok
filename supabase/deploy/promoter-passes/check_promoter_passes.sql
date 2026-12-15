@@ -1,6 +1,6 @@
 -- Promoter passes: read-only check. Before applying it answers CHECK|f|...; after it must say ok|t|t|t|t|t|t|t|t|0 (the last column counts passes made).
-select case when c.tables = 4 and c.cols = 4 and c.fns = 34 and c.trg = 3 and c.issued and c.anon = 1 and c.rls and c.settings then 'ok' else 'CHECK' end as result,
-       c.tables = 4 as tables_ok, c.cols = 4 as columns_ok, c.fns = 34 as functions_ok, c.trg = 3 as triggers_ok, c.issued as issued_status_allowed,
+select case when c.tables = 4 and c.cols = 4 and c.fns = 35 and c.trg = 3 and c.issued and c.anon = 1 and c.rls and c.settings then 'ok' else 'CHECK' end as result,
+       c.tables = 4 as tables_ok, c.cols = 4 as columns_ok, c.fns = 35 as functions_ok, c.trg = 3 as triggers_ok, c.issued as issued_status_allowed,
        c.anon = 1 as one_anon_function, c.rls as rls_on, c.settings as settings_row, c.pass_rows
   from (select
     (select count(*) from pg_class where relnamespace = 'public'::regnamespace and relname in ('ticket_pass_settings', 'ticket_passes', 'ticket_pass_links', 'ticket_pass_events'))::int as tables,

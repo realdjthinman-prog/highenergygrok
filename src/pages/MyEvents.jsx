@@ -25,6 +25,7 @@ import FeaturePanel, { canFeature } from '../components/FeaturePanel'
 import { cancelFeature } from '../lib/featuredApi'
 import MyPackages from '../components/tix/PackageParts'
 import { packageTiers } from '../lib/partyPackage'
+import { usePassAccess } from '../components/tix/PassParts'
 
 // Content flags: strikes / paused posting, as one small badge next to the title (tap = what it means).
 function StandingBadge() {
@@ -58,6 +59,7 @@ const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Po
 
 function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress = null }) {
   const { user } = useAuth()
+  const canPasses = usePassAccess()   // promoter passes: shown when the account may make them (admins, or owners once switched on)
   const press = useRef(0)
   const [editing, setEditing] = useState(false)
   // admins: the admin badges (incl. "No owner"); owners: only their own Hidden / Archived badges
@@ -106,6 +108,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress
         {state !== 'removed' && ev.flyer_url && <button type="button" onClick={() => toggle('reread')} aria-expanded={panel === 'reread'} className="touch rounded-control bg-raised px-3 text-sm">Re-read flyer</button>}
         {state === 'live' && canFeature(ev) && <button type="button" onClick={() => toggle('feature')} aria-expanded={panel === 'feature'} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="feature-open"><span className="text-primary" aria-hidden="true">★</span> Feature this event</button>}
         {state !== 'removed' && packageTiers(rawTiers(ev.ticket_pricing_tiers)).length > 0 && <Link to={`/me/events/${encodeURIComponent(ev.id)}/packages`} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="packages-open">Birthday packages</Link>}
+        {state !== 'removed' && canPasses && rawTiers(ev.ticket_pricing_tiers).length > 0 && <Link to={`/me/events/${encodeURIComponent(ev.id)}/passes`} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="passes-open">Passes</Link>}
         {state !== 'removed' && <button type="button" onClick={() => toggle('lineup')} aria-expanded={panel === 'lineup'} className="touch rounded-control bg-raised px-3 text-sm">Lineup</button>}
         {admin && <VisibilityControls ev={ev} onChange={onChange} />}
         {admin && <button type="button" onClick={() => toggle('owner')} aria-expanded={panel === 'owner'} className="touch rounded-control bg-raised px-3 text-sm">Owner</button>}

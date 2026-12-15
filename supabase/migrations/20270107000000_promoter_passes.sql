@@ -690,6 +690,14 @@ language sql stable security definer set search_path = public, pg_temp as $$
            where e.pass_id = p_pass and e.kind = 'claimed' and e.created_at > now() - interval '14 days' group by 1) q
 $$;
 
+-- The links a maker can still share: the many-use or batch link, and each person's own open link ("Pass 1", "Pass 2" ...).
+create or replace function public.he_pass_links(p_pass uuid) returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(jsonb_build_object('token', q.token, 'kind', q.kind, 'status', q.status, 'no', q.no, 'claimed_name', q.claimed_name) order by q.no), '[]'::jsonb)
+    from (select l.token, l.kind, l.status, l.claimed_name, row_number() over (order by l.created_at, l.id) as no from public.ticket_pass_links l
+           where l.pass_id = p_pass and (l.kind <> 'seat' or l.from_user = (select created_by from public.ticket_passes where id = p_pass))) q
+$$;
+
 create or replace function public.tkt_pass_report(p_event_id uuid, p_user_id uuid, p_manager boolean) returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare st public.ticket_pass_settings; res jsonb;
@@ -710,7 +718,8 @@ begin
                     case when s.holder_id is not null then public.tkt_short_name(s.holder_name) end as nm, s.entry_state = 'in' as entered
                from public.ticket_seats s where s.pass_id = p.id) q) end,
         'claims', case when p.kind = 'link' then public.he_pass_claims(p.id, true) else null end,
-        'by_day', case when p.kind = 'link' then public.he_pass_by_day(p.id) else null end) order by p.created_at desc), '[]'::jsonb))
+        'by_day', case when p.kind = 'link' then public.he_pass_by_day(p.id) else null end,
+        'links', case when p_manager or p.created_by = p_user_id then public.he_pass_links(p.id) else null end) order by p.created_at desc), '[]'::jsonb))
     into res from public.ticket_passes p where p.event_id = p_event_id and (p_manager or p.created_by = p_user_id or p.partner_id = p_user_id);
   return res || jsonb_build_object('role', case when p_manager then 'manager' else 'promoter' end);
 end $$;
@@ -725,6 +734,7 @@ begin
   if not owner and p.partner_id is distinct from p_user_id then raise exception 'forbidden: This is not your link'; end if;
   return jsonb_build_object('role', case when owner then 'owner' else 'partner' end, 'pass', public.he_pass_json(p, owner), 'counts', public.he_pass_counts(p.id),
     'event', public.tkt_event_ref(p.event_id), 'claims', public.he_pass_claims(p.id, owner), 'by_day', public.he_pass_by_day(p.id),
+    'links', case when owner then public.he_pass_links(p.id) end,
     'units', case when p.kind = 'link' then null else (select coalesce(jsonb_agg(jsonb_build_object('no', q.no, 'state', q.state, 'name', q.nm, 'entered', q.entered) order by q.no), '[]'::jsonb) from (
        select row_number() over (order by s.created_at, s.seat_no) as no,
               case when s.holder_id is not null then case when s.status = 'pending' then 'paying' else 'claimed' end when s.status = 'void' then 'void'

@@ -21,6 +21,7 @@ import { loadLandingData } from './src/lib/seoData.js'
 import { buildEntities, findEntity, genrePages, personKey, venueKey } from './src/lib/landing.js'
 import { genreBySlug, genresOf } from './src/lib/genres.js'
 import { packagePreview, invitePreview } from './src/lib/packagePreview.js'
+import { passPreview } from './src/lib/passPreview.js'
 import { entityPageHtml, genrePageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
 
 // Every page path except API routes, built assets and files (anything with a dot: /sitemap.xml, /robots.txt, images).
@@ -344,6 +345,26 @@ export async function invitePage(token, origin, fetchImpl = fetch) {
   const page = renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override })
   return html(page, 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
+// A promoter pass link (/p/<name>) shared into a chat: pass_link_preview(slug) (anon; only an OPEN named link) + the event row for its flyer. A name that is
+// not a pass (a promoter's landing page, or a link that closed) returns null and the normal /p/<slug> handling runs. -> a Response, or null
+export async function passPage(slug, origin, fetchImpl = fetch) {
+  const info = await rpcJson('pass_link_preview', { p_slug: slug }, fetchImpl)
+  if (!info?.event_id || !ID.test(info.event_id)) return null
+  const ev = await fetchEvent(info.event_id, fetchImpl)
+  const over = ev ? passPreview(info, ev, slug) : null
+  if (!over) return null
+  return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+}
+async function rpcJson(fn, args, fetchImpl = fetch) {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 2500)
+  try {
+    const res = await fetchImpl(SUPABASE_URL + '/rest/v1/rpc/' + fn, { method: 'POST', signal: ctl.signal, headers: anonHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(args) })
+    if (!res.ok) return null
+    const j = await res.json()
+    return j && typeof j === 'object' && !Array.isArray(j) ? j : null
+  } catch { return null } finally { clearTimeout(timer) }
+}
 async function rpcPreview(token, fetchImpl = fetch) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), 2500)
@@ -365,6 +386,12 @@ export default async function middleware(request) {
   const inv = path.match(/^\/claim\/([A-Za-z0-9_-]{16,80})\/?$/)
   if (inv && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
     const page = await invitePage(inv[1], url.origin)
+    if (page) return page
+  }
+  // a promoter pass link (/p/<name>) shared into a chat: a card with the deal and the flyer. Not a pass (or not open any more): the promoter landing page below.
+  const pl = path.match(/^\/p\/([A-Za-z0-9-]{2,32})\/?$/)
+  if (pl && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
+    const page = await passPage(pl[1], url.origin)
     if (page) return page
   }
   if (isAppRoute(path)) return passThrough(url)

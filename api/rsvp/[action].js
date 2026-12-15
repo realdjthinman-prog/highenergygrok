@@ -35,6 +35,7 @@ import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } fro
 import { makeTicketActions } from '../_lib/ticketActions.js'
 import { makeFeaturedActions } from '../_lib/featuredActions.js'
 import { makePartyActions } from '../_lib/partyPackages.js'
+import { makePassActions } from '../_lib/passActions.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[0-9a-f]{32}$/
@@ -45,7 +46,9 @@ const STATUS_FOR = { unauthorized: 401, validation: 400, not_found: 404, conflic
   sold_out: 409, over_limit: 409, over_cap: 409, slug_taken: 409, has_payments: 409, not_paid: 409, not_stripe: 409, not_cancelable: 409,
   void: 409, already_used: 409,
   // per-tier quantity (11_tier_quantity.sql)
-  tier_sold_out: 409 }
+  tier_sold_out: 409,
+  // promoter passes (20270107000000_promoter_passes.sql)
+  gone: 410, not_ready: 503 }
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code } }
@@ -173,6 +176,7 @@ const tix = makeTicketActions({ ApiError, needSvc, needStripe, paymentsOn, strip
 const { maybe, isDbMissing, applyCompleted, seatIdsOf, piOf, access } = tix._internal
 const feat = makeFeaturedActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, readJson })
 const party = makePartyActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, readJson }, tix)
+const pass = makePassActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson }, tix)
 const UUIDS = (v) => Array.isArray(v) && v.length >= 1 && v.length <= 10 && v.every((x) => UUID.test(String(x)))
 
 const actions = {
@@ -322,6 +326,7 @@ const actions = {
       out = await svc('tkt_stripe_apply', { p_stripe_event: event.id, p_type: event.type, p_session_id: o.id || null })
       if (out?.status === 'no_seats') out = await applySession(svc, o, event.type, event.id)
     } else if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.expired') out = await applySession(svc, o, event.type, event.id)
+    else if (event.type === 'payment_intent.succeeded' && o.metadata?.kind === 'pass') out = await pass.applyIntent(ctx, svc, o, event.id)       // a promoter pass paid with a wallet / card on our page
     else if (event.type === 'charge.refunded') {
       // a refund made here or in the Stripe dashboard: onto the seats paid by that payment (cumulative amount); not ours -> the old path
       out = await svc('tkt_refund_apply', { p_stripe_event: event.id, p_refunds: null, p_payment_intent: piOf(o),
@@ -418,6 +423,8 @@ Object.assign(actions, feat.actions)
 // Party packages (api/_lib/partyPackages.js): the party-* actions, and transfer / claim wrapped so a package entry's invite lasts until the night
 Object.assign(actions, party.actions)
 for (const [name, wrap] of Object.entries(party.wrappers)) actions[name] = wrap(actions[name])
+// Promoter passes (api/_lib/passActions.js): the pass-* actions
+Object.assign(actions, pass.actions)
 
 Object.assign(actions, {
   async checkin(req, ctx) {

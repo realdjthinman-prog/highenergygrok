@@ -119,12 +119,30 @@ export const partyCancel = (id) => call('party-stage', { method: 'POST', body: {
 export const partyDecide = (id, approve, note) => call('party-decide', { method: 'POST', body: { id, approve: approve === true, ...(note ? { note } : {}) } })
 export const partyLabel = (id, seatNo, label) => call('party-label', { method: 'POST', body: { id, seat_no: seatNo, label } })
 
+// ── promoter passes (api/_lib/passActions.js, supabase/deploy/promoter-passes) ──
+export const getPassSettings = () => call('pass-settings')
+export const setPassSettings = (b) => call('pass-settings', { method: 'POST', body: b })
+// b: { eventId, kind: 'link' | 'bundle' | 'person', label, tierId, dueCents, qty, hold, slug, expiresAt, name, email } -> { pass, links[{ key, url, kind, token }], event, giveaway }
+export const passCreate = ({ eventId, tierId, dueCents, expiresAt, ...b }) => call('pass-create', { method: 'POST', body: { event_id: eventId, tier_id: tierId || undefined, due_cents: dueCents, expires_at: expiresAt || undefined, ...b } })
+export const getEventPasses = (eventId) => call('pass-event', { query: { event_id: eventId } })
+export const getPassStats = (id) => call('pass-stats', { query: { id } })
+export const passManage = (id, op, seatId) => call('pass-manage', { method: 'POST', body: { id, op, ...(seatId ? { seat_id: seatId } : {}) } })
+export const passPartner = (key) => call('pass-partner', { method: 'POST', body: { key } })
+export const getPassLink = (key) => call('pass-link', { query: { key } })
+export const passClaim = ({ key, name, email }) => call('pass-claim', { method: 'POST', body: { key, name, email } })
+export const passPay = ({ seatId, key }) => call('pass-pay', { method: 'POST', body: { seat_id: seatId, key } })
+export const passConfirm = ({ seatId, paymentIntent }) => call('pass-confirm', { method: 'POST', body: { seat_id: seatId, payment_intent: paymentIntent } })
+export const getMyPasses = () => call('pass-mine')
+export const passSend = (seatId) => call('pass-send', { method: 'POST', body: { seat_id: seatId } })
+export const passTakeback = (seatId) => call('pass-takeback', { method: 'POST', body: { seat_id: seatId } })
+export const passKeep = ({ seatId, name, email }) => call('pass-keep', { method: 'POST', body: { seat_id: seatId, name, email } })
+
 // Error -> the guest's words. The API's own message is plain text already; these cover the codes the screens branch on.
 const TEXT = {
   network: 'No connection. Try again.', not_ready: 'Not switched on yet', over_limit: 'You already booked this package', payments_off: 'Birthday packages are not open for payment yet', gone: 'That photo was deleted', engine_pending: 'Tickets are being upgraded. Try again soon.', unpaid: 'Pay first to send',
   already_sent: 'Already sent once · can’t be sent again', already_paid: 'Already paid · ask the host for a refund', not_cancelable: 'This ticket can’t be cancelled', already_entered: 'Used for entry · can’t be sent', event_ended: 'Event ended',
   already_claimed: 'Already claimed', own_ticket: 'This is already your ticket', expired: 'This link expired', revoked: 'The sender took this ticket back',
-  sold_out: 'Sold out', tier_sold_out: 'That ticket just sold out. Pick another.', not_ready: 'Party requests aren’t on yet. Try again soon.', closed: 'This link is closed', over_limit: 'That’s more than the limit for one payer', over_cap: 'That’s over the $500 limit per payer',
+  sold_out: 'Sold out', over_cap: 'That is over the giveaway limit for this event', not_paid: 'The payment did not go through. Try again', revoked: 'The sender took this pass back', tier_sold_out: 'That ticket just sold out. Pick another.', not_ready: 'Party requests aren’t on yet. Try again soon.', closed: 'This link is closed', over_limit: 'That’s more than the limit for one payer', over_cap: 'That’s over the $500 limit per payer',
   payments_off: 'Card payments aren’t on yet', reserve_off: 'Reserve isn’t on for this event', full: 'Not enough spots left', rate_limited: 'Too many tries. Wait a minute.',
 }
 export const ticketErrorText = (e) => {

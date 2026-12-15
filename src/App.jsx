@@ -40,6 +40,12 @@ import { PayLinkList, PayLinkNew, PayLinkDetail } from './pages/tix/PayLinks'
 import PartyRequests from './pages/tix/PartyRequests'
 import PackagePage from './pages/tix/PackagePage'
 import EventPackages from './pages/tix/EventPackages'
+import PassLink from './pages/passes/PassLink'
+import PassNew from './pages/passes/PassNew'
+import EventPasses from './pages/passes/EventPasses'
+import PassStats, { PassPartner } from './pages/passes/PassStats'
+import MyPasses from './pages/passes/MyPasses'
+import PassAdmin from './pages/passes/PassAdmin'
 const AdminShare = lazy(() => import('./pages/AdminShare'))
 const AdminAnalytics = lazy(() => import('./pages/AdminAnalytics'))
 
@@ -66,7 +72,9 @@ function ShareRedirect() {
 // Old-site event address /events/<slug> (the server redirects it; this covers an installed app that answers offline-first).
 function LandingKind() {
   const { kindSeg } = useParams()
-  return ['dj', 'venue', 'p'].includes(kindSeg) ? <Landing /> : <Navigate to="/" replace />
+  // /p/<name> is a promoter's landing page AND a pass link's address: PassLink asks the API first and shows the promoter page when the name is not a pass
+  if (kindSeg === 'p') return <PassLink fallback={<Landing />} />
+  return ['dj', 'venue'].includes(kindSeg) ? <Landing /> : <Navigate to="/" replace />
 }
 
 function LegacyEventRedirect() {
@@ -118,6 +126,13 @@ export default function App() {
         {/* birthday packages: the host's page (QR, invites, flyer approval, digital flyer) and the promoter's list for one event */}
         <Route path="/me/packages/:id" element={<RequireAuth title="Sign in" blurb=""><PackagePage /></RequireAuth>} />
         <Route path="/me/events/:id/packages" element={<RequireAuth title="Sign in" blurb=""><EventPackages /></RequireAuth>} />
+        {/* promoter passes: /p/<name> is the public link page; the rest need sign-in (the API decides who sees what) */}
+        <Route path="/pass-stats" element={<PassPartner />} />
+        <Route path="/me/events/:id/passes" element={<RequireAuth title="Sign in" blurb=""><EventPasses /></RequireAuth>} />
+        <Route path="/me/events/:id/passes/new" element={<RequireAuth title="Sign in" blurb=""><PassNew /></RequireAuth>} />
+        <Route path="/me/passes" element={<RequireAuth title="Sign in" blurb=""><MyPasses /></RequireAuth>} />
+        <Route path="/me/passes/stats/:id" element={<RequireAuth title="Sign in" blurb=""><PassStats /></RequireAuth>} />
+        <Route path="/admin/passes" element={<RequireAuth title="Sign in" blurb=""><PassAdmin /></RequireAuth>} />
         <Route path="/pay/:slug" element={<PayPage />} />
         <Route path="/door/:id" element={<RequireAuth title="Sign in" blurb=""><Door /></RequireAuth>} />
         <Route path="/door/link/:linkId" element={<RequireAuth title="Sign in" blurb=""><Door /></RequireAuth>} />
