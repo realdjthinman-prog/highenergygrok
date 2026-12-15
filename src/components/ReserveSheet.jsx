@@ -7,6 +7,8 @@ import { useAuth } from '../lib/auth'
 import { accountPrefill, perkText, validateReserve, reserveErrorText, ticketPath, rsvpTiers, tierChip, initialTier, heldFor, payMode, payTotalCents, money } from '../lib/rsvp'
 import { useMyTickets, myTicketsStore } from '../lib/myTicketsStore'
 import { reserve, startCheckout } from '../lib/rsvpApi'
+import { useMarketingOptIn } from '../lib/useMarketingOptIn'
+import MarketingOptIn from './MarketingOptIn'
 import { eventTitle } from '../lib/text'
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { useSheetPresence } from '../lib/sheetPresence'
@@ -38,6 +40,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
   useSheetPresence()   // body data-sheet-open / --sheet-top while this sheet is up (shared signal, src/lib/sheetPresence.js)
   const { user } = useAuth()
   const tickets = useMyTickets(user?.id)
+  const opt = useMarketingOptIn(user, 'rsvp')   // unchecked by default; separate from the booking
   const held = heldFor(tickets.list, ev?.id)
   const tiers = rsvpTiers(ev)
   const [tierKey, setTierKey] = useState(() => initialTier(tiers))
@@ -77,6 +80,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
         const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: (Number(tier.price) || 0) * party, count: party, kind: 'ticket' })   // no-op unless the Pixel is configured
         const out = await startCheckout({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', tier_id: tier.key, ...(attr ? { attr } : {}) })
         try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
+        await Promise.race([opt.record(email.trim(), 'checkout'), new Promise((r) => setTimeout(r, 1500))])   // saved before we leave for Stripe (never longer than 1.5 s)
         window.location.assign(out.url)   // Stripe's hosted page; the spinner stays until the browser leaves
       } catch (err) { setError(reserveErrorText(err.code, err.message)); setBusy(false) }
       return
@@ -85,6 +89,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
       metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, count: party, kind: 'reserve' })   // free reservation: no value; no-op unless the Pixel is configured
       const out = await reserve({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', ...(tier ? { tier_id: tier.key } : {}) })
       try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
+      opt.record(email.trim(), 'rsvp')   // only if the box is ticked; never blocks or fails the reservation
       // the ticket as the server stored it (the tier snapshot); an older server returns no tier fields, then show what was picked
       const snap = out.tier_name != null || out.tier_id != null
         ? { tier_id: out.tier_id, tier_name: out.tier_name, tier_price: out.tier_price, tier_notes: out.tier_notes }
@@ -198,6 +203,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
                 {errors.email && <span className="mt-1 block text-xs text-red-400" role="alert">{errors.email}</span>}
               </label>
             )}
+            <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />
             {error && <p className="mt-3 text-center text-sm text-red-400" role="alert" data-testid="reserve-error">{error}</p>}
             <button type="submit" disabled={busy || (tiers.length > 0 && !tier)} className="ticket-sheet-get !mt-4 !min-h-[3rem] disabled:opacity-60" data-testid="reserve-confirm">
               {busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-[#17120a]/30 border-t-[#17120a]" aria-label={pay ? 'Opening checkout' : 'Confirming'} />

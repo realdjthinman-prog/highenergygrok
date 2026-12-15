@@ -23,6 +23,8 @@
 //   POST /api/rsvp/refund            admin  { token } full refund through Stripe; the webhook (and this answer) mark the ticket refunded
 // Party packages (api/_lib/partyPackages.js): POST party-photo / party-book / party-stage / party-decide / party-label, GET party-mine / party-packages /
 // party-photo-url; transfer and claim are wrapped for package entries. Stripe test mode only unless PARTY_PACKAGES_LIVE=on.
+// E-mail (api/_lib/emailMarketing.js): POST email-consent, GET email-consent-mine, GET|POST email-unsub, GET email-ics, POST email-webhook, GET email-reminders (cron),
+// admin: email-settings / -options / -audience / -preview / -test / -send / -drain / -campaigns. See the header of that file.
 // Featured events (api/_lib/featuredActions.js): GET featured, POST featured-start / featured-cancel, GET featured-mine, GET|POST featured-admin;
 // the webhook hands sessions with metadata.kind = 'featured' to featured_stripe_apply.
 // Owner / admin = a signed-in Supabase user for whom he_can_manage(event) is true (the event's owner, or app_admins). That is
@@ -36,6 +38,7 @@ import { makeTicketActions } from '../_lib/ticketActions.js'
 import { makeFeaturedActions } from '../_lib/featuredActions.js'
 import { makePartyActions } from '../_lib/partyPackages.js'
 import { makePassActions } from '../_lib/passActions.js'
+import { makeEmailActions } from '../_lib/emailMarketing.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[0-9a-f]{32}$/
@@ -48,7 +51,9 @@ const STATUS_FOR = { unauthorized: 401, validation: 400, not_found: 404, conflic
   // per-tier quantity (11_tier_quantity.sql)
   tier_sold_out: 409,
   // promoter passes (20270107000000_promoter_passes.sql)
-  gone: 410, not_ready: 503 }
+  gone: 410, not_ready: 503,
+  // e-mail reminders + marketing (20270108130000_email_marketing.sql)
+  no_address: 409, empty: 409 }
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export class ApiError extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code } }
@@ -177,6 +182,7 @@ const { maybe, isDbMissing, applyCompleted, seatIdsOf, piOf, access } = tix._int
 const feat = makeFeaturedActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, readJson })
 const party = makePartyActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, readJson }, tix)
 const pass = makePassActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson }, tix)
+const mail = makeEmailActions({ ApiError, needSvc, requireAdmin, requireSignedIn, readJson, readRaw })
 const UUIDS = (v) => Array.isArray(v) && v.length >= 1 && v.length <= 10 && v.every((x) => UUID.test(String(x)))
 
 const actions = {
@@ -425,6 +431,8 @@ Object.assign(actions, party.actions)
 for (const [name, wrap] of Object.entries(party.wrappers)) actions[name] = wrap(actions[name])
 // Promoter passes (api/_lib/passActions.js): the pass-* actions
 Object.assign(actions, pass.actions)
+// E-mail reminders, marketing consent, unsubscribe and the admin campaign tool (api/_lib/emailMarketing.js): the email-* actions
+Object.assign(actions, Object.fromEntries(Object.entries(mail).filter(([k]) => k !== '_internal')))
 
 Object.assign(actions, {
   async checkin(req, ctx) {
@@ -479,6 +487,13 @@ export default async function handler(req, res, deps = {}) {
     if (out && typeof out === 'object' && typeof out.__cache === 'string') {
       const { __cache, ...body } = out
       res.statusCode = 200; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', __cache); return res.end(JSON.stringify(body))
+    }
+    // a redirect (the unsubscribe link opened in a browser) or a plain-text file (the .ics download)
+    if (out && typeof out === 'object' && typeof out.__redirect === 'string') { res.statusCode = 302; res.setHeader('location', out.__redirect); res.setHeader('cache-control', 'no-store'); return res.end() }
+    if (out && typeof out === 'object' && out.__text && typeof out.__text.body === 'string') {
+      res.statusCode = 200; res.setHeader('content-type', out.__text.type || 'text/plain; charset=utf-8'); res.setHeader('cache-control', 'public, max-age=300')
+      if (out.__text.name) res.setHeader('content-disposition', `attachment; filename="${String(out.__text.name).replace(/[^A-Za-z0-9._-]/g, '')}"`)
+      return res.end(out.__text.body)
     }
     return sendJson(res, 200, out)
   } catch (e) {

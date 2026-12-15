@@ -7,6 +7,8 @@ import { useSheetPresence } from '../lib/sheetPresence'
 import { CONTACT_EVENT, needsProfile, contactEmailOf, validateContact } from '../lib/phoneAuth'
 import { userPhone, displayPhone } from '../lib/phoneNumber'
 import { CloseIcon } from './Icons'
+import { useMarketingOptIn } from '../lib/useMarketingOptIn'
+import MarketingOptIn from './MarketingOptIn'
 
 const SKIP_KEY = (uid) => 'he_contact_skip_' + uid
 
@@ -45,6 +47,7 @@ function Sheet({ user, saveContact, onDone, onSkip }) {
   const [email, setEmail] = useState(contactEmailOf(user))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const opt = useMarketingOptIn(user, 'signup')   // unchecked by default
   useEffect(() => {
     const id = requestAnimationFrame(() => panelRef.current?.querySelector('input')?.focus())
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); skipRef.current() } }
@@ -58,7 +61,7 @@ function Sheet({ user, saveContact, onDone, onSkip }) {
     const problem = validateContact({ name, email })
     if (problem) return setError(problem)
     setBusy(true); setError('')
-    try { await saveContact({ name, email }); onDone() } catch (err) { setError(err.message); setBusy(false) }
+    try { await saveContact({ name, email }); opt.record(email.trim(), 'signup'); onDone() } catch (err) { setError(err.message); setBusy(false) }
   }
   const field = 'w-full min-h-[48px] rounded-control bg-raised px-3 text-base'
   return createPortal(
@@ -82,6 +85,7 @@ function Sheet({ user, saveContact, onDone, onSkip }) {
             <label className="block text-sm text-gray-300" htmlFor="contact-email">Email for tickets and receipts</label>
             <input id="contact-email" name="email" type="email" autoComplete="email" inputMode="email" required value={email} onChange={e => setEmail(e.target.value)} className={field} placeholder="you@example.com" data-testid="contact-email" />
           </div>
+          <MarketingOptIn opt={opt} tone="sheet" />
           {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
           <button type="submit" disabled={busy} className="w-full min-h-[48px] rounded-control bg-brand font-bold text-brand-fg disabled:opacity-60" data-testid="contact-save">{busy ? 'Saving…' : 'Save'}</button>
           <button type="button" onClick={onSkip} className="w-full text-center text-sm text-gray-400 underline-offset-2 hover:underline">Not now</button>

@@ -22,6 +22,7 @@ import AdminFeatured from './pages/AdminFeatured'
 import MyTickets from './pages/MyTickets'
 import Profile from './pages/Profile'
 import Unsubscribe from './pages/Unsubscribe'
+import EmailUnsubscribe from './pages/EmailUnsubscribe'
 import SignIn from './pages/SignIn'
 import ResetPassword from './pages/ResetPassword'
 import MyEvents from './pages/MyEvents'
@@ -52,6 +53,7 @@ import PassAdmin from './pages/passes/PassAdmin'
 const AdminShare = lazy(() => import('./pages/AdminShare'))
 const ListingKit = lazy(() => import('./pages/ListingKit'))
 const AdminAnalytics = lazy(() => import('./pages/AdminAnalytics'))
+const AdminEmail = lazy(() => import('./pages/AdminEmail'))
 
 // Clean share link /e/<id> -> the swiper, opened on that event. On desktop (lg+) it is the event's own two-column page instead.
 const EventPage = lazy(() => import('./pages/EventPage'))
@@ -157,7 +159,9 @@ export default function App() {
         <Route path="/admin/analytics" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminAnalytics /></Suspense></RequireAuth>} />
         <Route path="/admin/events/:id/listings" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><ListingKit /></Suspense></RequireAuth>} />
         <Route path="/admin/share" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminShare /></Suspense></RequireAuth>} />
+        <Route path="/admin/email" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminEmail /></Suspense></RequireAuth>} />
         <Route path="/unsubscribe" element={<Unsubscribe />} />
+        <Route path="/email/unsubscribe" element={<EmailUnsubscribe />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />
         <Route path="/memorial/:id" element={<MemorialView />} />
         <Route path="/events/:slug" element={<LegacyEventRedirect />} />

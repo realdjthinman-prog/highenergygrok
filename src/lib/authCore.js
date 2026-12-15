@@ -128,14 +128,15 @@ export async function signInWithPassword(client, email, password, captchaToken) 
   if (error) throw new Error(friendlyAuthError(error))
 }
 
-export async function signUpWithPassword(client, email, password, origin, next, captchaToken) {
+// marketing === true: the person ticked "Email me about upcoming High Energy events". It rides in user_metadata until the first session exists (auth.jsx saves it then).
+export async function signUpWithPassword(client, email, password, origin, next, captchaToken, marketing) {
   if (!isEmail(email)) throw new Error('Enter your email address.')
   const problem = passwordProblem(password)
   if (problem) throw new Error(problem)
   const { data, error } = await client.auth.signUp({
     email: trimEmail(email), password,
     // `next`: where to land after confirming the email (e.g. back on the reserve page). /signin reads it and goes on.
-    options: { emailRedirectTo: next ? authRedirectUrl(origin, next) : `${originOf(origin)}/signin`, ...captchaOptions(captchaToken) },
+    options: { emailRedirectTo: next ? authRedirectUrl(origin, next) : `${originOf(origin)}/signin`, ...captchaOptions(captchaToken), ...(marketing === true ? { data: { marketing_opt_in: true, marketing_opt_in_at: new Date().toISOString() } } : {}) },
   })
   if (error) throw new Error(friendlyAuthError(error))
   // Supabase may return a user with no identities when the email is already registered.
