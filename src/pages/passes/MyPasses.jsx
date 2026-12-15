@@ -54,10 +54,10 @@ export default function MyPasses() {
   const load = useCallback(() => getMyPasses().then(setD, () => setErr('error')), [])
   useEffect(() => { load() }, [load])
   if (err) return <Empty title="Could not open My passes">Check your connection and try again.</Empty>
-  if (!d) return <div className="mx-auto max-w-md py-6" aria-busy="true"><div className="skeleton h-72" /></div>
+  if (!d) return <div className="page-compact mx-auto py-6" aria-busy="true"><div className="skeleton h-72" /></div>
   const batches = d.batches || []
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="my-passes">
+    <div className="page-compact mx-auto pb-8" data-testid="my-passes">
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} /><h1 className="flex-1 font-display text-[22px] font-semibold">My passes</h1></div>
       {batches.length === 0 ? <Empty title="No passes to give out">When a promoter hands you a batch of passes, they show up here.</Empty> : batches.map((b) => {
         const c = countUnits(b.units); const ev = b.event || {}

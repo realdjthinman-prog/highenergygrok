@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { pt } from '../../lib/pointerCopy'
 import { shareImg } from '../../lib/socialShareApi'
 import { InstagramIcon, FacebookIcon, CloseIcon, ChevronRightIcon } from '../Icons'
 import { IG_MAX_HASHTAGS, countHashtags, captionLimit, sharePlatformName, itemKey } from '../../lib/socialShare'
@@ -73,7 +74,7 @@ export function OrderStrip({ items, onMove, onRemove, disabled, flag = '' }) {
   const at = Math.min(flagged >= 0 ? flagged : sel, items.length - 1)
   return (
     <section aria-label="Slide order" data-testid="order-strip">
-      <div className="mb-2 flex items-baseline justify-between px-0.5"><h3 className="text-sm font-semibold">{items.length > 1 ? 'Order' : 'Your flyer'}</h3>{items.length > 1 && <span className="text-xs text-gray-400">Tap one to move it</span>}</div>
+      <div className="mb-2 flex items-baseline justify-between px-0.5"><h3 className="text-sm font-semibold">{items.length > 1 ? 'Order' : 'Your flyer'}</h3>{items.length > 1 && <span className="text-xs text-gray-400">{pt('Tap one to move it')}</span>}</div>
       <ul className="scrollbar-hide -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
         {items.map((it, i) => (
           <li key={it.event_id || it.flyer_key} className="shrink-0">

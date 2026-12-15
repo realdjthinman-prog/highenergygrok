@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useFocusTrap } from '../lib/focusTrap'
 import { loadCalendarEvents } from '../lib/events'
 import { todayKey } from '../lib/eventTime'
 import { dayHeadingLabel } from '../lib/timelineTabs'
@@ -35,6 +36,8 @@ export function useHolidayDays(months) {
 function FilterSheet({ kind, label, options, value, onPick, onClose }) {
   const [q, setQ] = useState('')
   const input = useRef(null)
+  const panel = useRef(null)
+  useFocusTrap(panel)
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
@@ -42,8 +45,8 @@ function FilterSheet({ kind, label, options, value, onPick, onClose }) {
   }, [onClose])
   const list = q ? options.filter(o => o.name.toLowerCase().includes(q.toLowerCase())) : options
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55" onClick={onClose} role="dialog" aria-modal="true" aria-label={`Filter by ${label}`}>
-      <div className="cal-sheet w-full max-w-md animate-sheet-in pb-[calc(env(safe-area-inset-bottom)+0.75rem)]" onClick={(e) => e.stopPropagation()} data-testid={`filter-sheet-${kind}`}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 md:items-center md:p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label={`Filter by ${label}`}>
+      <div ref={panel} tabIndex={-1} className="cal-sheet w-full max-w-md animate-sheet-in outline-none pb-[calc(env(safe-area-inset-bottom)+0.75rem)]" onClick={(e) => e.stopPropagation()} data-testid={`filter-sheet-${kind}`}>
         <div className="mx-auto mb-2 mt-2 h-1 w-10 rounded-full bg-white/20" />
         <div className="flex items-center gap-2 px-3">
           <label className="flex min-h-[44px] flex-1 items-center gap-2 rounded-control bg-white/5 px-3 ring-1 ring-white/10">

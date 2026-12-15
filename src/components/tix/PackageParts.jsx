@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { pt } from '../../lib/pointerCopy'
 import { Link } from 'react-router-dom'
 import { GiftIcon, DownloadIcon, ShareIcon, CheckIcon, ClockIcon, ChevronRightIcon, UsersIcon } from '../Icons'
 import { Chip, GoldButton, GhostButton } from './TixUi'
@@ -46,7 +47,7 @@ export function PackageFlyer({ pkg, onChange }) {
       const r = kind === 'dl' ? await downloadBirthdayFlyer(pkg) : await shareBirthdayFlyer(pkg, { origin: window.location.origin })
       if (r === 'failed') setError('Could not ' + (kind === 'dl' ? 'save' : 'share') + ' the flyer. Try again')
       else if (r === 'copied') showToast({ text: 'Link copied', ms: 2500 })
-      else if (r === 'downloaded') showToast({ text: 'Saved to your phone', ms: 2500 })
+      else if (r === 'downloaded') showToast({ text: pt('Saved to your phone'), ms: 2500 })
     } catch { setError('Could not ' + (kind === 'dl' ? 'save' : 'share') + ' the flyer. Try again') }
     setBusy('')
   }

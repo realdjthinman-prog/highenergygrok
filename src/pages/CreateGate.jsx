@@ -30,12 +30,12 @@ function useStanding(userId) {
 export default function CreateGate() {
   const auth = useAuth()
   const loc = useLocation()
-  if (!auth.ready) return <p className="mx-auto max-w-xl p-6 text-sm text-gray-400" role="status">Checking sign-in…</p>
-  if (!auth.user) return <div className="mx-auto max-w-xl"><SignInPanel next={loc.pathname + loc.search} title="Sign in to post events" /></div>
+  if (!auth.ready) return <p className="page-content mx-auto p-6 text-sm text-gray-400" role="status">Checking sign-in…</p>
+  if (!auth.user) return <div className="page-content mx-auto"><SignInPanel next={loc.pathname + loc.search} title="Sign in to post events" /></div>
   // A restricted or banned account sees why instead of the post flow (the database refuses its writes too).
   const blocked = blockedNotice(auth.account)
   if (blocked && !auth.isAdmin) return <BlockedScreen notice={blocked} />
-  if (!auth.accessReady) return <p className="mx-auto max-w-xl p-6 text-sm text-gray-400" role="status">Checking your access…</p>
+  if (!auth.accessReady) return <p className="page-content mx-auto p-6 text-sm text-gray-400" role="status">Checking your access…</p>
   if (auth.accessError) return <GateError code={auth.accessError} onRetry={auth.refreshAccess} />
   // Before the roles migration is live my_access is missing (access null): keep the old rule, admins only.
   const view = auth.access ? gateView({ user: auth.user, access: auth.access }) : (auth.isAdmin ? 'create' : 'request')
@@ -87,7 +87,7 @@ function SuspendedScreen() {
 
 function GateError({ code, onRetry }) {
   return (
-    <div className="mx-auto max-w-xl card p-5 text-sm" role="alert">
+    <div className="page-content mx-auto card p-5 text-sm" role="alert">
       <p className="font-medium text-foreground">{roleErrorText(code)}</p>
       <button type="button" onClick={onRetry} className="mt-4 min-h-[44px] w-full rounded-control bg-raised font-semibold">Try again</button>
     </div>

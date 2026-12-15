@@ -16,11 +16,11 @@ export default function PassAdmin() {
   const [busy, setBusy] = useState(false)
   useEffect(() => { getPassSettings().then((r) => { setS(r); setCap(String(Math.round((r.cap_cents || 0) / 100))) }, () => setErr('error')) }, [])
   if (err) return <Empty title="Could not open this">Check your connection and try again.</Empty>
-  if (!s) return <div className="mx-auto max-w-md py-6" aria-busy="true"><div className="skeleton h-60" /></div>
+  if (!s) return <div className="page-compact mx-auto py-6" aria-busy="true"><div className="skeleton h-60" /></div>
   const save = async (patch) => { setBusy(true); try { const r = await setPassSettings(patch); setS((x) => ({ ...x, ...r })); showToast({ text: 'Saved', ms: 1800 }) } catch (e) { showToast({ text: e.status === 403 ? 'Admins only' : ticketErrorText(e) }) } setBusy(false) }
   const capCents = Math.round(Number(cap) * 100)
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="pass-admin">
+    <div className="page-compact mx-auto pb-8" data-testid="pass-admin">
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} /><h1 className="flex-1 font-display text-[22px] font-semibold">Promoter passes</h1></div>
       <p className="mb-1.5 px-1 text-[13px] font-semibold text-white/70">Who can make passes</p>
       <div className="space-y-2" role="radiogroup">{MODES.map(([v, t, d]) => <button key={v} type="button" role="radio" aria-checked={s.mode === v} disabled={busy} onClick={() => save({ mode: v })} data-testid={'mode-' + v} className={'block w-full rounded-2xl p-3 text-left ring-1 ' + (s.mode === v ? 'bg-brand/10 ring-brand/60' : 'bg-white/[0.04] ring-white/10')}><span className="block text-[15px] font-semibold">{t}</span><span className="block text-[12.5px] text-white/55">{d}</span></button>)}</div>

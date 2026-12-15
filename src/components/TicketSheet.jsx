@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useFocusTrap } from '../lib/focusTrap'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useSheetPresence } from '../lib/sheetPresence'
@@ -22,6 +23,7 @@ export function tierRowParts(t) {
 export default function TicketSheet({ tiers, link, rsvpPath = '', onReserve = null, onClose, returnFocusRef, codeChip = '', onGet = null }) {
   useSheetPresence()   // body data-sheet-open / --sheet-top while this sheet is up (shared signal, src/lib/sheetPresence.js)
   const panelRef = useRef(null)
+  useFocusTrap(panelRef)
   const [picked, setPicked] = useState(null)
 
   useEffect(() => {

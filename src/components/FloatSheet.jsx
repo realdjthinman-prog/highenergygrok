@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useFocusTrap } from '../lib/focusTrap'
 import { createPortal } from 'react-dom'
 import { useSheetPresence } from '../lib/sheetPresence'
 import { CloseIcon } from './Icons'
@@ -27,6 +28,7 @@ export function useExit(onClosed, ms = EXIT_MS) {
 // Mounted in a portal on <body>, so nothing in the carousel re-renders or restyles when it opens.
 export default function FloatSheet({ label, onClose, children, testid = 'float-sheet', dimTestid, returnFocusRef, scroll = true }) {
   const panelRef = useRef(null)
+  useFocusTrap(panelRef)
   const [closing, close] = useExit(onClose)
   useSheetPresence()
   useEffect(() => {

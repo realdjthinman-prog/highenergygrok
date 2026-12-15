@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { pt } from '../../lib/pointerCopy'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { cancelSeats, getMine, ticketErrorText } from '../../lib/ticketApi'
@@ -134,7 +135,7 @@ function NextUp({ seat, onShare, onCancel }) {
             <button type="button" onClick={(e) => { e.stopPropagation(); setFull(true) }} className="pointer-events-auto relative mt-3 flex w-full flex-col items-center rounded-2xl bg-white px-3 pb-3 pt-3" aria-label="Show QR full screen" data-testid="my-seats-next-qr">
               <LiveQr seat={seat} inside={v.inside} size="h-[164px] w-[164px]" />
             </button>
-            <p className="mt-4 flex items-center justify-center gap-1.5 text-[12px] text-white/50"><QrIcon width="14" height="14" />Tap the QR for full screen</p>
+            <p className="mt-4 flex items-center justify-center gap-1.5 text-[12px] text-white/50"><QrIcon width="14" height="14" />{pt("Tap the QR for full screen")}</p>
           </>
         ) : (
           <p className="mt-3 flex h-12 items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[14px] font-semibold text-white/75 ring-1 ring-white/10" data-testid="my-seats-next-noqr"><TicketIcon width="18" height="18" />Open ticket</p>

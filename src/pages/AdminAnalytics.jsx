@@ -49,7 +49,7 @@ export default function AdminAnalytics() {
   }, [days, admin])
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
-  if (!admin) return <div className="mx-auto max-w-xl card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
+  if (!admin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
   return <AnalyticsView days={days} onDays={setDays} rows={rows} error={error} today={today} topAction={topAction} onTopAction={setTopAction} top={top} topError={topError} salesRows={salesRows} salesTop={salesTop} />
 }
 
@@ -61,7 +61,7 @@ export function AnalyticsView({ days, onDays, rows, error, today, topAction, onT
   const data = useMemo(() => (rows ? buildAnalytics(rows, days, today) : null), [rows, days, today])
   const [series, setSeries] = useState('all')
   return (
-    <div className="mx-auto max-w-xl space-y-4 pb-8" data-testid="admin-analytics">
+    <div className="page-content mx-auto space-y-4 pb-8" data-testid="admin-analytics">
       <div>
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
         <h1 className="mt-1 flex items-center gap-2 text-2xl font-semibold tracking-tight"><BarsIcon className="text-primary" /> Analytics</h1>

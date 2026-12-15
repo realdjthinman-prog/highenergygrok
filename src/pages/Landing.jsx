@@ -100,7 +100,7 @@ function EventSections({ upcoming, past, emptyText }) {
           {upcoming.length > 0 && <span className="text-sm font-normal text-muted-foreground">{upcoming.length}</span>}
         </h2>
         {upcoming.length
-          ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{upcoming.map(ev => <FlyerTile key={ev.id} ev={ev} featured={featured.has(ev.id)} />)}</div>
+          ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{upcoming.map(ev => <FlyerTile key={ev.id} ev={ev} featured={featured.has(ev.id)} />)}</div>
           : <p className="rounded-card border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">{emptyText}</p>}
       </section>
       {past.length > 0 && (
@@ -149,7 +149,7 @@ function GenreChips({ events, active }) {
 
 function Skeleton() {
   return (
-    <div className="mx-auto max-w-xl px-4 pb-16 pt-6" aria-busy="true">
+    <div className="page-content mx-auto px-4 pb-16 pt-6" aria-busy="true">
       <div className="flex items-center gap-4"><div className="skeleton h-20 w-20 !rounded-full" /><div className="flex-1 space-y-2"><div className="skeleton h-6 w-2/3" /><div className="skeleton h-4 w-1/3" /></div></div>
       <div className="mt-8 grid grid-cols-2 gap-3">{[0, 1, 2, 3].map(i => <div key={i} className="skeleton aspect-[4/5]" />)}</div>
     </div>
@@ -158,7 +158,7 @@ function Skeleton() {
 
 function NotFound({ error }) {
   return (
-    <div className="mx-auto max-w-xl px-4 py-16 text-center">
+    <div className="page-content mx-auto px-4 py-16 text-center">
       <h1 className="font-display text-2xl font-semibold">{error ? 'Could not load this page' : 'Page not found'}</h1>
       <p className="mt-2 text-sm text-muted-foreground">{error ? 'Check your connection and try again.' : 'This page does not exist (yet).'}</p>
       <Link to="/" className="mt-6 inline-flex h-11 items-center rounded-full bg-brand px-5 font-medium text-brand-fg">See all events</Link>
@@ -192,7 +192,7 @@ export function EntityPage() {
   const sub = [e.label, e.city].filter(Boolean).join(' · ')
 
   return (
-    <div className="mx-auto max-w-xl animate-page-in px-4 pb-20 pt-6" data-testid="landing-entity">
+    <div className="page-content mx-auto animate-page-in px-4 pb-20 pt-6" data-testid="landing-entity">
       <header className="flex flex-col items-center text-center">
         <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-brand to-amber-700 text-3xl font-display font-bold text-brand-fg shadow-[0_8px_30px_hsl(var(--brand)/0.3)] ring-2 ring-brand/40">
           {photo ? <img src={photo} alt={e.name} className="h-full w-full object-cover" /> : initials(e.name)}
@@ -237,7 +237,7 @@ export function GenrePage() {
   if (!g || !data) return <NotFound error={error} />
   const { upcoming, past } = splitByTime(genreEvents(data.events, g.slug))
   return (
-    <div className="mx-auto max-w-xl animate-page-in px-4 pb-20 pt-6" data-testid="landing-genre">
+    <div className="page-content mx-auto animate-page-in px-4 pb-20 pt-6" data-testid="landing-genre">
       <h1 className="font-display text-[28px] font-bold leading-tight">{g.name} in Detroit</h1>
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{g.intro}</p>
       <div className="mt-4 flex gap-2"><ShareButtons title={`${g.name} events in Detroit`} path={genrePath(g.slug)} /></div>
@@ -254,7 +254,7 @@ export function WeekendPage() {
   if (!data) return <NotFound error={error} />
   const list = weekendEvents(data.events)
   return (
-    <div className="mx-auto max-w-xl animate-page-in px-4 pb-20 pt-6" data-testid="landing-weekend">
+    <div className="page-content mx-auto animate-page-in px-4 pb-20 pt-6" data-testid="landing-weekend">
       <h1 className="font-display text-[28px] font-bold leading-tight">This weekend in Detroit</h1>
       <p className="mt-2 text-sm text-muted-foreground">Afrobeats, dancehall, soca, reggae and amapiano parties happening Friday to Sunday.</p>
       <div className="mt-4 flex gap-2"><ShareButtons title="This weekend: Caribbean & African events in Detroit" path={THIS_WEEKEND_PATH} /></div>

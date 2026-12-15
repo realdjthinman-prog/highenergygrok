@@ -1,4 +1,5 @@
 import WhatsAppRow from './WhatsAppShare'
+import { pt } from '../../lib/pointerCopy'
 import { importErrorText } from '../../lib/socialImport'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -96,7 +97,7 @@ function AccountsStep({ conns, picked, setPicked, canCreate, reload, items, onAd
         <div className="space-y-3.5 rounded-card border border-white/10 bg-black/25 p-4" data-testid="share-no-accounts">
           <div>
             <p className="font-medium text-gray-100">Connect where you want to post</p>
-            <p className="mt-1.5 text-sm text-gray-300">Connect the Facebook Page you manage and its Instagram account. We only post when you tap Post, and only what you picked here.</p>
+            <p className="mt-1.5 text-sm text-gray-300">Connect the Facebook Page you manage and its Instagram account. {pt("We only post when you tap Post, and only what you picked here.")}</p>
           </div>
           <div className="flex gap-2.5 rounded-control border border-primary/30 bg-primary/10 p-3 text-[13px] leading-snug text-gray-200"><InstagramIcon width="18" height="18" className="mt-0.5 shrink-0 text-primary" /><p><span className="font-semibold text-primary">Business or creator accounts only.</span> Personal Instagram accounts can’t connect.</p></div>
           {canCreate ? <div><ShareConnectButton reconnect={false} label="Connect Facebook & Instagram" onError={setErr} onDone={reload} /></div> : null}
@@ -208,7 +209,7 @@ function PostingStep({ accounts, count, slow }) {
       <div className="flex flex-col items-center py-2 text-center">
         <span className="flex h-14 w-14 items-center justify-center rounded-full border border-primary/40 bg-primary/10 text-primary"><Spinner className="!h-6 !w-6" /></span>
         <h3 className="mt-3 font-display text-lg font-bold">Posting…</h3>
-        <p className="mt-1 max-w-xs text-sm text-gray-300">This can take up to a minute. Keep this open. We never post twice if you tap again.</p>
+        <p className="mt-1 max-w-xs text-sm text-gray-300">{pt("This can take up to a minute. Keep this open. We never post twice if you tap again.")}</p>
       </div>
       <ul className="overflow-hidden rounded-card border border-white/10 bg-black/25">
         {accounts.map(a => { const Icon = PLATFORM_ICON[platformKey(a.platform)]; return (

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { listEventIdeas, updateEventIdea, eventIdeaOptions, seedIdea, generateIdeaBatch, createIdeaPerson, createIdeaVenue, generateIdeaFlyer, publishIdeaDraft, pitchIdeaConcepts, ideaPeopleMedia } from '../lib/eventIdeasApi'
@@ -48,10 +49,10 @@ export default function AdminIdeas() {
   }
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
-  if (!auth.isAdmin) return <div className="mx-auto max-w-xl card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
+  if (!auth.isAdmin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
 
   return (
-    <div className="mx-auto max-w-xl space-y-4" data-testid="admin-ideas">
+    <div className="page-content mx-auto space-y-4" data-testid="admin-ideas">
       <div>
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">Event ideas</h1>
@@ -73,7 +74,7 @@ export default function AdminIdeas() {
       {batch.note && <p className="text-sm text-gray-400" role="status">{batch.note}</p>}
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
       {rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
-        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'new' ? 'No new ideas. Tap New idea or Generate 3.' : tab === 'saved' ? 'Nothing saved yet.' : tab === 'published' ? 'No drafted events yet. Generate a flyer on an idea, then Publish as draft.' : 'Nothing dismissed.'}</div>
+        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'new' ? pt('No new ideas. Tap New idea or Generate 3.') : tab === 'saved' ? 'Nothing saved yet.' : tab === 'published' ? 'No drafted events yet. Generate a flyer on an idea, then Publish as draft.' : 'Nothing dismissed.'}</div>
         : <ul className="space-y-3">{rows.map(r => <IdeaCard key={r.id} idea={r} onChanged={load} options={options} needOptions={needOptions} addOption={addOption} startEditing={r.id === openId} />)}</ul>}
     </div>
   )
@@ -286,7 +287,7 @@ function IdeaFlyer({ idea, options, needOptions = () => {}, addOption = () => {}
           ))}
         </div>
       )}
-      {history.length > 1 && !busy && <p className="text-[11px] text-gray-500">Tap an earlier version to view it. Publish as draft uses the one you are viewing.</p>}
+      {history.length > 1 && !busy && <p className="text-[11px] text-gray-500">{pt("Tap an earlier version to view it. Publish as draft uses the one you are viewing.")}</p>}
       {current && !busy && cur?.local && cur.saved === false && (
         <p className="text-[11px] text-gray-500" data-testid="idea-flyer-unsaved">Kept for this visit only (the database step that saves flyers on ideas is not on yet). Open it to download.</p>
       )}

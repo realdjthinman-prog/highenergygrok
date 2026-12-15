@@ -641,3 +641,60 @@
     mask-image: linear-gradient(to bottom, #000 0%, #000 52%, transparent 100%);
   }
 }
+
+/* ============================================================================================================================
+   Desktop (PR A of the desktop pass). Everything below is gated on a min-width or on (hover: hover), so phones (390px) are untouched.
+   ============================================================================================================================ */
+
+/* The event carousel (Embla) measures each slide with offsetLeft, which is taken from the nearest POSITIONED ancestor. The viewport is
+   centred by mx-auto, so without this the centring margin ((width - 544) / 2) was added to every slide position and the active card
+   landed 112-176px off at 768 / 1280 / 1920. Positioned viewport = measured from its own left edge. At 390px the viewport starts at x=0, so nothing moves. */
+.embla-viewport { position: relative; }
+
+/* Page widths. phones: unchanged (the old max-w-xl / max-w-md); desktop: the column grows with the screen. Used by the page wrappers in
+   src/pages (tokens, not 60 literals). AppShell's <main> allows up to max-w-6xl at lg. */
+@layer components {
+  .page-compact { max-width: 28rem; }
+  .page-content { max-width: 36rem; }
+  .page-wide { max-width: 36rem; }
+}
+@media (min-width: 1024px) {
+  .page-compact { max-width: 40rem; }
+  .page-content { max-width: 48rem; }
+  .page-wide { max-width: 60rem; }
+}
+@media (min-width: 1280px) {
+  .page-compact { max-width: 48rem; }
+  .page-content { max-width: 56rem; }
+  .page-wide { max-width: 68rem; }
+}
+
+/* The bottom sheets become centred dialogs from 768px up: a dialog over the page, not a card docked to the bottom edge of a big screen.
+   (.float-sheet: share, more, QR, tiers...; .badge-sheet: ticket tiers, reserve, sign-in, badges, guests.) The drag handle is dropped. */
+@media (min-width: 768px) {
+  .float-sheet, .badge-sheet {
+    top: 0; bottom: 0; left: 10px; right: 10px;
+    height: fit-content;
+    max-height: min(86dvh, 44rem);
+    margin: auto;
+    border-radius: 1.5rem;
+    border-bottom: 1px solid rgb(232 186 48 / 0.42);
+    transform-origin: 50% 50%;
+  }
+  .float-sheet .h-1.w-10, .badge-sheet .h-1.w-10 { display: none; }
+  .cal-sheet { border-radius: 1.25rem; border-bottom: 1px solid rgb(232 186 48 / 0.42); }
+}
+
+/* Mouse / trackpad only: hover feedback, and a visible keyboard ring on text fields (Tailwind's outline-none removed it in ~58 places). */
+@media (hover: hover) and (pointer: fine) {
+  [data-testid="card-actions"] a:hover, [data-testid="card-actions"] button:hover:not(:disabled) { filter: brightness(1.14); }
+  [data-testid="card-actions"] a, [data-testid="card-actions"] button { transition: filter 120ms ease-out, transform 100ms ease-out; }
+  .top-drop-row:hover { background: rgb(255 255 255 / 0.07); }
+  .sticky-heading-arrow:not(:disabled):hover { background: rgb(255 255 255 / 0.12); }
+  .glass-btn:hover > .glass-round { filter: brightness(1.2); }
+  [data-testid="ticket-tiers"] button:hover:not(:disabled), [data-testid="reserve-sheet"] button:hover:not(:disabled) { filter: brightness(1.12); }
+  .he-chip:hover { filter: brightness(1.15); }
+  .card:is(a, button):hover { border-color: rgb(255 255 255 / 0.22); }
+  input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid hsl(var(--brand)); outline-offset: 2px; }
+}
+

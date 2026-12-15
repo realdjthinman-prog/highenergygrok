@@ -1,6 +1,7 @@
 // Caption box: prefilled by the backend caption builder (flyer fields only), editable, hashtags toggle (off by
 // default), a rebuild icon (lit when the flyers or their order changed under a hand-edited caption, or a build failed), and Copy.
 import { copyText } from '../../lib/clipboard'
+import { pt } from '../../lib/pointerCopy'
 import { RefreshIcon } from '../Icons'
 import { useCopied } from './bits'
 
@@ -12,7 +13,7 @@ export default function CaptionEditor({ value, onChange, edited, hashtags, onHas
   return (
     <div data-testid="as-caption">
       <textarea value={value} onChange={e => onChange(e.target.value)} rows={8} aria-label="Caption" aria-busy={loading}
-        placeholder={loading ? 'Building the caption from the flyers…' : error ? 'The caption didn’t build. Tap the refresh icon to retry.' : 'Pick flyers to build a caption.'}
+        placeholder={loading ? 'Building the caption from the flyers…' : error ? pt('The caption didn’t build. Tap the refresh icon to retry.') : 'Pick flyers to build a caption.'}
         className={`${loading ? 'opacity-60 ' : ''}w-full resize-y rounded-control bg-black/30 p-3 text-base leading-snug text-white ring-1 ring-white/10 placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-brand/60 sm:text-sm`} />
       {error && <p className="mt-1 text-xs text-red-300" role="alert" data-testid="as-caption-error">{error}</p>}
       <div className="mt-1 flex items-center justify-between text-[11px] text-gray-500">

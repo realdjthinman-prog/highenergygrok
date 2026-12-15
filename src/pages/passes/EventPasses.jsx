@@ -59,11 +59,11 @@ export default function EventPasses() {
   const load = useCallback(() => getEventPasses(id).then(setD, (e) => setErr(e.status === 403 ? 'forbidden' : 'error')), [id])
   useEffect(() => { load() }, [load])
   if (err) return <Empty title={err === 'forbidden' ? 'Not your event' : 'Could not open this'}>{err === 'forbidden' ? 'Only the event’s owner or an admin sees its passes.' : 'Check your connection and try again.'}</Empty>
-  if (!d) return <div className="mx-auto max-w-md py-6" aria-busy="true"><div className="skeleton h-80" /></div>
+  if (!d) return <div className="page-compact mx-auto py-6" aria-busy="true"><div className="skeleton h-80" /></div>
   const g = d.giveaway || {}; const cap = g.cap_cents || 0; const used = g.committed_cents || 0
   const pct = cap ? Math.min(100, Math.round((used * 100) / cap)) : 0
   return (
-    <div className="mx-auto max-w-md pb-8" data-testid="event-passes">
+    <div className="page-compact mx-auto pb-8" data-testid="event-passes">
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} /><h1 className="flex-1 font-display text-[22px] font-semibold">Passes</h1>
         <Link to={'/me/events/' + id + '/passes/new'} className="inline-flex h-10 items-center gap-1.5 rounded-full bg-brand px-4 text-[14px] font-bold text-brand-fg" data-testid="pass-new-link"><PlusIcon width="16" height="16" />New</Link></div>
       <div className="mb-3 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10" data-testid="giveaway-meter">

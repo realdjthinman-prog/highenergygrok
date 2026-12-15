@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { useFocusTrap } from '../lib/focusTrap'
 import { createPortal } from 'react-dom'
 import { useSheetPresence } from '../lib/sheetPresence'
 import RsvpTicket from './RsvpTicket'
@@ -8,6 +9,7 @@ import { CloseIcon } from './Icons'
 export default function TicketQrSheet({ ticket, onClose }) {
   useSheetPresence()   // body data-sheet-open / --sheet-top while this sheet is up (shared signal, src/lib/sheetPresence.js)
   const panelRef = useRef(null)
+  useFocusTrap(panelRef)
   useEffect(() => {
     const id = requestAnimationFrame(() => panelRef.current?.focus())
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); onClose() } }

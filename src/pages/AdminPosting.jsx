@@ -35,12 +35,12 @@ export default function AdminPosting() {
   }
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
-  if (!admin) return <div className="mx-auto max-w-xl card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
+  if (!admin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
   const g = groupTargets(rows)
   const sum = summaryOf(rows)
 
   return (
-    <div className="mx-auto max-w-xl space-y-4" data-testid="admin-posting">
+    <div className="page-content mx-auto space-y-4" data-testid="admin-posting">
       <div>
         <div className="flex items-center justify-between gap-2">
           <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>

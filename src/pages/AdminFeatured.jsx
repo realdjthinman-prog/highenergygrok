@@ -44,12 +44,12 @@ export default function AdminFeatured() {
   }
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
-  if (!auth.isAdmin) return <div className="mx-auto max-w-xl card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
+  if (!auth.isAdmin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
   const list = data?.purchases || []
   const cents = Math.round(Number(price) * 100) || 0
 
   return (
-    <div className="mx-auto max-w-xl space-y-4" data-testid="admin-featured">
+    <div className="page-content mx-auto space-y-4" data-testid="admin-featured">
       <div>
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">Featured events</h1>

@@ -246,7 +246,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   const openFlyer = useCallback((ev, placeholder) => setFlyer({ ev, placeholder }), [])
   const closeFlyer = useCallback(() => setFlyer(null), [])
 
-  const arrow = 'h-9 w-9 rounded-md border border-border/60 text-base flex items-center justify-center hover:bg-muted/80 disabled:opacity-30'
+  const arrow = 'h-11 w-11 rounded-md border border-border/60 text-lg flex items-center justify-center hover:bg-muted/80 disabled:opacity-30'
 
   const toggleOne = useCallback((e) => {
     if (follows.has(e.key)) { follows.unfollow(e.key); say(`Unfollowed ${e.name}`) }

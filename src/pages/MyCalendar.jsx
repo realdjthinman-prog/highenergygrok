@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { pt } from '../lib/pointerCopy'
 import { Link } from 'react-router-dom'
 import { loadCalendarEvents, loadEventsByIds } from '../lib/events'
 import { todayKey, sortChronological, nextDay, lastDay } from '../lib/eventTime'
@@ -103,12 +104,12 @@ export default function MyCalendar() {
 
       {ready && !user && (
         <div className="flex items-center gap-3 rounded-2xl border border-primary/30 bg-primary/10 p-3" data-testid="signin-nudge">
-          <p className="min-w-0 flex-1 text-[13px] leading-snug text-white/85">Saves stay on this phone. Sign in to keep your calendar on every device.</p>
+          <p className="min-w-0 flex-1 text-[13px] leading-snug text-white/85">{pt("Saves stay on this phone. Sign in to keep your calendar on every device.")}</p>
           <Link to="/signin?next=%2Fme%2Fcalendar" className="flex min-h-[44px] shrink-0 items-center rounded-control bg-primary px-4 text-sm font-bold text-primary-foreground">Sign in</Link>
         </div>
       )}
       {ready && user && localOnly && saved.ready && (
-        <p className="px-1 text-[12px] text-muted-foreground" data-testid="local-note">Saving on this phone for now. Your account calendar isn’t switched on yet.</p>
+        <p className="px-1 text-[12px] text-muted-foreground" data-testid="local-note">{pt("Saving on this phone for now. Your account calendar isn’t switched on yet.")}</p>
       )}
 
       {all === null ? <div className="skeleton h-[350px]" aria-label="Loading" /> : (
@@ -147,7 +148,7 @@ export default function MyCalendar() {
           <div className="flex flex-col items-center gap-2 rounded-2xl border border-white/10 bg-surface/60 px-4 py-8 text-center" data-testid="agenda-empty">
             <CalendarIcon width="28" height="28" className="text-primary" />
             <p className="font-semibold">{day ? 'Nothing saved this day' : tab === 'upcoming' ? 'No saved events coming up' : 'No past saved events'}</p>
-            {!day && tab === 'upcoming' && <p className="text-[13px] text-muted-foreground">Tap the calendar button on any event card to save it here.</p>}
+            {!day && tab === 'upcoming' && <p className="text-[13px] text-muted-foreground">{pt("Tap the calendar button on any event card to save it here.")}</p>}
             {!day && tab === 'upcoming' && <Link to="/calendar" className="mt-1 flex min-h-[44px] items-center rounded-control bg-raised px-4 text-sm">Browse the event calendar</Link>}
           </div>
         )}

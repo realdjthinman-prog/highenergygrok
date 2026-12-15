@@ -1,4 +1,5 @@
 import { metaPixel } from '../lib/metaPixel'
+import { useFocusTrap } from '../lib/focusTrap'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
@@ -50,6 +51,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
   const [error, setError] = useState('')
   const [done, setDone] = useState(initialDone)   // { token, name, party_size } after confirming
   const panelRef = useRef(null)
+  useFocusTrap(panelRef)
 
   useEffect(() => { setName(n => n || prefill.name); setEmail(m => m || prefill.email) }, [prefill.name, prefill.email])
 
