@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useFocusTrap } from '../lib/focusTrap'
 import { loadCalendarEvents } from '../lib/events'
 import { todayKey } from '../lib/eventTime'
-import { dayHeadingLabel } from '../lib/timelineTabs'
 import { holidaysBetween, holidaysOn, addDaysKey } from '../lib/holidays'
 import { monthOf, monthsBetween, shiftMonth, monthLabel } from '../lib/calendarMonth'
 import { eventsByDay, filterOptions, applyFilters, FILTER_KINDS } from '../lib/calendarData'
@@ -15,11 +14,12 @@ import { useSaveToggle } from '../components/calendar/useSaveToggle'
 import { CloseIcon, SearchIcon } from '../components/Icons'
 import { loadFeatured } from '../lib/featuredApi'
 import { calendarFeatured } from '../lib/featured'
+import { relDay, longDay } from '../lib/calendarLabels'
+import { weekOf, weekStart, shortRange, presets as makePresets, groupByDay, countIn, pickRangeDay, calendarScope, firstUpcomingDay, daysBetweenMonths, weekStartsBetweenMonths, dow } from '../lib/calendarRange'
+import PeriodCarousel from '../components/calendar/PeriodCarousel'
+import { CalToolbar, WeekStrip, RangeChips, RangeBar, DayGroups, EmptyRange } from '../components/calendar/CalRange'
 
-const LONG = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
-// Today / Tomorrow / Yesterday only (the feed's words); other days already read as a date.
-export const relDay = (day, today) => { const r = dayHeadingLabel(day, today); return ['Today', 'Tomorrow', 'Yesterday'].includes(r) ? r : '' }
-export const longDay = (k) => { const [y, m, d] = k.split('-').map(Number); return LONG.format(new Date(Date.UTC(y, m - 1, d))) }
+export { relDay, longDay }
 
 // Holidays for a set of months, as a fast day lookup.
 export function useHolidayDays(months) {
@@ -73,8 +73,11 @@ function FilterSheet({ kind, label, options, value, onPick, onClose }) {
   )
 }
 
-// /calendar : every event in the app on a month grid (public, works signed out). Holidays / seasons are soft gold
-// bands; tap a day for its flyers; tap a flyer to open it in the swipe feed.
+// /calendar : every event in the app (public, works signed out). Month / Week / Day views, a start-to-end range picker, and filters (venue / DJ /
+// promoter) that list ALL their matching events from today on, grouped by date. Holidays / seasons are soft gold bands; tap a flyer to open it
+// in the swipe feed.
+const smooth = () => (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth')
+
 export default function EventCalendar() {
   const today = useMemo(() => todayKey('America/Detroit'), [])
   const { user } = useAuth()
@@ -85,6 +88,10 @@ export default function EventCalendar() {
   const [filters, setFilters] = useState({})
   const [sheet, setSheet] = useState(null)
   const [selected, setSelected] = useState(today)
+  const [view, setView] = useState('month')            // 'month' | 'week' | 'day'
+  const [range, setRange] = useState(null)             // { start, end|null } while a range is chosen (end null = upcoming)
+  const [picking, setPicking] = useState(false)        // the range picker is open (Month grid in range mode + quick chips)
+  const [pickingEnd, setPickingEnd] = useState(false)  // the start day is tapped, waiting for the end day
   // Featured events: a small pill + gold border on at most 3 rows a day (rotating per visit). Nothing else on the calendar changes.
   const [featured, setFeatured] = useState(() => new Set())
   const [seed] = useState(() => Math.random())
@@ -104,6 +111,9 @@ export default function EventCalendar() {
     const end = shiftMonth(monthOf(today), 12)
     return monthsBetween(first < monthOf(today) ? first : monthOf(today), last > end ? last : end)
   }, [all, today])
+  // Week / Day panes cover the same span as the months (built only when that view is open).
+  const weekItems = useMemo(() => (view === 'week' ? weekStartsBetweenMonths(months[0], months[months.length - 1]) : []), [view, months])
+  const dayItems = useMemo(() => (view === 'day' ? daysBetweenMonths(months[0], months[months.length - 1]) : []), [view, months])
   const isHoliday = useHolidayDays(months)
   const thisYear = today.slice(0, 4)
   const label = useCallback((ym) => monthLabel(ym, thisYear), [thisYear])
@@ -117,12 +127,57 @@ export default function EventCalendar() {
       return first || `${ym}-01`
     })
   }, [byDay, today])
+  // Swiping to another week keeps the weekday (or lands on today when it is in that week).
+  const onWeek = useCallback((ws) => setSelected(s => (weekStart(s) === ws ? s : ws === weekStart(today) ? today : addDaysKey(ws, dow(s)))), [today])
 
+  const active = FILTER_KINDS.filter(k => filters[k.kind])
+  const filterName = active.map(k => options[k.kind]?.find(o => o.key === filters[k.kind])?.name).filter(Boolean).join(' · ')
+  const presets = useMemo(() => makePresets(today), [today])
   const dayEvents = byDay.get(selected) || []
   const dayFeatured = useMemo(() => calendarFeatured(dayEvents, featured, { seed }), [dayEvents, featured, seed])
   const dayHolidays = holidaysOn(selected)
   const rel = relDay(selected, today)
-  const active = FILTER_KINDS.filter(k => filters[k.kind])
+  const week = useMemo(() => weekOf(selected), [selected])
+
+  const scope = calendarScope({ view, range, filtered: active.length > 0, today })
+  const groups = useMemo(() => {
+    if (!scope) return []
+    if (scope.kind === 'range') return groupByDay(events, scope)
+    if (scope.kind === 'week') return week.map(day => ({ day, events: byDay.get(day) || [] }))
+    return [{ day: selected, events: byDay.get(selected) || [] }]
+  }, [scope?.kind, scope?.start, scope?.end, events, byDay, selected, week]) // eslint-disable-line react-hooks/exhaustive-deps
+  const total = countIn(groups)
+
+  // A day tap with the grouped list showing scrolls to that date's group (or the next one that has events).
+  const scrollToDay = (day) => {
+    if (!scope) return
+    const g = groups.find(x => x.day >= day && (scope.kind === 'week' || x.events.length))
+    if (!g) return
+    setTimeout(() => document.querySelector(`[data-day-group="${g.day}"]`)?.scrollIntoView({ behavior: smooth(), block: 'start' }), 0)
+  }
+  const onDay = (day) => {
+    if (picking) { const n = pickRangeDay({ range, pickingEnd }, day); setRange(n.range); setPickingEnd(n.pickingEnd); return }
+    setSelected(day)
+    if (scope && scope.kind !== 'day') scrollToDay(day)
+  }
+  const goView = (k) => { setView(k); setPicking(false); setPickingEnd(false); setRange(null) }
+  const toggleRange = () => {
+    if (picking) { setPicking(false); setPickingEnd(false); return }
+    setView('month'); setPicking(true); setPickingEnd(false)
+    setRange(r => r || presets.upcoming)
+  }
+  const pickPreset = (r) => { setRange(r); setPickingEnd(false); setSelected(r.start) }
+  const clearRange = () => { setRange(null); setPicking(false); setPickingEnd(false) }
+  const onPickFilter = (key) => {
+    const next = { ...filters, [sheet]: key }
+    setFilters(next)
+    setSheet(null)
+    // The grid jumps to the first upcoming match, so its dots are on screen.
+    if (key && view === 'month' && !range) { const d = firstUpcomingDay(all, next, today); if (d) setSelected(d) }
+  }
+
+  const emptyWhen = scope?.kind === 'week' ? 'this week' : scope?.kind === 'day' ? 'this day' : scope?.end ? `on ${shortRange(scope.start, scope.end)}` : 'coming up'
+  const emptyText = `${filterName ? filterName + ' has no events' : 'No events'} ${emptyWhen}`
 
   return (
     <div className="mx-auto max-w-xl space-y-3" data-testid="event-calendar">
@@ -144,30 +199,57 @@ export default function EventCalendar() {
         {active.length > 1 && <button type="button" onClick={() => setFilters({})} className="min-h-[44px] shrink-0 px-2 text-[13px] text-muted-foreground">Clear all</button>}
       </div>
 
-      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
-      {all === null ? <div className="skeleton h-[350px]" aria-label="Loading" /> : (
-        <MonthCarousel months={months} initial={monthOf(today)} onChange={onMonth} label={label}
-          renderMonth={(ym) => <MonthGrid ym={ym} today={today} selected={selected} onSelect={setSelected} isHoliday={isHoliday} dayMark={dayMark} labelFor={label} />} />
-      )}
-      <div className="flex items-center justify-center gap-4 text-[11px] text-muted-foreground" aria-hidden="true">
-        <span className="flex items-center gap-1.5"><i className="block h-[5px] w-[5px] rounded-full bg-primary/75" /> Events</span>
-        <span className="flex items-center gap-1.5"><i className="block h-2.5 w-5 rounded-full bg-primary/15 ring-1 ring-primary/20" /> Holidays &amp; seasons</span>
-      </div>
+      <CalToolbar view={view} onView={goView} picking={picking} onRange={toggleRange} onToday={() => setSelected(today)} />
+      {picking && <RangeChips presets={presets} range={range} onPick={pickPreset} />}
 
-      <section aria-live="polite" aria-label={longDay(selected)} data-testid="day-panel">
-        <div className="mb-2 mt-1 px-1">
-          <h2 className="font-display text-[17px] font-bold">{longDay(selected)}{rel ? <span className="ml-2 text-[13px] font-semibold text-primary">{rel}</span> : null}</h2>
-          {dayHolidays.length > 0 && <p className="text-[13px] text-primary/80" data-testid="day-holidays">{dayHolidays.map(h => h.name).join(' · ')}</p>}
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+      {all === null ? <div className="skeleton h-[350px]" aria-label="Loading" /> : view === 'month' ? (
+        <MonthCarousel months={months} initial={monthOf(today)} value={monthOf(selected)} onChange={onMonth} label={label}
+          renderMonth={(ym) => <MonthGrid ym={ym} today={today} selected={selected} onSelect={onDay} isHoliday={isHoliday} dayMark={dayMark} labelFor={label} range={range} />} />
+      ) : view === 'week' ? (
+        <PeriodCarousel items={weekItems} value={weekStart(selected)} onChange={onWeek} noun="week" ariaLabel="Weeks" placeholderHeight={68}
+          title={(ws) => shortRange(ws, addDaysKey(ws, 6))}
+          renderItem={(ws) => <WeekStrip days={weekOf(ws)} today={today} selected={selected} onSelect={onDay} dayMark={dayMark} />} />
+      ) : (
+        <PeriodCarousel items={dayItems} value={selected} onChange={setSelected} noun="day" ariaLabel="Days" placeholderHeight={68} title={longDay}
+          renderItem={(d) => <WeekStrip days={weekOf(d)} today={today} selected={d} onSelect={onDay} dayMark={dayMark} />} />
+      )}
+      {view === 'month' && !scope && (
+        <div className="flex items-center justify-center gap-4 text-[11px] text-muted-foreground" aria-hidden="true">
+          <span className="flex items-center gap-1.5"><i className="block h-[5px] w-[5px] rounded-full bg-primary/75" /> Events</span>
+          <span className="flex items-center gap-1.5"><i className="block h-2.5 w-5 rounded-full bg-primary/15 ring-1 ring-primary/20" /> Holidays &amp; seasons</span>
         </div>
-        {dayEvents.length ? (
-          <ul className="space-y-2">
-            {dayEvents.map(ev => <CalEventRow key={ev.id} ev={ev} day={selected} saved={savedIds.has(ev.id)} onToggleSave={toggleSave} featured={dayFeatured.has(ev.id)} />)}
-          </ul>
-        ) : all !== null && <p className="px-1 py-3 text-sm text-muted-foreground">{active.length ? 'No matching events this day.' : 'No events this day.'}</p>}
-      </section>
+      )}
+
+      {scope?.kind === 'range' && (
+        <RangeBar range={scope} count={total} hint={picking && pickingEnd ? 'Tap an end day' : ''} onEdit={() => { setView('month'); setPicking(true); setRange(scope.auto ? presets.upcoming : { start: scope.start, end: scope.end }) }}
+          onDone={picking ? () => { setPicking(false); setPickingEnd(false) } : undefined} onClear={range ? clearRange : undefined} />
+      )}
+
+      {scope ? (
+        <section aria-live="polite" aria-label={scope.kind === 'week' ? 'Events this week' : scope.kind === 'day' ? longDay(selected) : 'Events in range'} data-testid="agenda-panel">
+          {total ? (
+            <DayGroups groups={groups} today={today} saved={savedIds} onToggleSave={toggleSave} featuredIds={featured} seed={seed} roomy={scope.kind === 'day'} heading={scope.kind !== 'day'} />
+          ) : all !== null && (
+            <EmptyRange what={emptyText} onUpcoming={scope.kind === 'range' && scope.end ? () => setRange(presets.upcoming) : undefined} onClearFilter={active.length ? () => setFilters({}) : undefined} />
+          )}
+        </section>
+      ) : (
+        <section aria-live="polite" aria-label={longDay(selected)} data-testid="day-panel">
+          <div className="mb-2 mt-1 px-1">
+            <h2 className="font-display text-[17px] font-bold">{longDay(selected)}{rel ? <span className="ml-2 text-[13px] font-semibold text-primary">{rel}</span> : null}</h2>
+            {dayHolidays.length > 0 && <p className="text-[13px] text-primary/80" data-testid="day-holidays">{dayHolidays.map(h => h.name).join(' · ')}</p>}
+          </div>
+          {dayEvents.length ? (
+            <ul className="space-y-2">
+              {dayEvents.map(ev => <CalEventRow key={ev.id} ev={ev} day={selected} saved={savedIds.has(ev.id)} onToggleSave={toggleSave} featured={dayFeatured.has(ev.id)} />)}
+            </ul>
+          ) : all !== null && <p className="px-1 py-3 text-sm text-muted-foreground">No events this day.</p>}
+        </section>
+      )}
 
       {sheet && <FilterSheet kind={sheet} label={FILTER_KINDS.find(k => k.kind === sheet).label} options={options[sheet] || []} value={filters[sheet] || null}
-        onPick={(key) => { setFilters(f => ({ ...f, [sheet]: key })); setSheet(null) }} onClose={() => setSheet(null)} />}
+        onPick={onPickFilter} onClose={() => setSheet(null)} />}
     </div>
   )
 }
