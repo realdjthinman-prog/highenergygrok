@@ -59,7 +59,7 @@ const BADGE = { removed: 'bg-red-500/15 text-red-300', cancelled: 'bg-amber-500/
 const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Postponed', live: 'Live' }
 
 function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress = null }) {
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
   const canPasses = usePassAccess()   // promoter passes: shown when the account may make them (admins, or owners once switched on)
   const press = useRef(0)
   const [editing, setEditing] = useState(false)
@@ -112,6 +112,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress
         {state !== 'removed' && canPasses && rawTiers(ev.ticket_pricing_tiers).length > 0 && <Link to={`/me/events/${encodeURIComponent(ev.id)}/passes`} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="passes-open">Passes</Link>}
         {state !== 'removed' && <button type="button" onClick={() => toggle('lineup')} aria-expanded={panel === 'lineup'} className="touch rounded-control bg-raised px-3 text-sm">Lineup</button>}
         {admin && <VisibilityControls ev={ev} onChange={onChange} />}
+        {(admin || isAdmin) && state !== 'removed' && <Link to={'/admin/events/' + encodeURIComponent(ev.id) + '/listings'} className="touch rounded-control bg-raised px-3 text-sm" data-testid="listing-kit-open">Listing kit</Link>}
         {admin && <button type="button" onClick={() => toggle('owner')} aria-expanded={panel === 'owner'} className="touch rounded-control bg-raised px-3 text-sm">Owner</button>}
         {state === 'removed'
           ? (review === 'removed' && !admin) ? null : <button type="button" disabled={busy} onClick={() => call('restore_event')} className="touch rounded-control bg-brand px-3 text-sm font-semibold text-brand-fg">Restore</button>

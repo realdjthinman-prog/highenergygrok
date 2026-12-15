@@ -48,6 +48,7 @@ import PassStats, { PassPartner } from './pages/passes/PassStats'
 import MyPasses from './pages/passes/MyPasses'
 import PassAdmin from './pages/passes/PassAdmin'
 const AdminShare = lazy(() => import('./pages/AdminShare'))
+const ListingKit = lazy(() => import('./pages/ListingKit'))
 const AdminAnalytics = lazy(() => import('./pages/AdminAnalytics'))
 
 // Clean share link /e/<id> -> the swiper, opened on that event. On desktop (lg+) it is the event's own two-column page instead.
@@ -147,6 +148,7 @@ export default function App() {
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/admin/analytics" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminAnalytics /></Suspense></RequireAuth>} />
+        <Route path="/admin/events/:id/listings" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><ListingKit /></Suspense></RequireAuth>} />
         <Route path="/admin/share" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminShare /></Suspense></RequireAuth>} />
         <Route path="/unsubscribe" element={<Unsubscribe />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />

@@ -8,12 +8,16 @@ import RsvpGuests from './RsvpGuests'
 import { PromoFlyersEditor } from './OwnerMedia'
 import { ImageIcon, UsersIcon } from './Icons'
 import { showToast } from '../lib/toast'
+import { useAuth } from '../lib/auth'
+import { Link } from 'react-router-dom'
+import { ListIcon } from './Icons'
 
 // The owner / admin editor on the event page, as a full screen of its own (an app screen, not a form in a sheet): a flyer header and one
 // row per thing to edit (EventEditForm); "Flyers" (add another flyer, and which picture the card leads with) and "Guests" are two more
 // rows that open their own sheet. Only opened for someone who may edit; the database re-checks every save. onChanged(nextEvent) keeps the
 // card behind the screen up to date without reloading the feed (so the swiper stays on this event).
 export default function EventEditSheet({ ev, onClose, onChanged }) {
+  const { isAdmin } = useAuth()
   // the screen covers the card: lock the page behind it
   useEffect(() => {
     const prev = document.body.style.overflow
@@ -23,6 +27,12 @@ export default function EventEditSheet({ ev, onClose, onChanged }) {
   const extras = [
     { id: 'flyers', icon: ImageIcon, label: 'Flyers', value: ev.media_count > 1 ? `${ev.media_count} flyers` : 'Cover and extra flyers',
       render: () => <PromoFlyersEditor ev={ev} onCoverChange={(row) => onChanged?.({ ...withPrimaryMedia(ev, row), primary_media_id: row ? row.id : null })} onAdded={() => onChanged?.({ ...ev, media_count: (ev.media_count || 0) + 1 })} /> },
+    ...(isAdmin ? [{ id: 'listings', icon: ListIcon, label: 'Listing kit', value: 'Copy for outside event calendars', render: () => (
+      <div className="space-y-3 p-4" data-testid="listing-kit-panel">
+        <p className="text-sm text-gray-300">Ready-to-paste copy, flyer sizes and a Posted checklist for Facebook Events, AllEvents, Metro Times, 313.events and more. Admins only.</p>
+        <Link to={'/admin/events/' + encodeURIComponent(ev.id) + '/listings'} onClick={onClose} className="touch inline-flex items-center rounded-control bg-brand px-4 font-bold text-brand-fg" data-testid="listing-kit-link">Open the Listing kit</Link>
+      </div>
+    ) }] : []),
     ...(ev.rsvp_enabled ? [{ id: 'guests', icon: UsersIcon, label: 'Guests', value: 'Door list and check-in', render: () => <RsvpGuests ev={ev} /> }] : []),
   ]
   return createPortal(
