@@ -1,3 +1,4 @@
+import { contactEmailOf, phoneGuestName } from './phoneAuth.js'
 import { fullErrorText } from './tierStock.js'
 import { classifyTicketHref } from './ticketLink.js'
 import { priceOf, TIER_NOTES_MAX } from './tiers.js'
@@ -79,12 +80,14 @@ export function accountBookingName(user) {
   const own = accountPrefill(user).name
   if (own) return own
   const local = String(user?.email || '').trim().split('@')[0].trim()
-  return local ? local.slice(0, 120) : ''
+  // a phone-only account that skipped the name prompt: "Guest 4567" (the database needs a non-empty name)
+  return local ? local.slice(0, 120) : phoneGuestName(user)
 }
 export function accountPrefill(user) {
   const meta = user?.user_metadata || {}
   const name = String(meta.full_name || meta.name || '').trim()
-  return { name: name.length <= 120 ? name : '', email: String(user?.email || '').trim() }
+  // email: the account email, else the one a phone-only account gave us for tickets and receipts (user_metadata.contact_email)
+  return { name: name.length <= 120 ? name : '', email: contactEmailOf(user) }
 }
 
 // ───────────── ticket tiers on the reserve sheet ─────────────

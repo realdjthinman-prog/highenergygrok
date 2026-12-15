@@ -1,4 +1,4 @@
-# Social sign-in setup (Google, Facebook, Apple, X)
+# Social sign-in setup (Google, Facebook, Apple, X) and phone (SMS code)
 
 For: the owner of highenergy.app. Written Dec 15, 2026 (America/Detroit).
 Code: the "Continue with Google / Facebook / Apple / X" buttons ship with this PR. **Each button appears on its own once you switch that provider on in Supabase. No redeploy.** Until then, nothing changes on the site.
@@ -174,3 +174,78 @@ Apple limits to know: with the web flow Apple does **not** give us the person's 
 - Facebook asks only for `email public_profile`.
 - The page they came from (`next`) is checked to be a same-site path, carried through the round trip, and honoured on return. On the claim page and on `/p/<name>` pass links the buttons sit inside the sign-in card.
 - Display names: Google, Facebook and X give a name. Apple (web) doesn't, so pass and birthday-invite pages ask for it once.
+
+## 10. Phone (sign in with a text-message code)
+
+Added Dec 15, 2026 (America/Detroit). Sources are named like this: **[Twilio Verify pricing]** https://www.twilio.com/en-us/verify/pricing (page says "current as of October 2026"), **[Twilio SMS pricing]** https://www.twilio.com/en-us/sms/pricing/us ("current as of November 2026"), **[Twilio 10DLC fees]** https://help.twilio.com/articles/1260803965530, **[Twilio Verify migration guide]** https://www.twilio.com/en-us/blog/migrate-programmable-messaging-to-verify (Aug 13, 2026), **[Fraud Guard docs]** https://www.twilio.com/docs/verify/preventing-toll-fraud/sms-fraud-guard, **[Supabase phone docs]** https://supabase.com/docs/guides/auth/phone-login, **[Supabase rate limits]** https://supabase.com/docs/guides/auth/rate-limits, **[Supabase captcha]** https://supabase.com/docs/guides/auth/auth-captcha. **(check on screen)** = the vendor's docs don't spell out that exact menu text, so match it to what you see.
+
+**Code:** "Continue with phone" ships with this PR and, like Google and Facebook, **appears on its own once Phone is switched on in Supabase** (Supabase's public settings list phone as on). Until then the site doesn't change. Nothing here needs a redeploy.
+
+**Secrets:** paste the Twilio Account SID, Auth Token and Verify Service SID **yourself into the Supabase dashboard**. Never put them in chat, email, a ticket or a file in the repo.
+
+### 10.1 Which provider (recommendation: Twilio Verify)
+
+Supabase's Phone settings list **Twilio, Twilio Verify, MessageBird, Vonage and Textlocal** [Supabase phone docs: "Supported providers include MessageBird, Twilio, Vonage, and TextLocal (community-supported)"; Twilio Verify is named alongside Twilio for WhatsApp]. US prices:
+
+| Option | Per sign-in text (US) | Registration to send US texts | Notes |
+|---|---|---|---|
+| **Twilio Verify (recommended)** | **$0.05 per successful verification + $0.0083 per SMS** = **$0.0583** [Twilio Verify pricing]. Failed, expired or unfinished attempts do not pay the $0.05, but the SMS itself is still billed [same page, FAQ]. Carrier surcharges may be added on top (Twilio's SMS page lists $0.0035 to $0.005 per message by carrier), so budget up to about $0.064. | **None.** "Verify is exempt from A2P 10DLC registration when using a provided pooled sender" [Twilio Verify migration guide]. | Twilio manages the sender numbers, the code, and **Fraud Guard** (blocks SMS-pumping fraud, on by default for Verify) [Verify pricing; Fraud Guard docs]. Free trial needs no card; a trial can only text numbers you have verified and expires after 30 days [Twilio Verify API docs]. |
+| Twilio plain SMS (Programmable Messaging) | $0.0083 + carrier surcharge ($0.0035 to $0.005) = about $0.012 to $0.013 [Twilio SMS pricing] | **Yes: A2P 10DLC.** Brand $4.50 one-time (Sole Proprietor or Low-Volume Standard; $46 for Standard), campaign vetting $15 one-time, then campaign $1.50 / $2 / $10 per month depending on type, plus the number $1.15 per month [Twilio 10DLC fees; Twilio SMS pricing]. Approval: campaign up to ~5 business days; Sole Proprietor brand usually minutes. Low-Volume Standard needs an EIN; Sole Proprietor allows 1 campaign and 1 number. A toll-free number ($2.15 per month) instead needs toll-free verification, about 3 to 5 business days. | Cheaper per text but you carry the paperwork and you build your own fraud defence (captcha + rate limits only). |
+| Vonage | 10DLC SMS $0.0086 + carrier pass-through (AT&T $0.0035, T-Mobile $0.0045, Verizon $0.005) | Yes: 10DLC campaign $10 per month (3-month minimum), brand $4.50, standard vetting $41.50 | Found in a web search summary of Vonage's pricing pages; I did not open Vonage's own page. |
+| MessageBird (now "Bird") | $0.0035 per segment long code + carrier surcharges ($0.0035 to $0.005) | Yes (same US carrier rules) | Same caveat: search summary, not read on Bird's own page. |
+| Textlocal | Not priced | n/a | Supabase marks it "community supported"; it serves UK and India. Not a fit for US numbers. |
+
+**Why Verify:** the only US option with **no registration fee and no waiting for carrier approval**, with fraud blocking included. It costs more per sign-in (about $0.046 more than plain SMS), and plain SMS only wins on price if you accept the paperwork. Rough monthly cost at 100 sign-ins: Verify about $5.83; plain Twilio about $1.25 of texts plus about $2.65 of monthly fees plus $19.50 one-time. At 1,000 sign-ins a month the gap is about $43 a month in favour of plain SMS. **Revisit if phone sign-in grows past roughly 1,000 a month.**
+
+### 10.2 Set up (about 20 minutes, you do these steps; nothing is paid for until you add a card)
+
+**A. Twilio account**
+1. Go to https://www.twilio.com/try-twilio and sign up with your High Energy email. Verify the email, then verify your own cell number when asked.
+2. Trial accounts can only text numbers you have verified, so you can test with your own phone straight away. To let customers in, **upgrade** the account: Console > **Billing** > **Upgrade** (add a card) **(check on screen)**. Start with a small balance such as **$20** and **turn auto-recharge off** so spend is capped by the balance **(check on screen)**.
+3. Console > **Billing** > **Usage triggers** (or **Billing > Notifications**) **(check on screen)**: add an email alert if daily spend passes **$10**.
+
+**B. Verify service**
+1. Console > **Verify** > **Services** > **Create new**.
+2. Friendly name: **High Energy Events** (it is the name people see in the text). Click **Create**.
+3. In the service's settings: turn **SMS** on as a channel and set the code length to **6** **(check on screen)**.
+4. Open the **Fraud & Geo Permissions** tab:
+   - **Fraud Guard**: make sure "Fraud Guard is enabled for this service" is ticked; set **SMS Protection** to **Standard** (options are Basic, Standard, Max) [Fraud Guard docs].
+   - **Geo permissions**: allow **United States** and **Canada** only. Anything else is blocked at Twilio, so a bot cannot make us pay for texts to far-away numbers. (A person who types a +country number will see "We couldn't text that number". Add a country here if you want to allow it.)
+5. Copy the **Service SID** (starts with **VA**). Keep the page open.
+
+**C. Twilio credentials**
+1. Console home > **Account Info**: copy **Account SID** (starts with **AC**) and show/copy the **Auth Token**.
+
+**D. Supabase**
+1. https://supabase.com/dashboard/project/amcigukirevotwxzjlxq/auth/providers > **Phone**.
+2. Turn **Enable Phone provider** on.
+3. **SMS provider**: choose **Twilio Verify**.
+4. Paste **Twilio Account SID**, **Twilio Auth Token** and **Twilio Verify Service SID**.
+5. Leave **Enable phone confirmations** on (it is the default; the public settings show phone autoconfirm off today) **(check on screen)**.
+6. **Save**.
+7. If a "Sign in with phone" or "OTP expiry" field is shown: Twilio Verify codes last **10 minutes** on Twilio's side [Twilio Verify API docs], so that is the effective expiry with Verify. If Supabase offers its own SMS OTP expiry and length, use **300 seconds** and **6 digits** **(check on screen)**.
+
+**E. Abuse limits (do these before you tell anyone)**
+1. Supabase > **Authentication** > **Rate Limits** **(check on screen)**: **Rate limit for sending SMS messages**: Supabase's default is **30 per hour** for the whole project [Supabase rate limits]. **Leave it at 30.** Worst case, a bot burns 30 texts an hour, about **$0.25 an hour** (30 x $0.0083). Raise it to 60 only for a busy promo night, then put it back.
+2. **Minimum time between texts to one number:** leave the default **60 seconds** (the site's "Resend" button waits the same 60 seconds). **Verification attempts** per IP: leave the default (360 per hour).
+3. **Captcha (Cloudflare Turnstile).** Supabase supports Turnstile on sign-in, including phone codes [Supabase captcha; phone docs: "make sure you adjust your project's rate limits and configure CAPTCHA"]. The site already sends the Turnstile token with phone codes whenever the Vercel variable `VITE_TURNSTILE_SITE_KEY` is set. **Order matters:**
+   1. Cloudflare dashboard > **Turnstile** > **Add widget**, domain **highenergy.app**, mode **Managed**. Copy the **Site key** and **Secret key**.
+   2. Vercel > the project > Settings > Environment Variables: set `VITE_TURNSTILE_SITE_KEY` to the **Site key** (not secret) for Production and **redeploy**.
+   3. **Only then** Supabase > **Authentication** > **Attack Protection** (or **Settings > Authentication > Bot and Abuse Protection**) **(check on screen)** > **Enable CAPTCHA protection** > provider **Cloudflare Turnstile** > paste the **Secret key** > Save.
+   4. If the captcha is **already on** in Supabase, skip this: it works with phone as is.
+   Turning the Supabase captcha on before the site key is live would block **every** sign-in, email included.
+
+**F. Check it**
+1. Wait up to 5 minutes (the site caches Supabase's settings), then open https://highenergy.app/signin in a **private window**. You should see **Continue with phone** under Google and Facebook.
+2. Tap it, enter your own number, tap **Text me a code**, type the 6 digits. You should land back on the page you came from (try `/signin?next=/tickets`) and a small "One last thing" box asks for your name and email.
+3. Free testing without sending a text: Supabase > Phone provider > **Test Phone Numbers and OTPs** **(check on screen)**: add a number with a fixed code; it never calls Twilio [Supabase phone docs: "add test phone numbers with fixed codes"].
+4. Twilio Console > **Verify** > **Logs** shows each attempt and what it cost.
+
+**G. Turn it off:** Supabase > Phone provider > off. The button disappears within 5 minutes. Accounts already created by phone keep working only when the provider is on, so turn it off only for emergencies (e.g. a fraud spike).
+
+### 10.3 Things to know (phone-only accounts)
+
+- A **phone sign-in is a separate account** from an email or Google account, even for the same person. Supabase does not merge them. Someone who signed up with email and later uses phone gets a second account (their old tickets stay on the old one).
+- Phone accounts have **no email**. Every ticket, reservation, birthday package and pass in the database needs a name and an email, so after the first phone sign-in the site asks once for **name + email** (the email is where confirmations and receipts go; it is **not verified** and is **not** a way to sign in). It is kept on the account as `contact_email`. Booking buttons re-open that box if it is still empty.
+- Lists in the admin screens that read `auth.users.email` (find-a-user, owner transfer, the access and moderation lists) show a name only, or "Unknown user", for phone-only accounts, and you cannot search them by phone. Notification emails only reach accounts with a confirmed email (the "Email alerts" switch tells them to confirm one). See the PR description for the fix to ask for.
+- Privacy: see section 7. `/privacy` now has a short "Signing in with your phone number" paragraph; the SMS company is listed as a service provider.

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
+import { accountPrefill } from '../../lib/rsvp'
+import { requireContact, accountContactLine } from '../../lib/phoneAuth'
 import { getPassLink, passClaim, passPay, passConfirm, ticketErrorText } from '../../lib/ticketApi'
 import { Chip, GoldButton, RoundBtn, evWhen, Empty } from '../../components/tix/TixUi'
 import PassPay from '../../components/tix/PassPay'
@@ -116,12 +118,14 @@ export default function PassLink({ fallback = null }) {
   const fname = name.trim()
 
   const start = async () => {
-    const r = mine?.state === 'pay' ? await passPay({ seatId: mine.seat_id, key }) : await passClaim({ key, name: fname })
+    if (!requireContact(user)) throw new Error('Add your email to continue.')
+    const r = mine?.state === 'pay' ? await passPay({ seatId: mine.seat_id, key }) : await passClaim({ key, name: fname, email: accountPrefill(user).email })
     if (r.pay?.mode === 'hosted') { window.location.assign(r.pay.checkout_url); return { redirect: true } }
     if (r.state === 'claimed' || r.state === 'already') return { done: true, seat: r.seat }
     return { client_secret: r.pay?.client_secret, seat_id: r.seat_id || r.pay?.seat_id }
   }
   const claim = async () => {      // free pass, a batch, or the hosted fallback
+    if (!requireContact(user)) return   // a phone-only account with no email yet: the details sheet opens
     setBusy(true); setError('')
     try {
       const r = await start()
@@ -131,8 +135,9 @@ export default function PassLink({ fallback = null }) {
     } catch (e) { setError(ticketErrorText(e)) } finally { setBusy(false) }
   }
   const claimBundle = async () => {
+    if (!requireContact(user)) return
     setBusy(true); setError('')
-    try { await passClaim({ key, name: fname }); nav('/me/passes') } catch (e) { setError(ticketErrorText(e)) }
+    try { await passClaim({ key, name: fname, email: accountPrefill(user).email }); nav('/me/passes') } catch (e) { setError(ticketErrorText(e)) }
     setBusy(false)
   }
   const afterPay = async (r) => {
@@ -179,8 +184,8 @@ export default function PassLink({ fallback = null }) {
         {open && !wait && user && (
           <>
             <div className="flex items-center gap-3 rounded-2xl bg-white/[0.04] px-3 py-2.5 ring-1 ring-white/10">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-[12px] font-bold">{(fname || user.email || '?').slice(0, 1).toUpperCase()}</span>
-              <span className="min-w-0 flex-1 truncate text-[13.5px] text-white/70">Signed in · {user.email}</span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-[12px] font-bold">{(fname || user.email || '#').slice(0, 1).toUpperCase()}</span>
+              <span className="min-w-0 flex-1 truncate text-[13.5px] text-white/70">Signed in · {accountContactLine(user)}</span>
             </div>
             {!firstName(user) && <label className="block"><span className="mb-1 block px-1 text-[12.5px] text-white/55">Your name (it goes on the ticket)</span><input value={name} onChange={(e) => setName(e.target.value.slice(0, 80))} placeholder="Your name" aria-label="Your name" autoComplete="name" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] text-white outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>}
             {bundle

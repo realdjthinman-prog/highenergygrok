@@ -9,6 +9,7 @@ import { loadEvents } from '../lib/events'
 import { eventStatus, formatDateRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { useAuth } from '../lib/auth'
+import { accountContactLine } from '../lib/phoneAuth'
 import { userLabel } from '../lib/authCore'
 import BadgeRow from '../components/BadgeRow'
 import { listRoleRequests } from '../lib/rolesApi'
@@ -106,7 +107,7 @@ export default function Profile() {
           <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-raised text-brand"><UserIcon width="28" height="28" /></span>
           <div className="min-w-0 flex-1">
             <p className="truncate font-display text-lg font-bold">{userLabel(auth.user)}</p>
-            <p className="truncate text-sm text-gray-400">{auth.user ? (auth.user.email || 'Signed in') + (auth.isAdmin ? ' · admin' : '') : 'Sign in to save events and add your badges.'}</p>
+            <p className="truncate text-sm text-gray-400">{auth.user ? (accountContactLine(auth.user) || 'Signed in') + (auth.isAdmin ? ' · admin' : '') : 'Sign in to save events and add your badges.'}</p>
           </div>
         </div>
         {auth.user && <BadgeRow roles={auth.roles} />}
