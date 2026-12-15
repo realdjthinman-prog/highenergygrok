@@ -5,7 +5,7 @@ import { loadEventById } from '../lib/events'
 import { eventTitle } from '../lib/text'
 import { formatDateRange, formatTimeRange } from '../lib/eventTime'
 import { flyerSrc } from '../lib/flyer'
-import { SITES, LINK_SITES, RESTRICTED_SITES } from '../lib/listingSites'
+import { SITES } from '../lib/listingSites'
 import { siteKit, kitWarnings, mailtoHref, wordCount } from '../lib/listingKit'
 import { renderListingImage, downloadBlob } from '../lib/listingImage'
 import { loadListingStatus, persistListingSite } from '../lib/listingApi'
@@ -92,6 +92,7 @@ function SiteCard({ ev, site, over, open, onToggle, row, onSave, index }) {
   const posted = row?.posted === true
   const mail = kit.email ? mailtoHref(kit.email) : ''
   const problems = kit.fields.filter(f => f.over).length
+  const images = kit.images.length > 0 ? <div className="divide-y divide-white/10 rounded-control px-3 ring-1 ring-white/10">{kit.images.map((s) => <ImageRow key={s.id} ev={ev} spec={s} />)}</div> : null
   return (
     <section className={'card overflow-hidden ' + (posted ? 'ring-1 ring-primary/40' : '')} data-testid="kit-site" data-site={site.id} data-posted={posted ? 'yes' : 'no'}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 p-4 text-left">
@@ -113,8 +114,9 @@ function SiteCard({ ev, site, over, open, onToggle, row, onSave, index }) {
             <CopyButton text={kit.text} label="Copy everything" testid="kit-copy-all" />
           </div>
           {mail && <p className="text-[12px] text-gray-400">The email draft opens in your email app. Nothing is sent until you press send. Attach the flyer below.</p>}
+          {site.imagesFirst && images}
           <ul className="divide-y divide-white/10" data-testid="kit-fields">{kit.fields.map((f) => <FieldRow key={f.key} f={f} />)}</ul>
-          {kit.images.length > 0 && <div className="divide-y divide-white/10 rounded-control ring-1 ring-white/10 px-3">{kit.images.map((s) => <ImageRow key={s.id} ev={ev} spec={s} />)}</div>}
+          {!site.imagesFirst && images}
           {site.notes?.length > 0 && <ul className="list-disc space-y-1 pl-5 text-[12.5px] text-gray-400">{site.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
           <p className="text-[11.5px] text-gray-500">Sources: {site.sources.map((u, i) => <span key={u}>{i ? ' · ' : ''}<a href={u} target="_blank" rel="noopener noreferrer" className="underline">{new URL(u).hostname.replace(/^www\./, '')}</a></span>)}</p>
           <div className="rounded-control bg-black/25 p-3 ring-1 ring-white/10" data-testid="kit-posted">
@@ -122,7 +124,7 @@ function SiteCard({ ev, site, over, open, onToggle, row, onSave, index }) {
               <input type="checkbox" checked={posted} onChange={(e) => onSave(site.id, { posted: e.target.checked })} className="h-5 w-5 accent-[hsl(var(--brand))]" data-testid="kit-posted-box" />
               Posted on {site.name}{posted && row?.at ? <span className="text-[12px] font-normal text-gray-400"> · {new Date(row.at).toLocaleDateString('en-US', { timeZone: 'America/Detroit', month: 'short', day: 'numeric' })}</span> : null}
             </label>
-            <input type="url" inputMode="url" value={url} placeholder="Paste the listing’s address once it is live" onChange={(e) => setUrl(e.target.value)}
+            <input type="url" inputMode="url" value={url} placeholder={site.urlHint || 'Paste the listing’s address once it is live'} onChange={(e) => setUrl(e.target.value)}
               onBlur={() => { const n = normalizeListingUrl(url); if (url.trim() && !n) { showToast({ text: 'That does not look like a web address.' }); return } if (n !== (row?.url || '')) onSave(site.id, { url: n }) }}
               className="mt-2 min-h-[44px] w-full rounded-control bg-raised px-3 text-[14px] ring-1 ring-white/10" aria-label={site.name + ' listing address'} data-testid="kit-url" />
           </div>
@@ -167,8 +169,7 @@ export default function ListingKit() {
   const warnings = kitWarnings(ev, over)
   const ids = SITES.map((s) => s.id)
   const done = postedCount(ids, status)
-  const show = (list, start) => list.map((s, i) => <SiteCard key={s.id} ev={ev} site={s} over={over} index={start + i} open={open === s.id} onToggle={() => setOpen(open === s.id ? '' : s.id)} row={status[s.id]} onSave={save} />)
-  return (
+    return (
     <div className="page-content mx-auto max-w-3xl space-y-4" data-testid="listing-kit">
       <div>
         <Link to="/me/events" className="text-sm text-gray-400">← My events</Link>
@@ -198,11 +199,7 @@ export default function ListingKit() {
         <p className="mt-1 text-[12px] text-gray-500">Events do not store an age policy yet, so this is picked up from the description when it says 21+ / 18+ / all ages. Change it here to change every site’s copy (not saved to the event).</p>
       </div>
       <p className="text-[12px] text-gray-500" data-testid="kit-saved-where">{remote ? 'Posted boxes are saved to your account.' : 'Posted boxes are saved on this device (the database table is optional, see supabase/deploy/listing-kit).'}</p>
-      <h2 className="pt-1 font-display text-[15px] font-semibold uppercase tracking-wide text-gray-300">Link straight back to highenergy.app</h2>
-      <div className="space-y-3">{show(LINK_SITES, 1)}</div>
-      <h2 className="pt-2 font-display text-[15px] font-semibold uppercase tracking-wide text-gray-300">RSVP stays on their site</h2>
-      <p className="text-[12.5px] text-gray-400">These two want guests to register on their own checkout, so guests would not land in our list. Use them only on purpose.</p>
-      <div className="space-y-3">{show(RESTRICTED_SITES, LINK_SITES.length + 1)}</div>
+      <div className="space-y-3">{SITES.map((s, i) => <SiteCard key={s.id} ev={ev} site={s} over={over} index={i + 1} open={open === s.id} onToggle={() => setOpen(open === s.id ? '' : s.id)} row={status[s.id]} onSave={save} />)}</div>
     </div>
   )
 }
