@@ -58,7 +58,7 @@ function ClaimError({ view, p, nav }) {
 
 // tix-21: sign in right on the claim page (email + password), then the terms box and Claim take its place. Create account and Forgot
 // password go to the full sign-in page and come back here.
-function ClaimSignIn({ token }) {
+export function ClaimSignIn({ token, next: nextPath, title = 'Sign in to claim', sub = 'Then this ticket is yours' }) {
   const auth = useAuth()
   const nav = useNavigate()
   const [email, setEmail] = useState('')
@@ -69,7 +69,7 @@ function ClaimSignIn({ token }) {
   const captchaOn = captchaEnabled(TURNSTILE_SITE_KEY)
   const [captchaToken, setCaptchaToken] = useState('')
   const captchaRef = useRef(null)
-  const next = encodeURIComponent(`/claim/${token}`)
+  const next = encodeURIComponent(nextPath || `/claim/${token}`)
   const submit = async (e) => {
     e.preventDefault()
     if (!isEmail(email)) return setError('Enter your email address.')
@@ -82,7 +82,7 @@ function ClaimSignIn({ token }) {
   return (
     <form onSubmit={submit} className="mt-5 rounded-[22px] border border-brand/35 bg-brand/[0.05] p-3.5" data-testid="claim-signin-card">
       <div className="mb-3 flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><KeyIcon width="22" height="22" /></span>
-        <div><p className="font-display text-[20px] font-semibold leading-tight">Sign in to claim</p><p className="text-[13.5px] text-white/50">Then this ticket is yours</p></div></div>
+        <div><p className="font-display text-[20px] font-semibold leading-tight">{title}</p><p className="text-[13.5px] text-white/50">{sub}</p></div></div>
       <div className="space-y-2.5">
         <label className="relative block"><MailIcon width="19" height="19" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/55" />
           <input {...emailFieldProps} required value={email} onChange={e => setEmail(e.target.value)} placeholder="Email" aria-label="Email" className={field} data-testid="claim-email" /></label>

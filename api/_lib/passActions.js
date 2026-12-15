@@ -1,0 +1,289 @@
+// Promoter passes: the /api/rsvp/pass-* actions. They live in the one Vercel function api/rsvp/[action].js (Hobby allows 12 functions; files under
+// api/_lib are not functions): that file builds them with makePassActions(h, tix) and merges them into its actions. Every read and write goes through
+// the tkt_pass_* SQL functions (supabase/deploy/promoter-passes/promoter_passes.sql) with the service-role key.
+//   GET  pass-settings   anyone     { mode, can_create, cap_cents, one_comp } (can_create says whether THIS caller may make passes)
+//   POST pass-settings   admin      { mode?: off|admins|owners, cap_cents?, one_comp? }
+//   POST pass-create     manager    { event_id, kind: link|bundle|person, label, tier_id, due_cents, qty, hold, slug, expires_at, name, email }
+//   GET  pass-event      signed in  ?event_id= the event's passes (a manager sees all of them, a promoter their own)
+//   GET  pass-stats      owner / manager / partner   ?id= one deal's numbers (a partner sees counts, revenue and first names only)
+//   POST pass-manage     owner / manager   { id, op: pause|resume|close|void_seat|reset_partner, seat_id }
+//   POST pass-partner    signed in  { key } opens a stats key: this account becomes the deal's read-only partner
+//   GET  pass-link       anyone     ?key=<link name or token> what a link is (counts an open)
+//   POST pass-claim      signed in  { key, name, email } claim it: free -> a ticket now; priced -> the payment to make (express or hosted)
+//   POST pass-pay        signed in  { seat_id, key } start / restart the payment of a claimed pass
+//   POST pass-confirm    signed in  { seat_id, payment_intent } after the wallet / card confirmed: Stripe is asked, then the seat is paid
+//   GET  pass-mine       signed in  the batches the caller holds, each unit held / sent / claimed / kept
+//   POST pass-send       the holder { seat_id } one unit -> a link for one guest
+//   POST pass-takeback   the holder { seat_id }
+//   POST pass-keep       the holder { seat_id, name, email } keep one for yourself
+// Money: the claimer pays the locked price at the claim, online (Stripe). Never at the door. No Stripe webhook EVENT is required for this: the page confirms
+// with pass-confirm (the server asks Stripe), and checkout.session.completed (the hosted fallback) is handled as before. payment_intent.succeeded is handled
+// too when the endpoint is subscribed to it (recommended: it covers a guest who closes the tab after paying).
+// Stripe: a LIVE secret key refuses priced passes unless PASSES_PAID_LIVE=on. Express checkout (Apple Pay, Google Pay, saved card) needs STRIPE_PUBLISHABLE_KEY
+// of the same mode; without it the guest goes to the hosted Stripe page. The price always comes from the database (locked at creation).
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const KEY = /^[0-9A-Za-z-]{2,32}$/
+const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
+const PI = /^pi_[A-Za-z0-9_]{6,200}$/
+const KINDS = ['link', 'bundle', 'person']
+const OPS = ['pause', 'resume', 'close', 'void_seat', 'reset_partner']
+const MODES = ['off', 'admins', 'owners']
+
+export function makePassActions(h, tix) {
+  const { ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson } = h
+  const { checkoutFor, seatMeta, canManage, maybe } = tix._internal
+  const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+  const q = (req) => new URL(req.url || '/', 'http://local').searchParams
+  const post = (req) => { if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only') }
+  const get = (req) => { if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only') }
+  const body = async (req) => { const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'Send JSON'); return b }
+  // the database functions are missing until promoter_passes.sql is run: say so instead of a bare 502
+  const notReady = (e) => (e instanceof ApiError && e.code === 'db_error' ? new ApiError(503, 'not_ready', 'Promoter passes are not switched on yet') : e)
+  const svcCall = async (ctx, fn, args) => { try { return await needSvc(ctx)(fn, args) } catch (e) { throw notReady(e) } }
+  const int = (v, what) => { const n = Number(v); if (!Number.isInteger(n)) throw new ApiError(400, 'validation', what + ' must be a whole number'); return n }
+  const paidAllowed = (ctx) => {
+    if (!paymentsOn(ctx.env)) return 'Card payments are not set up on this deployment'
+    if (stripeMode(ctx.env) === 'live' && ctx.env.PASSES_PAID_LIVE !== 'on') return 'Paid passes are not open yet. Free passes work now'
+    return ''
+  }
+  // the publishable key, only when it is the same mode as the secret key (a test key against live money would just fail)
+  const publishableKey = (env) => {
+    const pk = String(env.STRIPE_PUBLISHABLE_KEY || '').trim()
+    if (!/^pk_(test|live)_[A-Za-z0-9]{8,}$/.test(pk)) return null
+    return (stripeMode(env) === 'live') === pk.startsWith('pk_live_') ? pk : null
+  }
+  const keyFor = (pass, link) => (link.kind === 'multi' && pass?.slug ? pass.slug : link.token)
+  const withUrls = (origin, pass, links) => (Array.isArray(links) ? links : []).map((l) => ({ ...l, key: keyFor(pass, l), url: origin + '/p/' + keyFor(pass, l) }))
+  const decoratePass = (origin, p) => (p && typeof p === 'object' ? { ...p, links: p.links ? withUrls(origin, p, p.links) : p.links } : p)
+
+  // ── payment: the claimer pays what was locked at creation, online ──
+  async function startPay(req, ctx, user, seatId, key) {
+    const off = paidAllowed(ctx)
+    if (off) throw new ApiError(503, 'payments_off', off)
+    const svc = needSvc(ctx)
+    const ps = await svcCall(ctx, 'tkt_pass_pay_start', { p_user_id: user.id, p_seat_id: seatId })
+    const due = ps.amount_cents
+    const meta = seatMeta([seatId], { kind: 'pass', pass_id: ps.pass_id, order_id: ps.order_id, event_id: ps.event_id })
+    const stripe = needStripe(ctx)
+    const pk = publishableKey(ctx.env)
+    if (pk) {
+      let pi = null
+      if (ps.payment_intent) {
+        pi = await maybe(stripe.paymentIntents.retrieve(ps.payment_intent))
+        if (pi?.status === 'succeeded') { await applyIntent(ctx, svc, pi, null); return { done: true } }
+        if (pi && (!['requires_payment_method', 'requires_confirmation', 'requires_action'].includes(pi.status) || pi.amount !== due)) pi = null
+      }
+      if (!pi) {
+        const epoch = Math.floor(Date.parse(ps.hold_until) / 1000) || 0
+        pi = await stripe.paymentIntents.create({ amount: due, currency: 'usd', automatic_payment_methods: { enabled: true }, receipt_email: ps.email || undefined,
+          description: [ps.title, ps.label].filter(Boolean).join(' · ').slice(0, 300), metadata: meta }, { idempotencyKey: 'pass-pi-' + seatId + '-' + epoch })
+        await svcCall(ctx, 'tkt_pass_attach_pi', { p_user_id: user.id, p_seat_ids: [seatId], p_payment_intent: pi.id })
+      }
+      return { pay: { mode: 'express', client_secret: pi.client_secret, publishable_key: pk, payment_intent: pi.id, amount_cents: due, seat_id: seatId } }
+    }
+    const epoch = Math.floor(Date.parse(ps.hold_until) / 1000) || 0
+    const c = await checkoutFor(req, ctx, svc, { line_items: [{ name: [ps.label, ps.tier_name].filter(Boolean).join(' · ') || 'Pass', qty: 1, unit_cents: due }], title: ps.title, email: ps.email },
+      { ids: [seatId], meta, successPath: '/p/' + key + '?paid=1', cancelPath: '/p/' + key, idemKey: 'pass-' + seatId + '-' + epoch, releaseArgs: { p_user_id: user.id } })
+    if (c.paid) return { done: true }
+    return { pay: { mode: 'hosted', checkout_url: c.url, amount_cents: due, seat_id: seatId } }
+  }
+
+  // A succeeded PaymentIntent -> the seat is paid (the same call for the page's confirm and for the webhook). Safe to run twice.
+  async function applyIntent(ctx, svc, pi, eventId) {
+    const ids = String(pi?.metadata?.seat_ids || '').split(',').map((x) => x.trim()).filter((x) => UUID.test(x))
+    if (!ids.length || pi?.status !== 'succeeded') return { status: 'ignored' }
+    const out = await svc('tkt_stripe_apply', { p_stripe_event: eventId || 'pi:' + pi.id, p_type: 'checkout.session.completed', p_session_id: null, p_payment_intent: pi.id, p_seat_ids: ids, p_paid: true })
+    if (out?.status === 'applied' && ctx.stripe()?.paymentIntents?.retrieve) {
+      const full = await maybe(ctx.stripe().paymentIntents.retrieve(pi.id, { expand: ['latest_charge'] }))
+      const card = full?.latest_charge?.payment_method_details?.card
+      if (card?.last4) await maybe(svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'card', p_session_id: null, p_seat_ids: ids, p_card_brand: card.brand || null, p_card_last4: card.last4 }))
+    }
+    return out
+  }
+
+  const seatNow = async (ctx, user, seatId) => {
+    const rows = await needSvc(ctx)('tkt_seats_json', { p_seat_ids: [seatId], p_viewer: user.id, p_as_holder: true })
+    return Array.isArray(rows) ? rows[0] || null : rows
+  }
+
+  const actions = {
+    async 'pass-settings'(req, ctx) {
+      if (req.method === 'POST') {
+        await requireAdmin(req, ctx)
+        const b = await body(req)
+        const args = { p_actor: null }
+        if (b.mode != null) { if (!MODES.includes(b.mode)) throw new ApiError(400, 'validation', 'Mode is off, admins or owners'); args.p_mode = b.mode }
+        if (b.cap_cents != null) { const n = int(b.cap_cents, 'The limit'); if (n < 0 || n > 100000000) throw new ApiError(400, 'validation', 'That limit is not valid'); args.p_cap_cents = n }
+        if (b.one_comp != null) args.p_one_comp = b.one_comp === true
+        const user = await requireSignedIn(req, ctx)
+        args.p_actor = user.id
+        return svcCall(ctx, 'tkt_pass_settings_set', args)
+      }
+      get(req)
+      const s = await svcCall(ctx, 'tkt_pass_settings_get', {})
+      const admin = s.mode === 'admins' ? await isAdmin(req, ctx) : false
+      return { mode: s.mode, cap_cents: s.cap_cents, one_comp: s.one_comp, can_create: s.mode === 'owners' || admin, paid_ok: paidAllowed(ctx) === '', paid_message: paidAllowed(ctx) || null, express: !!publishableKey(ctx.env) && paidAllowed(ctx) === '' }
+    },
+
+    async 'pass-create'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      if (text(b.website, 200)) throw new ApiError(400, 'validation', 'Could not make it')
+      if (!UUID.test(String(b.event_id || ''))) throw new ApiError(400, 'validation', 'Unknown event')
+      if (!KINDS.includes(b.kind)) throw new ApiError(400, 'validation', 'Pick a link, a batch or one person')
+      if (b.tier_id != null && b.tier_id !== '' && !TIER_ID.test(String(b.tier_id))) throw new ApiError(400, 'validation', 'Pick a ticket')
+      const due = b.due_cents == null || b.due_cents === '' ? 0 : int(b.due_cents, 'The price')
+      const qty = int(b.qty, 'How many')
+      const user = await requireManager(req, ctx, b.event_id)
+      const admin = await isAdmin(req, ctx)
+      if (due > 0) { const off = paidAllowed(ctx); if (off) throw new ApiError(503, 'payments_off', off) }       // 503 before anything is made
+      let expires = null
+      if (b.expires_at) { const d = new Date(String(b.expires_at)); if (Number.isNaN(d.getTime())) throw new ApiError(400, 'validation', 'That end time is not valid'); expires = d.toISOString() }
+      const out = await svcCall(ctx, 'tkt_pass_create', { p_event_id: b.event_id, p_user_id: user.id, p_is_admin: admin, p_kind: b.kind, p_label: text(b.label, 60), p_tier_id: b.tier_id ? String(b.tier_id) : null,
+        p_due_cents: due, p_qty: qty, p_hold: b.hold === true, p_slug: text(b.slug, 40) || null, p_expires_at: expires, p_name: text(b.name, 200), p_email: text(b.email, 300), p_livemode: stripeMode(ctx.env) === 'live' })
+      const origin = siteOrigin(req, ctx.env)
+      return { ok: true, pass: out.pass, links: withUrls(origin, out.pass, out.links), event: out.event, giveaway: out.giveaway }
+    },
+
+    async 'pass-event'(req, ctx) {
+      get(req)
+      const id = q(req).get('event_id') || ''
+      if (!UUID.test(id)) throw new ApiError(400, 'validation', 'event_id required')
+      const user = await requireSignedIn(req, ctx)
+      const manager = await canManage(req, ctx, id)
+      const rep = await svcCall(ctx, 'tkt_pass_report', { p_event_id: id, p_user_id: user.id, p_manager: manager })
+      const origin = siteOrigin(req, ctx.env)
+      return { ...rep, passes: (rep.passes || []).map((p) => decoratePass(origin, p)) }
+    },
+
+    async 'pass-stats'(req, ctx) {
+      get(req)
+      const id = q(req).get('id') || ''
+      if (!UUID.test(id)) throw new ApiError(400, 'validation', 'id required')
+      const user = await requireSignedIn(req, ctx)
+      const info = await svcCall(ctx, 'tkt_pass_event', { p_pass_id: id })
+      if (!info) throw new ApiError(404, 'not_found', 'Link not found')
+      const manager = await canManage(req, ctx, info.event_id)
+      const out = await svcCall(ctx, 'tkt_pass_stats', { p_pass_id: id, p_user_id: user.id, p_manager: manager })
+      return { ...out, links: out.links ? withUrls(siteOrigin(req, ctx.env), out.pass, out.links) : null }
+    },
+
+    async 'pass-manage'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      if (!UUID.test(String(b.id || ''))) throw new ApiError(400, 'validation', 'id required')
+      if (!OPS.includes(b.op)) throw new ApiError(400, 'validation', 'Unknown action')
+      if (b.seat_id != null && !UUID.test(String(b.seat_id))) throw new ApiError(400, 'validation', 'Bad seat')
+      const user = await requireSignedIn(req, ctx)
+      const info = await svcCall(ctx, 'tkt_pass_event', { p_pass_id: b.id })
+      if (!info) throw new ApiError(404, 'not_found', 'Link not found')
+      if (info.created_by !== user.id && !(await canManage(req, ctx, info.event_id))) throw new ApiError(403, 'forbidden', 'This is not your link')
+      const pass = await svcCall(ctx, 'tkt_pass_manage', { p_pass_id: b.id, p_actor: user.id, p_op: b.op, p_seat_id: b.seat_id || null })
+      return { ok: true, pass }
+    },
+
+    async 'pass-partner'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      const user = await requireSignedIn(req, ctx)
+      if (!/^[0-9A-Za-z]{32}$/.test(String(b.key || ''))) throw new ApiError(404, 'not_found', 'That stats link is not valid')
+      return svcCall(ctx, 'tkt_pass_partner_claim', { p_user_id: user.id, p_view_token: String(b.key) })
+    },
+
+    async 'pass-link'(req, ctx) {
+      get(req)
+      const key = q(req).get('key') || ''
+      if (!KEY.test(key)) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const user = await optionalUser(req, ctx)
+      const info = await svcCall(ctx, 'tkt_pass_info', { p_key: key, p_user_id: user?.id || null, p_count: true })
+      if (!info) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const off = paidAllowed(ctx)
+      return { ...info, key, pay: { available: info.pass?.due_cents > 0 ? off === '' : true, express: off === '' && !!publishableKey(ctx.env), publishable_key: off === '' ? publishableKey(ctx.env) || null : null, message: info.pass?.due_cents > 0 && off ? off : null } }
+    },
+
+    async 'pass-claim'(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      const key = String(b.key || '')
+      if (!KEY.test(key)) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const name = text(b.name, 120); const email = text(b.email, 300)
+      // a priced pass is never claimed when it could not be paid now (the seat would sit unpaid)
+      const info = await svcCall(ctx, 'tkt_pass_info', { p_key: key, p_user_id: user.id, p_count: false })
+      if (!info) throw new ApiError(404, 'not_found', 'That link is not valid')
+      if (info.pass?.due_cents > 0 && !info.mine) { const off = paidAllowed(ctx); if (off) throw new ApiError(503, 'payments_off', off) }
+      const out = await svcCall(ctx, 'tkt_pass_claim', { p_user_id: user.id, p_key: key, p_name: name, p_email: email, p_livemode: stripeMode(ctx.env) === 'live' })
+      if (out.state !== 'pay') return { ok: true, ...out }
+      const p = await startPay(req, ctx, user, out.seat_id, key)
+      if (p.done) return { ok: true, ...out, state: 'claimed', seat: await seatNow(ctx, user, out.seat_id) }
+      return { ok: true, ...out, ...p }
+    },
+
+    async 'pass-pay'(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'Bad seat')
+      const key = KEY.test(String(b.key || '')) ? String(b.key) : 'x'.repeat(2)
+      const p = await startPay(req, ctx, user, String(b.seat_id), key)
+      if (p.done) return { ok: true, state: 'claimed', seat: await seatNow(ctx, user, String(b.seat_id)) }
+      return { ok: true, state: 'pay', ...p }
+    },
+
+    async 'pass-confirm'(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.seat_id || '')) || !PI.test(String(b.payment_intent || ''))) throw new ApiError(400, 'validation', 'Bad payment')
+      const stripe = needStripe(ctx)
+      const svc = needSvc(ctx)
+      const seat = await seatNow(ctx, user, b.seat_id)
+      if (!seat || !seat.pass) throw new ApiError(404, 'not_found', 'Pass not found')
+      if (seat.status === 'paid') return { ok: true, state: 'claimed', seat }
+      let pi
+      try { pi = await stripe.paymentIntents.retrieve(String(b.payment_intent)) } catch { throw new ApiError(502, 'stripe_error', 'Could not check the payment. Try again.') }
+      const ids = String(pi?.metadata?.seat_ids || '').split(',')
+      if (!ids.includes(b.seat_id) || pi.metadata?.kind !== 'pass' || pi.amount !== seat.due_cents) throw new ApiError(409, 'not_paid', 'That payment is not for this pass')
+      if (pi.status === 'processing') return { ok: true, state: 'processing', seat }
+      if (pi.status !== 'succeeded') throw new ApiError(409, 'not_paid', 'The payment did not go through. Try again')
+      await applyIntent(ctx, svc, pi, null)
+      return { ok: true, state: 'claimed', seat: await seatNow(ctx, user, b.seat_id) }
+    },
+
+    async 'pass-mine'(req, ctx) {
+      get(req)
+      const user = await requireSignedIn(req, ctx)
+      const list = await svcCall(ctx, 'tkt_pass_mine', { p_user_id: user.id })
+      const origin = siteOrigin(req, ctx.env)
+      return { batches: (Array.isArray(list) ? list : []).map((b) => ({ ...b, units: (b.units || []).map((u) => ({ ...u, url: u.token ? origin + '/p/' + u.token : null })) })) }
+    },
+
+    async 'pass-send'(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'Bad seat')
+      const out = await svcCall(ctx, 'tkt_pass_send', { p_user_id: user.id, p_seat_id: b.seat_id })
+      const url = siteOrigin(req, ctx.env) + '/p/' + out.token
+      const title = out.event?.title || 'a High Energy event'
+      return { ok: true, ...out, url, share: { title: 'Your pass · ' + title, text: 'Your pass for ' + title, url } }
+    },
+
+    async 'pass-takeback'(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'Bad seat')
+      return { ok: true, ...(await svcCall(ctx, 'tkt_pass_takeback', { p_user_id: user.id, p_seat_id: b.seat_id })) }
+    },
+
+    async 'pass-keep'(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'Bad seat')
+      return { ok: true, ...(await svcCall(ctx, 'tkt_pass_keep', { p_user_id: user.id, p_seat_id: b.seat_id, p_name: text(b.name, 120), p_email: text(b.email, 300) })) }
+    },
+  }
+  return { actions, applyIntent }
+}

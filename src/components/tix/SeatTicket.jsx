@@ -160,6 +160,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
           <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5 text-[14px] text-white/70">
             <span>Ticket {seat.seat_label}</span>
             {seat.tier?.name && <Chip>{seat.tier.name}</Chip>}
+            {seat.pass && <Chip tone="gold" testid="seat-pass-chip">{seat.pass.pct_off > 0 ? seat.pass.pct_off + '% off pass' : seat.pass.due_cents === 0 ? 'Free pass' : 'Pass'}{seat.pass.from_short ? ' · ' + seat.pass.from_short : ''}</Chip>}
             {v.chip && <Chip tone={v.chip.tone} icon={v.key === 'transfer_pending' ? ShareIcon : crossed && v.key === 'refunded' ? UndoIcon : v.chip.tone === 'green' ? CheckIcon : undefined} testid="seat-chip">{v.chip.text}</Chip>}
           </div>
           {v.note && !v.inside && !crossed && v.key !== 'transfer_pending' && <p className="mt-1.5 text-[12.5px] text-white/50">{v.note}</p>}

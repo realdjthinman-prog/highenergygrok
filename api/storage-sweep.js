@@ -66,6 +66,17 @@ export async function sweepParty({ key, fetchImpl = fetch, r2, limit = 200 }) {
   return { uploads: okUploads.length, photos: okParties.length, ...(failed ? { failed } : {}) }
 }
 
+// Promoter passes: close the ones whose time is up and let the held units of a lapsed link go (tkt_pass_sweep). Best effort: a database that does not have the passes
+// SQL yet just answers 404 and this returns null. Reported only when something changed.
+export async function sweepPasses({ key, fetchImpl = fetch }) {
+  try {
+    const r = await fetchImpl(`${SUPABASE_URL}/rest/v1/rpc/tkt_pass_sweep`, { method: 'POST', headers: { apikey: key, authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: '{}' })
+    if (!r.ok) return null
+    const j = await r.json()
+    return j && (j.closed > 0 || j.orders_released > 0) ? { closed: j.closed, released: j.orders_released } : null
+  } catch { return null }
+}
+
 export default async function handler(req, res, deps = {}) {
   const send = (code, obj) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.setHeader('cache-control', 'no-store'); res.end(JSON.stringify(obj)) }
   const env = deps.env || process.env
@@ -78,7 +89,8 @@ export default async function handler(req, res, deps = {}) {
     const out = await sweep({ key: env.SUPABASE_SERVICE_ROLE_KEY, fetchImpl: deps.fetch || fetch, r2 })
     const priv = deps.privateR2 || privateR2(env, deps.fetch || fetch)
     const party = priv ? await sweepParty({ key: env.SUPABASE_SERVICE_ROLE_KEY, fetchImpl: deps.fetch || fetch, r2: priv }).catch(() => null) : null
-    return send(200, party ? { ...out, party } : out)
+    const passes = await sweepPasses({ key: env.SUPABASE_SERVICE_ROLE_KEY, fetchImpl: deps.fetch || fetch })
+    return send(200, { ...out, ...(party ? { party } : {}), ...(passes ? { passes } : {}) })
   }
   catch (e) { return send(502, { error: String(e.message || e).slice(0, 200) }) }
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import handler, { sweep, sweepParty } from './storage-sweep.js'
+import handler, { sweep, sweepParty, sweepPasses } from './storage-sweep.js'
 const U = '00000000-0000-4000-a000-000000000001'
 function mockFetch({ due, deleteOk = true }) {
   const calls = []
@@ -42,5 +42,12 @@ out = res(); await handler({ headers: { authorization: 'Bearer s' } }, out, { en
   assert.deepEqual(calls.at(-1).body, { p_upload_keys: [P('a')], p_party_ids: ['p1'] }, 'a photo whose delete failed stays for the next run')
   const none = await sweepParty({ key: 'k', fetchImpl: async () => ({ ok: false, status: 404 }), r2 })
   assert.equal(none, null, 'before birthday_packages.sql is applied there is nothing to do')
+}
+{ // promoter passes: reported only when something changed; an unapplied SQL (404) or a network error is silent
+  const mk = (j, ok = true) => async (url) => (url.endsWith('/rpc/tkt_pass_sweep') ? { ok, status: ok ? 200 : 404, json: async () => j } : { ok: false, status: 404 })
+  assert.deepEqual(await sweepPasses({ key: 'k', fetchImpl: mk({ closed: 2, orders_released: 3 }) }), { closed: 2, released: 3 })
+  assert.equal(await sweepPasses({ key: 'k', fetchImpl: mk({ closed: 0, orders_released: 0 }) }), null, 'nothing changed: nothing reported')
+  assert.equal(await sweepPasses({ key: 'k', fetchImpl: mk(null, false) }), null, 'before promoter_passes.sql is applied')
+  assert.equal(await sweepPasses({ key: 'k', fetchImpl: async () => { throw new Error('down') } }), null)
 }
 console.log('storage-sweep tests passed')
