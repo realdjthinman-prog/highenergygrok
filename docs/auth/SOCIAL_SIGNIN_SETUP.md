@@ -14,7 +14,9 @@ Where a step comes from: **[Supabase docs]**, **[Google docs]**, **[Meta docs]**
 | Google | Free | ~20 min | None for sign-in with just name + email (see 2) |
 | Facebook | Free | ~30 min | Switch the Meta app to **Live** mode (see 3) |
 | Apple | **Skipped for now; set up when the official Apple app is created.** (US$99 per year, Apple Developer Program) | ~45 min + enrolment wait | Paid membership; the Apple secret must be regenerated **every 6 months** |
-| X | See the pricing note in 5 | ~30 min | New X apps must use OAuth 2.0 |
+| X | **Skipped for now (user's decision, Dec 15, 2026).** Pay-per-use API; see the pricing note in 5 | ~30 min | New X apps must use OAuth 2.0 |
+
+**Status (Dec 15, 2026):** **Google and Facebook are enabled in Supabase** (verified on the public auth settings: google true, facebook true, email true). **Apple and X are skipped for now.** The X and Apple buttons stay hidden because those providers are off in Supabase.
 
 Suggested order: **1 (Supabase URLs) -> Google -> Facebook** (the two that matter most for people arriving from Meta ads) -> then decide on Apple and X.
 
@@ -118,7 +120,9 @@ If you go ahead [Supabase docs, Apple page: "Configuration"]. In the Apple Devel
 
 Apple limits to know: with the web flow Apple does **not** give us the person's name (so the name on a pass or ticket is asked once on the claim page), and may give a private-relay email [Supabase docs, Apple page].
 
-## 5. X (Twitter)
+## 5. X (Twitter): SKIPPED FOR NOW
+
+> **Status (Dec 15, 2026, per the user):** skip X sign-in for now. Leave the X provider **off** in Supabase; the X button stays hidden. **If X is added later, add X back to the /privacy section** "Signing in with Google or Facebook" (rename it to include X and mention that we also receive the X username). The steps below are kept for later.
 
 **Use the OAuth 2.0 provider, not the legacy "Twitter" one.** Supabase now recommends "X / Twitter (OAuth 2.0)" and says the legacy OAuth 1.0a provider "will be deprecated" [Supabase docs, X page]. X itself says OAuth 1.0a is **disabled for newly created apps** and retires on **March 31, 2027**, so a new app can only use OAuth 2.0 [X docs: Apps].
 
@@ -148,7 +152,7 @@ Apple limits to know: with the web flow Apple does **not** give us the person's 
 
 ## 7. Privacy policy: done
 
-\`/privacy\` now has a "Signing in with Google, Facebook or X" section (effective date December 15, 2026). It covers Google, Facebook and X only. **When Apple is added later, add Apple to that section** (and mention that Apple may give us a private relay email address).
+/privacy has a "Signing in with Google or Facebook" section (effective date December 15, 2026). It covers only the providers that are on. **When Apple or X is added later, add it back to that section** (for Apple, mention the private relay email address; for X, mention that we also receive the X username).
 
 ## 8. Troubleshooting
 
