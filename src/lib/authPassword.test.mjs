@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  AUTH_OAUTH_ENABLED, MIN_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
   emailFieldProps, passwordFieldProps,
   friendlyAuthError, passwordResetRedirectUrl, authRedirectUrl,
   signInWithPassword, signUpWithPassword, requestPasswordReset, updatePassword,
@@ -16,7 +16,6 @@ const resetSrc = readFileSync(join(root, 'src/pages/ResetPassword.jsx'), 'utf8')
 const supabaseSrc = readFileSync(join(root, 'src/lib/supabase.js'), 'utf8')
 
 assert.equal(MIN_PASSWORD_LENGTH, 8) // matches Supabase Auth: min 8, lower + upper + digit
-assert.equal(AUTH_OAUTH_ENABLED, false)
 
 assert.deepEqual(emailFieldProps, {
   id: 'email', name: 'email', type: 'email', autoComplete: 'username', inputMode: 'email',
@@ -39,7 +38,7 @@ assert.match(signInSrc, /Forgot password\?/)
 assert.match(signInSrc, /Create an account/)
 assert.match(signInSrc, /type="submit"/)
 assert.doesNotMatch(signInSrc, /Email me a sign-in link/)
-assert.match(signInSrc, /AUTH_OAUTH_ENABLED &&/)
+assert.match(signInSrc, /<SocialSignIn /) // Google / Facebook / Apple / X buttons: read at runtime from Supabase, see socialAuth.test.mjs
 assert.equal(passwordResetRedirectUrl('https://highenergygrok.vercel.app/'), 'https://highenergygrok.vercel.app/reset-password')
 
 // Recovery page uses new-password and updatePassword.

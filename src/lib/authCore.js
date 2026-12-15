@@ -4,12 +4,7 @@ import { PASSWORD_MIN_LENGTH, PASSWORD_HINT, joinWords, passwordProblem } from '
 // Minimum for a NEW password (sign-up, reset). Existing passwords still sign in whatever their length.
 export const MIN_PASSWORD_LENGTH = PASSWORD_MIN_LENGTH // 8, matching Supabase Auth -> Email -> minimum password length
 
-// Google and Apple are parked until those providers are switched on in the dashboard.
-export const AUTH_OAUTH_ENABLED = false
-export const AUTH_PROVIDERS = [
-  { id: 'google', label: 'Continue with Google' },
-  { id: 'apple', label: 'Continue with Apple' },
-]
+// Google / Facebook / Apple / X sign-in: which buttons show is read at runtime from Supabase's public auth settings (src/lib/socialAuth.js).
 
 // Form attributes browsers and password managers look for (use these on the inputs, don't invent others).
 export const emailFieldProps = {
@@ -26,6 +21,8 @@ export const passwordFieldProps = (kind = 'current') => ({
 export function safeNext(next, fallback = '/') {
   const s = typeof next === 'string' ? next.trim() : ''
   if (!s.startsWith('/') || s.startsWith('//') || s.startsWith('/\\') || /[\u0000-\u001f]/.test(s)) return fallback
+  // belt and braces: it must still resolve to the same origin once a URL parser has had its say
+  try { if (new URL(s, 'https://same-origin.invalid').origin !== 'https://same-origin.invalid') return fallback } catch { return fallback }
   return s
 }
 

@@ -7,6 +7,7 @@ import {
   requestPasswordReset as requestPasswordResetCall,
   updatePassword as updatePasswordCall,
 } from './authCore'
+import { rememberOAuthNext, forgetOAuthNext } from './socialAuth'
 import { myAccess, FORCE_MOCK, mockState, MOCK_USER } from './rolesApi'
 import { myAccountStatus } from './moderationApi'
 import { refreshOwnedIds } from './ownedEvents'
@@ -103,9 +104,14 @@ export function AuthProvider({ children }) {
       const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: authRedirectUrl(window.location.origin, next), ...captchaOptions(captchaToken) } })
       if (error) throw new Error(friendlyAuthError(error))
     },
-    async signInWithProvider(provider, next) {
-      const { error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: authRedirectUrl(window.location.origin, next) } })
-      if (error) throw new Error(friendlyAuthError(error))
+    // provider: the Supabase id (google | facebook | apple | x | twitter). next: where to come back to (same-origin path, validated).
+    // opts.scopes: extra OAuth scopes (Facebook: 'email public_profile').
+    async signInWithProvider(provider, next, opts) {
+      let store = null
+      try { store = window.sessionStorage } catch { /* blocked */ }
+      rememberOAuthNext(store, next)
+      const { error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: authRedirectUrl(window.location.origin, next), ...(opts?.scopes ? { scopes: opts.scopes } : {}) } })
+      if (error) { forgetOAuthNext(store); throw new Error(friendlyAuthError(error)) }
     },
     async signOut() { await supabase.auth.signOut() },
   }), [ready, session, user, admin, access, accessReady, accessError, canCreate, refreshAccess, account, refreshAccount, mock])

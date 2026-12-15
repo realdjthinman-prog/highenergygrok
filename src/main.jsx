@@ -5,13 +5,20 @@ import { Analytics } from '@vercel/analytics/react'
 import App from './App'
 import { analyticsBeforeSend } from './lib/analyticsUrl'
 import { AuthProvider } from './lib/auth'
+import OAuthResume from './components/OAuthResume'
+import { captureAcquisition, prefetchSocialProviders } from './lib/useSocialProviders'
 import './index.css'
 import './lib/install' // capture beforeinstallprompt as early as possible
+
+// Remember a Facebook / Instagram visitor for this tab (so Continue with Facebook leads), and warm the list of enabled sign-in providers.
+captureAcquisition()
+prefetchSocialProviders()
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
       <AuthProvider>
+        <OAuthResume />
         <App />
       </AuthProvider>
       {/* Vercel Web Analytics (page views only; no custom events on Hobby). Tracks SPA route changes by itself. beforeSend keeps

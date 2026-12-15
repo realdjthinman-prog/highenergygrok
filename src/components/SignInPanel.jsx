@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import {
-  AUTH_OAUTH_ENABLED, AUTH_PROVIDERS,
   emailFieldProps, passwordFieldProps, isEmail,
   captchaEnabled, CAPTCHA_WAIT, CAPTCHA_LOAD_FAILED,
 } from '../lib/authCore'
 import Captcha, { TURNSTILE_SITE_KEY } from './Captcha'
 import PasswordChecklist from './PasswordChecklist'
+import SocialSignIn from './SocialSignIn'
 import { PASSWORD_HINT, passwordMeetsRules, passwordProblem } from '../lib/passwordPolicy'
 
 const fieldClass = 'w-full min-h-[48px] rounded-control bg-raised px-3 text-base'
@@ -14,7 +14,8 @@ const btnClass = 'w-full min-h-[48px] rounded-control bg-brand font-bold text-br
 const linkClass = 'text-sm text-brand underline-offset-2 hover:underline'
 
 // Email + password sign-in (password managers can save it). Create-account and forgot-password sit on the same card.
-// Google / Apple stay hidden until AUTH_OAUTH_ENABLED is switched on. `next` is where to land after signing in.
+// Continue with Google / Facebook / Apple / X shows for the providers switched on in Supabase (see SocialSignIn). next = where to land after
+// signing in (the page the panel is on when it isn't given, e.g. the sign-in sheet on an event card).
 export default function SignInPanel({ next = '/', title = 'Sign in to post', blurb = 'Events are owned by whoever posts them, so you can edit, update or remove yours later.' }) {
   const auth = useAuth()
   const [mode, setMode] = useState('signin') // signin | signup | forgot | check-email
@@ -64,11 +65,6 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
     }
   }
 
-  async function provider(id) {
-    setBusy(true); setError('')
-    try { await auth.signInWithProvider(id, next) } catch (err) { setError(err.message); setBusy(false) }
-  }
-
   const heading = mode === 'signup' ? 'Create an account' : mode === 'forgot' ? 'Reset your password' : title
   const passwordKind = mode === 'signup' ? 'new' : 'current'
 
@@ -80,6 +76,8 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
         {mode === 'signup' && <p className="mt-1 text-sm text-gray-400">{PASSWORD_HINT} Your browser can save it.</p>}
         {mode === 'forgot' && <p className="mt-1 text-sm text-gray-400">We’ll email you a link to choose a new password.</p>}
       </div>
+
+      {(mode === 'signin' || mode === 'signup') && <SocialSignIn next={next === '/' ? undefined : next} onError={setError} dividerText={mode === 'signup' ? 'or create one with your email' : 'or use your email'} />}
 
       {mode === 'check-email' ? (
         <p className="rounded-control bg-brand/10 p-3 text-sm text-brand" role="status">{checkBlurb}</p>
@@ -115,19 +113,6 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
         <button type="button" className={linkClass} onClick={() => switchMode('signin')}>Back to sign in</button>
       )}
 
-      {AUTH_OAUTH_ENABLED && mode === 'signin' && (
-        <>
-          <div className="flex items-center gap-3 text-xs text-gray-500"><span className="h-px flex-1 bg-white/10" />or<span className="h-px flex-1 bg-white/10" /></div>
-          <div className="space-y-2">
-            {AUTH_PROVIDERS.map(p => (
-              <button key={p.id} type="button" onClick={() => provider(p.id)} disabled={busy}
-                className={`w-full min-h-[48px] rounded-control font-semibold disabled:opacity-60 ${p.id === 'apple' ? 'bg-white text-black' : 'bg-raised text-white ring-1 ring-white/15'}`}>
-                {busy ? 'Opening…' : p.label}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
       {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
     </section>
   )
