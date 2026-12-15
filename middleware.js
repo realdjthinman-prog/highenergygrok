@@ -186,7 +186,8 @@ ${seo.body}<p><a href="${esc(open)}" style="color:#e6a817">Open in ${SITE}</a> Â
 function seoParts({ ev, title, url, image, now, links }) {
   if (!ev) return { head: '', body: `<h1>${esc(title)}</h1>\n<p>${esc(TAGLINE)}</p>\n` }
   const indexable = isIndexableEvent(ev) && !ev.__noLd
-  const ld = indexable ? eventJsonLd(ev, { pageUrl: url, image, title, now, venueUrl: links?.venueUrl || '', performerUrl: links?.performerUrl || null }) : null
+  const full = ev.flyer_url && image ? flyerAbsolute(ev.flyer_url) : ''
+  const ld = indexable ? eventJsonLd(ev, { pageUrl: url, image, images: full ? [full] : [], title, now, venueUrl: links?.venueUrl || '', performerUrl: links?.performerUrl || null }) : null
   const head = ld ? `<script type="application/ld+json">${safeJsonLd(ld)}</script>\n` : ''
   const status = ev.status === 'cancelled' ? 'Cancelled' : ev.status === 'postponed' ? 'Postponed' : ''
   const past = isPastEvent(ev, now)
