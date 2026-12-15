@@ -1,0 +1,332 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
+import { loadEventById } from '../lib/events'
+import { eventStatus, cardDateLine, dateLines, formatPrice, minPriceLabel } from '../lib/eventTime'
+import { directionsUrl } from '../lib/maps'
+import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
+import { flyerSrc, flyerSrcSet } from '../lib/flyer'
+import { entertainersOf, useFollows } from '../lib/follow'
+import { organizersOf } from '../lib/organizer'
+import { promoterPath } from '../lib/pageUrls'
+import { normalizeName } from '../lib/entertainers'
+import { verifiedForCards } from '../lib/rolesApi'
+import { useAuth } from '../lib/auth'
+import { useOwnedIds } from '../lib/ownedEvents'
+import { canManageEvent, isOwnEvent } from '../lib/eventPerms'
+import { ticketAction } from '../lib/ticketAction'
+import { engineOn } from '../lib/ticketApi'
+import { useMyTickets } from '../lib/myTicketsStore'
+import { heldFor, paidFor } from '../lib/rsvp'
+import { trackAction } from '../lib/trackAction'
+import { metaPixel } from '../lib/metaPixel'
+import { buildEventShare } from '../lib/eventShare'
+import { shareLink } from '../lib/share'
+import { copyText } from '../lib/clipboard'
+import { saveFlyer } from '../lib/shareFlyer'
+import { shareOnWhatsApp } from '../lib/whatsappShare'
+import { showToast } from '../lib/toast'
+import { setCurrentEvent } from '../lib/currentEvent'
+import { eventApprovalBadge } from '../lib/moderation'
+import { visibilityBadgesFor } from '../lib/eventVisibility'
+import { cleanTiers } from '../lib/tiers'
+import EventDetails from '../components/EventDetails'
+import EventEditSheet from '../components/EventEditSheet'
+import ReportButton from '../components/ReportButton'
+import ShareSheet from '../components/ShareSheet'
+import TicketSheet from '../components/TicketSheet'
+import ReserveSheet from '../components/ReserveSheet'
+import TierPickerSheet from '../components/tix/TierPickerSheet'
+import SignInSheet from '../components/SignInSheet'
+import MediaViewer from '../components/MediaViewer'
+import TicketCodeChip from '../components/TicketCodeChip'
+import VerifiedMark from '../components/VerifiedMark'
+import { MapPinIcon, CalendarIcon, ShareIcon, TicketIcon, CheckIcon } from '../components/Icons'
+
+// /e/:id on desktop (lg+): the whole event on one page. The flyer on the left (sticky), then the title, when, where, tickets, the lineup
+// and the description on the right, all visible without the phone's "..." sheet. Phones and tablets never see this: /e/:id still
+// redirects them to the swiper (App.jsx ShareRedirect). The actions reuse the phone's sheets (tickets, reserve, share, edit).
+const NO_VERIFIED = { people: new Set() }
+
+export default function EventPage({ id, pkg = '' }) {
+  const [state, setState] = useState({ loading: true, ev: null, error: '', redirect: '' })
+  const [edited, setEdited] = useState(null)
+  useEffect(() => {
+    let live = true
+    setState({ loading: true, ev: null, error: '', redirect: '' }); setEdited(null)
+    loadEventById(id).then(r => { if (live) setState({ loading: false, ev: r.ev || null, error: r.error || '', redirect: r.redirect || '' }) })
+    return () => { live = false }
+  }, [id])
+  const ev = edited || state.ev
+  if (state.redirect) return <Navigate to={state.redirect} replace />
+  if (state.loading) return <Skeleton />
+  if (state.error) return <Message title="We couldn’t load this event" body={state.error} />
+  if (!ev) return <Message title="Event not found" body="It may have been removed, or the link is wrong." />
+  return <Loaded ev={ev} pkg={pkg} onChanged={setEdited} />
+}
+
+function Skeleton() {
+  return (
+    <div className="grid gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]" aria-busy="true" aria-label="Loading event">
+      <div className="skeleton aspect-[4/5] w-full !rounded-2xl" />
+      <div className="space-y-4"><div className="skeleton h-10 w-3/4" /><div className="skeleton h-6 w-1/2" /><div className="skeleton h-6 w-2/5" /><div className="skeleton h-40 w-full" /></div>
+    </div>
+  )
+}
+
+function Message({ title, body }) {
+  return (
+    <div className="mx-auto max-w-md py-24 text-center">
+      <h1 className="text-2xl font-bold">{title}</h1>
+      <p className="mt-2 text-muted-foreground">{body}</p>
+      <Link to="/" className="mt-6 inline-flex min-h-[44px] items-center rounded-control bg-brand px-5 font-semibold text-brand-fg">See all events</Link>
+    </div>
+  )
+}
+
+const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+function Loaded({ ev, pkg, onChanged }) {
+  const now = useMemo(() => new Date(), [])
+  const [params, setParams] = useSearchParams()
+  const { user, isAdmin, canCreate } = useAuth()
+  const uid = user?.id || null
+  const owned = useOwnedIds()
+  const follows = useFollows()
+  const myTickets = useMyTickets(uid)
+  const [verified, setVerified] = useState(NO_VERIFIED)
+  const [editing, setEditing] = useState(false)
+  const [ticketOpen, setTicketOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [reserveOpen, setReserveOpen] = useState(false)
+  const [signInOpen, setSignInOpen] = useState(false)
+  const [viewer, setViewer] = useState(false)
+  const ticketBtn = useRef(null)
+  const shareBtn = useRef(null)
+
+  const status = eventStatus(ev, now)
+  const upcoming = status !== 'past'
+  const title = eventTitle(ev)
+  const entertainers = entertainersOf(ev)
+  const followedN = entertainers.filter(e => follows.has(e.key)).length
+  const allFollowed = entertainers.length > 0 && followedN === entertainers.length
+  const followLabel = allFollowed ? 'Following ' + (entertainers.length === 1 ? entertainers[0].name : entertainers.length + ' entertainers') + '. Click to unfollow'
+    : 'Follow ' + (entertainers.length === 1 ? entertainers[0].name : 'all ' + entertainers.length + ' entertainers')
+  const cancelled = ev.status === 'cancelled' || ev.status === 'postponed'
+  const dateLine = cardDateLine(ev, now)
+  const parts = dateLines(ev, now)
+  const venueName = ev.venue ? calmTitle(ev.venue) : ''
+  const venueIsAddress = looksLikeAddress(venueName)
+  const city = ev.city || cityFromAddress(ev.venue_address)
+  const addressText = ev.venue_address || (venueIsAddress ? venueName : '') || city || ''
+  const showName = venueName && !venueIsAddress && norm(venueName) !== norm(addressText)
+  const mapHref = directionsUrl(ev)
+  const fine = [ev.age_restriction, ev.dress_code].filter(Boolean).join(' · ')
+  const orgIds = new Map((ev.organizer_people || []).map(p => [normalizeName(p.name), p.id]))
+  const byline = organizersOf(ev).map(name => ({ name, verified: !!verified.people.has(orgIds.get(normalizeName(name))) }))
+  const act = ticketAction(ev, typeof window !== 'undefined' ? window.location.origin : '')
+  const tiers = cleanTiers(ev.ticket_pricing_tiers)
+  const badges = visibilityBadgesFor(ev, { userId: uid, isAdmin, owned })
+  const approval = eventApprovalBadge(ev)
+  const canReport = !!(uid && ev.id && !isOwnEvent(ev, uid, owned))
+  const canEdit = canManageEvent(ev, { userId: uid, isAdmin, owned })
+  const src = flyerSrc(ev.flyer_url, { w: 960 })
+  const booked = act.mode === 'rsvp' && user ? heldFor(myTickets.list, ev.id) : 0
+  const paid = booked > 0 ? paidFor(myTickets.list, ev.id) : false
+
+  useEffect(() => { let live = true; verifiedForCards([ev]).then(v => { if (live) setVerified(v) }, () => {}); return () => { live = false } }, [ev])
+  useEffect(() => {
+    const prev = document.title
+    document.title = title + ' | High Energy Events'
+    return () => { document.title = prev }
+  }, [title])
+  // The top bar's pencil (owner / admin) edits this event, the same as on the swiper.
+  const openEdit = useCallback(() => setEditing(true), [])
+  useEffect(() => { setCurrentEvent(ev, openEdit); return () => setCurrentEvent(null, null) }, [ev, openEdit])
+  useEffect(() => {
+    const t = setTimeout(() => metaPixel.viewContent({ id: ev.id, title: ev.title }), 1200)
+    return () => clearTimeout(t)
+  }, [ev.id, ev.title])
+
+  const openReserve = useCallback(() => {
+    setShareOpen(false); setTicketOpen(false)
+    trackAction('reserve_tap', { eventId: ev.id, channel: 'card' })
+    if (!user) { setSignInOpen(true); return }
+    setReserveOpen(true)
+  }, [user, ev.id])
+  const closeReserve = useCallback(() => {
+    setReserveOpen(false)
+    if (params.get('reserve')) { const next = new URLSearchParams(params); next.delete('reserve'); setParams(next, { replace: true }) }
+  }, [params, setParams])
+  // /e/<id>?reserve=1 (back from sign-in) and /e/<id>/<package> open the reserve picker once, when allowed.
+  const autoOpened = useRef(false)
+  useEffect(() => {
+    if (autoOpened.current || !act.rsvp || !upcoming) return
+    if (params.get('reserve') === '1' || pkg) {
+      autoOpened.current = true
+      if (user) setReserveOpen(true); else if (pkg) setSignInOpen(true)
+    }
+  }, [params, pkg, user, act.rsvp, upcoming])
+
+  const say = (text) => showToast({ text, ms: 2600 })
+  const share = async () => {
+    const r = await shareLink(buildEventShare(ev, new Date(), undefined, 'share'))
+    if (r === 'shared' || r === 'copied') trackAction('share', { eventId: ev.id, channel: r === 'shared' ? 'native' : 'copy', ref: 'page' })
+    if (r === 'copied') say('Link copied. Paste it anywhere'); else if (r === 'failed') say('Couldn’t share this event')
+  }
+  const copyLink = async () => {
+    const ok = await copyText(buildEventShare(ev, new Date(), undefined, 'copy').copyText)
+    if (ok) trackAction('share', { eventId: ev.id, channel: 'copy', ref: 'page' })
+    say(ok ? 'Copied' : 'Couldn’t copy the link')
+  }
+  const saveImage = async () => {
+    say('Preparing the flyer…')
+    const r = await saveFlyer(ev)
+    if (r === 'downloaded' || r === 'shared') trackAction('share', { eventId: ev.id, channel: 'flyer_image', ref: 'page' })
+    if (r === 'downloaded') say('Flyer saved to your downloads'); else if (r === 'failed') say('Couldn’t save this flyer')
+  }
+  const whatsApp = async () => {
+    const r = await shareOnWhatsApp([ev], { src: 'wa' })
+    if (r === 'opened' || r === 'copied') trackAction('share', { eventId: ev.id, channel: 'whatsapp', ref: 'page' })
+    if (r === 'copied') say('WhatsApp didn’t open. The message is copied; paste it in WhatsApp')
+    else if (r === 'blocked' || r === 'empty') say('Couldn’t open WhatsApp. Allow pop-ups and try again')
+  }
+  const toggleOne = (e) => { if (follows.has(e.key)) { follows.unfollow(e.key); say('Unfollowed ' + e.name) } else { follows.follow(e); say('Following ' + e.name) } }
+  const toggleAll = () => {
+    if (!entertainers.length) return
+    if (allFollowed) { follows.unfollowMany(entertainers.map(e => e.key)); say('Unfollowed them all') }
+    else { follows.followMany(entertainers); say(entertainers.length === 1 ? 'Following ' + entertainers[0].name : 'Following ' + entertainers.length + ' entertainers') }
+  }
+
+  const cta = 'inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl px-7 text-base font-bold transition active:scale-[0.98]'
+  const primary = cta + ' bg-brand text-brand-fg hover:brightness-110'
+  const ticketCta = () => {
+    if (!upcoming || cancelled || !act.show) return null
+    if (booked > 0) {
+      return (
+        <button type="button" onClick={openReserve} data-testid="page-rsvp" data-booked={booked} className={cta + ' border border-brand/50 bg-brand/10 text-brand hover:bg-brand/15'}>
+          <CheckIcon width="20" height="20" /> {booked === 1 ? 'Booked · 1 ticket' : 'Booked · ' + booked + ' tickets'}{paid ? ' · paid' : ''} <span className="text-sm font-medium opacity-80">Add another</span>
+        </button>
+      )
+    }
+    const text = act.mode === 'rsvp' ? (act.pillText ? 'Reserve · ' + act.pillText : 'Reserve') : act.pillText ? 'Tickets · ' + act.pillText : 'Get tickets'
+    if (act.mode === 'rsvp') return <button type="button" onClick={openReserve} aria-haspopup="dialog" data-testid="page-rsvp" className={primary}><TicketIcon width="22" height="22" />{text}</button>
+    if (act.mode === 'link' && act.link.kind === 'internal') return <Link to={act.link.path} onClick={() => trackAction('ticket_tap', { eventId: ev.id, channel: 'link' })} data-testid="page-tickets" className={primary}><TicketIcon width="22" height="22" />{text}</Link>
+    if (act.mode === 'link') return <a href={act.link.href} target="_blank" rel="noopener noreferrer" onClick={() => trackAction('ticket_tap', { eventId: ev.id, channel: 'link' })} data-testid="page-tickets" className={primary}><TicketIcon width="22" height="22" />{text}</a>
+    if (act.mode === 'sheet') return <button ref={ticketBtn} type="button" onClick={() => { setShareOpen(false); setTicketOpen(true) }} aria-haspopup="dialog" data-testid="page-tickets" className={primary}><TicketIcon width="22" height="22" />{text}</button>
+    return null
+  }
+
+  return (
+    <article data-testid="event-page" data-status={status} aria-label={title}>
+      <Link to="/" className="mb-5 inline-flex min-h-[44px] items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground" data-testid="page-back">← All events</Link>
+      <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-14">
+        <div className="lg:sticky lg:top-24">
+          {src ? (
+            <button type="button" onClick={() => setViewer(true)} aria-label={'View the flyer for ' + title + ' full screen'} data-testid="page-flyer"
+              className="block w-full overflow-hidden rounded-2xl border border-border bg-zinc-900 shadow-[0_18px_48px_rgb(0_0_0/0.55)] transition hover:border-brand/40">
+              <img src={src} srcSet={flyerSrcSet(ev.flyer_url)} sizes="(min-width: 1280px) 480px, 416px" alt={'Flyer for ' + title} className={'h-auto w-full ' + (upcoming ? '' : 'opacity-80')} />
+            </button>
+          ) : <div className="flex aspect-[4/5] items-center justify-center rounded-2xl border border-border bg-zinc-900 text-sm text-zinc-600">No flyer</div>}
+        </div>
+        <div className="min-w-0 space-y-7">
+          <header>
+            <div className="mb-3 flex flex-wrap items-center gap-2 empty:hidden">
+              {status === 'live' && <span className="rounded-full bg-brand px-3 py-1 text-xs font-bold uppercase tracking-wide text-brand-fg">Live now</span>}
+              {cancelled && <span className="rounded-full bg-red-600 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white">{ev.status === 'postponed' ? 'Postponed' : 'Cancelled'}</span>}
+              {!upcoming && <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-white/80">This event has passed</span>}
+              {badges.map(b => <span key={b.key} title={b.note} className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white/80">{b.label}</span>)}
+              {approval && <span className={'rounded-full px-3 py-1 text-xs font-semibold ' + approval.tone}>{approval.label}</span>}
+            </div>
+            <h1 className="text-4xl font-bold leading-tight tracking-tight text-foreground xl:text-5xl" data-testid="page-title">{title}</h1>
+            {byline.length > 0 && (
+              <p className="mt-3 flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground" data-testid="page-byline">
+                <span>Presented by</span>
+                {byline.map((b, i) => {
+                  const to = promoterPath(b.name)
+                  return (
+                    <span key={b.name} className="inline-flex items-center gap-1">
+                      {i > 0 && <span aria-hidden="true">·</span>}
+                      {to ? <Link to={to} className="underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground">{b.name}</Link> : <span>{b.name}</span>}
+                      {b.verified && <VerifiedMark size={12} />}
+                    </span>
+                  )
+                })}
+              </p>
+            )}
+          </header>
+
+          <section aria-label="When and where" className="space-y-4 rounded-2xl border border-border bg-white/[0.03] p-5">
+            <div className="flex items-start gap-3">
+              <CalendarIcon width="22" height="22" className="mt-0.5 shrink-0 text-brand" />
+              <div className="min-w-0" data-testid="page-when">
+                {parts.length > 1
+                  ? <ul className="space-y-1">{parts.map(p => <li key={p.date} className="text-base font-semibold text-foreground">{p.text}</li>)}</ul>
+                  : <p className="text-lg font-semibold text-foreground">{dateLine}</p>}
+                {fine && <p className="mt-1 text-sm text-muted-foreground">{fine}</p>}
+              </div>
+            </div>
+            {(showName || addressText || venueName) && (
+              <div className="flex items-start gap-3">
+                <MapPinIcon width="22" height="22" className="mt-0.5 shrink-0 text-brand" />
+                <div className="min-w-0" data-testid="page-where">
+                  {showName && <p className="text-base font-semibold text-foreground">{venueName}</p>}
+                  {(addressText || (!showName && venueName)) && <p className={showName ? 'text-sm text-muted-foreground' : 'text-base font-semibold text-foreground'}>{addressText || venueName}</p>}
+                  {mapHref && <a href={mapHref} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex min-h-[32px] items-center text-sm font-medium text-brand underline-offset-2 hover:underline">Get directions</a>}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section aria-label="Tickets" className="space-y-4" data-testid="page-tickets-section">
+            {upcoming && !cancelled && (tiers.length > 0 || act.show) && (
+              <>
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Tickets</h2>
+                {tiers.length > 0 && (
+                  <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border" data-testid="page-tiers">
+                    {tiers.map((t, i) => (
+                      <li key={t.id || i} className="flex items-center justify-between gap-4 px-5 py-3.5">
+                        <span className="min-w-0 truncate text-base text-foreground">{t.name || 'General'}</span>
+                        <span className="shrink-0 text-base font-semibold text-foreground">{t.price === null || t.price === undefined ? '' : (Number(t.price) === 0 ? 'Free' : formatPrice(t.price))}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {tiers.length === 0 && minPriceLabel(ev) && <p className="text-base text-foreground">{minPriceLabel(ev)}</p>}
+              </>
+            )}
+            <div className="relative flex flex-wrap items-center gap-3">
+              {ticketCta()}
+              {act.codeChip && upcoming && <TicketCodeChip code={act.codeChip} />}
+              <button ref={shareBtn} type="button" onClick={() => { setTicketOpen(false); setShareOpen(true) }} aria-haspopup="dialog" data-testid="page-share"
+                className={cta + ' border border-border bg-white/[0.04] text-foreground hover:border-brand/50'}>
+                <ShareIcon width="20" height="20" /> Share
+              </button>
+              {!upcoming && <Link to={'/events/' + ev.id + '/recap'} className={cta + ' border border-border text-foreground hover:border-brand/50'}>See the recap</Link>}
+            </div>
+          </section>
+
+          {(entertainers.length > 0 || ev.description || ev.special_details) && (
+            <section aria-label="About this event" className="rounded-2xl border border-border bg-white/[0.03] p-5" data-testid="page-details">
+              <EventDetails entertainers={entertainers} follows={follows} verified={verified} onToggleFollow={toggleOne} onToggleAll={toggleAll}
+                allFollowed={allFollowed} followedN={followedN} followLabel={followLabel} description={ev.description} details={ev.special_details} />
+            </section>
+          )}
+          {canReport && <div className="flex justify-end"><ReportButton ev={ev} userId={uid} /></div>}
+        </div>
+      </div>
+
+      {viewer && <MediaViewer ev={ev} placeholder={src} onClose={() => setViewer(false)} />}
+      {ticketOpen && act.mode === 'sheet' && (
+        <TicketSheet onGet={() => trackAction('ticket_tap', { eventId: ev.id, channel: 'sheet_get' })} tiers={act.tiers} link={act.link} rsvpPath={act.rsvpPath}
+          onReserve={act.rsvp ? openReserve : null} onClose={() => setTicketOpen(false)} returnFocusRef={ticketBtn} codeChip={act.codeChip} />
+      )}
+      {shareOpen && (
+        <ShareSheet hasFlyer={!!ev.flyer_url} onFriend={share} onSave={saveImage} onCopy={copyLink} onWhatsApp={ev.id ? whatsApp : null}
+          onSocial={null} onStory={null} onQr={null} onClose={() => setShareOpen(false)} returnFocusRef={shareBtn} />
+      )}
+      {reserveOpen && user && (engineOn() ? <TierPickerSheet ev={ev} onClose={closeReserve} initialPackage={pkg} /> : <ReserveSheet ev={ev} onClose={closeReserve} />)}
+      {signInOpen && !user && <SignInSheet onClose={() => setSignInOpen(false)} />}
+      {editing && <EventEditSheet ev={ev} onClose={() => setEditing(false)} onChanged={(next) => { onChanged(next); }} />}
+    </article>
+  )
+}
