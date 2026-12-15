@@ -13,7 +13,7 @@ q() { psql -v ON_ERROR_STOP=1 -q -d "$DB" "$@"; }
 if [ -z "${EMAIL_BASE_READY:-}" ]; then bash run_promoter_passes.sh >/dev/null; fi
 echo "   base: engine + birthday packages + promoter passes"
 q -c "alter table auth.users add column if not exists raw_user_meta_data jsonb not null default '{}'::jsonb" >/dev/null
-cmp -s $D/email_marketing.sql $M/20270108000000_email_marketing.sql || { echo "FAIL: $M/20270108000000_email_marketing.sql differs from $D/email_marketing.sql"; exit 1; }
+cmp -s $D/email_marketing.sql $M/20270108130000_email_marketing.sql || { echo "FAIL: $M/20270108130000_email_marketing.sql differs from $D/email_marketing.sql"; exit 1; }
 r=$(q -At -f $D/check_email_reminders.sql); [[ $r == CHECK\|* ]] || { echo "FAIL: check before should say CHECK ($r)"; exit 1; }
 for run in 1 2; do out=$(q -At -f $D/email_marketing.sql 2>&1) || { echo "$out" | tail -5; echo "FAIL: email_marketing.sql (run $run)"; exit 1; }; done
 r=$(q -At -f $D/check_email_reminders.sql); [ "$r" = "ok|t|t|t|t|t|t|t|t|0" ] || { echo "FAIL: check after ($r)"; exit 1; }

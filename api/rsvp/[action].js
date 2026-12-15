@@ -52,7 +52,7 @@ const STATUS_FOR = { unauthorized: 401, validation: 400, not_found: 404, conflic
   tier_sold_out: 409,
   // promoter passes (20270107000000_promoter_passes.sql)
   gone: 410, not_ready: 503,
-  // e-mail reminders + marketing (20270108000000_email_marketing.sql)
+  // e-mail reminders + marketing (20270108130000_email_marketing.sql)
   no_address: 409, empty: 409 }
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 

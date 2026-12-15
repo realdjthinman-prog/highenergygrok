@@ -10,7 +10,7 @@ What this adds (all of it is OFF until you switch it on):
 
 | File | What |
 | --- | --- |
-| `supabase/migrations/20270108000000_email_marketing.sql` | the database update (4 private tables, 18 service-role-only functions). Mirrored byte for byte in `email_marketing.sql` here. |
+| `supabase/migrations/20270108130000_email_marketing.sql` | the database update (4 private tables, 18 service-role-only functions). Mirrored byte for byte in `email_marketing.sql` here. |
 | `check_email_reminders.sql` | read-only check: before = `CHECK|...`, after = `ok|t|t|t|t|t|t|t|t|<opted-in count>` |
 | `email_marketing_undo.sql` | drops everything the update created |
 
