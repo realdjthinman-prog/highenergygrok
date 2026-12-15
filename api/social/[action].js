@@ -258,7 +258,7 @@ const actions = {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
     const { rpc } = await requireAdmin(req, ctx)
     const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'JSON body required')
-    const cards = await rpc('social_event_cards', { p_ids: ids(b.event_ids) })
+    const cards = await rpc('social_event_cards', { p_event_ids: ids(b.event_ids) })
     const caption = buildCaption(cards, { includeHashtags: !!b.include_hashtags, origin: ctx.origin })
     return { caption, length: caption.length, instagram_ok: !captionProblem(caption, 'instagram') }
   },
@@ -270,7 +270,7 @@ const actions = {
     const sizes = b.sizes == null ? ['feed', 'story'] : b.sizes
     if (!Array.isArray(sizes) || !sizes.length || !sizes.every(s => SIZES[s])) throw new ApiError(400, 'validation', 'sizes is a list of feed / story')
     if (!ctx.r2) throw new ApiError(500, 'not_configured', 'R2 is not configured (R2_* env)')
-    const cards = await rpc('social_event_cards', { p_ids: ids(b.event_ids) })
+    const cards = await rpc('social_event_cards', { p_event_ids: ids(b.event_ids) })
     const slides = []
     for (const c of cards) {
       const s = { event_id: c.id }
@@ -290,7 +290,7 @@ const actions = {
     const id = q.get('event_id') || ''; const size = q.get('size') || 'feed'
     if (!UUID.test(id) || !SIZES[size]) throw new ApiError(400, 'validation', 'event_id (uuid) and size feed|story')
     if (!ctx.r2) throw new ApiError(500, 'not_configured', 'R2 is not configured (R2_* env)')
-    const [card] = await rpc('social_event_cards', { p_ids: [id] })
+    const [card] = await rpc('social_event_cards', { p_event_ids: [id] })
     if (!card) throw new ApiError(404, 'not_found', 'no such event')
     const r = await ensureSlide(card, size, { r2: ctx.r2, fetch: ctx.fetch, env: ctx.env })
     res.statusCode = 302; res.setHeader('location', r.url); res.setHeader('cache-control', 'private, max-age=300'); res.end()

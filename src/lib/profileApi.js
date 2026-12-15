@@ -113,7 +113,7 @@ export async function djPageSearch(q) {
   const t = String(q || '').trim()
   if (t.length < 2) return []
   if (PROFILES_MOCK) { const k = t.toLowerCase().replace(/^@/, ''); return wait(MOCK_PEOPLE.filter(p => p.name.toLowerCase().includes(k) || (p.ig_handle || '').includes(k))) }
-  return (await rpc('dj_page_search', { p_q: t })) || []
+  return (await rpc('dj_page_search', { p_query: t })) || []
 }
 
 // { igHandle, personId?, newName?, note? } -> the request json

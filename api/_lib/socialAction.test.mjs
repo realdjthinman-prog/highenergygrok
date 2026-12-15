@@ -83,7 +83,7 @@ const posting = (platform, id) => ({ id, set_id: SET, platform, kind: platform =
 }
 // ── caption: flyer fields only ──
 {
-  const w = world({ rpcs: { social_event_cards: (b, auth) => { assert.equal(auth, ADMIN, 'cards read as the admin'); return b.p_ids.map((id, i) => card(i + 1, { ticket_pricing_tiers: [{ name: 'General Admission', price: 0, quantity: 100 }] })) } } })
+  const w = world({ rpcs: { social_event_cards: (b, auth) => { assert.equal(auth, ADMIN, 'cards read as the admin'); return b.p_event_ids.map((id, i) => card(i + 1, { ticket_pricing_tiers: [{ name: 'General Admission', price: 0, quantity: 100 }] })) } } })
   const r = await call(w, 'POST', 'caption', { token: ADMIN, body: { event_ids: [card(1).id, card(2).id] } })
   const j = r.json()
   assert.equal(r.statusCode, 200); assert.match(j.caption, /^Night 1\n/); assert.match(j.caption, /https:\/\/site\.test\/e\//)
@@ -93,7 +93,7 @@ const posting = (platform, id) => ({ id, set_id: SET, platform, kind: platform =
 }
 // ── preview ──
 {
-  const w = world({ rpcs: { social_event_cards: (b) => b.p_ids.map((id, i) => card(i + 1)) } })
+  const w = world({ rpcs: { social_event_cards: (b) => b.p_event_ids.map((id, i) => card(i + 1)) } })
   const r = await call(w, 'POST', 'preview', { token: ADMIN, body: { event_ids: [card(1).id] } })
   const j = r.json()
   assert.equal(r.statusCode, 200); assert.equal(j.slides[0].feed.url, `https://pub-a.r2.dev/social/slides/${card(1).id}/h1-feed.jpg`); assert.equal(j.slides[0].story.height, 1920)
