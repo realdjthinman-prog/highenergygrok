@@ -31,7 +31,7 @@ insert into public.events (id, title, event_date, venue, status, rsvp_enabled, r
 
 do $$
 declare ev uuid := 'e1111111-1111-4111-8111-111111111111'; door uuid := 'e2222222-2222-4222-8222-222222222222'; tom uuid := 'e3333333-3333-4333-8333-333333333333';
-        a jsonb; b jsonb; m text; pid uuid; sids uuid[]; r public.party_requests; j jsonb; today date := (now() at time zone 'America/Detroit')::date; d date; tok text; xr jsonb;
+        a jsonb; b jsonb; m text; pid uuid; sids uuid[]; r public.party_requests; j jsonb; today date := (now() at time zone 'America/Detroit')::date; d date; tok text; xr jsonb; xr2_tickets bigint; xr2_gross bigint;
 begin
   -- 1. business days: Monday to Friday, no holidays
   assert public.he_business_days_before('2027-01-07', 2) = '2027-01-05', '1: Thu Jan 7 -> Tue Jan 5';
@@ -241,6 +241,17 @@ begin
   assert jsonb_array_length(xr->'seats') = 2 and (xr->>'total_due_cents')::integer = 4000, '14a: a normal GA booking still works';
   assert (select count(*) from public.party_requests where reservation_id = (xr->>'order_id')::uuid) = 0, '14b: and makes no package record';
   update public.ticket_seats set status = 'paid', paid_cents = price_cents, paid_at = now() where order_id = (xr->>'order_id')::uuid;
+
+  -- 15. admin Analytics (birthday_packages_analytics.sql, only when the ticket-sales functions exist): a package is ONE sale of its price
+  if to_regprocedure('public.admin_ticket_sales_summary(integer)') is not null then
+    select s.paid_tickets, s.gross_cents into xr2_tickets, xr2_gross from public.admin_ticket_sales_summary(1) s where s.day = (now() at time zone 'America/Detroit')::date;
+    assert xr2_gross = (select coalesce(sum(paid_cents), 0) from public.ticket_seats where paid_cents > 0 and paid_at is not null and status in ('paid', 'refunded')), '15a: revenue counts every seat';
+    assert xr2_tickets = (select count(*) from public.ticket_seats s where s.paid_cents > 0 and s.paid_at is not null and s.status in ('paid', 'refunded')
+                             and not (s.seat_no > 1 and exists (select 1 from public.party_requests pq where pq.kind = 'package' and pq.reservation_id = s.order_id))), '15b: a package is one ticket count';
+    assert xr2_tickets < (select count(*) from public.ticket_seats where paid_cents > 0 and paid_at is not null and status in ('paid', 'refunded')), '15c: fewer than the raw seat count';
+    assert (select t.paid_tickets from public.admin_ticket_sales_top_events(1, 50) t where t.event_id = ev) = (select count(*) from public.ticket_seats s where s.event_id = ev and s.kind = 'event' and s.paid_cents > 0 and s.paid_at is not null and s.status in ('paid', 'refunded')
+                             and not (s.seat_no > 1 and exists (select 1 from public.party_requests pq where pq.kind = 'package' and pq.reservation_id = s.order_id))), '15d: top events agrees';
+  end if;
 
   raise warning 'BIRTHDAY PACKAGES PASSED';
 end $$;
