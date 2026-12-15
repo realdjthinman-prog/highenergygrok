@@ -166,7 +166,7 @@ export default function PassNew() {
       <div className={'mt-3 rounded-2xl p-3.5 ring-1 ' + (cap.ok ? 'bg-white/[0.04] ring-white/10' : 'bg-red-500/10 ring-red-400/40')} data-testid="pass-cap" data-ok={cap.ok}>
         <div className="flex items-center justify-between text-[13px]"><span className="font-semibold">Giveaway limit</span><span className="text-white/60">{dollars(committed + give)} of {dollars(capCents)}</span></div>
         <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10"><div className={'h-full rounded-full ' + (cap.ok ? 'bg-brand' : 'bg-red-400')} style={{ width: Math.min(100, Math.round(((committed + give) * 100) / Math.max(1, capCents))) + '%' }} /></div>
-        <p className={'mt-2 text-[12.5px] ' + (cap.ok ? 'text-white/55' : 'text-red-200')}>{give > 0 ? 'This gives away ' + dollars(give) + '. ' : 'No discount given. '}{cap.text}.</p>
+        <p className={'mt-2 text-[12.5px] ' + (cap.ok ? 'text-white/55' : 'text-red-200')}>{cap.ok ? (give > 0 ? 'This gives away ' + dollars(give) + '. ' : 'No discount given. ') + cap.text + '.' : cap.text + '.'}</p>
       </div>
 
       {paidOff && <p className="mt-3 rounded-2xl bg-amber-400/10 p-3 text-[13px] text-amber-200 ring-1 ring-amber-400/30" role="alert" data-testid="pass-paid-off">{settings.paid_message || 'Paid passes are not open yet.'} Pick Free to continue.</p>}

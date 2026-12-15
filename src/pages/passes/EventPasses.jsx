@@ -69,7 +69,7 @@ export default function EventPasses() {
       <div className="mb-3 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10" data-testid="giveaway-meter">
         <div className="flex items-center justify-between text-[13px]"><span className="font-semibold">Giveaway limit</span><span className="text-white/60">{dollars(used)} of {dollars(cap)}</span></div>
         <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10"><div className={'h-full rounded-full ' + (pct >= 100 ? 'bg-red-400' : 'bg-brand')} style={{ width: pct + '%' }} /></div>
-        <p className="mt-2 text-[12px] text-white/45">Discounts promised on passes that are not cancelled. {d.settings?.one_comp ? 'One free pass per account per event.' : ''}</p>
+        <p className="mt-2 text-[12px] text-white/45">Open passes count every unit; a closed or expired pass counts only what was claimed. {d.settings?.one_comp ? 'One free pass per account per event.' : ''}</p>
       </div>
       {(d.passes || []).length === 0 ? <Empty title="No passes yet">Make a pass link with a price for a partner, or a batch for a DJ to hand out.</Empty>
         : <ul className="space-y-3">{d.passes.map((p) => <PassCard key={p.id} p={p} onChange={load} />)}</ul>}
