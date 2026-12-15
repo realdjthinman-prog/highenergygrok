@@ -1,5 +1,5 @@
 import { NavLink, Link, useLocation } from 'react-router-dom'
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { clearTicketKeys } from '../lib/ticketKeys'
 import { PlusIcon, UserIcon, CalendarCheckIcon, PencilIcon } from './Icons'
 import { supabase } from '../lib/supabase'
@@ -13,8 +13,10 @@ import Toaster from './Toaster'
 import RolesMockBar from './RolesMockBar'
 import ShareOutSheet from './share/ShareSheet'
 import ShareHost from './share/ShareHost'
-import { SearchButton, SearchField } from './HeaderSearch'
-import { useEventSearch } from '../lib/eventSearch'
+import { SearchField } from './HeaderSearch'
+import { SearchLauncher, AccountMenu } from './HeaderTools'
+import SearchSheet from './SearchSheet'
+import { openSearch, useEventSearch } from '../lib/eventSearch'
 import { PageTopControls } from './EventsTopControls'
 import { useCurrentEvent } from '../lib/currentEvent'
 import { useOwnedIds } from '../lib/ownedEvents'
@@ -67,10 +69,14 @@ function PersonalActions({ canCreate }) {
 }
 
 function TopBar() {
-  const { pathname } = useLocation()
+  const { pathname, key } = useLocation()
   const { canCreate } = useAuth()
   const { open: searching } = useEventSearch()
   const onEvents = pathname === '/'
+  // Desktop search from every page: the events screen filters its own feed (the inline bar); any other page opens the search sheet (a top dialog at md+).
+  const [sheet, setSheet] = useState(false)
+  useEffect(() => { setSheet(false) }, [key])
+  const launch = useCallback(() => { if (onEvents) openSearch(); else setSheet(true) }, [onEvents])
   // Phones: no top bar on any page (the floating search + ☰ buttons replace it, see EventsTopControls / PageTopControls).
   // Desktop keeps it (it holds the desktop nav).
   const phoneEvents = 'max-md:hidden'
@@ -83,31 +89,33 @@ function TopBar() {
   }
   return (
     <header className={`sticky top-0 z-40 glass border-b border-border pt-[env(safe-area-inset-top)] ${phoneEvents}`}>
+      {sheet && <SearchSheet onClose={() => setSheet(false)} />}
       {/* Phones: 64px, profile on the left, wordmark centred (the original has it on the right), and on the events screen
           a Search icon on the right. Desktop keeps logo left + nav. */}
-      <div className="relative mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4">
+      <div className="relative mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4 lg:max-w-6xl">
         <Link to="/profile" className="-ml-2 flex h-11 w-11 items-center justify-center rounded-md text-foreground md:hidden" aria-label="Profile">
           <UserIcon width="20" height="20" />
         </Link>
         <Link to="/" className="absolute left-1/2 flex min-h-[44px] shrink-0 -translate-x-1/2 items-center px-1 md:static md:left-auto md:order-first md:-ml-1 md:mr-0 md:translate-x-0" aria-label="High Energy Events home">
-          <img src="/logo-wordmark.png" alt="High Energy" width="193" height="48" className="h-5 w-auto min-w-[60px] md:h-12" draggable="false" />
+          <img src="/logo-wordmark.png" alt="High Energy" width="193" height="48" className="h-5 w-auto min-w-[60px] md:h-9 lg:h-12" draggable="false" />
         </Link>
         {/* Desktop nav; on phones the bottom tab bar takes over. */}
         <nav className="ml-auto hidden md:flex items-center gap-1" aria-label="Main">
           {TABS.map(({ to, label, end }) => (
-            <NavLink key={to} to={to} end={end} className={({ isActive }) => `px-4 min-h-[44px] inline-flex items-center rounded-control text-sm font-medium ${isActive ? 'text-brand bg-brand/10' : 'text-gray-300 hover:text-white hover:bg-white/5'}`}>
+            <NavLink key={to} to={to} end={end} className={({ isActive }) => `px-2.5 lg:px-4 min-h-[44px] inline-flex items-center whitespace-nowrap rounded-control text-sm font-medium ${isActive ? 'text-brand bg-brand/10' : 'text-gray-300 hover:text-white hover:bg-white/5'}`}>
               {label}
             </NavLink>
           ))}
           {canCreate && (
-            <NavLink to="/create" className="ml-2 px-5 min-h-[44px] inline-flex items-center gap-1.5 rounded-control bg-brand text-brand-fg text-sm font-bold">
-              <PlusIcon width="18" height="18" /> Create Event
+            <NavLink to="/create" aria-label="Create Event" className="ml-1 lg:ml-2 px-3 lg:px-5 min-h-[44px] inline-flex items-center gap-1.5 whitespace-nowrap rounded-control bg-brand text-brand-fg text-sm font-bold">
+              <PlusIcon width="18" height="18" /> <span className="max-lg:hidden">Create Event</span>
             </NavLink>
           )}
         </nav>
         <div className="flex items-center">
-          {onEvents && <SearchButton />}
+          <SearchLauncher onOpen={launch} />
           <PersonalActions canCreate={canCreate} />
+          <AccountMenu />
         </div>
       </div>
     </header>

@@ -1,0 +1,23 @@
+/* Desktop header tools (HeaderTools.jsx). Everything here is md+ or pointer-gated; the phone header does not render these. */
+.hdr-row { display: block; padding: 0.6rem 1rem; font-size: 0.875rem; line-height: 1.25rem; color: hsl(var(--foreground)); }
+.hdr-row:focus-visible { outline: none; background: hsl(var(--brand) / 0.14); color: hsl(var(--brand)); }
+.hdr-menu { animation: fade-in 120ms ease-out both; }
+@media (hover: hover) and (pointer: fine) {
+  .hdr-row:hover { background: hsl(var(--brand) / 0.1); }
+  .hdr-search:hover { border-color: hsl(var(--brand) / 0.5); color: hsl(var(--foreground)); }
+  .hdr-icon:hover { background: rgb(255 255 255 / 0.06); }
+}
+.hdr-search:focus-visible, .hdr-icon:focus-visible { outline: 2px solid hsl(var(--brand)); outline-offset: 2px; }
+
+/* Search from any page: on desktop it drops from the top like a command palette instead of docking to the bottom edge.
+   (.float-sheet.search-sheet outranks the centred-dialog rule the other sheets get.) */
+@media (min-width: 768px) {
+  .float-sheet.search-sheet {
+    top: 12vh; bottom: auto; left: 10px; right: 10px;
+    height: auto; margin: 0 auto;
+    max-width: 36rem;
+    max-height: min(32rem, 76vh);
+    transform-origin: 50% 0;
+  }
+  .float-sheet.search-sheet .h-1.w-10 { display: none; }
+}
