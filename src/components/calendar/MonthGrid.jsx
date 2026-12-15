@@ -12,7 +12,7 @@ const next = (d) => addDaysKey(d, 1)
 //   selected -> solid gold disc, dark number (the original's bg-primary text-primary-foreground)
 //   holidays -> a soft gold band behind the days; seasons run as one band across the row (square where they carry on)
 //   marks    -> dayMark(day) = { dots: 0-3, tone: 'event' | 'saved' | 'suggested' }
-function MonthGrid({ ym, today, selected, onSelect, isHoliday, dayMark, labelFor }) {
+function MonthGrid({ ym, today, selected, onSelect, isHoliday, dayMark, labelFor, range = null }) {
   const weeks = monthWeeks(ym)
   return (
     <div className="select-none" data-testid={`month-${ym}`}>
@@ -31,11 +31,15 @@ function MonthGrid({ ym, today, selected, onSelect, isHoliday, dayMark, labelFor
             {week.map((day, c) => {
               if (!day) return <span key={c} role="gridcell" />
               const mark = dayMark ? dayMark(day) : null
-              const isSel = day === selected, isToday = day === today
+              const rs = range?.start, re = range ? (range.end || null) : null
+              const isEdge = !!range && (day === rs || day === re)
+              const inSpan = !!range && day >= rs && (!re || day <= re) && !(rs === re)
+              const isSel = range ? isEdge : day === selected, isToday = day === today
               const n = Number(day.slice(8))
-              const label = `${DOW_LONG[c]}, ${day}${isToday ? ', today' : ''}${mark?.dots ? `, ${mark.label || 'has events'}` : ''}${isHoliday(day) ? ', holiday' : ''}`
+              const label = `${DOW_LONG[c]}, ${day}${isToday ? ', today' : ''}${mark?.dots ? `, ${mark.label || 'has events'}` : ''}${isHoliday(day) ? ', holiday' : ''}${range ? (day === rs ? ', range start' : day === re ? ', range end' : inSpan ? ', in range' : '') : ''}`
               return (
                 <span key={c} role="gridcell" className="relative flex items-center justify-center">
+                  {inSpan && <i aria-hidden="true" className={`absolute inset-y-[3px] ${re ? 'bg-primary/25' : 'bg-primary/15'} ${day === rs ? 'left-1/2 right-0' : day === re ? 'left-0 right-1/2' : 'inset-x-0'} ${c === 0 && day !== rs ? 'rounded-l-full' : ''} ${c === 6 && day !== re ? 'rounded-r-full' : ''}`} />}
                   <button type="button" onClick={() => onSelect(day)} aria-pressed={isSel} aria-label={label} data-day={day}
                     className={`no-press relative flex h-11 w-11 flex-col items-center justify-center rounded-full text-[15px] tabular-nums transition-colors
                       ${isSel ? 'bg-primary font-bold text-primary-foreground shadow-[0_4px_14px_hsl(var(--brand)/0.35)]' : isToday ? 'font-bold text-primary' : 'text-foreground/90'}`}>
