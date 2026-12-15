@@ -8,6 +8,7 @@ import {
   updatePassword as updatePasswordCall,
 } from './authCore'
 import { rememberOAuthNext, forgetOAuthNext } from './socialAuth'
+import { sendPhoneCode as sendPhoneCodeCall, verifyPhoneCode as verifyPhoneCodeCall, saveContact as saveContactCall } from './phoneAuth'
 import { myAccess, FORCE_MOCK, mockState, MOCK_USER } from './rolesApi'
 import { myAccountStatus } from './moderationApi'
 import { refreshOwnedIds } from './ownedEvents'
@@ -113,6 +114,11 @@ export function AuthProvider({ children }) {
       const { error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: authRedirectUrl(window.location.origin, next), ...(opts?.scopes ? { scopes: opts.scopes } : {}) } })
       if (error) { forgetOAuthNext(store); throw new Error(friendlyAuthError(error)) }
     },
+    // Sign in with phone: text a 6-digit code (creates the account the first time), then check it. The session arrives through onAuthStateChange.
+    async sendPhoneCode(phone, captchaToken) { return sendPhoneCodeCall(supabase, phone, captchaToken) },
+    async verifyPhoneCode(e164, token) { return verifyPhoneCodeCall(supabase, e164, token) },
+    // Phone-only accounts: the name and the email for tickets and receipts, kept in user_metadata (full_name, contact_email).
+    async saveContact(details) { await saveContactCall(supabase, details) },
     async signOut() { await supabase.auth.signOut() },
   }), [ready, session, user, admin, access, accessReady, accessError, canCreate, refreshAccess, account, refreshAccount, mock])
 

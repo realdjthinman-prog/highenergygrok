@@ -13,6 +13,7 @@ import { book, getQuote, getMine, ticketErrorText } from '../../lib/ticketApi'
 import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap } from '../../lib/pickerQty'
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
 import { accountBookingName, accountPrefill } from '../../lib/rsvp'
+import { requireContact } from '../../lib/phoneAuth'
 import { tierSoldOut, tierStepperMax } from '../../lib/tierStock'
 import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
@@ -149,6 +150,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   }, [initialPackage, pkgCards])
   const setOne = (k, n) => setQty(x => ({ ...x, [k]: n }))
   const go = async (mode) => {
+    if (!requireContact(user)) return   // phone-only account with no email yet: the details sheet opens
     setBusy(mode); setError('')
     const who = accountPrefill(user)
     try {

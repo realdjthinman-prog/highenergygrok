@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
+import { accountPrefill } from '../../lib/rsvp'
+import { requireContact } from '../../lib/phoneAuth'
 import { getQuote, getPassSettings, getEventPasses, passCreate, ticketErrorText } from '../../lib/ticketApi'
 import { Chip, GoldButton, RoundBtn, Empty, evWhen } from '../../components/tix/TixUi'
 import { BackIcon, LinkIcon, GiftIcon, UsersIcon, ShareIcon, CheckIcon, ClipboardIcon, ListIcon } from '../../components/Icons'
@@ -102,10 +104,11 @@ export default function PassNew() {
 
   const expiresAt = () => { const h = ends === 'night' ? 0 : Number(ends); if (!h) return null; const t = new Date(Date.now() + h * 3600e3); return ev.ends_at && new Date(ev.ends_at) < t ? null : t.toISOString() }
   const create = async () => {
+    if (!requireContact(user)) return
     setBusy(true); setError('')
     try {
       const nm = user?.user_metadata?.full_name || user?.user_metadata?.name || ''
-      const r = await passCreate({ eventId: id, kind, label: label.trim() || (kind === 'bundle' ? 'Batch' : 'Passes'), tierId, dueCents: due, qty, hold, slug: kind === 'link' && slug ? slug : undefined, expiresAt: expiresAt(), name: nm || undefined })
+      const r = await passCreate({ eventId: id, kind, label: label.trim() || (kind === 'bundle' ? 'Batch' : 'Passes'), tierId, dueCents: due, qty, hold, slug: kind === 'link' && slug ? slug : undefined, expiresAt: expiresAt(), name: nm || undefined, email: accountPrefill(user).email || undefined })
       setMade(r)
     } catch (e) { setError(e.code === 'over_cap' ? 'This is over the giveaway limit for the event. Lower the discount or the number of passes.' : ticketErrorText(e)) }
     setBusy(false)

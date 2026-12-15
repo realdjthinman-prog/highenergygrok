@@ -67,6 +67,7 @@ export function ClaimSignIn({ token, next: nextPath, title = 'Sign in to claim',
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [phoneMode, setPhoneMode] = useState(false)   // the phone steps replace the email + password fields while they are open
   const captchaOn = captchaEnabled(TURNSTILE_SITE_KEY)
   const [captchaToken, setCaptchaToken] = useState('')
   const captchaRef = useRef(null)
@@ -84,7 +85,8 @@ export function ClaimSignIn({ token, next: nextPath, title = 'Sign in to claim',
     <form onSubmit={submit} className="mt-5 rounded-[22px] border border-brand/35 bg-brand/[0.05] p-3.5" data-testid="claim-signin-card">
       <div className="mb-3 flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><KeyIcon width="22" height="22" /></span>
         <div><p className="font-display text-[20px] font-semibold leading-tight">{title}</p><p className="text-[13.5px] text-white/50">{sub}</p></div></div>
-      <div className="mb-3"><SocialSignIn variant="claim" next={nextPath || '/claim/' + token} onError={setError} /></div>
+      <div className="mb-3"><SocialSignIn variant="claim" next={nextPath || '/claim/' + token} onError={setError} onPhoneMode={setPhoneMode} /></div>
+      {!phoneMode && <>
       <div className="space-y-2.5">
         <label className="relative block"><MailIcon width="19" height="19" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/55" />
           <input {...emailFieldProps} required value={email} onChange={e => setEmail(e.target.value)} placeholder="Email" aria-label="Email" className={field} data-testid="claim-email" /></label>
@@ -99,6 +101,7 @@ export function ClaimSignIn({ token, next: nextPath, title = 'Sign in to claim',
         <button type="button" onClick={() => nav(`/signin?next=${next}`)} className="text-brand" data-testid="claim-create">Create account</button>
         <button type="button" onClick={() => nav(`/signin?next=${next}`)} className="text-white/55">Forgot password?</button>
       </div>
+      </>}
     </form>
   )
 }

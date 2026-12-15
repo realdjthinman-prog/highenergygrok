@@ -1,4 +1,4 @@
-// Social sign-in (Google, Facebook, Apple, X): which buttons to show, in what order, and how a failed or cancelled return reads.
+// Social sign-in (Google, Facebook, Apple, X) and phone (SMS code): which buttons to show, in what order, and how a failed or cancelled return reads.
 // Pure helpers (no Supabase import, no React) so node tests can load them.
 import { friendlyAuthError, safeNext } from './authCore.js'
 
@@ -13,6 +13,8 @@ export const SOCIAL_PROVIDERS = [
   { key: 'x', label: 'Continue with X', settingsKeys: ['x', 'twitter'] },
 ]
 
+export const PHONE_LABEL = 'Continue with phone'
+
 // settings = the JSON from /auth/v1/settings. Anything other than an explicit true counts as off.
 export function enabledProviders(settings) {
   const ext = settings && typeof settings === 'object' && settings.external && typeof settings.external === 'object' ? settings.external : null
@@ -22,6 +24,8 @@ export function enabledProviders(settings) {
     const id = p.settingsKeys.find(k => ext[k] === true)
     if (id) out.push({ key: p.key, id, label: p.label, ...(p.scopes ? { scopes: p.scopes } : {}) })
   }
+  // Phone (SMS code) is not an OAuth provider: it has no redirect, so it carries kind 'phone' and always sits last.
+  if (ext.phone === true) out.push({ key: 'phone', id: 'phone', kind: 'phone', label: PHONE_LABEL })
   return out
 }
 

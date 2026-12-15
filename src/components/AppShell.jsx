@@ -10,6 +10,7 @@ import { useAuth } from '../lib/auth'
 import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
 import Toaster from './Toaster'
+import ContactPrompt from './ContactPrompt'
 import RolesMockBar from './RolesMockBar'
 import ShareOutSheet from './share/ShareSheet'
 import ShareHost from './share/ShareHost'
@@ -175,6 +176,7 @@ export default function AppShell({ children }) {
       <InstallPrompt />
       <UpdateToast />
       <Toaster />
+      <ContactPrompt />
       <RolesMockBar />
       <ShareHost />
       <ShareOutSheet />

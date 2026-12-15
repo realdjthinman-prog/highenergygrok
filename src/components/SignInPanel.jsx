@@ -14,7 +14,7 @@ const btnClass = 'w-full min-h-[48px] rounded-control bg-brand font-bold text-br
 const linkClass = 'text-sm text-brand underline-offset-2 hover:underline'
 
 // Email + password sign-in (password managers can save it). Create-account and forgot-password sit on the same card.
-// Continue with Google / Facebook / Apple / X shows for the providers switched on in Supabase (see SocialSignIn). next = where to land after
+// Continue with Google / Facebook / Apple / X / phone shows for the providers switched on in Supabase (see SocialSignIn). next = where to land after
 // signing in (the page the panel is on when it isn't given, e.g. the sign-in sheet on an event card).
 export default function SignInPanel({ next = '/', title = 'Sign in to post', blurb = 'Events are owned by whoever posts them, so you can edit, update or remove yours later.' }) {
   const auth = useAuth()
@@ -24,6 +24,7 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [checkBlurb, setCheckBlurb] = useState('')
+  const [phoneMode, setPhoneMode] = useState(false)   // the phone steps replace the email form while they are open
   // Bot check (Cloudflare Turnstile): sign in, create account and forgot password all send its token. Off when no site key is set.
   const captchaOn = captchaEnabled(TURNSTILE_SITE_KEY)
   const [captchaToken, setCaptchaToken] = useState('')
@@ -77,9 +78,9 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
         {mode === 'forgot' && <p className="mt-1 text-sm text-gray-400">We’ll email you a link to choose a new password.</p>}
       </div>
 
-      {(mode === 'signin' || mode === 'signup') && <SocialSignIn next={next === '/' ? undefined : next} onError={setError} dividerText={mode === 'signup' ? 'or create one with your email' : 'or use your email'} />}
+      {(mode === 'signin' || mode === 'signup') && <SocialSignIn next={next === '/' ? undefined : next} onError={setError} onPhoneMode={setPhoneMode} dividerText={mode === 'signup' ? 'or create one with your email' : 'or use your email'} />}
 
-      {mode === 'check-email' ? (
+      {phoneMode ? null : mode === 'check-email' ? (
         <p className="rounded-control bg-brand/10 p-3 text-sm text-brand" role="status">{checkBlurb}</p>
       ) : (
         <form onSubmit={onSubmit} className="space-y-3">
@@ -103,13 +104,13 @@ export default function SignInPanel({ next = '/', title = 'Sign in to post', blu
         </form>
       )}
 
-      {mode === 'signin' && (
+      {!phoneMode && mode === 'signin' && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button type="button" className={linkClass} onClick={() => switchMode('forgot')}>Forgot password?</button>
           <button type="button" className={linkClass} onClick={() => switchMode('signup')}>Create an account</button>
         </div>
       )}
-      {(mode === 'signup' || mode === 'forgot' || mode === 'check-email') && (
+      {!phoneMode && (mode === 'signup' || mode === 'forgot' || mode === 'check-email') && (
         <button type="button" className={linkClass} onClick={() => switchMode('signin')}>Back to sign in</button>
       )}
 

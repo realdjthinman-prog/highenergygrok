@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { MinusIcon, PlusIcon, UsersIcon, SendIcon, BackIcon } from '../Icons'
 import { partyRequest, ticketErrorText } from '../../lib/ticketApi'
 import { accountBookingName, accountPrefill } from '../../lib/rsvp'
+import { requireContact } from '../../lib/phoneAuth'
 import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
 
@@ -18,6 +19,7 @@ export default function PartyRequest({ ev, onBack, onDone }) {
   const [error, setError] = useState('')
   const clamp = (n) => Math.min(PARTY_MAX, Math.max(PARTY_MIN, Math.floor(Number(n) || PARTY_MIN)))
   const send = async () => {
+    if (!requireContact(user)) return
     setBusy(true); setError('')
     const who = accountPrefill(user)
     try {

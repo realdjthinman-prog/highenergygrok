@@ -6,6 +6,7 @@ import { partyBook, partyPhoto, ticketErrorText } from '../../lib/ticketApi'
 import { preparePhoto, uploadPhoto, browserPut } from '../../lib/partyUpload'
 import { packageCutoff, bookingsClosed, dayLabel, dueBy, detroitDay, PACKAGE_TYPES } from '../../lib/partyPackage'
 import { accountBookingName, accountPrefill } from '../../lib/rsvp'
+import { requireContact } from '../../lib/phoneAuth'
 import { usd } from '../../lib/ticketEngine'
 import { metaPixel } from '../../lib/metaPixel'
 
@@ -43,6 +44,7 @@ export default function BirthdayPackage({ ev, tier, onBack }) {
   const missing = (pkg.needs.honoree && !honoree.trim()) ? 'Who is the birthday for?' : (pkg.needs.birthday && !birthday) ? 'Add the birthday' : (pkg.needs.photo && !file) ? 'Add a photo for the flyer' : !consent ? 'Tick the box to continue' : ''
   const pay = async () => {
     if (missing) { setError(missing); return }
+    if (!requireContact(user)) return
     setBusy(true); setError('')
     try {
       let photo = null

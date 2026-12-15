@@ -3,6 +3,8 @@ import { Link, useLocation } from 'react-router-dom'
 import { SearchIcon, ChevronDownIcon, ShieldIcon } from './Icons'
 import { MENU_ITEMS, ADMIN_MENU_ITEMS } from './EventsTopControls'
 import { useAuth } from '../lib/auth'
+import { displayPhone, userPhone } from '../lib/phoneNumber'
+import { accountContactLine } from '../lib/phoneAuth'
 import { engineOn } from '../lib/ticketApi'
 import { isSearchHotkey, menuIndex } from '../lib/headerKeys'
 import '../desktop-header.css'
@@ -40,7 +42,7 @@ export function SearchLauncher({ onOpen }) {
 
 function initialOf(user) {
   const m = user?.user_metadata || {}
-  const s = String(m.full_name || m.name || user?.email || '?').trim()
+  const s = String(m.full_name || m.name || user?.email || '').trim() || (user?.phone ? '#' : '?')
   return (s[0] || '?').toUpperCase()
 }
 
@@ -82,7 +84,7 @@ export function AccountMenu() {
       </Link>
     )
   }
-  const label = user.user_metadata?.full_name || user.user_metadata?.name || user.email || 'Account'
+  const label = user.user_metadata?.full_name || user.user_metadata?.name || user.email || displayPhone(userPhone(user)) || 'Account'
   const rows = [
     { to: '/profile', label: 'Profile', id: 'profile' },
     { to: '/me/events', label: 'My events', id: 'my-events' },
@@ -103,7 +105,7 @@ export function AccountMenu() {
           className="hdr-menu absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-xl border border-border bg-[#14110a] py-1.5 shadow-2xl">
           <div className="border-b border-border px-4 pb-2.5 pt-2">
             <div className="truncate text-sm font-semibold text-foreground">{label}</div>
-            {user.email && label !== user.email && <div className="truncate text-xs text-muted-foreground">{user.email}</div>}
+            {accountContactLine(user) && label !== accountContactLine(user) && <div className="truncate text-xs text-muted-foreground">{accountContactLine(user)}</div>}
           </div>
           {rows.map(it => (
             <Link key={it.id} to={it.to} role="menuitem" data-testid={'account-' + it.id} className="hdr-row">{it.label}</Link>

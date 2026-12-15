@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
+import { accountPrefill, accountBookingName } from '../../lib/rsvp'
+import { requireContact } from '../../lib/phoneAuth'
 import { getMyPasses, passSend, passTakeback, passKeep, ticketErrorText } from '../../lib/ticketApi'
 import { Chip, RoundBtn, Empty, evWhen } from '../../components/tix/TixUi'
 import { BackIcon, SendIcon, UndoIcon, QrIcon, ShareIcon, TicketIcon } from '../../components/Icons'
@@ -31,8 +33,9 @@ function Unit({ u, batch, onChange }) {
   const again = async () => { const how = await shareLink(passShare(batch, u.url, '')); if (how === 'copied') showToast({ text: 'Link copied', ms: 2000 }) }
   const back = async () => { setBusy('back'); try { await passTakeback(u.seat_id); onChange() } catch (e) { showToast({ text: ticketErrorText(e) }) } setBusy('') }
   const keep = async () => {
+    if (!requireContact(user)) return
     setBusy('keep')
-    try { await passKeep({ seatId: u.seat_id, name: user?.user_metadata?.full_name || user?.user_metadata?.name || (user?.email || '').split('@')[0], email: user?.email || '' }); onChange() } catch (e) { showToast({ text: ticketErrorText(e) }) }
+    try { await passKeep({ seatId: u.seat_id, name: accountBookingName(user), email: accountPrefill(user).email }); onChange() } catch (e) { showToast({ text: ticketErrorText(e) }) }
     setBusy('')
   }
   const btn = 'flex h-10 items-center justify-center gap-1.5 rounded-xl px-3.5 text-[14px] font-semibold disabled:opacity-50'

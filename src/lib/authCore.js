@@ -1,5 +1,6 @@
 // Pure helpers for sign-in (no Supabase import, so node tests can load them).
 import { PASSWORD_MIN_LENGTH, PASSWORD_HINT, joinWords, passwordProblem } from './passwordPolicy.js'
+import { displayPhone, userPhone } from './phoneNumber.js'
 
 // Minimum for a NEW password (sign-up, reset). Existing passwords still sign in whatever their length.
 export const MIN_PASSWORD_LENGTH = PASSWORD_MIN_LENGTH // 8, matching Supabase Auth -> Email -> minimum password length
@@ -113,7 +114,7 @@ export function friendlyAuthError(err) {
 export function userLabel(user) {
   if (!user) return 'Guest'
   const meta = user.user_metadata || {}
-  return meta.full_name || meta.name || user.email || 'Signed in'
+  return meta.full_name || meta.name || user.email || displayPhone(userPhone(user)) || 'Signed in'
 }
 
 // ---- supabase-js wrappers (pass a client, so tests can mock it) ----
