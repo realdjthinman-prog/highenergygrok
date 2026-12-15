@@ -13,7 +13,7 @@ Where a step comes from: **[Supabase docs]**, **[Google docs]**, **[Meta docs]**
 |---|---|---|---|
 | Google | Free | ~20 min | None for sign-in with just name + email (see 2) |
 | Facebook | Free | ~30 min | Switch the Meta app to **Live** mode (see 3) |
-| Apple | **US$99 per year** (Apple Developer Program) | ~45 min + enrolment wait | Paid membership; the Apple secret must be regenerated **every 6 months** |
+| Apple | **Skipped for now; set up when the official Apple app is created.** (US$99 per year, Apple Developer Program) | ~45 min + enrolment wait | Paid membership; the Apple secret must be regenerated **every 6 months** |
 | X | See the pricing note in 5 | ~30 min | New X apps must use OAuth 2.0 |
 
 Suggested order: **1 (Supabase URLs) -> Google -> Facebook** (the two that matter most for people arriving from Meta ads) -> then decide on Apple and X.
@@ -94,11 +94,13 @@ Create a **new, separate Meta app just for sign-in**, e.g. "High Energy Events".
 
 The site asks Facebook for only `email public_profile`. A Facebook account that has no email on file (or a phone-number-only account) can still return no email: see section 6.
 
-## 4. Apple (decision for you: US$99 per year)
+## 4. Apple: SKIPPED FOR NOW. Set up when the official Apple app is created.
 
-**This is a spend. Do not start unless you decide to.** The Apple Developer Program is **99 USD per membership year**; individual enrolment needs an Apple Account with two-factor on, your legal name and a legal-age user; an organisation also needs a D-U-N-S number and a public website [Apple docs: Become a member]. Sign in with Apple also forces a rule on you: the **client secret expires every 6 months** and must be regenerated and re-pasted, or Apple sign-in stops working [Supabase docs, Apple page]. Put a recurring reminder in your calendar (5 months is safer).
+> **Status (Dec 15, 2026, per the user):** skip Apple until the official Apple app exists. Nothing to do on the site: the Apple button only shows when Apple is switched on in Supabase, and it is off. Leave the Apple provider **off**. The steps below are kept for later.
 
-Skip Apple for now unless you expect many iPhone users to prefer it; email/password plus Google and Facebook already cover most people.
+**This is a spend. Do not start until the official Apple app is created.** The Apple Developer Program is **99 USD per membership year**; individual enrolment needs an Apple Account with two-factor on, your legal name and a legal-age user; an organisation also needs a D-U-N-S number and a public website [Apple docs: Become a member]. Sign in with Apple also forces a rule on you: the **client secret expires every 6 months** and must be regenerated and re-pasted, or Apple sign-in stops working [Supabase docs, Apple page]. Put a recurring reminder in your calendar (5 months is safer).
+
+Skipped for now (see the status note above); email/password plus Google and Facebook cover people meanwhile.
 
 If you go ahead [Supabase docs, Apple page: "Configuration"]. In the Apple Developer account, **Certificates, Identifiers & Profiles**:
 
@@ -144,11 +146,9 @@ Apple limits to know: with the web flow Apple does **not** give us the person's 
 4. Test **cancel**: tap a provider, then Cancel / Deny. You should land on /signin with "You cancelled the sign-in".
 5. Existing accounts: someone who already has an email + password account and signs in with Google (or any provider) using the **same verified email** is linked to that account automatically by Supabase. There's no manual linking. If the provider doesn't verify the email, Supabase refuses to merge and the person sees an "already exists" message and should sign in with their password.
 
-## 7. Privacy policy: needs one paragraph before you turn providers on
+## 7. Privacy policy: done
 
-The current policy at `/privacy` covers Meta flyer import and Meta ads measurement but says nothing about signing in with Google / Facebook / Apple / X. Google, Meta and Apple all expect the policy to say what you receive. I did not change the policy (it's your legal text). Suggested wording to add under "Information we collect":
-
-> **Signing in with Google, Facebook, Apple or X.** If you choose one of these, we receive the name, email address and profile picture the provider shares with us (public profile and email only), and an account ID from that provider. We use them to create and sign you in to your High Energy account and to put your name on tickets and passes. We don't post to your account or read your friends, posts or contacts. Apple may give us a private relay email address if you choose to hide your email. To delete your account and this data, email support@highenergy.app.
+\`/privacy\` now has a "Signing in with Google, Facebook or X" section (effective date December 15, 2026). It covers Google, Facebook and X only. **When Apple is added later, add Apple to that section** (and mention that Apple may give us a private relay email address).
 
 ## 8. Troubleshooting
 
