@@ -19,11 +19,9 @@ import { useMyTickets } from '../lib/myTicketsStore'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { trackAction } from '../lib/trackAction'
 import { metaPixel } from '../lib/metaPixel'
-import { buildEventShare } from '../lib/eventShare'
-import { shareLink } from '../lib/share'
-import { copyText } from '../lib/clipboard'
+import { useShareActions } from '../lib/useShareActions'
 import { saveFlyer } from '../lib/shareFlyer'
-import { shareOnWhatsApp } from '../lib/whatsappShare'
+import StoryShareSheet from '../components/StoryShareSheet'
 import { showToast } from '../lib/toast'
 import { setCurrentEvent } from '../lib/currentEvent'
 import { eventApprovalBadge } from '../lib/moderation'
@@ -168,27 +166,13 @@ function Loaded({ ev, pkg, onChanged }) {
   }, [params, pkg, user, act.rsvp, upcoming])
 
   const say = (text) => showToast({ text, ms: 2600 })
-  const share = async () => {
-    const r = await shareLink(buildEventShare(ev, new Date(), undefined, 'share'))
-    if (r === 'shared' || r === 'copied') trackAction('share', { eventId: ev.id, channel: r === 'shared' ? 'native' : 'copy', ref: 'page' })
-    if (r === 'copied') say('Link copied. Paste it anywhere'); else if (r === 'failed') say('Couldn’t share this event')
-  }
-  const copyLink = async () => {
-    const ok = await copyText(buildEventShare(ev, new Date(), undefined, 'copy').copyText)
-    if (ok) trackAction('share', { eventId: ev.id, channel: 'copy', ref: 'page' })
-    say(ok ? 'Copied' : 'Couldn’t copy the link')
-  }
+  const sharer = useShareActions({ say })   // Send / WhatsApp / Facebook / X / Text / Copy: tagged links and counted taps (lib/useShareActions.js)
+  const [storyOpen, setStoryOpen] = useState(false)
   const saveImage = async () => {
     say('Preparing the flyer…')
     const r = await saveFlyer(ev)
-    if (r === 'downloaded' || r === 'shared') trackAction('share', { eventId: ev.id, channel: 'flyer_image', ref: 'page' })
+    if (r === 'downloaded' || r === 'shared') trackAction('share', { eventId: ev.id, channel: 'flyer_image', ref: sharer.ref })
     if (r === 'downloaded') say('Flyer saved to your downloads'); else if (r === 'failed') say('Couldn’t save this flyer')
-  }
-  const whatsApp = async () => {
-    const r = await shareOnWhatsApp([ev], { src: 'wa' })
-    if (r === 'opened' || r === 'copied') trackAction('share', { eventId: ev.id, channel: 'whatsapp', ref: 'page' })
-    if (r === 'copied') say('WhatsApp didn’t open. The message is copied; paste it in WhatsApp')
-    else if (r === 'blocked' || r === 'empty') say('Couldn’t open WhatsApp. Allow pop-ups and try again')
   }
   const toggleOne = (e) => { if (follows.has(e.key)) { follows.unfollow(e.key); say('Unfollowed ' + e.name) } else { follows.follow(e); say('Following ' + e.name) } }
   const toggleAll = () => {
@@ -321,9 +305,11 @@ function Loaded({ ev, pkg, onChanged }) {
           onReserve={act.rsvp ? openReserve : null} onClose={() => setTicketOpen(false)} returnFocusRef={ticketBtn} codeChip={act.codeChip} />
       )}
       {shareOpen && (
-        <ShareSheet hasFlyer={!!ev.flyer_url} onFriend={share} onSave={saveImage} onCopy={copyLink} onWhatsApp={ev.id ? whatsApp : null}
-          onSocial={null} onStory={null} onQr={null} onClose={() => setShareOpen(false)} returnFocusRef={shareBtn} />
+        <ShareSheet hasFlyer={!!ev.flyer_url} onFriend={() => sharer.send(ev)} onSave={saveImage} onCopy={() => sharer.copy(ev)} onWhatsApp={ev.id ? () => sharer.whatsapp(ev) : null}
+          onFacebook={ev.id ? () => sharer.facebook(ev) : null} onX={ev.id ? () => sharer.x(ev) : null} onSms={ev.id ? () => sharer.sms(ev) : null}
+          onSocial={null} onStory={ev.id ? () => setStoryOpen(true) : null} onQr={null} onClose={() => setShareOpen(false)} returnFocusRef={shareBtn} />
       )}
+      {storyOpen && <StoryShareSheet ev={ev} onClose={() => setStoryOpen(false)} />}
       {reserveOpen && user && (engineOn() ? <TierPickerSheet ev={ev} onClose={closeReserve} initialPackage={pkg} /> : <ReserveSheet ev={ev} onClose={closeReserve} />)}
       {signInOpen && !user && <SignInSheet onClose={() => setSignInOpen(false)} />}
       {editing && <EventEditSheet ev={ev} onClose={() => setEditing(false)} onChanged={(next) => { onChanged(next); }} />}

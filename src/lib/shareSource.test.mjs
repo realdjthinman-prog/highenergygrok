@@ -38,7 +38,8 @@ assert.equal(canGetEventQr(locked, { ...on, userId: null, owned: new Set(['e1'])
 // Story text: the short link is printed; the sticker link is tagged
 const info = storyInfo({ id: 'e1', title: 'Best of the Best', venue: 'CLUB CARIBBEAN', city: 'Detroit' })
 assert.equal(info.link, 'highenergy.app/e/e1')
-assert.equal(storyStickerLink({ id: 'e1' }), 'https://highenergy.app/e/e1?src=story')
+assert.equal(storyStickerLink({ id: 'e1' }), 'https://highenergy.app/e/e1?utm_source=instagram&utm_medium=story&utm_campaign=event')   // was ?src=story (still counted when opened)
+assert.equal(storyStickerLink({ id: 'e1', slug: 'best-of-the-best' }, 'u1a2b3c4d'), 'https://highenergy.app/e/e1?utm_source=instagram&utm_medium=story&utm_campaign=best-of-the-best&ref=u1a2b3c4d')
 
 // QR card
 assert.equal(linkLabel('https://highenergy.app/e/e1?src=qr'), 'highenergy.app/e/e1')

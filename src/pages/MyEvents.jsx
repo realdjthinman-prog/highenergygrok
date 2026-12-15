@@ -25,6 +25,7 @@ import { shareBlock } from '../lib/socialShare'
 import FeaturePanel, { canFeature } from '../components/FeaturePanel'
 import { cancelFeature } from '../lib/featuredApi'
 import MyPackages from '../components/tix/PackageParts'
+import ShareResults from '../components/ShareResults'
 import { packageTiers } from '../lib/partyPackage'
 import { usePassAccess } from '../components/tix/PassParts'
 
@@ -161,6 +162,7 @@ export default function MyEvents() {
   return (
     <div className="page-content mx-auto space-y-4">
       <MyPackages />
+      {scope === 'mine' && !sel.selecting && <ShareResults mode="mine" days={90} />}   {/* the promoter / DJ's own numbers; renders nothing until there are some */}
       <div className="flex items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">{sel.selecting ? 'Select events' : <>My events <StandingBadge /></>}</h1>
         {sel.selecting ? (

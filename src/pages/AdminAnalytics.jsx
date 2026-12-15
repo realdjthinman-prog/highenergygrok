@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth'
 import { todayKey, formatDay } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { ACTIONS, RANGES, TRACKING_STARTED, VERCEL_ANALYTICS_URL, SEARCH_CONSOLE_URL, buildAnalytics, buildSales, buildFunnel, channelLabel, money } from '../lib/adminAnalytics'
+import ShareResults from '../components/ShareResults'
 import { loadSummary, loadTopEvents, loadSales, loadSalesTop, isMissingRpc } from '../lib/adminAnalyticsApi'
 
 // Admin "Analytics": what people DO on the site, from our own database (shares, link opens, ticket / reserve taps, calendar saves;
@@ -104,6 +105,8 @@ export function AnalyticsView({ days, onDays, rows, error, today, topAction, onT
             <ChannelCard title="Shares by channel" rows={data.channels.share} hint="Which button people used to share." />
             <ChannelCard title="Link opens by channel" rows={data.channels.share_open} hint="Which shared links brought people back (tagged links only)." />
           </section>
+          {/* which button and which promoter / DJ brought visits, RSVPs and sales (needs migration 20270108000000_share_attribution.sql; says so until then) */}
+          <ShareResults mode="admin" days={days} />
           <section className="card space-y-3 p-3" aria-label="Top events">
             <h2 className="text-sm font-semibold">Top events</h2>
             <div className="flex flex-wrap gap-1.5">

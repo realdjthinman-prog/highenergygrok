@@ -13,7 +13,7 @@ export const TOP_ACTIONS = ['share', 'share_open', 'ticket_tap', 'reserve_tap', 
 export const TRACKING_STARTED = 'Dec 14, 2026'
 
 export const CHANNEL_LABELS = {
-  native: 'Phone share sheet', copy: 'Copy link', whatsapp: 'WhatsApp', flyer_image: 'Flyer image', story: 'Instagram Story', story_download: 'Story image saved',
+  native: 'Phone share sheet', copy: 'Copy link', whatsapp: 'WhatsApp', instagram: 'Instagram Story', facebook: 'Facebook', x: 'X', sms: 'Text message', flyer_image: 'Flyer image', story: 'Instagram Story', story_download: 'Story image saved',
   wa: 'WhatsApp link', share: 'Share sheet link', qr: 'QR code', sheet: 'Tickets sheet', link: 'Ticket link', sheet_get: 'Get tickets button', card: 'Card',
   device: 'This device', account: 'Account', '-': 'No channel',
 }
