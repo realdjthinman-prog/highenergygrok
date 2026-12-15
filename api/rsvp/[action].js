@@ -25,6 +25,7 @@
 // party-photo-url; transfer and claim are wrapped for package entries. Stripe test mode only unless PARTY_PACKAGES_LIVE=on.
 // E-mail (api/_lib/emailMarketing.js): POST email-consent, GET email-consent-mine, GET|POST email-unsub, GET email-ics, POST email-webhook, GET email-reminders (cron),
 // admin: email-settings / -options / -audience / -preview / -test / -send / -drain / -campaigns. See the header of that file.
+// User profiles (api/_lib/profileActions.js): GET profile-city (IP-location suggestion, nothing stored), POST profile-avatar (checks and saves a picture).
 // Featured events (api/_lib/featuredActions.js): GET featured, POST featured-start / featured-cancel, GET featured-mine, GET|POST featured-admin;
 // the webhook hands sessions with metadata.kind = 'featured' to featured_stripe_apply.
 // Owner / admin = a signed-in Supabase user for whom he_can_manage(event) is true (the event's owner, or app_admins). That is
@@ -39,6 +40,7 @@ import { makeFeaturedActions } from '../_lib/featuredActions.js'
 import { makePartyActions } from '../_lib/partyPackages.js'
 import { makePassActions } from '../_lib/passActions.js'
 import { makeEmailActions } from '../_lib/emailMarketing.js'
+import { makeProfileActions } from '../_lib/profileActions.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[0-9a-f]{32}$/
@@ -84,7 +86,7 @@ function ctxFor(deps) {
   const key = env.SUPABASE_SERVICE_ROLE_KEY
   let stripe = deps.stripe || null
   return {
-    env, fetch: fetchImpl, log, privateR2: deps.privateR2 || null, now: deps.now || (() => Date.now()), svc: key ? (fn, body) => rpc(fetchImpl, key, fn, body) : null,
+    env, fetch: fetchImpl, log, privateR2: deps.privateR2 || null, r2: deps.r2 || null, grok: deps.grok || null, now: deps.now || (() => Date.now()), svc: key ? (fn, body) => rpc(fetchImpl, key, fn, body) : null,
     // the Stripe client, made on first use (never when the keys are missing)
     stripe() { if (!stripe && env.STRIPE_SECRET_KEY) stripe = new Stripe(env.STRIPE_SECRET_KEY); return stripe },
   }
@@ -183,6 +185,7 @@ const feat = makeFeaturedActions({ ApiError, needSvc, needStripe, paymentsOn, st
 const party = makePartyActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, readJson }, tix)
 const pass = makePassActions({ ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson }, tix)
 const mail = makeEmailActions({ ApiError, needSvc, requireAdmin, requireSignedIn, readJson, readRaw })
+const prof = makeProfileActions({ ApiError, needSvc, requireSignedIn, readJson })
 const UUIDS = (v) => Array.isArray(v) && v.length >= 1 && v.length <= 10 && v.every((x) => UUID.test(String(x)))
 
 const actions = {
@@ -433,6 +436,7 @@ for (const [name, wrap] of Object.entries(party.wrappers)) actions[name] = wrap(
 Object.assign(actions, pass.actions)
 // E-mail reminders, marketing consent, unsubscribe and the admin campaign tool (api/_lib/emailMarketing.js): the email-* actions
 Object.assign(actions, Object.fromEntries(Object.entries(mail).filter(([k]) => k !== '_internal')))
+Object.assign(actions, prof)
 
 Object.assign(actions, {
   async checkin(req, ctx) {

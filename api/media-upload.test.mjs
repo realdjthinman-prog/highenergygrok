@@ -57,3 +57,28 @@ let seen = null
 const fakeFetch = async (url, init) => { seen = { url, init }; return new Response('true', { status: 200 }) }
 out = res(); await handler(req({ files: [f()] }), out, { env: ENV, userFromToken: asUser, fetch: fakeFetch, r2: { presignPut: async () => 'https://acct.r2.cloudflarestorage.com/x', publicUrl: p => p } })
 assert.equal(out.statusCode, 200); assert.match(seen.url, /\/rest\/v1\/rpc\/he_can_create$/); assert.equal(seen.init.headers.Authorization, 'Bearer user-token')
+
+// profile pictures (user profiles phase 1): any signed-in account, own avatars/ folder, images only, 2 MB, no posting access needed
+{
+  const { validateAvatarFiles } = await import('./media-upload.js')
+  const av = (o = {}) => ({ path: 'avatars/' + U + '/1700-ab.jpg', contentType: 'image/jpeg', size: 30000, ...o })
+  assert.equal(validateAvatarFiles([av()], U), null)
+  assert.equal(validateAvatarFiles([av({ size: 2 * 1024 * 1024 })], U), null, 'exactly 2 MB is fine')
+  assert.match(validateAvatarFiles([av({ size: 2 * 1024 * 1024 + 1 })], U), /2 MB/)
+  assert.match(validateAvatarFiles([av({ contentType: 'video/mp4', path: 'avatars/' + U + '/1700-ab.mp4' })], U), /folder|JPG/)
+  assert.match(validateAvatarFiles([av({ contentType: 'image/gif' })], U), /JPG/)
+  assert.match(validateAvatarFiles([av({ path: 'avatars/11111111-1111-4111-8111-111111111111/1700-ab.jpg' })], U), /own/)
+  assert.match(validateAvatarFiles([av({ path: 'u/' + U + '/1700-ab.jpg' })], U), /own/)
+  assert.match(validateAvatarFiles([av(), av()], U), /one picture/)
+  let gateAsked = false
+  out = res(); await handler(req({ kind: 'avatar', files: [av()] }), out, { env: ENV, userFromToken: asUser, canCreate: async () => { gateAsked = true; return false } })
+  assert.equal(out.statusCode, 200, 'a guest may upload their picture'); assert.equal(gateAsked, false, 'posting access is not asked')
+  assert.equal(out.body.files[0].publicUrl, ENV.R2_PUBLIC_BASE + '/avatars/' + U + '/1700-ab.jpg')
+  assert.equal(new URL(out.body.files[0].uploadUrl).searchParams.get('X-Amz-SignedHeaders'), 'content-length;content-type;host;if-none-match')
+  out = res(); await handler(req({ kind: 'avatar', files: [av({ path: 'u/' + U + '/1700-ab.jpg' })] }), out, { env: ENV, userFromToken: asUser, canCreate: creator })
+  assert.equal(out.statusCode, 400, 'the avatar kind cannot reach the flyer folder')
+  out = res(); await handler(req({ kind: 'avatar', files: [av()] }, ''), out, { env: ENV, userFromToken: asUser }); assert.equal(out.statusCode, 401)
+  out = res(); await handler(req({ files: [av()] }), out, { env: ENV, userFromToken: asUser, canCreate: async () => false })
+  assert.equal(out.statusCode, 403, 'without kind avatar it is a normal upload, gated as before')
+  console.log('media-upload avatar tests passed')
+}

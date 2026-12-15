@@ -79,10 +79,15 @@ function FlagCard({ g, onDone }) {
     if (suspend && !window.confirm(`Pause posting for ${g.user_name || g.user_email || 'this user'}?`)) return
     run('posting', () => setPosting(g.user_id, suspend, suspend ? 'Content rules' : null))
   }
+  // a profile picture (user profiles phase 1): round, Keep / Remove (remove swaps in initials and counts as a strike)
+  const avatar = g.subject === 'avatar'
   return (
-    <li className="card overflow-hidden" data-testid="flag-card" data-source={g.source} data-severity={g.severity}>
+    <li className="card overflow-hidden" data-testid="flag-card" data-source={g.source} data-severity={g.severity} data-subject={g.subject || 'event'}>
       <div className="flex gap-3 p-3">
-        {g.flyer_url
+        {avatar ? (g.flyer_url
+          ? <img src={g.flyer_url} alt="" className="h-[72px] w-[72px] shrink-0 rounded-full object-cover" loading="lazy" data-testid="flag-avatar" />
+          : <span className="flex h-[72px] w-[72px] shrink-0 flex-col items-center justify-center gap-1 rounded-full bg-raised text-center text-[10px] text-gray-500"><ShieldAlertIcon width="20" height="20" />Not kept</span>)
+        : g.flyer_url
           ? <img src={flyerSrc(g.flyer_url, { w: 320 })} alt="" className="h-24 w-[72px] shrink-0 rounded-md object-cover" loading="lazy" />
           : <span className="flex h-24 w-[72px] shrink-0 flex-col items-center justify-center gap-1 rounded-md bg-raised text-center text-[10px] text-gray-500"><ShieldAlertIcon width="20" height="20" />Not kept</span>}
         <div className="min-w-0 flex-1">
@@ -91,10 +96,10 @@ function FlagCard({ g, onDone }) {
               {g.source === 'report' ? <FlagIcon width="12" height="12" /> : <SparkIcon width="12" height="12" />}
               {g.source === 'report' ? `${g.count} report${g.count === 1 ? '' : 's'}` : g.source === 'admin' ? 'Warning' : high ? 'Blocked' : 'Review'}
             </span>
-            {flagLabels(g).map(l => <span key={l} className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-gray-200">{l}</span>)}
+            {flagLabels(g).map(l => (avatar && /flyer/i.test(l) ? 'Not a profile picture' : l)).map(l => <span key={l} className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-gray-200">{l}</span>)}
             {!isOpen && <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-gray-400">{g.status}</span>}
           </div>
-          <p className="mt-1 truncate text-sm font-semibold">{g.event_title || (g.event_id ? 'Event' : 'Refused upload')}</p>
+          <p className="mt-1 truncate text-sm font-semibold">{avatar ? (g.flyer_url ? 'Profile picture' : 'Refused profile picture') : g.event_title || (g.event_id ? 'Event' : 'Refused upload')}</p>
           {g.reason && g.source !== 'report' && <p className="line-clamp-2 text-[12px] text-gray-400">{g.reason}</p>}
           <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-gray-400">
             <span className="truncate text-foreground/85">{g.user_name || g.user_email || 'Unknown'}</span>
@@ -106,7 +111,9 @@ function FlagCard({ g, onDone }) {
       </div>
       {isOpen && (
         <div className="flex gap-2 px-3 pb-3">
-          <Act testId="flag-approve" tone="gold" icon={<CheckIcon width="16" height="16" />} label="Approve" busy={!!busy} onClick={() => review('approve')} />
+          <Act testId="flag-approve" tone="gold" icon={<CheckIcon width="16" height="16" />} label={avatar ? (g.flyer_url ? 'Keep' : 'Dismiss') : 'Approve'} busy={!!busy} onClick={() => review('approve')} />
+          {avatar && g.flyer_url && <Act testId="flag-remove-avatar" tone="red" icon={<CloseIcon width="16" height="16" />} label="Remove" busy={!!busy}
+            onClick={() => window.confirm('Remove this picture? Their initials show instead, and it counts as a strike.') && review('remove')} />}
           {g.event_id && !g.event_removed && <Act testId="flag-remove" tone="red" icon={<CloseIcon width="16" height="16" />} label="Remove" busy={!!busy}
             onClick={() => window.confirm('Remove this event?') && review('remove')} />}
           {g.user_id && <Act testId="flag-warn" icon={<ShieldAlertIcon width="16" height="16" />} label="Warn" busy={!!busy} onClick={() => review('warn')} />}

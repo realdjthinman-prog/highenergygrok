@@ -11,7 +11,7 @@
 //   events/<event id>/recap/video/...      reserved: attendee recap videos (not enabled yet)
 //   events/<event id>/recap/photo/...      reserved: attendee recap photos (not enabled yet)
 //   events/<event id>/audio/...            reserved: event audio / mixes (not enabled yet)
-//   avatars/<user id>/...                  reserved: profile pictures (not enabled yet)
+//   avatars/<user id>/<stamp>-<rand>.<ext>  profile pictures (any signed-in user, images only, 2 MB; user profiles phase 1)
 //   logos/<venue or organizer id>/...      reserved: logos (not enabled yet)
 
 export const LEGACY_HOSTS = /^(www\.)?highenergy\.app$/i
@@ -76,6 +76,21 @@ export function r2KeyFromUrl(u) {
   if (!m) return null
   const key = u.trim().slice(m[0].length).split('?')[0]
   return isSafeKey(key) ? key : null
+}
+
+// Profile pictures: resized to 256 px in the browser, so 2 MB is generous. Images only (no GIF: a picture, not an animation).
+export const AVATAR_MAX_BYTES = 2 * 1024 * 1024
+export const AVATAR_UPLOAD_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
+export function avatarKey({ userId, contentType, now = Date.now(), rand }) {
+  if (!/^[0-9a-f-]{36}$/i.test(userId || '')) throw new Error('bad user id')
+  const ext = AVATAR_UPLOAD_TYPES[contentType]
+  if (!ext) throw new Error('type not allowed')
+  return 'avatars/' + userId.toLowerCase() + '/' + now + '-' + (rand || randomHex(8)) + '.' + ext
+}
+export function isOwnAvatarKey(key, userId) {
+  if (!/^[0-9a-f-]{36}$/i.test(userId || '') || typeof key !== 'string') return false
+  const m = /^avatars\/([0-9a-f-]{36})\/([A-Za-z0-9_-]{1,80}\.(jpg|png|webp))$/i.exec(key)
+  return !!m && m[1].toLowerCase() === userId.toLowerCase()
 }
 
 // A key a signed-in user may upload to: their own u/<user id>/ folder, a plain file name.

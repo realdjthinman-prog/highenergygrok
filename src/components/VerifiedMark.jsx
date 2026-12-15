@@ -1,7 +1,8 @@
-// Small gold check for an approved promoter / venue (public roles from badges_for_user(s)). Sized to sit after a name in
+// Small gold check for an approved promoter / venue / DJ (public roles from badges_for_user(s)). Sized to sit after a name in
 // 10–14px text; it's a mark, not a button. `roles` is used for the accessible label.
 export default function VerifiedMark({ roles = [], size = 12, className = '' }) {
-  const what = roles.includes('venue') && !roles.includes('promoter') ? 'venue' : roles.includes('promoter') && !roles.includes('venue') ? 'promoter' : roles.length ? 'promoter and venue' : ''
+  const names = ['promoter', 'venue', 'dj'].filter(r => roles.includes(r)).map(r => (r === 'dj' ? 'DJ' : r))
+  const what = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || ''
   const label = what ? `Verified ${what}` : 'Verified'
   return (
     <span role="img" aria-label={label} title={label} data-testid="verified-mark"
