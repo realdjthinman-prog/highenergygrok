@@ -10,7 +10,7 @@
 // Supabase flyers bucket uses, so ownership checks, fingerprints and the cleanup sweep work unchanged.
 import { r2Config, uploadsOnR2, makeR2 } from './_lib/r2.js'
 import { bearer, userFromToken, userRpc, readJson, sendJson } from './_lib/supabaseAdmin.js'
-import { isOwnUploadKey, MAX_UPLOAD_BYTES, UPLOAD_TYPES } from '../src/lib/mediaKeys.js'
+import { isOwnUploadKey, MAX_UPLOAD_BYTES, UPLOAD_TYPES, isOwnAvatarKey, AVATAR_MAX_BYTES, AVATAR_UPLOAD_TYPES } from '../src/lib/mediaKeys.js'
 
 export function validateFiles(files, userId) {
   if (!Array.isArray(files) || files.length < 1 || files.length > 2) return 'Send one or two files'
@@ -25,17 +25,39 @@ export function validateFiles(files, userId) {
   return null
 }
 
+// {"kind": "avatar", "files": [one file]}: a profile picture. Any signed-in account (no posting access needed), only its own
+// avatars/<user id>/ folder, JPEG / PNG / WebP up to 2 MB (the browser resizes to 256 px first). The picture is shown to others
+// only after POST /api/rsvp/profile-avatar has checked it (user profiles phase 1).
+export function validateAvatarFiles(files, userId) {
+  if (!Array.isArray(files) || files.length !== 1) return 'Send one picture'
+  const f = files[0]
+  if (!f || typeof f !== 'object') return 'Bad file entry'
+  if (!isOwnAvatarKey(f.path, userId)) return 'path must be a picture in your own avatars/<user id>/ folder'
+  if (!AVATAR_UPLOAD_TYPES[f.contentType]) return 'Use a JPG, PNG or WebP picture'
+  const n = Number(f.size)
+  if (!Number.isInteger(n) || n < 1) return 'size is required'
+  if (n > AVATAR_MAX_BYTES) return 'Pictures can be up to 2 MB'
+  return null
+}
+
 export default async function handler(req, res, deps = {}) {
   const env = deps.env || process.env
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' })
   if (!uploadsOnR2(env)) return sendJson(res, 503, { code: 'r2_off', error: 'Uploads go to the Supabase flyers bucket' })
   const user = await (deps.userFromToken || userFromToken)(bearer(req), deps.fetch || fetch).catch(() => null)
   if (!user) return sendJson(res, 401, { error: 'Sign in first' })
+  const body = await readJson(req)
+  if (body?.kind === 'avatar') {
+    const badAvatar = validateAvatarFiles(body.files, user.id)
+    if (badAvatar) return sendJson(res, 400, { error: badAvatar })
+    const r2a = deps.r2 || makeR2(r2Config(env), deps.fetch || fetch)
+    const f = body.files[0]
+    return sendJson(res, 200, { files: [{ path: f.path, uploadUrl: await r2a.presignPut(f.path, { contentType: f.contentType, length: Number(f.size) }), publicUrl: r2a.publicUrl(f.path), headers: { 'content-type': f.contentType, 'if-none-match': '*' } }] })
+  }
   let may
   try { may = await (deps.canCreate || (t => userRpc(t, 'he_can_create', {}, deps.fetch || fetch)))(user.token) } catch { may = null }
   if (may == null) return sendJson(res, 502, { code: 'gate_unavailable', error: "Posting access can't be checked right now" })
   if (may !== true) return sendJson(res, 403, { code: 'he_cannot_create', error: 'Only admins and approved promoters or venues can post events. Ask for access from your profile.' })
-  const body = await readJson(req)
   const bad = validateFiles(body?.files, user.id)
   if (bad) return sendJson(res, 400, { error: bad })
   const r2 = deps.r2 || makeR2(r2Config(env), deps.fetch || fetch)

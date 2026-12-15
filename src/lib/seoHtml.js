@@ -104,7 +104,7 @@ export function notFoundHtml({ gone = false } = {}) {
 // ---- routes ----
 // App routes (src/App.jsx) that are not crawler pages: always the app, for everyone.
 // /unsubscribe (email opt-out links) is an app route too.
-const APP_ROUTE = /^\/(?:create|import|shares|signin|reset-password|calendar|tickets|profile|admin(?:\/.*)?|me\/.+|reserve\/[^/]+|ticket\/[^/]+|t\/[^/]+|claim\/[^/]+|pay\/[^/]+|door\/.+|events\/[^/]+\/recap|memorial\/[^/]+|unsubscribe)\/?$/
+const APP_ROUTE = /^\/(?:create|import|shares|signin|reset-password|calendar|tickets|profile(?:\/dj)?|welcome|admin(?:\/.*)?|me\/.+|reserve\/[^/]+|ticket\/[^/]+|t\/[^/]+|claim\/[^/]+|pay\/[^/]+|door\/.+|events\/[^/]+\/recap|memorial\/[^/]+|unsubscribe)\/?$/
 export const isAppRoute = (path) => APP_ROUTE.test(String(path || ''))
 
 // Static legal pages (public/privacy.html, public/terms.html, served by the vercel.json rewrites). Crawlers must get the

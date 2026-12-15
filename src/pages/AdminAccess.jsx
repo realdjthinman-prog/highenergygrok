@@ -5,8 +5,14 @@ import { listRoleRequests, reviewRoleRequest, setUserRole, isMockMode } from '..
 import { ROLES, ROLE_LABEL, roleErrorText, igUrl, when } from '../lib/roles'
 import { CheckIcon, CloseIcon } from '../components/Icons'
 import VerifiedMark from '../components/VerifiedMark'
+import Avatar from '../components/Avatar'
+import { useProfile } from '../lib/profileApi'
+import { djPath } from '../lib/pageUrls'
 
-const TABS = [['pending', 'Pending'], ['approved', 'Approved'], ['denied', 'Denied']]
+const TABS = [['pending', 'Pending'], ['dj', 'DJs'], ['approved', 'Approved'], ['denied', 'Denied']]
+// The DJ tab (user profiles phase 1) lists pending DJ claims; Pending keeps promoter / venue requests. Shown once the migration is live.
+const statusOf = (tab) => (tab === 'dj' ? 'pending' : tab)
+const forTab = (tab, rows) => (tab === 'dj' ? rows.filter(r => r.role === 'dj') : tab === 'pending' ? rows.filter(r => r.role !== 'dj') : rows)
 
 // Admin "Access requests": promoter / venue requests from request_role. Approve grants the role in the same
 // transaction (admin_review_role_request); the role toggles call admin_set_user_role with a reason. Admins only
@@ -17,17 +23,19 @@ export default function AdminAccess() {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
   const [counts, setCounts] = useState({})
+  const djLive = useProfile().available === true
+  const tabs = djLive ? TABS : TABS.filter(([k]) => k !== 'dj')
   const load = useCallback(async () => {
     setError('')
     try {
-      const r = await listRoleRequests(tab, 100, 0)
-      setRows(r)
-      setCounts(c => ({ ...c, [tab]: r.length }))
+      const all = await listRoleRequests(statusOf(tab), 100, 0)
+      setRows(forTab(tab, all))
+      if (tab === 'pending' || tab === 'dj') setCounts(c => ({ ...c, pending: forTab('pending', all).length, dj: forTab('dj', all).length }))
     } catch (e) { setError(roleErrorText(e)); setRows([]) }
   }, [tab])
   useEffect(() => { if (auth.isAdmin) { setRows(null); load() } }, [load, auth.isAdmin])
-  // Pending count for the tab label even while another tab is open.
-  useEffect(() => { if (auth.isAdmin && tab !== 'pending') listRoleRequests('pending', 100, 0).then(r => setCounts(c => ({ ...c, pending: r.length })), () => {}) }, [tab, auth.isAdmin])
+  // Pending counts for the tab labels even while another tab is open.
+  useEffect(() => { if (auth.isAdmin && tab !== 'pending' && tab !== 'dj') listRoleRequests('pending', 100, 0).then(r => setCounts(c => ({ ...c, pending: forTab('pending', r).length, dj: forTab('dj', r).length })), () => {}) }, [tab, auth.isAdmin])
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
   if (!auth.isAdmin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
@@ -38,27 +46,27 @@ export default function AdminAccess() {
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
         <div className="mt-1 flex items-center justify-between gap-3"><h1 className="text-2xl font-semibold tracking-tight">Access requests</h1>
           <Link to="/admin/flags" className="touch rounded-control bg-raised px-3 text-sm" data-testid="flags-link">Flags</Link></div>
-        <p className="text-sm text-gray-400">Promoters and venues asking to post events.</p>
+        <p className="text-sm text-gray-400">{tab === 'dj' ? 'DJs claiming their page. Approve adds the DJ mark and links the page.' : 'Promoters and venues asking to post events.'}</p>
       </div>
       <div className="flex gap-1 rounded-full bg-raised p-1" role="tablist">
-        {TABS.map(([k, label]) => (
+        {tabs.map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-colors ${tab === k ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`}>
             {label}
-            {k === 'pending' && counts.pending > 0 && <span className={`min-w-[20px] rounded-full px-1.5 text-[11px] leading-5 ${tab === k ? 'bg-black/20' : 'bg-primary/20 text-primary'}`}>{counts.pending}</span>}
+            {(k === 'pending' || k === 'dj') && counts[k] > 0 && <span className={`min-w-[20px] rounded-full px-1.5 text-[11px] leading-5 ${tab === k ? 'bg-black/20' : 'bg-primary/20 text-primary'}`}>{counts[k]}</span>}
           </button>
         ))}
       </div>
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
       {rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
-        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'pending' ? 'All caught up. No requests waiting.' : `No ${tab} requests yet.`}</div>
-        : <ul className="space-y-3 xl:grid xl:grid-cols-2 xl:items-start xl:gap-3 xl:space-y-0">{rows.map(r => <RequestCard key={r.id} r={r} onDone={load} />)}</ul>}
+        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'pending' ? 'All caught up. No requests waiting.' : tab === 'dj' ? 'No DJ claims waiting.' : `No ${tab} requests yet.`}</div>
+        : <ul className="space-y-3 xl:grid xl:grid-cols-2 xl:items-start xl:gap-3 xl:space-y-0">{rows.map(r => <RequestCard key={r.id} r={r} onDone={load} djLive={djLive} />)}</ul>}
       {isMockMode() && <p className="text-center text-[11px] text-gray-500">Preview data. Nothing is saved.</p>}
     </div>
   )
 }
 
-function RequestCard({ r, onDone }) {
+function RequestCard({ r, onDone, djLive }) {
   const [note, setNote] = useState('')
   const [noteOpen, setNoteOpen] = useState(false)
   const [busy, setBusy] = useState('')
@@ -77,7 +85,8 @@ function RequestCard({ r, onDone }) {
   return (
     <li className="card p-4" data-testid="request-card">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        {djLive && <Avatar url={r.avatar_url} name={r.name || r.email || '?'} size={40} />}
+        <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 truncate font-display text-base font-bold">
             <span className="truncate">{r.name || r.email || 'Unknown user'}</span>
             {roles.length > 0 && <VerifiedMark roles={roles} size={14} />}
@@ -93,6 +102,14 @@ function RequestCard({ r, onDone }) {
         {r.earlier_requests > 0 && <span className="text-gray-400">{r.earlier_requests} earlier request{r.earlier_requests === 1 ? '' : 's'}</span>}
         <span className="text-gray-500">{when(r.created_at)}</span>
       </div>
+      {r.role === 'dj' && (
+        <div className="mt-2 rounded-control bg-raised/60 px-3 py-2 text-sm" data-testid="dj-claim">
+          {r.person_id
+            ? <p>Claims <Link to={djPath(r.person_name || '')} className="font-semibold text-primary">{r.person_name || 'a page'}</Link> <span className="text-gray-400">· {r.person_events || 0} event{r.person_events === 1 ? '' : 's'}</span></p>
+            : <p>New page: <span className="font-semibold">{r.new_name || '(no name)'}</span></p>}
+          {r.person_taken && <p className="mt-1 text-[12px] text-amber-300" data-testid="dj-taken">Another account already manages this page. Approving will be refused until that’s sorted.</p>}
+        </div>
+      )}
       {r.note && <p className="mt-2 whitespace-pre-line rounded-control bg-raised/60 px-3 py-2 text-sm text-foreground/90">{r.note}</p>}
       <p className="mt-2 text-[12px] text-gray-400">Current roles: {roles.length ? roles.map(x => ROLE_LABEL[x] || x).join(', ') : 'none'}</p>
 
@@ -116,7 +133,7 @@ function RequestCard({ r, onDone }) {
               <CloseIcon width="16" height="16" /> {busy === 'denied' ? 'Denying…' : 'Deny'}
             </button>
             <button type="button" onClick={() => decide('approved')} disabled={!!busy} className="flex min-h-[48px] flex-[1.4] items-center justify-center gap-1.5 rounded-control bg-brand font-bold text-brand-fg disabled:opacity-50" data-testid="approve">
-              <CheckIcon width="16" height="16" /> {busy === 'approved' ? 'Approving…' : 'Approve'}
+              <CheckIcon width="16" height="16" /> {busy === 'approved' ? 'Approving…' : r.role === 'dj' ? 'Approve and link' : 'Approve'}
             </button>
           </div>
         </div>
@@ -124,13 +141,13 @@ function RequestCard({ r, onDone }) {
       {error && <p className="mt-2 text-sm text-red-400" role="alert">{error}</p>}
 
       <button type="button" onClick={() => setManage(v => !v)} aria-expanded={manage} className="mt-2 min-h-[36px] text-[12px] text-gray-400">{manage ? 'Hide roles' : 'Manage roles'}</button>
-      {manage && <RoleToggles userId={r.user_id} roles={roles} onDone={onDone} />}
+      {manage && <RoleToggles userId={r.user_id} roles={roles} onDone={onDone} list={djLive ? [...ROLES, 'dj'] : ROLES} />}
     </li>
   )
 }
 
 // Grant / revoke a role directly (admin_set_user_role). A reason is asked for and lands in the audit log.
-function RoleToggles({ userId, roles, onDone }) {
+function RoleToggles({ userId, roles, onDone, list = ROLES }) {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -146,7 +163,7 @@ function RoleToggles({ userId, roles, onDone }) {
       <input value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason (saved in the audit log)" aria-label="Reason"
         className="min-h-[44px] w-full rounded-control bg-raised px-3 text-base outline-none ring-1 ring-transparent focus:ring-primary/60" />
       <div className="flex gap-2">
-        {ROLES.map(role => {
+        {list.map(role => {
           const on = roles.includes(role)
           return (
             <button key={role} type="button" role="switch" aria-checked={on} onClick={() => toggle(role)} disabled={!!busy}

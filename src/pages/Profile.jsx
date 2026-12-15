@@ -18,6 +18,20 @@ import { blockedNotice } from '../lib/moderation'
 import ConnectedAccounts from '../components/ConnectedAccounts'
 import NotificationSettings from '../components/NotificationSettings'
 import MarketingEmailSetting from '../components/MarketingEmailSetting'
+import Avatar from '../components/Avatar'
+import ProfileEditSheet from '../components/profile/ProfileEditSheet'
+import { useProfile } from '../lib/profileApi'
+import { cityLabel, djRequestState } from '../lib/profile'
+import { useGenres } from '../components/profile/ProfileFields'
+import { PencilIcon, TicketIcon, CalendarIcon } from '../components/Icons'
+
+// "Detroit, MI · Afrobeats, Amapiano" under the name
+function ProfileFacts({ p }) {
+  const genres = useGenres()
+  const names = (p.genres || []).map(s => genres?.find(g => g.slug === s)?.label || s)
+  const line = [cityLabel(p), names.join(', ')].filter(Boolean).join(' · ')
+  return line ? <p className="truncate text-[12px] text-gray-500" data-testid="profile-facts">{line}</p> : null
+}
 
 function Row({ children, ...p }) {
   return <div className="flex items-center justify-between gap-3 border-t border-white/10 first:border-t-0 px-4 py-3 min-h-[56px]" {...p}>{children}</div>
@@ -92,6 +106,14 @@ export default function Profile() {
   const blocked = auth.isAdmin ? null : blockedNotice(auth.account)
   const latest = auth.access?.latest_request
   const pendingReq = auth.access?.pending_request || auth.access?.pending_requests?.[0]
+  // user profiles phase 1: with the migration live the page leads with the picture and name (Edit), then Your night, then Settings.
+  // Without it (profileStore.available false) everything below renders exactly as before.
+  const prof = useProfile()
+  const live = !!auth.user && prof.available === true && !!prof.profile && prof.uid === auth.user.id
+  const p = live ? prof.profile : null
+  const [editing, setEditing] = useState(false)
+  const creator = auth.canCreate || auth.isAdmin || ['promoter', 'venue', 'dj'].includes(p?.intent) || (auth.roles || []).length > 0
+  const djState = djRequestState(p)
 
   async function share() {
     const r = await shareLink({ title: 'High Energy Events', text: 'Detroit nightlife, past, now and next.', url: window.location.origin })
@@ -103,16 +125,26 @@ export default function Profile() {
     <div className="page-content mx-auto space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Profile</h1>
 
-      <section className="card p-5">
+      <section className="card p-5" data-testid="profile-card">
         <div className="flex items-center gap-4">
-          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-raised text-brand"><UserIcon width="28" height="28" /></span>
+          {live
+            ? <Avatar url={p.avatar_url} name={p.display_name || userLabel(auth.user)} size={56} />
+            : <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-raised text-brand"><UserIcon width="28" height="28" /></span>}
           <div className="min-w-0 flex-1">
-            <p className="truncate font-display text-lg font-bold">{userLabel(auth.user)}</p>
+            <p className="truncate font-display text-lg font-bold">{(live && p.display_name) || userLabel(auth.user)}</p>
             <p className="truncate text-sm text-gray-400">{auth.user ? (accountContactLine(auth.user) || 'Signed in') + (auth.isAdmin ? ' · admin' : '') : 'Sign in to save events and add your badges.'}</p>
+            {live && <ProfileFacts p={p} />}
           </div>
+          {live && (
+            <button type="button" onClick={() => setEditing(true)} className="touch shrink-0 gap-1.5 rounded-control bg-raised px-3 text-sm font-medium" data-testid="profile-edit-open">
+              <PencilIcon width="15" height="15" /> Edit
+            </button>
+          )}
         </div>
         {auth.user && <BadgeRow roles={auth.roles} />}
+        {live && p.avatar_status === 'pending' && <p className="mt-2 text-[12px] text-gray-500">Your picture is being checked. Others see your initials for now.</p>}
       </section>
+      {editing && live && <ProfileEditSheet user={auth.user} profile={p} saveContact={auth.saveContact} onClose={() => setEditing(false)} />}
       {blocked && (
         <section className="card border border-amber-500/30 p-4 text-sm" role="status" data-testid="account-blocked">
           <p className="font-medium text-amber-300">{blocked.title}</p>
@@ -128,12 +160,23 @@ export default function Profile() {
         <Link to="/signin?next=%2Fprofile" className="flex min-h-[48px] items-center justify-center rounded-control bg-brand font-bold text-brand-fg">Sign in</Link>
       )}
 
+      {live && (
+        <section aria-label="Your night" data-testid="your-night">
+          <h2 className="mb-2 px-1 text-lg font-semibold">Your night</h2>
+          <div className="card overflow-hidden">
+            <Row><span className="flex items-center gap-2 font-medium"><TicketIcon width="18" height="18" className="text-brand" /> Tickets and RSVPs</span><Link to="/tickets" className="touch rounded-control bg-raised px-4 text-sm">Open</Link></Row>
+            <Row><span className="flex items-center gap-2 font-medium"><CalendarIcon width="18" height="18" className="text-brand" /> My calendar</span><Link to="/me/calendar" className="touch rounded-control bg-raised px-4 text-sm">Open</Link></Row>
+          </div>
+        </section>
+      )}
+
       <Entertainers />
 
+      {live && <h2 className="px-1 pt-1 text-lg font-semibold">Settings</h2>}
       {auth.user && <NotificationSettings />}
       {auth.user && <MarketingEmailSetting />}
 
-      <ConnectedAccounts />
+      {(!live || creator) && <ConnectedAccounts />}
 
       <section className="card overflow-hidden" aria-label="App">
         <Row>
@@ -157,7 +200,13 @@ export default function Profile() {
           <Link to="/create" className="touch rounded-control bg-raised px-4 text-sm">Create</Link>
         </Row>
         )}
-        {auth.user && auth.accessReady && !auth.canCreate && (
+        {live && djState !== 'approved' && (
+        <Row data-testid="become-dj-row">
+          <div className="min-w-0"><p className="font-medium">Become a verified DJ</p><p className="text-xs text-gray-400">Claim your DJ page and get the verified mark</p></div>
+          <Link to="/profile/dj" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{djState === 'pending' ? 'Pending' : djState === 'denied' ? 'Try again' : 'Start'}</Link>
+        </Row>
+        )}
+        {auth.user && auth.accessReady && !auth.canCreate && (!live || creator) && (
         <Row data-testid="request-access-row">
           <p className="min-w-0 font-medium">Posting access</p>
           <Link to="/create" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{pendingReq ? 'Pending' : latest?.status === 'denied' ? 'Request again' : 'Request'}</Link>

@@ -91,9 +91,16 @@ export async function saveContact(client, { name, email }) {
   if (error) throw new Error(friendlyAuthError(error))
 }
 
-// A booking flow calls this first: true = go ahead; false = the contact prompt opened (a phone-only account with no email yet).
+// Extra booking requirement registered by the profile module (user profiles phase 1: the 18+ tick). (user) => true when the booking
+// check must open. Without the profile migration it is never true, so booking behaves exactly as before.
+let bookingGate = null
+export function setBookingGate(fn) { bookingGate = typeof fn === 'function' ? fn : null }
+const gateSays = (user) => { try { return !!(bookingGate && bookingGate(user)) } catch { return false } }
+
+// A booking flow calls this first: true = go ahead; false = the booking check opened (a phone-only account with no email yet, or,
+// once profiles are live, an account that hasn't ticked 18+).
 export function requireContact(user, target = typeof window !== 'undefined' ? window : null) {
-  if (!needsContact(user)) return true
+  if (!needsContact(user) && !gateSays(user)) return true
   try { target?.dispatchEvent(new Event(CONTACT_EVENT)) } catch { /* no DOM */ }
   return false
 }

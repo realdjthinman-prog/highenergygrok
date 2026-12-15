@@ -21,6 +21,8 @@ import AdminPosting from './pages/AdminPosting'
 import AdminFeatured from './pages/AdminFeatured'
 import MyTickets from './pages/MyTickets'
 import Profile from './pages/Profile'
+import Welcome from './pages/Welcome'
+import DjApplyPage from './pages/DjApplyPage'
 import Unsubscribe from './pages/Unsubscribe'
 import EmailUnsubscribe from './pages/EmailUnsubscribe'
 import SignIn from './pages/SignIn'
@@ -156,6 +158,8 @@ export default function App() {
         <Route path="/admin/pay-links/:id" element={<RequireAuth title="Sign in" blurb=""><PayLinkDetail /></RequireAuth>} />
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/profile/dj" element={<RequireAuth title="Sign in to claim your DJ page" blurb="Find your page, add your Instagram and we’ll verify you."><DjApplyPage /></RequireAuth>} />
+        <Route path="/welcome" element={<Welcome />} />
         <Route path="/admin/analytics" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminAnalytics /></Suspense></RequireAuth>} />
         <Route path="/admin/events/:id/listings" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><ListingKit /></Suspense></RequireAuth>} />
         <Route path="/admin/share" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminShare /></Suspense></RequireAuth>} />

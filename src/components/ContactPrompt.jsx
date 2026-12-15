@@ -9,12 +9,15 @@ import { userPhone, displayPhone } from '../lib/phoneNumber'
 import { CloseIcon } from './Icons'
 import { useMarketingOptIn } from '../lib/useMarketingOptIn'
 import MarketingOptIn from './MarketingOptIn'
+import { useProfile } from '../lib/profileApi'
 
 const SKIP_KEY = (uid) => 'he_contact_skip_' + uid
 
 // Asked once, right after someone signs in with a phone number and has no name or email on the account. Tickets, reservations and passes
 // all need a name and an email (receipts and confirmations go there). Not now closes it for this visit; the next booking, or the next visit,
 // asks again until both are saved. Email accounts never see it.
+// Once the user-profiles migration is live (profileStore.available === true) the welcome sheet's step 1 / the booking check
+// (components/profile/ProfileGate) asks for these instead, and this sheet stays closed. Until then it works exactly as before.
 export default function ContactPrompt() {
   const { ready, user, saveContact } = useAuth()
   const { pathname } = useLocation()
@@ -28,7 +31,8 @@ export default function ContactPrompt() {
   useEffect(() => {
     try { setSkipped(!!user && window.sessionStorage.getItem(SKIP_KEY(user.id)) === '1') } catch { setSkipped(false) }
   }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
-  const needs = ready && !!user && needsProfile(user)
+  const { available } = useProfile()
+  const needs = ready && !!user && needsProfile(user) && available === false
   // never over the sign-in page: it is about to send the person on to where they were going
   const open = needs && pathname !== '/signin' && (forced || !skipped)
   if (!open) return null

@@ -11,6 +11,7 @@ import InstallPrompt from './InstallPrompt'
 import UpdateToast from './UpdateToast'
 import Toaster from './Toaster'
 import ContactPrompt from './ContactPrompt'
+import ProfileGate from './profile/ProfileGate'
 import RolesMockBar from './RolesMockBar'
 import ShareOutSheet from './share/ShareSheet'
 import ShareHost from './share/ShareHost'
@@ -177,6 +178,7 @@ export default function AppShell({ children }) {
       <UpdateToast />
       <Toaster />
       <ContactPrompt />
+      <ProfileGate />
       <RolesMockBar />
       <ShareHost />
       <ShareOutSheet />

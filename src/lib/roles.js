@@ -3,8 +3,12 @@ import { SHARED_ERROR_COPY, parseErrorCode } from './errorCodes.js'
 // Pure helpers (no React, no Supabase) for role-gated create, access requests, badges and the verified mark.
 // Shaped to docs/roles-badges/CONTRACT.md (feat/role-gated-create @ b24c8fb). Match errors on error.details.
 
+// ROLES: the roles that can be REQUESTED for posting access (request_role / the create gate). DJ is not a posting role.
 export const ROLES = ['promoter', 'venue']
-export const ROLE_LABEL = { promoter: 'Promoter', venue: 'Venue' }
+// PUBLIC_ROLES: every approved role that shows as a verified mark / chip. 'dj' arrives with user profiles phase 1
+// (20270109000000_user_profiles.sql): approved by an admin, it links the DJ's page and shows the mark, but never grants posting.
+export const PUBLIC_ROLES = ['promoter', 'venue', 'dj']
+export const ROLE_LABEL = { promoter: 'Promoter', venue: 'Venue', dj: 'DJ' }
 export const STANDARD_BADGES = ['DJ', 'Artist', 'MC', 'Singer', 'Poet', 'Dancer', 'Photographer', 'Host']
 export const MAX_BADGES = 10
 export const BADGE_MAX_LEN = 24
@@ -153,8 +157,9 @@ export function moveBadge(badges, from, to) {
 // Chip row: roles first (gold, verified), then badges; show `max`, then "+N".
 export function chipRow(roles = [], badges = [], max = VISIBLE_CHIPS) {
   const all = [
-    ...ROLES.filter(r => roles.includes(r)).map(r => ({ key: `role:${r}`, label: ROLE_LABEL[r], verified: true })),
-    ...normalizeBadges(badges).map(b => ({ key: `badge:${b.label.toLowerCase()}`, label: b.label, verified: false })),
+    ...PUBLIC_ROLES.filter(r => roles.includes(r)).map(r => ({ key: `role:${r}`, label: ROLE_LABEL[r], verified: true })),
+    // a cosmetic badge with the same name as a verified role (the "DJ" badge on an approved DJ) shows once, as the role
+    ...normalizeBadges(badges).filter(b => !PUBLIC_ROLES.some(r => roles.includes(r) && ROLE_LABEL[r].toLowerCase() === b.label.toLowerCase())).map(b => ({ key: `badge:${b.label.toLowerCase()}`, label: b.label, verified: false })),
   ]
   return { shown: all.slice(0, max), more: Math.max(0, all.length - max), all }
 }
@@ -165,7 +170,7 @@ export const ROLES_PAGE = 500
 export function rolesByUser(rows) {
   const map = new Map()
   for (const row of rows || []) {
-    const roles = (Array.isArray(row?.roles) ? row.roles : []).filter(r => ROLES.includes(r))
+    const roles = (Array.isArray(row?.roles) ? row.roles : []).filter(r => PUBLIC_ROLES.includes(r))
     if (row?.user_id && roles.length) map.set(row.user_id, roles)
   }
   return map
@@ -174,7 +179,7 @@ export function rolesByUser(rows) {
 export function rolesByPerson(rows) {
   const map = new Map()
   for (const row of rows || []) {
-    const roles = (Array.isArray(row?.roles) ? row.roles : []).filter(r => ROLES.includes(r))
+    const roles = (Array.isArray(row?.roles) ? row.roles : []).filter(r => PUBLIC_ROLES.includes(r))
     if (row?.person_id && roles.length) map.set(row.person_id, roles)
   }
   return map
@@ -182,7 +187,7 @@ export function rolesByPerson(rows) {
 // badges_for_user(uuid) -> always {badges:[{label,kind,sort}], roles:[...]}.
 export function publicProfile(obj) {
   const badges = (Array.isArray(obj?.badges) ? obj.badges : []).slice().sort((a, b) => (a?.sort ?? 0) - (b?.sort ?? 0))
-  const roles = (Array.isArray(obj?.roles) ? obj.roles : []).filter(r => ROLES.includes(r))
+  const roles = (Array.isArray(obj?.roles) ? obj.roles : []).filter(r => PUBLIC_ROLES.includes(r))
   return { badges, roles }
 }
 
