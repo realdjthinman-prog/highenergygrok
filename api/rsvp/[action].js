@@ -73,6 +73,8 @@ async function rpc(fetchImpl, key, fn, body, asUser = false) {
   if (!r.ok) {
     // the SQL raises "<code>: message"
     const m = /^([a-z_]+):\s*(.*)$/s.exec(String(json?.message || ''))
+    // "full: Only 3 spots left" (older SQL): never a number to a guest (user, 2026-12-16)
+    if (m && m[1] === 'full' && /\d/.test(m[2])) throw new ApiError(409, 'full', 'Not enough spots left. Pick fewer')
     if (m && STATUS_FOR[m[1]]) throw new ApiError(STATUS_FOR[m[1]], m[1], m[2])
     // abuse protection (20261222000000): a banned account, and an event that is still waiting for approval (looks like a missing one)
     if (json?.details === 'he_banned') throw new ApiError(403, 'banned', String(json.message || 'This account can’t reserve.'))

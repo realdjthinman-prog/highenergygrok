@@ -1,5 +1,5 @@
 // The link-preview card for a promoter pass link (/p/<name> or highenergy.app/<name>) shared into a chat (iMessage, WhatsApp, Slack...). Crawlers only:
-// people open the app. info = pass_link_preview(slug) (anon; label, price, event; and, once pass_link_preview_state.sql is applied, the link's state).
+// people open the app. info = pass_link_preview(slug) (anon; label, price, event; open links only. A full or closed link never gets here: middleware sends it to the event page).
 // A pass link reads as a CLAIM, so it can't be mistaken for a regular event share (/e/<id>: plain event name, "Sat, Dec 19 at 9 PM · ..."):
 //   free   title "🎟 Claim your free spot · Afro Plus Dancehall"
 //          desc  "Thinman sent you a free ticket · Thu Jan 7 · 9PM · The Office Ultra Lounge, Detroit"

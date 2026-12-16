@@ -52,6 +52,16 @@ export function makeTicketActions(h) {
     return Array.isArray(t) ? t : null
   }
 
+  // The quote's top level as guests see it: no capacity, spots left or any other count, whatever the database sends.
+  const COUNT_KEY = /capacity|spots|left|taken|remaining|claimed|count|sold$|quantity/i
+  const guestQuote = (out) => Object.fromEntries(Object.entries(out || {}).filter(([k]) => !COUNT_KEY.test(k)))
+  // One order's ceiling and the sold-out flag, for everyone (the picker caps its steppers with max_order).
+  const ORDER_MAX = 10
+  const quoteCaps = (out, tiers) => {
+    const spots = out?.spots_left == null || out.spots_left === '' ? null : Math.max(0, Math.floor(Number(out.spots_left)) || 0)
+    const list = Array.isArray(tiers) ? tiers : []
+    return { max_order: spots == null ? ORDER_MAX : Math.min(spots, ORDER_MAX), sold_out: spots === 0 || (list.length > 0 && list.every((t) => t.sold_out === true)) }
+  }
   // A quote tier as guests see it: only these fields (no quantity, count or number left, whatever the database sends).
   const guestTier = (t) => ({ id: t?.id ?? null, name: t?.name ?? null, notes: t?.notes ?? null, price_cents: t?.price_cents ?? null,
     discount_cents: t?.discount_cents ?? null, due_cents: t?.due_cents ?? null, sold_out: t?.sold_out === true })
@@ -257,12 +267,17 @@ export function makeTicketActions(h) {
       const svc = needSvc(ctx)
       const out = await svc('tkt_quote', { p_event_id: id })
       const tiers = Array.isArray(out?.tiers) ? out.tiers.map(guestTier) : out?.tiers
-      const stock = req.headers?.authorization && (await canManage(req, ctx, id)) ? await maybe(svc('tkt_tier_stock', { p_event_id: id })) : null
+      const manager = !!req.headers?.authorization && (await canManage(req, ctx, id))
+      // Everyone: max_order (how many one order may take: min(spots left, 10)) and sold_out (yes/no). Guests never get capacity / spots_left or any
+      // other count (user, 2026-12-16: "yes hide it"); the database still enforces the real capacity at booking (tkt_book / rsvp_book / pass claims).
+      const caps = quoteCaps(out, tiers)
+      const pub = manager ? { ...out } : guestQuote(out)
+      const stock = manager ? await maybe(svc('tkt_tier_stock', { p_event_id: id })) : null
       if (Array.isArray(stock) && Array.isArray(tiers)) {
         const by = new Map(stock.map((x) => [x.id, x]))
-        return { ...out, tiers: tiers.map((t) => { const x = by.get(t.id); return x ? { ...t, quantity: x.quantity ?? null, remaining: x.left ?? null } : t }), payments: paymentsOn(ctx.env) }
+        return { ...pub, ...caps, tiers: tiers.map((t) => { const x = by.get(t.id); return x ? { ...t, quantity: x.quantity ?? null, remaining: x.left ?? null } : t }), payments: paymentsOn(ctx.env) }
       }
-      return { ...out, ...(tiers ? { tiers } : {}), payments: paymentsOn(ctx.env) }
+      return { ...pub, ...caps, ...(tiers ? { tiers } : {}), payments: paymentsOn(ctx.env) }
     },
 
     // Hosts: every tier with its quantity and what is taken (manager / admin). -> { tiers: [{ id, name, quantity, taken, remaining, sold_out }] }

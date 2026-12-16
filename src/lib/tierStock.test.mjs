@@ -38,3 +38,5 @@ console.log('spots text ok')
 { const { eventSoldOut } = await import('./tierStock.js')
   assert.equal(eventSoldOut({ spots_left: 0, tiers: [] }), true); assert.equal(eventSoldOut({ spots_left: 3, tiers: [{ sold_out: true }, { sold_out: false }] }), false)
   assert.equal(eventSoldOut({ spots_left: null, tiers: [{ sold_out: true }, { sold_out: true }] }), true); assert.equal(eventSoldOut({ spots_left: null, tiers: [] }), false); assert.equal(eventSoldOut(null), false) }
+
+{ const { eventSoldOut } = await import('./tierStock.js'); assert.equal(eventSoldOut({ sold_out: true }), true); assert.equal(eventSoldOut({ max_order: 0 }), true); assert.equal(eventSoldOut({ max_order: 4, sold_out: false, tiers: [] }), false) }
