@@ -165,3 +165,26 @@ export function recoveryReady({ event, session, hashError } = {}) {
   if (event === 'PASSWORD_RECOVERY' || session) return 'ready'
   return 'waiting'
 }
+
+// ---- email code (claim and checkout for guests) ------------------------------------------------------------------------
+// A guest types only an email. Supabase e-mails a 6-digit code (the Magic link / Confirm sign up templates must show {{ .Token }});
+// typing it signs them in to a real account (created the first time), so per-account limits, holder_id and My Tickets keep working.
+// No ticket is issued before the code is checked: one inbox, one account, one claim.
+export const maskEmail = (email) => {
+  const [u, d] = String(email || '').trim().split('@')
+  if (!u || !d) return ''
+  return (u.length <= 2 ? u[0] + '•' : u.slice(0, 2) + '•'.repeat(Math.min(4, u.length - 2))) + '@' + d
+}
+export async function sendEmailCode(client, email, origin, next, captchaToken) {
+  if (!isEmail(email)) throw new Error('Enter your email address.')
+  const { error } = await client.auth.signInWithOtp({ email: trimEmail(email), options: { shouldCreateUser: true, emailRedirectTo: authRedirectUrl(origin, next), ...captchaOptions(captchaToken) } })
+  if (error) throw new Error(friendlyAuthError(error))
+  return trimEmail(email)
+}
+export async function verifyEmailCode(client, email, code) {
+  const token = String(code ?? '').replace(/\D/g, '')
+  if (token.length !== 6) throw new Error('Enter the 6-digit code from the e-mail.')
+  const { data, error } = await client.auth.verifyOtp({ email: trimEmail(email), token, type: 'email' })
+  if (error) throw new Error(/expired|invalid|otp/i.test(String(error.message || error.code || '')) ? 'That code didn’t work or has expired. Check the newest e-mail or send a new code.' : friendlyAuthError(error))
+  return data
+}

@@ -16,6 +16,10 @@ import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
 import MarketingOptIn from '../../components/MarketingOptIn'
 import { dollars, headline, LINK_STATE_TEXT } from '../../lib/passes'
 import SiteMark from '../../components/SiteMark'
+import GuestEmailStep from '../../components/tix/GuestEmailStep'
+import FinishAccount from '../../components/tix/FinishAccount'
+import { takeGuestClaim } from '../../lib/guestClaim'
+import { recordMarketingConsent } from '../../lib/emailApi'
 import { CalendarXIcon, UsersIcon } from '../../components/Icons'
 
 // /p/<name or token>: the page a pass link opens. Public to look at; claiming needs sign-in. The price shown comes from the database and was locked when the
@@ -69,6 +73,7 @@ function Done({ seat, ev, pass, paid, nav }) {
           </div>
         </div>
       </div>
+      <FinishAccount />
       <div className="mt-auto space-y-2 pt-8">
         <GoldButton icon={QrIcon} onClick={() => nav(s.view_path || '/tickets')} data-testid="pass-open">Open ticket</GoldButton>
         <div className="flex gap-2">
@@ -96,6 +101,8 @@ export default function PassLink({ fallback = null }) {
   const [hosted, setHosted] = useState(false)  // Stripe.js could not load: go to the hosted page instead
   const [name, setName] = useState('')
   const [wait, setWait] = useState(false)
+  const [moreWays, setMoreWays] = useState(false)   // a guest picked Google / password / phone instead of the e-mail code
+  const guestRan = useRef(false)
   useEffect(() => { const m = document.createElement('meta'); m.name = 'robots'; m.content = 'noindex, nofollow'; document.head.appendChild(m); return () => m.remove() }, [])
   // Remember that this device came in on this pass link (and through which button, if the link says), so the claim is credited to the link and its sharer.
   const evId = info?.event?.id
@@ -121,6 +128,28 @@ export default function PassLink({ fallback = null }) {
       let n = 0; const t = setInterval(async () => { n += 1; try { const i = await getPassLink(key); if (i.mine && i.mine.state !== 'pay') { clearInterval(t); setWait(false); setDone({ seat: i.mine.seat, paid: true }) } } catch { /* retry */ } if (n >= 8) { clearInterval(t); setWait(false) } }, 2000)
     }
   }, [user, info, seatQ, piQ, paidQ, done, key])
+
+  // a guest just typed the e-mail code: record the promo box (only when ticked), then claim as the new account in the same motion.
+  // A priced pass with wallets shows its pay sheet (one tap); hosted checkout goes straight to Stripe. The phase 2 booking check, when it
+  // applies, opens first and the guest taps Claim after it.
+  useEffect(() => {
+    if (!user || !info || done || guestRan.current) return
+    const g = takeGuestClaim(key)
+    if (!g) return
+    guestRan.current = true
+    if (g.name && !name) setName(g.name)
+    if (g.optIn) recordMarketingConsent({ optIn: true, source: 'claim', email: g.email || user.email })
+    if (info.state !== 'open' || info.kind === 'bundle' || info.mine) return
+    if (info.pass?.due_cents > 0 && (!info.pay?.available || (info.pay?.express && !hosted))) return
+    if (!requireContact(user)) return
+    setBusy(true); setError('')
+    passClaim({ key, name: g.name || firstName(user), email: user.email || g.email })
+      .then((r) => {
+        if (r.pay?.mode === 'hosted' && r.pay.checkout_url) { window.location.assign(r.pay.checkout_url); return }
+        if (r.state === 'claimed' || r.state === 'already') setDone({ seat: r.seat, paid: false }); else load()
+      }, (e) => setError(ticketErrorText(e)))
+      .finally(() => setBusy(false))
+  }, [user, info]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // /p/<promoter-slug>: not a pass, so the promoter's page (now at /promoter/<slug>). A failed load stays here with "try again", so the pass link isn't lost.
   if (err === 'not_found' && fallback) return fallback
@@ -203,7 +232,8 @@ export default function PassLink({ fallback = null }) {
           <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 text-center" data-testid="pass-closed">{(() => { const I = STATE_ICON[info.state] || CloseIcon; return <span className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white/80"><I width="22" height="22" /></span> })()}<p className="font-display text-[18px] font-semibold">{info.own ? 'You own this link' : STATE_TITLE[info.state] || 'Not available'}</p><p className="mt-1 text-[13.5px] text-white/55">{LINK_STATE_TEXT[info.state] || 'This pass is not available.'}</p>
             {info.own && <Link to="/me/passes" className="mt-3 inline-block text-brand">Go to My passes</Link>}</div>
         )}
-        {open && !wait && !user && <ClaimSignIn next={next} title={bundle ? 'Sign in to take your passes' : 'Sign in to claim'} sub={paid ? 'Then pay in one tap' : bundle ? 'You send each pass to one guest' : 'Then this pass is yours'} />}
+        {open && !wait && !user && !moreWays && !bundle && <GuestEmailStep passKey={key} next={next} paid={paid} cta={paid ? 'Continue to pay ' + dollars(pass.due_cents) : 'Claim'} onMore={() => setMoreWays(true)} />}
+        {open && !wait && !user && (moreWays || bundle) && <ClaimSignIn next={next} title={bundle ? 'Sign in to take your passes' : 'Sign in to claim'} sub={paid ? 'Then pay in one tap' : bundle ? 'You send each pass to one guest' : 'Then this pass is yours'} />}
         {open && !wait && user && (
           <>
             <div className="flex items-center gap-3 rounded-2xl bg-white/[0.04] px-3 py-2.5 ring-1 ring-white/10">

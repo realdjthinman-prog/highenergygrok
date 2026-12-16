@@ -7,6 +7,8 @@ import {
   signUpWithPassword as signUpWithPasswordCall,
   requestPasswordReset as requestPasswordResetCall,
   updatePassword as updatePasswordCall,
+  sendEmailCode as sendEmailCodeCall,
+  verifyEmailCode as verifyEmailCodeCall,
 } from './authCore'
 import { rememberOAuthNext, forgetOAuthNext } from './socialAuth'
 import { sendPhoneCode as sendPhoneCodeCall, verifyPhoneCode as verifyPhoneCodeCall, saveContact as saveContactCall } from './phoneAuth'
@@ -118,6 +120,9 @@ export function AuthProvider({ children }) {
       const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: authRedirectUrl(window.location.origin, next), ...captchaOptions(captchaToken) } })
       if (error) throw new Error(friendlyAuthError(error))
     },
+    // Guests on a claim or checkout: a 6-digit code to the e-mail (creates the account the first time), then check it. The session arrives through onAuthStateChange.
+    async sendEmailCode(email, next, captchaToken) { return sendEmailCodeCall(supabase, email, window.location.origin, next, captchaToken) },
+    async verifyEmailCode(email, code) { return verifyEmailCodeCall(supabase, email, code) },
     // provider: the Supabase id (google | facebook | apple | x | twitter). next: where to come back to (same-origin path, validated).
     // opts.scopes: extra OAuth scopes (Facebook: 'email public_profile').
     async signInWithProvider(provider, next, opts) {
