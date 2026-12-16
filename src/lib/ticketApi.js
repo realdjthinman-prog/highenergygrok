@@ -37,19 +37,27 @@ async function accessToken() {
   try { const { data } = await supabase.auth.getSession(); return data?.session?.access_token || '' } catch { return '' }
 }
 
+// Door-link phone mode (/d/<token>, api/_lib/doorLinks.js): every call carries "x-door: 1" and the httpOnly he_door cookie (the browser
+// adds it; this code never sees it) and NEVER the account's Bearer, even when this browser is also signed in.
+let doorMode = false
+export const setDoorMode = (on) => { doorMode = !!on }
+export const DOOR_SIGNED_OUT = 'he-door-signed-out'
+
 // one call. auth: send the Bearer when signed in. access: the guest pay-link access key (X-Ticket-Access).
 async function call(action, { method = 'GET', query = {}, body, auth = true, access = '' } = {}) {
-  if (STUB) return (await stub()).handle(action, { method, query, body, access })
+  if (STUB) return (await stub()).handle(action, { method, query, body, access, door: doorMode })
   const headers = { 'content-type': 'application/json' }
-  if (auth) { const t = await accessToken(); if (t) headers.authorization = `Bearer ${t}` }
+  if (doorMode) headers['x-door'] = '1'
+  else if (auth) { const t = await accessToken(); if (t) headers.authorization = `Bearer ${t}` }
   if (access) headers['x-ticket-access'] = access
   const qs = Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')
   let res
   try {
-    res = await fetch(`/api/rsvp/${action}${qs ? `?${qs}` : ''}`, { method, headers, ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}) })
+    res = await fetch(`/api/rsvp/${action}${qs ? `?${qs}` : ''}`, { method, headers, credentials: 'same-origin', ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}) })
   } catch { throw new TicketError('network', 'Could not reach the server. Check your connection and try again.', 0) }
   const j = await res.json().catch(() => null)
   if (res.status === 404 && j?.message === 'unknown action') throw new TicketError('engine_pending', 'Tickets are being upgraded. Try again soon.', 404, j)
+  if (res.status === 401 && j?.error === 'door_signed_out' && typeof window !== 'undefined') window.dispatchEvent(new Event(DOOR_SIGNED_OUT))
   if (!res.ok) throw new TicketError(j?.error || 'error', j?.message, res.status, j)
   return j
 }
@@ -128,6 +136,20 @@ export const closeLink = (linkId, reopen = false) => call('link-close', { method
 export const getMyLinks = () => call('link-mine')
 export const getLinkPayments = (linkId) => call('link-payments', { query: { link_id: linkId } })
 
+// ── door links (api/_lib/doorLinks.js): the host's "Door staff" sheet and the staff phone ──
+const doorCtx = ({ eventId, linkId }) => (eventId ? { event_id: eventId } : { link_id: linkId })
+export const getDoorLinks = (c) => call('door-links', { query: doorCtx(c) })
+export const doorOpen = (c) => call('door-open', { method: 'POST', body: doorCtx(c) })
+export const doorSet = (c, doorLinkId, allowCollect) => call('door-set', { method: 'POST', body: { ...doorCtx(c), door_link_id: doorLinkId, allow_collect: !!allowCollect } })
+export const doorOff = (c, doorLinkId) => call('door-off', { method: 'POST', body: { ...doorCtx(c), door_link_id: doorLinkId } })
+export const doorPhoneOff = (c, sessionId) => call('door-phone-off', { method: 'POST', body: { ...doorCtx(c), session_id: sessionId } })
+// -> { sent, to: "j…@g…", expires_at }; the code itself only ever goes into the staffer's e-mail
+export const doorSendCode = (c, doorLinkId, { email, name }) => call('door-send-code', { method: 'POST', body: { ...doorCtx(c), door_link_id: doorLinkId, email, name: name || undefined } })
+export const getDoorActivity = (c) => call('door-activity', { query: doorCtx(c) })
+export const doorPublic = (token) => call('door-public', { query: { token }, auth: false })
+export const doorRedeem = (token, code) => call('door-redeem', { method: 'POST', body: { token, code }, auth: false })
+export const doorWhoAmI = () => call('door-session')
+export const doorSignOut = () => call('door-signout', { method: 'POST', body: {} })
 // ── party requests (5+ guests): the guest asks, an admin sends a custom quote by hand (api/rsvp/[action].js, supabase/deploy/ticketing-engine/10_party_requests.sql) ──
 export const partyRequest = ({ eventId, guests, note, name, email }) => call('party-request', { method: 'POST', body: { event_id: eventId, guests, note: note || undefined, name, email } })
 export const listPartyRequests = (status) => call('party-requests', { query: { status } })

@@ -244,12 +244,64 @@ export function createStub() {
     },
     refund: ({ body }) => (q().get('tixRefund') === 'inperson' ? err(409, 'not_stripe', 'Collected in person · refund at the venue') : { ok: true, refund_status: 'succeeded', seats: (body.seat_ids || []).map(find).filter(Boolean) }),
   }
+  // ── door links (api/_lib/doorLinks.js), for the screenshots: tixDoor=none (no link yet); the staff code is 123456 ──
+  const doorQ = q().get('tixDoor') || ''
+  const mins = (n) => iso(Date.now() + n * 60e3)
+  let door = doorQ === 'none' ? null : { id: 'door-1', token: 'Xq7Lm2Pz9Kd4Wb8Rt1Ys5u', allow_collect: false, created_at: mins(-90), locked_until: null, url: 'https://highenergy.app/d/Xq7Lm2Pz9Kd4Wb8Rt1Ys5u' }
+  let phones = door ? [
+    { id: 'ph-1', staff_name: 'Jo', email_masked: 'j…@g…', device: 'iPhone · Safari', created_at: mins(-80), last_seen_at: mins(-2), expires_at: mins(600), scans: 37 },
+    { id: 'ph-2', staff_name: null, email_masked: 'm…@y…', device: 'Android · Chrome', created_at: mins(-40), last_seen_at: mins(-6), expires_at: mins(600), scans: 12 },
+  ] : []
+  let codes = door ? [{ id: 'c-1', email_masked: 'd…@h…', staff_name: 'Dee', expires_at: mins(7) }] : []
+  const doorState = () => ({ ends_at: '2026-12-14T15:00:00Z', link: door, phones, codes })
+  const staffSession = () => ({ ok: true, staff_name: 'Jo', allow_collect: !!door?.allow_collect, expires_at: '2026-12-14T15:00:00Z', ctx: { kind: 'event', id: EV.id, title: EV.title, event_date: EV.event_date, venue: EV.venue || null } })
+  const WORD = { paid: 'Paid', paid_discount: 'Paid', collected: 'Paid in person', free: 'Free', comp: 'Comp', reserved_owes: 'Not paid yet', refunded: 'Refunded' }
+  const staffScanStub = (r) => {
+    if (!r || typeof r !== 'object') return r
+    const allowC = !!door?.allow_collect
+    const d = r.deal || { kind: 'none' }
+    return { ...r, counts: null, holder_photo_url: null, staff: true, seat: r.seat ? { seat_id: r.seat.seat_id, seat_label: r.seat.seat_label, status: r.seat.status, tier: r.seat.tier } : null,
+      deal: d.kind === 'none' ? d : allowC && d.kind === 'reserved_owes' ? { ...d, detail: r.seat?.tier?.name || '' } : { kind: d.kind, line: WORD[d.kind] || '', detail: r.seat?.tier?.name || '', owes_cents: null },
+      actions: (r.actions || []).filter(a => allowC || a !== 'collect') }
+  }
+  Object.assign(h, {
+    'door-links': () => doorState(),
+    'door-open': () => { door = { id: 'door-2', token: 'Np3Qr8Lm1Zx6Vc2Bn7Kj4w', allow_collect: false, created_at: iso(Date.now()), locked_until: null, url: 'https://highenergy.app/d/Np3Qr8Lm1Zx6Vc2Bn7Kj4w' }; return doorState() },
+    'door-set': ({ body }) => { door = { ...door, allow_collect: !!body.allow_collect }; return doorState() },
+    'door-off': () => { door = null; phones = []; codes = []; return doorState() },
+    'door-phone-off': ({ body }) => { phones = phones.filter(p => p.id !== body.session_id); return doorState() },
+    'door-send-code': ({ body }) => {
+      const e = String(body.email || '').trim().toLowerCase(); const [u = '', dm = ''] = e.split('@')
+      const masked = (u[0] || '?') + '…@' + (dm[0] || '?') + '…'
+      codes = [{ id: 'c-' + Date.now(), email_masked: masked, staff_name: body.name || null, expires_at: mins(10) }, ...codes]
+      return { sent: true, to: masked, staff_name: body.name || null, expires_at: mins(10) }
+    },
+    'door-activity': () => ({ rows: [
+      { id: 'a1', at: mins(-2), result: 'admit', guest: 'Kim M.', tier_name: 'GA', by: 'Jo', staff: true },
+      { id: 'a2', at: mins(-5), result: 'reentry_admitted', guest: 'Alexis L.', tier_name: 'GA', by: 'm…@y…', staff: true },
+      { id: 'a3', at: mins(-9), result: 'not_paid', guest: 'Tre R.', tier_name: 'VIP', by: 'Jo', staff: true },
+      { id: 'a4', at: mins(-14), result: 'admit', guest: 'Jordan D.', tier_name: 'GA', by: 'Host', staff: false },
+    ], by_staff: [{ session_id: 'ph-1', name: 'Jo', admitted: 31, scans: 37 }, { session_id: 'ph-2', name: 'm…@y…', admitted: 10, scans: 12 }] }),
+    'door-public': () => ({ state: q().get('tixDoorState') || 'open', locked_until: q().get('tixDoorState') === 'locked' ? mins(12) : null, signed_in: q().get('tixDoorIn') === '1',
+      ctx: { kind: 'event', title: EV.title, event_date: EV.event_date, start_time: EV.start_time || null, venue: EV.venue || null } }),
+    'door-redeem': ({ body }) => (String(body.code) === '123456' ? staffSession() : err(400, 'bad_code', 'That code didn’t work. Check the e-mail or ask the host for a new one.')),
+    'door-session': () => staffSession(),
+    'door-signout': () => ({ ok: true }),
+  })
+  const staffGuestsStub = (g) => ({ event: g.event ? { id: g.event.id, title: g.event.title, event_date: g.event.event_date, event_tz: g.event.event_tz || null } : null, link: g.link ? { id: g.link.id, title: g.link.title, date: g.link.date } : null,
+    counts: null, by_tier: [], staff: true, guests: (g.guests || []).map(x => ({ seat_id: x.seat_id, holder_short: x.holder_short, name: x.holder_short, tier_name: x.tier_name, seat_label: x.seat_label, status: x.status, entry: x.entry,
+      ...(door?.allow_collect ? { owes_cents: x.owes_cents } : {}) })) })
   return {
     async handle(action, req) {
       await new Promise(r => setTimeout(r, 120))
       const fn = h[action]
       if (!fn) err(404, 'engine_pending', 'unknown action')
-      try { return structuredClone(fn({ query: {}, body: {}, ...req })) } catch (e) {
+      try {
+        const out = structuredClone(fn({ query: {}, body: {}, ...req }))
+        if (!req?.door) return out
+        if (action === 'guests') return staffGuestsStub(out)
+        return ['scan', 'admit', 'collect'].includes(action) ? staffScanStub(out) : out
+      } catch (e) {
         const { TicketError } = await import('./ticketApi.js')
         throw new TicketError(e.code || 'error', e.message, e.status ?? 500, e.body)
       }

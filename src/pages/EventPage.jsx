@@ -39,7 +39,8 @@ import SignInSheet from '../components/SignInSheet'
 import MediaViewer from '../components/MediaViewer'
 import TicketCodeChip from '../components/TicketCodeChip'
 import VerifiedMark from '../components/VerifiedMark'
-import { MapPinIcon, CalendarIcon, ShareIcon, TicketIcon, CheckIcon } from '../components/Icons'
+import { MapPinIcon, CalendarIcon, ShareIcon, TicketIcon, CheckIcon, ScanIcon } from '../components/Icons'
+import { doorDay } from '../lib/doorDay'
 
 // /e/:id on desktop (lg+): the whole event on one page. The flyer on the left (sticky), then the title, when, where, tickets, the lineup
 // and the description on the right, all visible without the phone's "..." sheet. Phones and tablets never see this: /e/:id still
@@ -288,6 +289,10 @@ function Loaded({ ev, pkg, onChanged }) {
                 className={cta + ' border border-border bg-white/[0.04] text-foreground hover:border-brand/50'}>
                 <ShareIcon width="20" height="20" /> Share
               </button>
+              {/* the host's own event, around event day: straight to the door (scanner, guest list, Door staff) */}
+              {canEdit && engineOn() && ev.id && doorDay(ev) && (
+                <Link to={'/door/' + encodeURIComponent(ev.id)} data-testid="page-door" className={cta + ' border border-brand/50 bg-brand/15 text-brand'}><ScanIcon width="20" height="20" /> Door</Link>
+              )}
               {!upcoming && <Link to={'/events/' + ev.id + '/recap'} className={cta + ' border border-border text-foreground hover:border-brand/50'}>See the recap</Link>}
             </div>
           </section>

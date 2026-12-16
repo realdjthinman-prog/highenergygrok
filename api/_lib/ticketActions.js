@@ -11,6 +11,7 @@ import { SUPABASE_URL } from './supabaseAdmin.js'
 import { attrMeta, purchaseReturnPath } from './metaCapi.js'
 import { queueTicketEmail } from './ticketEmail.js'
 import { allow, clientIp } from './rateLimit.js'
+import { isDoorReq, doorSession, staffScan, staffGuests, makeDoorActions } from './doorLinks.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -73,8 +74,16 @@ export function makeTicketActions(h) {
     try { await requireManager(req, ctx, eventId); return true } catch { return false }
   }
 
-  // Who may run the door / see a list for a context: an event's manager, a pay link's admin.
+  // Who may run the door / see a list for a context: an event's manager, a pay link's admin, or a door-link phone of THIS event / link
+  // (header x-door: 1 + its cookie; with that header only the door session counts). A door phone comes back as { id: session id, door }.
   async function requireDoor(req, ctx, kind, id) {
+    if (isDoorReq(req)) {
+      const s = await doorSession(req, ctx, { ApiError, needSvc })
+      if (s.ctx_kind !== kind || String(s.ctx_id).toLowerCase() !== String(id).toLowerCase()) {
+        const x = new ApiError(403, 'forbidden', 'This phone runs the door of another event'); x.extra = { result: 'not_staff', scan: scanRefusal('not_staff') }; throw x
+      }
+      return { id: s.session_id, door: s }
+    }
     try {
       return kind === 'link' ? await requireAdmin(req, ctx) : await requireManager(req, ctx, id)
     } catch (e) {
@@ -88,6 +97,8 @@ export function makeTicketActions(h) {
     const user = await requireDoor(req, ctx, c.ctx_kind, c.ctx_id)
     return { user, c }
   }
+  // a door phone sees the stripped answer (docs: api/_lib/doorLinks.js)
+  const forDoor = (user, out) => (user?.door ? staffScan(out, user.door.allow_collect === true) : out)
 
   // ── Stripe Checkout (hosted by Stripe; card data never reaches this site). All money to the platform account (no Connect). ──
   async function openCheckout(req, ctx, { lines, title, email, meta, successPath, cancelPath, idemKey }) {
@@ -226,10 +237,13 @@ export function makeTicketActions(h) {
     // no key: the door phone's own tap time identifies the queued item (a replay carries the same time)
     const idemKey = key || (at ? `${user.id}:${String(b.seat_id).toLowerCase()}:${at}` : null)
     const facts = await needSvc(ctx)('tkt_admit_manual', { p_scanner: user.id, p_seat_id: b.seat_id, p_admitted_at: at, p_idem: idemKey })
-    return presentScan(facts)
+    return forDoor(user, presentScan(facts))
   }
 
+  const door = makeDoorActions({ ApiError, needSvc, readJson, siteOrigin, requireHost: requireDoor })
+
   return {
+    ...door,
     // ── party requests (5+ guests): the guest sends a count and a note; admins see the list and send a custom quote by hand ──
     // The SQL is supabase/deploy/ticketing-engine/10_party_requests.sql; until it is run these answer 503 "not_ready".
     async 'party-request'(req, ctx) {
@@ -450,7 +464,7 @@ export function makeTicketActions(h) {
           facts = await svc('tkt_scan_apply', { ...base, p_seat_id: v.mode === 'none' ? null : look.seat_id, p_mode: v.mode, p_window: v.window ?? null, p_token: null })
         }
       } else facts = await svc('tkt_scan_apply', { ...base, p_seat_id: null, p_mode: 'none', p_window: null, p_token: null })
-      return presentScan(facts)
+      return forDoor(user, presentScan(facts))
     },
 
     async admit(req, ctx) {
@@ -462,7 +476,7 @@ export function makeTicketActions(h) {
       if (b.seat_id != null && !UUID.test(String(b.seat_id))) throw new ApiError(400, 'validation', 'Bad seat_id')
       idem(b)
       const { user } = await doorFor(req, ctx, { scanId: b.scan_id })
-      return presentScan(await needSvc(ctx)('tkt_admit', { p_scanner: user.id, p_scan_id: b.scan_id, p_seat_id: b.seat_id || null }))
+      return forDoor(user, presentScan(await needSvc(ctx)('tkt_admit', { p_scanner: user.id, p_scan_id: b.scan_id, p_seat_id: b.seat_id || null })))
     },
 
     async refuse(req, ctx) {
@@ -480,7 +494,9 @@ export function makeTicketActions(h) {
       if (b.scan_id != null && !UUID.test(String(b.scan_id))) throw new ApiError(400, 'validation', 'Bad scan_id')
       idem(b)
       const { user } = await doorFor(req, ctx, { seatId: b.seat_id })
-      return presentScan(await needSvc(ctx)('tkt_collect', { p_scanner: user.id, p_seat_id: b.seat_id, p_scan_id: b.scan_id || null }))
+      // a door phone takes payment only when the host turned it on for this link
+      if (user.door && user.door.allow_collect !== true) throw new ApiError(403, 'forbidden', 'The host hasn’t turned on payment at the door')
+      return forDoor(user, presentScan(await needSvc(ctx)('tkt_collect', { p_scanner: user.id, p_seat_id: b.seat_id, p_scan_id: b.scan_id || null })))
     },
 
     async undo(req, ctx) {
@@ -488,6 +504,10 @@ export function makeTicketActions(h) {
       const b = await body(req)
       if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'seat_id required')
       const { user } = await doorFor(req, ctx, { seatId: b.seat_id })
+      // a door phone undoes only its own check-in, within 10 minutes, with nothing after it
+      if (user.door && (await needSvc(ctx)('door_can_undo', { p_session_id: user.id, p_seat_id: b.seat_id })) !== true) {
+        throw new ApiError(403, 'forbidden', 'You can only undo your own check-in, within 10 minutes')
+      }
       return needSvc(ctx)('tkt_undo', { p_scanner: user.id, p_seat_id: b.seat_id })
     },
 
@@ -588,8 +608,12 @@ export function makeTicketActions(h) {
       const kind = UUID.test(ev) ? 'event' : UUID.test(ln) ? 'link' : null
       if (!kind) throw new ApiError(400, 'validation', 'event_id required')
       const id = kind === 'event' ? ev : ln
-      await requireDoor(req, ctx, kind, id)
+      const who = await requireDoor(req, ctx, kind, id)
       const svc = needSvc(ctx)
+      if (who?.door) {
+        const allowCollect = who.door.allow_collect === true
+        return staffGuests(await svc('tkt_guests_staff', { p_ctx_kind: kind, p_ctx_id: id, p_q: text(sp.get('q') || '', 80) || null, p_allow_collect: allowCollect }), allowCollect)
+      }
       const g = await svc('tkt_guests', { p_ctx_kind: kind, p_ctx_id: id, p_q: text(sp.get('q') || '', 80) || null })
       if (kind === 'event') {
         if (!g?.event) throw new ApiError(404, 'not_found', 'Event not found')

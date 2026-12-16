@@ -37,6 +37,7 @@ import Stripe from 'stripe'
 import { attrMeta, purchaseReturnPath, sendPurchase } from '../_lib/metaCapi.js'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { makeTicketActions } from '../_lib/ticketActions.js'
+import { isDoorReq } from '../_lib/doorLinks.js'
 import { makeFeaturedActions } from '../_lib/featuredActions.js'
 import { makePartyActions } from '../_lib/partyPackages.js'
 import { makePassActions } from '../_lib/passActions.js'
@@ -396,7 +397,7 @@ const actions = {
 
   async guests(req, ctx) {
     try { return await tix['guests-v2'](req, ctx) } catch (e) {
-      if (!isDbMissing(e)) throw e
+      if (!isDbMissing(e) || isDoorReq(req)) throw e
       return legacyGuests(req, ctx)     // the engine SQL is not deployed yet
     }
   },
@@ -490,6 +491,9 @@ async function cancelSeats(req, ctx, b, ak) {
   const st = r?.seats?.[0]?.status || 'expired'
   return { pay_status: st, event_id: seats[0].event_id, seats: r?.seats || [] }
 }
+
+// every action name (the door-link tests prove a door phone is refused on each one it may not call)
+export const actionNames = () => Object.keys(actions)
 
 export default async function handler(req, res, deps = {}) {
   const action = String(req.query?.action || new URL(req.url || '/', 'http://local').pathname.split('/').filter(Boolean).pop() || '')

@@ -4,7 +4,8 @@ import RsvpScanner, { canScan } from '../../components/RsvpScanner'
 import DoorResult from '../../components/tix/DoorResult'
 import { GuestList, OfflineGuests, useDoorGuests } from '../../components/tix/DoorGuests'
 import { RoundBtn } from '../../components/tix/TixUi'
-import { BackIcon, UsersIcon, ScanIcon, ArrowInIcon, RefreshIcon, CardIcon, HandIcon, CheckIcon, ZapIcon } from '../../components/Icons'
+import { BackIcon, UsersIcon, ScanIcon, ArrowInIcon, RefreshIcon, CardIcon, HandIcon, CheckIcon, ZapIcon, KeyIcon, ShieldIcon } from '../../components/Icons'
+import { DoorStaffButton } from '../../components/tix/DoorStaffSheet'
 import { admit, collect, refuse, scan, undoEntry, ticketErrorText } from '../../lib/ticketApi'
 import { formatShortDate } from '../../lib/eventTime'
 
@@ -15,6 +16,7 @@ import { formatShortDate } from '../../lib/eventTime'
 // seat is red "Owes $X" with Collected in person (`collect`); an old screenshot is "Old code" (code_stale); another event's ticket says
 // which; a code that isn't ours sends the host to the guest list. With no connection the card becomes the saved guest list, where
 // paid / free / comp can be admitted by hand and are synced when the phone is back online.
+const staffUntil = (iso) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: 'America/Detroit', weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)).replace(',', '') } catch { return '' } }
 const Corners = ({ gold = false }) => (
   <div className="pointer-events-none absolute inset-0" aria-hidden="true">
     {['left-0 top-0 border-l-[4px] border-t-[4px] rounded-tl-2xl', 'right-0 top-0 border-r-[4px] border-t-[4px] rounded-tr-2xl', 'bottom-0 left-0 border-b-[4px] border-l-[4px] rounded-bl-2xl', 'bottom-0 right-0 border-b-[4px] border-r-[4px] rounded-br-2xl']
@@ -22,10 +24,15 @@ const Corners = ({ gold = false }) => (
   </div>
 )
 
-export default function Door() {
-  const { id, linkId } = useParams()
+// staff: a door-link phone's session ({ ctx: { kind, id, title }, staff_name, allow_collect, expires_at }, from /d/<token>). It sees no counts,
+// no amounts unless payment is on, and no account features; onSignOut ends the session.
+export default function Door({ staff = null, onSignOut = null }) {
+  const params = useParams()
   const nav = useNavigate()
-  const ctx = linkId ? { linkId } : { eventId: id }
+  const id = staff ? (staff.ctx?.kind === 'event' ? staff.ctx.id : undefined) : params.id
+  const linkId = staff ? (staff.ctx?.kind === 'link' ? staff.ctx.id : undefined) : params.linkId
+  const ctx = linkId ? { linkId, ...(staff ? { staff: true } : {}) } : { eventId: id, ...(staff ? { staff: true } : {}) }
+  const hostCtx = linkId ? { linkId } : { eventId: id }
   const gl = useDoorGuests(ctx)
   const [counts, setCounts] = useState(null)
   const [result, setResult] = useState(null)
@@ -51,11 +58,11 @@ export default function Door() {
   }, [])
   // back online: leave the offline card and sync
   useEffect(() => { const on = () => setResult(r => (r?.result === 'offline' ? null : r)); window.addEventListener('online', on); return () => window.removeEventListener('online', on) }, [])
-  const onCode = useCallback((text) => { if (result) return; setLastQr(text); run('scan', () => scan({ qr: text, ...ctx })) }, [result, run, id, linkId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const onCode = useCallback((text) => { if (result) return; setLastQr(text); run('scan', () => scan({ qr: text, eventId: id, linkId })) }, [result, run, id, linkId]) // eslint-disable-line react-hooks/exhaustive-deps
   const seatId = result?.seat?.seat_id
   const next = () => setResult(null)
   const toList = () => { setResult(null); setTimeout(() => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60) }
-  const title = head?.title || result?.context?.title || 'Door'
+  const title = head?.title || result?.context?.title || staff?.ctx?.title || 'Door'
   const tz = head?.event_tz
   const headLine = head?.title ? { title: head.title, when: formatShortDate(head.event_date || head.date)?.replace(',', '') || '' } : null
   const tiles = [
@@ -66,10 +73,19 @@ export default function Door() {
   return (
     <div className="mx-auto flex min-h-[calc(100dvh-5.5rem)] max-w-md flex-col pb-4" data-testid="door">
       <div className="mb-3 flex items-center gap-3">
-        <RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} />
-        <div className="min-w-0 flex-1"><p className="truncate font-display text-[16px] font-semibold uppercase leading-tight">{title}</p><p className="flex items-center gap-1 text-[11.5px] text-white/50"><ScanIcon width="12" height="12" />Door</p></div>
+        {staff ? <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand ring-1 ring-brand/40" aria-hidden="true"><KeyIcon width="19" height="19" /></span>
+          : <RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} />}
+        <div className="min-w-0 flex-1"><p className="truncate font-display text-[16px] font-semibold uppercase leading-tight">{title}</p><p className="flex items-center gap-1 text-[11.5px] text-white/50"><ScanIcon width="12" height="12" />{staff ? `Door staff${staff.staff_name ? ` · ${staff.staff_name}` : ''}` : 'Door'}</p></div>
+        {!staff && <DoorStaffButton ctx={hostCtx} title={head?.title || ''} compact />}
         <RoundBtn icon={UsersIcon} label="Guest list" onClick={toList} testid="door-guests" className={!result ? '!border-brand/60 !text-brand' : ''} />
       </div>
+      {staff ? (
+        <div className="flex items-center gap-2 rounded-xl bg-white/[0.06] px-3 py-2 text-[12.5px] text-white/65 ring-1 ring-white/10" data-testid="door-staff-strip">
+          <ShieldIcon width="15" height="15" className="shrink-0 text-emerald-300" />
+          <span className="min-w-0 flex-1 truncate">Signed in{staff.expires_at ? ` until ${staffUntil(staff.expires_at)}` : ''}{staff.allow_collect ? ' · payment on' : ''}</span>
+          {onSignOut && <button type="button" onClick={onSignOut} className="shrink-0 rounded-full bg-white/[0.08] px-3 py-1 text-[12.5px] font-semibold text-white/85" data-testid="door-staff-signout">Sign out</button>}
+        </div>
+      ) : (
       <div className="grid grid-cols-4 gap-1.5" data-testid="door-counts">
         {tiles.map(([k, l, I, c]) => (
           <div key={k} className="rounded-xl bg-white/[0.06] px-1 py-2 text-center ring-1 ring-white/10">
@@ -78,7 +94,8 @@ export default function Door() {
           </div>
         ))}
       </div>
-      {gl.error && !gl.list?.length && <p className="mt-3 text-center text-sm text-red-300" role="alert">{gl.error.status === 403 ? 'You can’t scan for this event' : ticketErrorText(gl.error)}</p>}
+      )}
+      {gl.error && !gl.list?.length && gl.error.code !== 'door_signed_out' && <p className="mt-3 text-center text-sm text-red-300" role="alert">{gl.error.status === 403 ? 'You can’t scan for this event' : ticketErrorText(gl.error)}</p>}
       {!result ? (
         <>
           <div className="relative mx-auto mt-5 aspect-square w-[176px] overflow-hidden rounded-[26px] bg-gradient-to-b from-white/[0.05] to-black/60 ring-1 ring-white/10" data-testid="door-camera">
@@ -110,7 +127,7 @@ export default function Door() {
               onAdmit={(legacySeat) => run('admit', () => admit({ scanId: result.scan_id, seatId: legacySeat }))}
               onRefuse={async () => { setBusy('refuse'); try { await refuse(result.scan_id) } catch { /* recorded only */ } setBusy(''); next() }}
               onCollect={() => run('collect', () => collect({ seatId, scanId: result.scan_id }))}
-              onRecheck={() => run('scan', () => scan({ qr: lastQr, ...ctx }))}
+              onRecheck={() => run('scan', () => scan({ qr: lastQr, eventId: id, linkId }))}
               onUndo={() => run('undo', async () => { await undoEntry(seatId); return { result: 'undone' } })}>
               {offline && <OfflineGuests gl={gl} tz={tz} />}
             </DoorResult>

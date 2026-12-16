@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chip } from './TixUi'
 import { ArrowInIcon, CheckIcon, ChevronRightIcon, FilterIcon, LockIcon, SearchIcon, InfoIcon, WifiOffIcon, CoinIcon, CloseIcon } from '../Icons'
-import { getDoorGuests, manualAdmit as sendManualAdmit, collect, ticketErrorText } from '../../lib/ticketApi'
-import { getKv, setKv } from '../../lib/ticketKeys'
+import { getDoorGuests, manualAdmit as sendManualAdmit, collect, ticketErrorText, DOOR_SIGNED_OUT } from '../../lib/ticketApi'
+import { getKv, setKv, delKv } from '../../lib/ticketKeys'
 import { useOnline } from './LiveQr'
 import { useGuestCards } from '../../lib/accountApi'
 import { PROFILES_MOCK } from '../../lib/profileApi'
@@ -11,8 +11,11 @@ import { collectOutcome, guestChips, guestFilter, guestView, initials, manualAdm
 // The guest list under the scanner (tix-24) and its offline twin inside the "No connection" panel (tix-33).
 // Data: `guests` (API_CONTRACT §6.16) with a name search (?q=). The whole list is cached on the phone after each good load, so the offline
 // list still works. Offline manual admits (paid / free / comp only) are queued on the phone and sent when the connection is back.
-const cacheKey = (ctx) => `he.tix.door.guests.${ctx.eventId || `link.${ctx.linkId}`}`
-const queueKey = (ctx) => `he.tix.door.queue.${ctx.eventId || `link.${ctx.linkId}`}`
+// A door-link phone (ctx.staff) keeps its own copies, wiped when the host removes the phone, turns the link off or the session ends.
+const pre = (ctx) => (ctx.staff ? 'he.tix.door.staff' : 'he.tix.door')
+const cacheKey = (ctx) => `${pre(ctx)}.guests.${ctx.eventId || `link.${ctx.linkId}`}`
+const queueKey = (ctx) => `${pre(ctx)}.queue.${ctx.eventId || `link.${ctx.linkId}`}`
+export async function clearDoorCache(ctx) { await delKv(cacheKey(ctx)); await delKv(queueKey(ctx)) }
 
 export function useDoorGuests(ctx) {
   const [data, setData] = useState({ list: null, counts: null, byTier: [], head: null, cached: false })
@@ -28,6 +31,7 @@ export function useDoorGuests(ctx) {
       if (!query) await setKv(cacheKey(ctxRef.current), { ...next, saved_at: Date.now() })
       return next
     } catch (e) {
+      if (e?.code === 'door_signed_out') { await clearDoorCache(ctxRef.current); setData({ list: [], counts: null, byTier: [], head: null, cached: false, error: e }); setQueue([]); return null }
       const c = await getKv(cacheKey(ctxRef.current))
       if (c) { setData({ ...c, cached: true }); return c }
       setData(d => ({ ...d, list: d.list || [], error: e }))
@@ -73,7 +77,14 @@ export function useDoorGuests(ctx) {
     load(q)
   }, [load, q]) // eslint-disable-line react-hooks/exhaustive-deps
   // guest cards (user profiles phase 2): the guest's own display name and approved picture, for owners / admins once the SQL is live
-  const cards = useGuestCards(ctx.eventId ? 'event' : 'pay_link', ctx.eventId || ctx.linkId, PROFILES_MOCK ? (data.list || []).map(g => ({ seat_id: g.seat_id })) : null)
+  // a door phone signed out anywhere (any call answered 401 door_signed_out): the saved list and queue go at once
+  useEffect(() => {
+    if (!ctx.staff) return undefined
+    const off = () => { clearDoorCache(ctxRef.current); setData({ list: [], counts: null, byTier: [], head: null, cached: false }); setQueue([]) }
+    window.addEventListener(DOOR_SIGNED_OUT, off); return () => window.removeEventListener(DOOR_SIGNED_OUT, off)
+  }, [ctx.staff])
+  // guest cards (profile names / photos) are for the host only, never a door phone
+  const cards = useGuestCards(ctx.staff ? null : ctx.eventId ? 'event' : 'pay_link', ctx.staff ? null : ctx.eventId || ctx.linkId, PROFILES_MOCK && !ctx.staff ? (data.list || []).map(g => ({ seat_id: g.seat_id })) : null)
   return { ...data, cards, q, setQ, queue, syncing, flush, admitOffline, dismissRefused, collectRefused, reload: () => load(q) }
 }
 

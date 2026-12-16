@@ -312,19 +312,21 @@ function scanExtra(res, r) {
 export function guestView(g, tz = 'America/Detroit') {
   const e = g?.entry || {}
   const inside = e.state === 'in'
-  const owes = g?.status === 'reserved' && Number(g?.owes_cents) > 0
+  // a door-link phone's list carries no amounts (owes_cents only when the host turned on payment at the door): unpaid without a number
+  const noAmount = g?.owes_cents === undefined || g?.owes_cents === null
+  const owes = g?.status === 'reserved' && (Number(g?.owes_cents) > 0 || noAmount)
   const at = e.first_at || e.last_at
   let kind = inside ? 'inside' : owes ? 'owes' : ['free', 'comp', 'refunded', 'void', 'pending', 'expired'].includes(g?.status) ? g.status : 'paid'
   let text, tone
   if (inside) { text = Number(e.entries) > 1 ? `Inside · entry #${e.entries}` : at ? `Inside since ${timeOnly(at, tz)}` : 'Inside'; tone = 'green' }
-  else if (owes) { text = `Owes ${usd(g.owes_cents)}`; tone = 'amber' }
+  else if (owes) { text = noAmount ? 'Not paid yet' : `Owes ${usd(g.owes_cents)}`; tone = 'amber' }
   else if (kind === 'free') { text = 'Free'; tone = 'green' }
   else if (kind === 'comp') { text = 'Comp'; tone = 'gold' }
   else if (kind === 'refunded') { text = 'Refunded'; tone = 'red' }
   else if (kind === 'void') { text = 'Cancelled'; tone = 'red' }
   else if (kind === 'pending') { text = 'Confirming payment'; tone = 'amber' }
   else if (kind === 'expired') { text = 'Expired'; tone = 'grey' }
-  else { text = `Paid ${usd(g?.paid_cents)}`; tone = 'green' }
+  else { text = g?.paid_cents === undefined || g?.paid_cents === null ? 'Paid' : `Paid ${usd(g.paid_cents)}`; tone = 'green' }
   return { kind, text, tone, inside, owes }
 }
 function timeOnly(iso, tz) {
