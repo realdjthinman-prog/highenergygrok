@@ -16,6 +16,7 @@ import { downloadIcs } from '../../lib/calendar'
 import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
 import MarketingOptIn from '../../components/MarketingOptIn'
 import { possessive } from '../../lib/partyPackage'
+import { seatNumberLabel } from '../../lib/passes'
 
 // /claim/<token> (tix-09 claim, tix-10 "It's yours", tix-21 sign in, tix-22/23 the error states): the friend a ticket was sent to. Public
 // preview (event, "from J. D.", tier); the claim itself needs sign-in and the terms box. Claiming moves the seat to them (one hop: it can't
@@ -45,7 +46,7 @@ function ClaimError({ view, p, nav }) {
         <div className="mb-3 flex items-center gap-3 rounded-2xl bg-white/[0.04] p-2.5 ring-1 ring-white/10">
           {ev.flyer_url && <span className="block h-11 w-9 shrink-0 overflow-hidden rounded-md"><FlyerImage src={flyerSrc(ev.flyer_url, { w: 120 })} alt="" className="h-full w-full object-cover" /></span>}
           <span className="min-w-0 flex-1"><span className="block truncate font-display text-[14px] font-semibold uppercase">{ev.title}</span><span className="block truncate text-[11.5px] text-white/55">{[evWhen(ev), p?.from_short && `from ${p.from_short}`].filter(Boolean).join(' · ')}</span></span>
-          {p?.seat_label && <Chip tone="grey">{p.seat_label}</Chip>}
+          {seatNumberLabel(p) && <Chip tone="grey">{seatNumberLabel(p)}</Chip>}
         </div>
       )}
       <div className={`rounded-[22px] border p-4 ${look}`}>
@@ -154,7 +155,7 @@ export default function Claim() {
               <p className="font-display text-[16px] font-semibold uppercase leading-tight">{ev.title}</p>
               <p className="text-[13px] text-brand">{evWhen(ev)}</p>
               <p className="text-[12px] text-white/50">{ev.venue}</p>
-              <div className="mt-1.5 flex gap-1.5">{s.tier?.name && <Chip>{s.tier.name}</Chip>}<Chip tone="grey">Ticket {s.seat_label}</Chip></div>
+              <div className="mt-1.5 flex gap-1.5">{s.tier?.name && <Chip>{s.tier.name}</Chip>}{seatNumberLabel(s) && <Chip tone="grey">Ticket {seatNumberLabel(s)}</Chip>}</div>
             </div>
           </div>
           <p className="mt-3 flex items-center gap-1.5 border-t border-white/10 pt-2.5 text-[12px] text-white/50"><ShareIcon width="13" height="13" />From {p.from_short} · <LockIcon width="13" height="13" />can’t be sent again</p>
@@ -185,7 +186,7 @@ export default function Claim() {
       <p className="mt-1 font-display text-[14px] font-semibold uppercase text-brand">{evWhen(ev)}</p>
       <div className="mt-4 flex items-center gap-3 rounded-2xl bg-white/[0.04] p-3 ring-1 ring-white/10">
         <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-white text-black"><QrIcon width="24" height="24" /></span>
-        <span className="min-w-0 flex-1"><span className="flex items-center gap-1.5 font-semibold">{p.seat_label}{p.tier?.name && <Chip>{p.tier.name}</Chip>}</span><span className="flex items-center gap-1 text-[12px] text-white/45"><LockIcon width="12" height="12" />Can’t be sent again</span></span>
+        <span className="min-w-0 flex-1"><span className="flex items-center gap-1.5 font-semibold">{seatNumberLabel(p) || 'Ticket'}{p.tier?.name && <Chip>{p.tier.name}</Chip>}</span><span className="flex items-center gap-1 text-[12px] text-white/45"><LockIcon width="12" height="12" />Can’t be sent again</span></span>
         {(p.status === 'paid' || p.status === 'free') && <Chip tone="green" icon={CheckIcon}>{p.status === 'free' ? 'Free' : 'Paid'}</Chip>}
       </div>
       <div className="mt-6 space-y-3">

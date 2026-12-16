@@ -15,6 +15,7 @@ import { trackAction } from '../../lib/trackAction'
 import { downloadIcs } from '../../lib/calendar'
 import { showToast } from '../../lib/toast'
 import { usePayAtDoor, withDoor } from '../../lib/usePayAtDoor'
+import { seatNumberLabel } from '../../lib/passes'
 
 // The holder's live ticket (tix-04 paid, tix-05 checked in, tix-07 waiting for a claim, tix-08 reserved -> pay first to send, tix-25
 // refunded / void, tix-26 postponed, tix-27 ended, tix-28 / tix-29 offline, tix-34 the standalone /t page).
@@ -83,7 +84,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
             <div className="flex items-center gap-2.5 rounded-2xl bg-white/[0.05] px-3.5 py-3 ring-1 ring-white/10">
               <QrIcon width="26" height="26" className="shrink-0 text-white/50" />
               <span className="font-display text-[24px] font-bold tracking-wide text-white/75">RECEIPT</span>
-              <span className="ml-auto flex items-center gap-1.5"><Chip tone="grey" icon={ClockIcon}>Ended</Chip><Chip>{seat.tier?.name ? `${seat.tier.name} · ` : ''}{seat.seat_label}</Chip></span>
+              <span className="ml-auto flex items-center gap-1.5"><Chip tone="grey" icon={ClockIcon}>Ended</Chip><Chip>{[seat.tier?.name, seatNumberLabel(seat)].filter(Boolean).join(' · ') || 'Ticket'}</Chip></span>
             </div>
             <dl className="mt-2 divide-y divide-white/[0.07] text-[14.5px]">
               {rows.map(([k, val, bold]) => <div key={k + val} className="flex justify-between gap-3 py-2.5"><dt className="text-white/50">{k}</dt><dd className={`text-right ${bold ? 'font-bold' : ''}`}>{val}</dd></div>)}
@@ -160,7 +161,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
           )}
           <p className="mt-6 font-display text-[22px] font-semibold">{seat.holder_short}</p>
           <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5 text-[14px] text-white/70">
-            <span>Ticket {seat.seat_label}</span>
+            <span>{seatNumberLabel(seat) ? 'Ticket ' + seatNumberLabel(seat) : seat.pass ? 'Pass' : 'Ticket'}</span>
             {seat.tier?.name && <Chip>{seat.tier.name}</Chip>}
             {seat.pass && <Chip tone="gold" testid="seat-pass-chip">{seat.pass.pct_off > 0 ? seat.pass.pct_off + '% off pass' : seat.pass.due_cents === 0 ? 'Free pass' : 'Pass'}{seat.pass.from_short ? ' · ' + seat.pass.from_short : ''}</Chip>}
             {v.chip && <Chip tone={v.chip.tone} icon={v.key === 'transfer_pending' ? ShareIcon : crossed && v.key === 'refunded' ? UndoIcon : v.chip.tone === 'green' ? CheckIcon : undefined} testid="seat-chip">{v.chip.text}</Chip>}

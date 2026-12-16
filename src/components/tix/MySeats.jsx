@@ -16,6 +16,7 @@ import MyPackages from './PackageParts'
 import MyPassesBanner from './PassParts'
 import { flyerSrc } from '../../lib/flyer'
 import { TicketIcon, QrIcon, ShareIcon, CheckIcon, HandIcon, ClockIcon, CardIcon, ChevronDownIcon, CloseIcon } from '../Icons'
+import { seatNumberLabel } from '../../lib/passes'
 
 // My Tickets on the ticket engine (tix-03, option B): a pinned "Next up" card for the soonest upcoming ticket with its live QR,
 // then an All / Paid / Reserved filter over one date-sorted list of the other upcoming tickets, and past tickets in a collapsed
@@ -183,7 +184,7 @@ function SeatRow({ seat, onShare, onCancel, past = false }) {
           <span className="min-w-0 flex-1">
             <span className="block truncate font-display text-[15px] font-semibold uppercase">{titleOf(seat)}</span>
             {ev.event_date && <span className="block truncate text-[13px] text-brand">{evWhen(ev)}</span>}
-            <span className="mt-1 flex items-center gap-1.5"><StatusChip v={v} reserved={reserved} />{seat.seat_label && seat.seat_label !== '1 of 1' && <span className="whitespace-nowrap text-[12px] text-white/45">{seat.seat_label}</span>}</span>
+            <span className="mt-1 flex items-center gap-1.5"><StatusChip v={v} reserved={reserved} />{seatNumberLabel(seat) && seatNumberLabel(seat) !== '1 of 1' && <span className="whitespace-nowrap text-[12px] text-white/45">{seatNumberLabel(seat)}</span>}</span>
           </span>
           <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${live ? 'bg-white text-black' : 'bg-white/10 text-white/60'}`} aria-hidden="true"><QrIcon width="22" height="22" /></span>
         </button>

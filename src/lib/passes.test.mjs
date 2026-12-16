@@ -20,3 +20,6 @@ assert.deepEqual(countUnits([{ state: 'held' }, { state: 'held' }, { state: 'sen
 assert.equal(partnerKey('?k=' + 'a'.repeat(32)), 'a'.repeat(32)); assert.equal(partnerKey('?k=short'), ''); assert.equal(partnerKey(''), '')
 assert.equal(dollars(1600), '$16'); assert.equal(dollars(1250), '$12.50'); assert.equal(passPath('benga'), '/p/benga')
 console.log('pass helper tests passed')
+
+// a pass ticket never shows its place in the batch
+{ const { seatNumberLabel } = await import('./passes.js'); assert.equal(seatNumberLabel({ seat_label: '3 of 10', pass: { id: 'x' } }), ''); assert.equal(seatNumberLabel({ seat_label: '1 of 2' }), '1 of 2'); assert.equal(seatNumberLabel(null), '') }
