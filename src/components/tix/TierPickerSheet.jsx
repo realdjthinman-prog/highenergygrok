@@ -125,7 +125,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const canReserve = !!q && (plain || q.reserve_pay_later || allFree)
   const door = payAtDoorQuote(q) && !canPay   // reserve-only: card checkout is off, guests pay at the door
   const heldTotal = held?.total || 0
-  const max = pickerMax({ spotsLeft: q?.spots_left ?? null, heldTotal })   // more this account can add (10 per account, minus held; spots left)
+  const max = pickerMax({ spotsLeft: q?.spots_left ?? q?.max_order ?? null, heldTotal })   // more this account can add (10 per account, minus held; spots left)
   const plainCap = perPersonCap({ dueCents: 0, ...flags })
   const capLeft = (t) => Math.max(0, t.cap - (held?.byTier?.[t.key] || 0))   // more of this tier within its per-person cap, minus what they hold
   const plainLeft = Math.max(0, plainCap - heldTotal)
