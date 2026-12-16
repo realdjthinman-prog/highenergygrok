@@ -21,6 +21,10 @@
 // too when the endpoint is subscribed to it (recommended: it covers a guest who closes the tab after paying).
 // Stripe: a LIVE secret key refuses priced passes unless PASSES_PAID_LIVE=on. Express checkout (Apple Pay, Google Pay, saved card) needs STRIPE_PUBLISHABLE_KEY
 // of the same mode; without it the guest goes to the hosted Stripe page. The price always comes from the database (locked at creation).
+import { slugProblem, passPath } from '../../src/lib/passSlug.js'
+import { allow, clientIp } from './rateLimit.js'
+import { queueTicketEmail } from './ticketEmail.js'
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const KEY = /^[0-9A-Za-z-]{2,32}$/
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -53,7 +57,7 @@ export function makePassActions(h, tix) {
     return (stripeMode(env) === 'live') === pk.startsWith('pk_live_') ? pk : null
   }
   const keyFor = (pass, link) => (link.kind === 'multi' && pass?.slug ? pass.slug : link.token)
-  const withUrls = (origin, pass, links) => (Array.isArray(links) ? links : []).map((l) => ({ ...l, key: keyFor(pass, l), url: origin + '/p/' + keyFor(pass, l) }))
+  const withUrls = (origin, pass, links) => (Array.isArray(links) ? links : []).map((l) => ({ ...l, key: keyFor(pass, l), url: origin + passPath(keyFor(pass, l)) }))
   const decoratePass = (origin, p) => (p && typeof p === 'object' ? { ...p, links: p.links ? withUrls(origin, p, p.links) : p.links } : p)
 
   // ── payment: the claimer pays what was locked at creation, online ──
@@ -98,6 +102,8 @@ export function makePassActions(h, tix) {
       const card = full?.latest_charge?.payment_method_details?.card
       if (card?.last4) await maybe(svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'card', p_session_id: null, p_seat_ids: ids, p_card_brand: card.brand || null, p_card_last4: card.last4 }))
     }
+    // paid: the ticket e-mail (once, whoever gets here first: the page's confirm or the webhook)
+    if (out?.status === 'applied') queueTicketEmail(ctx, { seatIds: ids })
     return out
   }
 
@@ -132,6 +138,8 @@ export function makePassActions(h, tix) {
       if (!UUID.test(String(b.event_id || ''))) throw new ApiError(400, 'validation', 'Unknown event')
       if (!KINDS.includes(b.kind)) throw new ApiError(400, 'validation', 'Pick a link, a batch or one person')
       if (b.tier_id != null && b.tier_id !== '' && !TIER_ID.test(String(b.tier_id))) throw new ApiError(400, 'validation', 'Pick a ticket')
+      // a short link name (highenergy.app/<name>) must not be a page of the site or look official; the database also refuses lookalikes
+      if (b.slug) { const bad = slugProblem(text(b.slug, 40)); if (bad) throw new ApiError(400, 'validation', bad) }
       const due = b.due_cents == null || b.due_cents === '' ? 0 : int(b.due_cents, 'The price')
       const qty = int(b.qty, 'How many')
       const user = await requireManager(req, ctx, b.event_id)
@@ -193,10 +201,18 @@ export function makePassActions(h, tix) {
     async 'pass-link'(req, ctx) {
       get(req)
       const key = q(req).get('key') || ''
+      // link guessing: at most 60 look-ups a minute from one address (per instance)
+      const ip = clientIp(req)
+      if (ip && !allow('link:' + ip, 60, 60e3, ctx.now?.())) throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
       if (!KEY.test(key)) throw new ApiError(404, 'not_found', 'That link is not valid')
       const user = await optionalUser(req, ctx)
       const info = await svcCall(ctx, 'tkt_pass_info', { p_key: key, p_user_id: user?.id || null, p_count: true })
       if (!info) throw new ApiError(404, 'not_found', 'That link is not valid')
+      // an open link on an event with no spots left shows "full", never a claim button that can only fail
+      if (info.state === 'open' && !info.mine && info.event?.id) {
+        const qt = await maybe(needSvc(ctx)('tkt_quote', { p_event_id: info.event.id }))
+        if (qt && qt.spots_left === 0) info.state = 'full'
+      }
       const off = paidAllowed(ctx)
       return { ...info, key, pay: { available: info.pass?.due_cents > 0 ? off === '' : true, express: off === '' && !!publishableKey(ctx.env), publishable_key: off === '' ? publishableKey(ctx.env) || null : null, message: info.pass?.due_cents > 0 && off ? off : null } }
     },
@@ -204,6 +220,9 @@ export function makePassActions(h, tix) {
     async 'pass-claim'(req, ctx) {
       post(req)
       const user = await requireSignedIn(req, ctx)
+      // bulk claiming from one address or one account: 20 / 10 tries a minute (per instance); the database allows 6 claims a minute per account
+      const ip = clientIp(req)
+      if ((ip && !allow('claim-ip:' + ip, 20, 60e3, ctx.now?.())) || !allow('claim-user:' + user.id, 10, 60e3, ctx.now?.())) throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
       const b = await body(req)
       const key = String(b.key || '')
       if (!KEY.test(key)) throw new ApiError(404, 'not_found', 'That link is not valid')
@@ -213,6 +232,8 @@ export function makePassActions(h, tix) {
       if (!info) throw new ApiError(404, 'not_found', 'That link is not valid')
       if (info.pass?.due_cents > 0 && !info.mine) { const off = paidAllowed(ctx); if (off) throw new ApiError(503, 'payments_off', off) }
       const out = await svcCall(ctx, 'tkt_pass_claim', { p_user_id: user.id, p_key: key, p_name: name, p_email: email, p_livemode: stripeMode(ctx.env) === 'live' })
+      // a free pass is a ticket now: it is in My Tickets, and the e-mail goes to the account's address (a batch is not a ticket yet)
+      if (out.state === 'claimed' && out.seat_id) queueTicketEmail(ctx, { seatIds: [out.seat_id], to: user.email || email, name })
       if (out.state !== 'pay') return { ok: true, ...out }
       const p = await startPay(req, ctx, user, out.seat_id, key)
       if (p.done) return { ok: true, ...out, state: 'claimed', seat: await seatNow(ctx, user, out.seat_id) }

@@ -271,6 +271,8 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
               onOk={() => { if (!cardDone) applyCard(cardSell, cardSpotsValue); setCardDone(d => !d) }}
               onTiers={() => setOpenRow('tiers')} onLink={() => pickMode('link')} />
           ) : <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setOpenRow('tiers')} readLink={!!ev.ticket_url} analysed={analysed} readTiers={Array.isArray(ev.primary_extracted?.ai?.ticket_pricing_tiers) && ev.primary_extracted.ai.ticket_pricing_tiers.length > 0} />}
+          {/* pass links sit with the tickets: one shareable link with N spots and a locked price */}
+          {extra('passes') && row('passes', extra('passes').icon, extra('passes').label, extra('passes').value, { muted: false })}
           {ev.table_reservation_info && (ev.table_reservation_info.text || ev.table_reservation_info.contact || ev.table_reservation_info.url) && <div className="px-3.5 py-3"><TableReservations info={ev.table_reservation_info} /></div>}
         </Section>
 
@@ -278,7 +280,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
           {row('description', NoteIcon, 'Description', sum.description)}
           {row('details', FilterIcon, 'Age, dress, category', sum.details)}
           {row('status', FlagIcon, 'Status', statusSummaryWithVisibility(statusLabel, ev), { muted: false })}
-          {extras.map(x => row(x.id, x.icon, x.label, x.value, { muted: false }))}
+          {extras.filter(x => x.id !== 'passes').map(x => row(x.id, x.icon, x.label, x.value, { muted: false }))}
         </Section>
       </div>
 

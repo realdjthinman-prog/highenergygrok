@@ -39,6 +39,7 @@ export const headline = (p) => (!p ? '' : p.due_cents === 0 ? 'Free' : p.pct_off
 export const LINK_STATE_TEXT = {
   open: '', claimed: 'This pass was already claimed.', revoked: 'The sender took this pass back.', expired: 'This link has expired.', closed: 'This link is closed.',
   paused: 'This link is paused for now. Try again later.', sold_out: 'All of these passes are claimed.',
+  full: 'There are no spots left for this event.',
 }
 // unit states of a batch, counted (the DJ's and the report's number tiles)
 export function countUnits(units) {

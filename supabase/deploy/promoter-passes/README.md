@@ -43,3 +43,6 @@ Once on: **My events** shows a "Passes" button on an event row (needs a ticket t
 - `npm test` (includes `src/lib/passes.test.mjs`, `src/lib/passPreview.test.mjs`, `api/_lib/passActions.test.mjs`, `api/storage-sweep.test.mjs`), `npm run build`, and the scratch-Postgres runner above.
 - After applying (admins only mode): make a free batch of 2 for yourself on a hidden event, open the batch link as another account, take the passes, send one to a third account, claim it, scan it. Then a priced link on a TEST-key Preview: claim with `4242 4242 4242 4242`.
 - Cap: an over-limit link is refused by the page (disabled button) and by the database (`over_cap`, 409).
+
+### Root short links (highenergy.app/<name>): pass_slug_guard.sql
+5. `pass_slug_guard.sql` (same as `supabase/migrations/20270110120000_pass_slug_guard.sql`). Idempotent. A trigger on `ticket_passes` refuses link names that are a page of the site, look official, look like another open link (digit-for-letter swaps) or match another upcoming event's name. Existing names are not touched. Check: `check_pass_slug_guard.sql` must say `ok|t|t|t|t`. Undo: `pass_slug_guard_undo.sql`.

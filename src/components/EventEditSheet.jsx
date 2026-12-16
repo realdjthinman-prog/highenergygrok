@@ -6,7 +6,7 @@ import EventEditForm from './EventEditForm'
 import { FORM_WIDE } from '../lib/formLayout'
 import RsvpGuests from './RsvpGuests'
 import { PromoFlyersEditor } from './OwnerMedia'
-import { ImageIcon, UsersIcon } from './Icons'
+import { ImageIcon, UsersIcon, GiftIcon, LinkIcon, ListIcon as StatsIcon } from './Icons'
 import { showToast } from '../lib/toast'
 import { useAuth } from '../lib/auth'
 import { Link } from 'react-router-dom'
@@ -31,6 +31,13 @@ export default function EventEditSheet({ ev, onClose, onChanged }) {
       <div className="space-y-3 p-4" data-testid="listing-kit-panel">
         <p className="text-sm text-gray-300">Ready-to-paste copy, flyer sizes and a Posted checklist for Facebook Events, AllEvents, Metro Times, 313.events and more. Admins only.</p>
         <Link to={'/admin/events/' + encodeURIComponent(ev.id) + '/listings'} onClick={onClose} className="touch inline-flex items-center rounded-control bg-brand px-4 font-bold text-brand-fg" data-testid="listing-kit-link">Open the Listing kit</Link>
+      </div>
+    ) }] : []),
+    // pass links: one shareable link with N spots and a locked price (highenergy.app/<name>), on every event that takes RSVPs or sells tickets
+    ...(ev.rsvp_enabled || ev.sell_tickets ? [{ id: 'passes', icon: GiftIcon, label: 'Pass links', value: 'Share a link · see claims', render: () => (
+      <div className="flex gap-2 p-4" data-testid="pass-links-panel">
+        <Link to={'/me/events/' + encodeURIComponent(ev.id) + '/passes/new'} onClick={onClose} aria-label="New pass link" className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-brand font-bold text-brand-fg" data-testid="pass-links-new"><LinkIcon width="20" height="20" />New</Link>
+        <Link to={'/me/events/' + encodeURIComponent(ev.id) + '/passes'} onClick={onClose} aria-label="Pass links and claims" className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.07] font-semibold ring-1 ring-white/10" data-testid="pass-links-open"><StatsIcon width="20" height="20" />Links</Link>
       </div>
     ) }] : []),
     ...(ev.rsvp_enabled ? [{ id: 'guests', icon: UsersIcon, label: 'Guests', value: 'Door list and check-in', render: () => <RsvpGuests ev={ev} /> }] : []),

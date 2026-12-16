@@ -43,7 +43,7 @@ assert.deepEqual(r.json(), { ok: true, token: TOKEN, name: 'Ada', party_size: 2,
 assert.ok(!('p_tier_id' in w.calls[0].body), 'no tier picked: the same 5-argument call as before')
 assert.equal(r.headers['cache-control'], 'no-store')
 // the seat view ids are read after (best effort: unanswered here, so the old answer is unchanged)
-assert.deepEqual(w.calls.map(c => c.fn), ['rsvp_reserve', 'tkt_order_view_ids'])
+assert.deepEqual(w.calls.map(c => c.fn), ['rsvp_reserve', 'tkt_order_view_ids', 'tkt_seats_lookup'])
 assert.equal(w.calls[0].auth, SVC, 'writes use the service role key')
 assert.equal(w.calls[0].body.p_name, 'Ada')
 r = await call(w, 'POST', 'reserve', { token: MEMBER, body: { event_id: EV, name: 'Ada', email: 'ada@example.com' } })

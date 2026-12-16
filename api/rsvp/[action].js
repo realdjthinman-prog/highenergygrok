@@ -31,7 +31,8 @@
 // Owner / admin = a signed-in Supabase user for whom he_can_manage(event) is true (the event's owner, or app_admins). That is
 // the same check edit_event uses, and it is made in the database as the caller, never in this file.
 // The browser never touches the reservations table (RLS on, no policy): every write and read goes through the rsvp_* functions
-// with SUPABASE_SERVICE_ROLE_KEY, a server-only env var (the one the other API routes already use). No email is sent.
+// with SUPABASE_SERVICE_ROLE_KEY, a server-only env var (the one the other API routes already use). A confirmed booking gets one "your ticket"
+// e-mail (api/_lib/ticketEmail.js: from notify@highenergy.app, after the answer, never blocking it).
 import Stripe from 'stripe'
 import { attrMeta, purchaseReturnPath, sendPurchase } from '../_lib/metaCapi.js'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
@@ -41,6 +42,8 @@ import { makePartyActions } from '../_lib/partyPackages.js'
 import { makePassActions } from '../_lib/passActions.js'
 import { makeEmailActions } from '../_lib/emailMarketing.js'
 import { makeProfileActions } from '../_lib/profileActions.js'
+import { queueTicketEmail } from '../_lib/ticketEmail.js'
+import { waitUntil } from '@vercel/functions'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[0-9a-f]{32}$/
@@ -86,7 +89,7 @@ function ctxFor(deps) {
   const key = env.SUPABASE_SERVICE_ROLE_KEY
   let stripe = deps.stripe || null
   return {
-    env, fetch: fetchImpl, log, privateR2: deps.privateR2 || null, r2: deps.r2 || null, grok: deps.grok || null, now: deps.now || (() => Date.now()), svc: key ? (fn, body) => rpc(fetchImpl, key, fn, body) : null,
+    env, fetch: fetchImpl, log, privateR2: deps.privateR2 || null, r2: deps.r2 || null, grok: deps.grok || null, now: deps.now || (() => Date.now()), waitUntil: deps.waitUntil || waitUntil, svc: key ? (fn, body) => rpc(fetchImpl, key, fn, body) : null,
     // the Stripe client, made on first use (never when the keys are missing)
     stripe() { if (!stripe && env.STRIPE_SECRET_KEY) stripe = new Stripe(env.STRIPE_SECRET_KEY); return stripe },
   }
@@ -198,6 +201,9 @@ const actions = {
     const out = await svc('rsvp_reserve', { p_event_id: b.event_id, p_name: text(b.name, 200), p_email: text(b.email, 300), p_party_size: party, p_user_id: user.id, ...(tierId ? { p_tier_id: tierId } : {}) })
     // the engine (supabase/deploy/ticketing-engine) gives the order one seat per guest; old clients ignore the extra field
     const views = await maybe(svc('tkt_order_view_ids', { p_token: out.token }))
+    // the ticket e-mail (the engine's seats for this reservation; nothing is sent when the engine has no seats for it)
+    const seatRows = await maybe(svc('tkt_seats_lookup', { p_token: out.token }))
+    if (Array.isArray(seatRows) && seatRows.length) queueTicketEmail(ctx, { seatIds: seatRows.map((x) => x.seat_id), to: user.email || text(b.email, 300), name: text(b.name, 200) })
     return {
       ok: true, token: out.token, name: out.name, party_size: out.party_size, event_id: out.event_id, ticket_path: `/ticket/${out.token}`,
       tier_id: out.tier_id ?? null, tier_name: out.tier_name ?? null, tier_price: out.tier_price ?? null, tier_notes: out.tier_notes ?? null,

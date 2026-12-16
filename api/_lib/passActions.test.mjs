@@ -51,7 +51,7 @@ const CREATE = { event_id: EV, kind: 'link', label: ' Benga ', tier_id: 'ga', du
   const out = { pass: PASS, links: [{ token: TOKEN, kind: 'multi' }], event: { id: EV }, giveaway: { used_cents: 20000, cap_cents: 40000 } }
   const w = build({ manager: true, svc: { tkt_pass_create: async () => out } })
   const r = await w.actions['pass-create'](req('POST', CREATE), w.ctx)
-  assert.equal(r.links[0].url, 'https://x.test/p/benga', 'a named link uses the name'); assert.equal(r.links[0].key, 'benga')
+  assert.equal(r.links[0].url, 'https://x.test/benga', 'a named link is the short root address'); assert.equal(r.links[0].key, 'benga')
   const a = w.calls[0].args
   assert.equal(a.p_label, 'Benga'); assert.equal(a.p_due_cents, 1600); assert.equal(a.p_qty, 50); assert.equal(a.p_slug, 'benga'); assert.equal(a.p_kind, 'link'); assert.equal(a.p_livemode, false); assert.equal(a.p_is_admin, false)
   const noName = build({ manager: true, svc: { tkt_pass_create: async () => ({ ...out, pass: { ...PASS, slug: null } }) } })
@@ -94,7 +94,7 @@ const PAYSTART = { seat_id: SEAT, order_id: 'o1', amount_cents: 1600, event_id: 
 {
   const w = build({ svc: { tkt_pass_info: async () => FREE_INFO, tkt_pass_claim: async () => ({ state: 'claimed', seat_id: SEAT, amount_cents: 0, seat: { status: 'comp' } }) } })
   const r = await w.actions['pass-claim'](req('POST', { key: TOKEN, name: 'Guest One', email: 'g@example.test' }), w.ctx)
-  assert.equal(r.state, 'claimed'); assert.deepEqual(Object.keys(w.calls.map((c) => c.fn).reduce((o, f) => ({ ...o, [f]: 1 }), {})), ['tkt_pass_info', 'tkt_pass_claim'], 'a free pass never touches Stripe')
+  assert.equal(r.state, 'claimed'); assert.deepEqual(Object.keys(w.calls.map((c) => c.fn).reduce((o, f) => ({ ...o, [f]: 1 }), {})), ['tkt_pass_info', 'tkt_pass_claim', 'tkt_seats_json'], 'a free pass never touches Stripe (the last read is the ticket e-mail)')
   assert.equal(w.calls[1].args.p_name, 'Guest One'); assert.equal(w.calls[1].args.p_user_id, U)
   await rejects(build({ signedIn: false }).actions['pass-claim'](req('POST', { key: TOKEN }), build({ signedIn: false }).ctx), 401)
   await rejects(w.actions['pass-claim'](req('POST', { key: 'x' }), w.ctx), 404)
@@ -165,7 +165,7 @@ const PAYSTART = { seat_id: SEAT, order_id: 'o1', amount_cents: 1600, event_id: 
   for (const a of ['pass-send', 'pass-takeback', 'pass-keep']) await rejects(w.actions[a](req('POST', { seat_id: 'bad' }), w.ctx), 400)
   await rejects(w.actions['pass-send'](req('GET'), w.ctx), 405)
   const st = build({ manager: true, svc: { tkt_pass_event: async () => ({ event_id: EV, created_by: M }), tkt_pass_stats: async (a) => ({ role: a.p_manager ? 'owner' : 'partner', pass: PASS, links: a.p_manager ? [{ token: TOKEN, kind: 'multi' }] : null }) } })
-  const sr = await st.actions['pass-stats'](req('GET', null, '?id=' + PID), st.ctx); assert.equal(sr.role, 'owner'); assert.equal(sr.links[0].url, 'https://x.test/p/benga'); assert.equal(st.calls[1].args.p_manager, true)
+  const sr = await st.actions['pass-stats'](req('GET', null, '?id=' + PID), st.ctx); assert.equal(sr.role, 'owner'); assert.equal(sr.links[0].url, 'https://x.test/benga'); assert.equal(st.calls[1].args.p_manager, true)
   const part = build({ manager: false, svc: { tkt_pass_event: async () => ({ event_id: EV, created_by: M }), tkt_pass_stats: async (a) => ({ role: 'partner', pass: PASS, links: null }) } })
   assert.equal((await part.actions['pass-stats'](req('GET', null, '?id=' + PID), part.ctx)).links, null)
   await rejects(part.actions['pass-stats'](req('GET', null, '?id=nope'), part.ctx), 400)
@@ -177,7 +177,7 @@ const PAYSTART = { seat_id: SEAT, order_id: 'o1', amount_cents: 1600, event_id: 
   const pr = build({ svc: { tkt_pass_partner_claim: async () => ({ pass_id: PID }) } })
   assert.equal((await pr.actions['pass-partner'](req('POST', { key: 'v'.repeat(32) }), pr.ctx)).pass_id, PID); await rejects(pr.actions['pass-partner'](req('POST', { key: 'short' }), pr.ctx), 404)
   const ev = build({ manager: true, svc: { tkt_pass_report: async (a) => ({ role: 'manager', passes: [{ ...PASS, links: [{ token: TOKEN, kind: 'multi' }] }], asked: a }) } })
-  const er = await ev.actions['pass-event'](req('GET', null, '?event_id=' + EV), ev.ctx); assert.equal(er.passes[0].links[0].url, 'https://x.test/p/benga'); assert.equal(ev.calls[0].args.p_manager, true)
+  const er = await ev.actions['pass-event'](req('GET', null, '?event_id=' + EV), ev.ctx); assert.equal(er.passes[0].links[0].url, 'https://x.test/benga'); assert.equal(ev.calls[0].args.p_manager, true)
   await rejects(ev.actions['pass-event'](req('GET', null, '?event_id=x'), ev.ctx), 400)
 }
 console.log('pass action tests passed')

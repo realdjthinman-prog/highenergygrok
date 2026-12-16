@@ -9,6 +9,8 @@ import { presentScan, scanRefusal, day } from './ticketScan.js'
 import { splitRefund, capProblem, heldCounts } from './ticketMath.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
 import { attrMeta, purchaseReturnPath } from './metaCapi.js'
+import { queueTicketEmail } from './ticketEmail.js'
+import { allow, clientIp } from './rateLimit.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -135,6 +137,8 @@ export function makeTicketActions(h) {
       if (card?.last4) await maybe(svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'card', p_session_id: s.id, p_card_brand: card.brand || null, p_card_last4: card.last4 }))
     }
     if (out?.status === 'applied' && s.payment_status === 'paid' && ids.length) await saveToCalendar(ctx, svc, ids)
+    // paid: the ticket e-mail, to the address on the order (once: the key is the seat, so a webhook retry or the page's sync sends nothing new)
+    if (out?.status === 'applied' && s.payment_status === 'paid' && ids.length) queueTicketEmail(ctx, { seatIds: ids })
     return out
   }
   // A paid event ticket also goes into the signed-in buyer's My Calendar (user_calendar_entries), so it is there even if they never come
@@ -312,6 +316,8 @@ export function makeTicketActions(h) {
         checkoutUrl = c.url
       }
       const seats = checkoutUrl ? ans.seats : ((await maybe(svc('tkt_book_answer', { p_order_id: ans.order_id, p_mode: b.mode })))?.seats || ans.seats)
+      // booked with nothing left to pay online (an RSVP, a reservation, a no-price ticket): the ticket e-mail now. Pay now waits for the payment.
+      if (!checkoutUrl) queueTicketEmail(ctx, { seatIds: (Array.isArray(seats) ? seats : []).map((x) => x?.seat_id), to: user.email || text(b.email, 300), name: text(b.name, 200) })
       return { ok: true, order_id: ans.order_id, mode: b.mode, seats, total_due_cents: ans.total_due_cents, checkout_url: checkoutUrl, ticket_path: `/t/${ans.first_view_id}` }
     },
 
@@ -493,11 +499,17 @@ export function makeTicketActions(h) {
       }
       post(req)
       const user = await requireSignedIn(req, ctx)
+      const ip = clientIp(req)
+      if ((ip && !allow('claim-ip:' + ip, 20, 60e3, ctx.now?.())) || !allow('claim-user:' + user.id, 10, 60e3, ctx.now?.())) throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
       const b = await body(req)
       const token = String(b.token || '')
       if (!CLAIM.test(token)) throw new ApiError(404, 'not_found', 'Claim link not found')
       if (b.agreement_accepted !== true) throw new ApiError(400, 'validation', 'Agree to the ticket terms first')
-      return needSvc(ctx)('tkt_claim', { p_user_id: user.id, p_token: token, p_name: text(b.name, 120) || null, p_agreed: true })
+      const out = await needSvc(ctx)('tkt_claim', { p_user_id: user.id, p_token: token, p_name: text(b.name, 120) || null, p_agreed: true })
+      // the ticket is theirs now: their own e-mail (keyed to the seat AND the new holder, so the first holder's e-mail does not swallow it)
+      const sid = out?.seat?.seat_id || out?.seat_id
+      if (sid) queueTicketEmail(ctx, { seatIds: [sid], to: user.email, name: text(b.name, 120), keySuffix: 'h-' + String(user.id).slice(0, 8) })
+      return out
     },
 
     async refund(req, ctx, legacy) {

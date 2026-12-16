@@ -121,3 +121,47 @@ export function buildCampaignEmail({ ev, subject, message = '', campaign = '', u
   const headers = oneClickUrl && !test ? { 'List-Unsubscribe': `<${oneClickUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined
   return { subject: subj, html: frame({ preheader: [f.when[0], f.where].filter(Boolean).join(' · '), inner, footer }), text, ...(headers ? { headers } : {}), link, hasAddress: !!String(address || '').trim() }
 }
+
+
+// ── The ticket confirmation (transactional) ──
+// Sent once per booking right after it is confirmed: an RSVP / reservation, a claimed pass, a ticket someone sent you, or a paid ticket once the
+// payment went through. seats: the seat rows (tkt_seat_json) of that booking, all for one event. Only facts printed on the event are used; the
+// word "Free" appears only when the pass itself is a free pass (the promoter made it so). The QR itself is NOT in the e-mail on purpose: it lives on
+// the ticket page, signed in, and changes every 30 seconds, so a forwarded or copied e-mail can't get anyone in.
+export function ticketDealLine(seat) {
+  const s = seat || {}
+  const tier = s.tier?.name ? String(s.tier.name).trim() : ''
+  const cents = (n) => { const v = Number(n) || 0; return '$' + (v % 100 === 0 ? String(v / 100) : (v / 100).toFixed(2)) }
+  let deal = ''
+  if (s.pass && Number(s.pass.due_cents) === 0) deal = 'Free pass'
+  else if (s.status === 'paid' && Number(s.paid_cents) > 0) deal = 'Paid ' + cents(s.paid_cents)
+  else if ((s.status === 'reserved' || s.reserved) && Number(s.owes_cents) > 0) deal = 'Reserved · ' + cents(s.owes_cents) + ' to pay'
+  return [tier, deal].filter(Boolean).join(' · ')
+}
+
+export function buildTicketEmail({ ev, seats = [], name = '', siteOrigin = SITE_ORIGIN, now = new Date() }) {
+  const o = origin(siteOrigin), f = eventFacts(ev, { now }), first = String(name || '').trim().split(/\s+/)[0]
+  const list = (Array.isArray(seats) ? seats : []).filter(Boolean)
+  const n = Math.max(1, list.length)
+  const view = list[0]?.view_path && /^\/t\/[0-9A-Za-z_-]{4,64}$/.test(list[0].view_path) ? list[0].view_path : ''
+  const ticket = view ? o + view : o + '/tickets'
+  const mine = o + '/tickets'
+  const gcal = googleCalendarUrl(ev), ics = icsUrl(o, ev), page = o + '/e/' + ev.id
+  const subject = (n > 1 ? 'Your ' + n + ' tickets: ' : 'Your ticket: ') + f.title
+  const deals = [...new Set(list.map(ticketDealLine).filter(Boolean))]
+  const perk = ev.rsvp_perk ? String(ev.rsvp_perk).trim() : ''
+  const dealHtml = deals.length ? '<p style="margin:0 0 6px;font-size:15px;line-height:1.5;color:' + GOLD + ';font-weight:700;">' + deals.map(esc).join('<br>') + (n > 1 ? ' &nbsp;×' + n : '') + '</p>' : ''
+  const inner = eventBlock(ev, f, { flyerLink: page }) + `
+<div style="padding:4px 22px 24px;"><p style="margin:14px 0 12px;font-size:15px;line-height:1.55;color:${TEXT};">${first ? 'Hi ' + esc(first) + ', you’re in.' : 'You’re in.'} ${n > 1 ? 'Your ' + n + ' tickets are' : 'Your ticket is'} saved in My Tickets.${perk ? ' <strong style="color:' + GOLD + ';">' + esc(perk) + '</strong>' : ''}</p>
+${dealHtml}
+<p style="margin:14px 0 14px;">${btn(ticket, 'Open my ticket + QR')}</p>
+<p style="margin:0 0 16px;">${btn(mine, 'My Tickets', { solid: false })}</p>
+<p style="margin:0;font-size:14px;line-height:1.8;"><a href="${esc(gcal || ics)}" style="color:${GOLD};">Add to Google Calendar</a> &nbsp;·&nbsp; <a href="${esc(ics)}" style="color:${GOLD};">Apple / Outlook (.ics)</a> &nbsp;·&nbsp; <a href="${esc(page)}" style="color:${GOLD};">Event page</a></p>
+<p style="margin:18px 0 0;padding:12px 14px;border:1px solid ${LINE};border-radius:10px;font-size:13px;line-height:1.55;color:${MUTED};">&#10003; <strong style="color:${TEXT};">Verified · highenergy.app</strong><br>Your QR code is live in your account and changes every 30 seconds, so screenshots and forwarded e-mails don’t work at the door. Only open tickets on highenergy.app.</p></div>`
+  const footer = 'You’re getting this because you got a ticket for ' + esc(f.title) + ' on highenergy.app. It’s a receipt for your booking, not a promotion.'
+  const text = [subject, '', first ? 'Hi ' + first + ', you’re in.' : 'You’re in.', '', f.title, ...f.when.map((w) => 'When: ' + w), f.where ? 'Where: ' + f.where : '', perk || null,
+    ...deals, '', 'Open my ticket + QR: ' + ticket, 'My Tickets: ' + mine, 'Add to calendar: ' + (gcal || ics), '.ics file: ' + ics, 'Event page: ' + page, '',
+    'Verified · highenergy.app. Your QR code is live in your account and changes every 30 seconds; screenshots and forwarded e-mails don’t work at the door.', '',
+    'You’re getting this because you got a ticket for ' + f.title + ' on highenergy.app.'].filter((l) => l !== null && l !== undefined).join('\n')
+  return { subject, html: frame({ preheader: [f.title, f.when[0]].filter(Boolean).join(' · '), inner, footer }), text }
+}
