@@ -24,6 +24,9 @@ import { useProfile } from '../lib/profileApi'
 import { cityLabel, djRequestState } from '../lib/profile'
 import { useGenres } from '../components/profile/ProfileFields'
 import { PencilIcon, TicketIcon, CalendarIcon } from '../components/Icons'
+import { usePhase2 } from '../lib/accountApi'
+import { venueRequestState } from '../lib/account'
+import { SignInMethods, YourVenues, AccountData, useMyVenues } from '../components/profile/AccountSections'
 
 // "Detroit, MI · Afrobeats, Amapiano" under the name
 function ProfileFacts({ p }) {
@@ -110,6 +113,10 @@ export default function Profile() {
   // Without it (profileStore.available false) everything below renders exactly as before.
   const prof = useProfile()
   const live = !!auth.user && prof.available === true && !!prof.profile && prof.uid === auth.user.id
+  // user profiles phase 2 (sign-in methods, venues, download, delete): only once its SQL answers
+  const phase2 = usePhase2() === true && live
+  const [venues, reloadVenues] = useMyVenues(live)
+  const venueState = venueRequestState(venues?.request)
   const p = live ? prof.profile : null
   const [editing, setEditing] = useState(false)
   const creator = auth.canCreate || auth.isAdmin || ['promoter', 'venue', 'dj'].includes(p?.intent) || (auth.roles || []).length > 0
@@ -178,6 +185,10 @@ export default function Profile() {
 
       {(!live || creator) && <ConnectedAccounts />}
 
+      {phase2 && <YourVenues mine={venues} onChanged={reloadVenues} />}
+      {phase2 && <SignInMethods user={auth.user} />}
+      {phase2 && <AccountData user={auth.user} />}
+
       <section className="card overflow-hidden" aria-label="App">
         <Row>
           <div>
@@ -204,6 +215,12 @@ export default function Profile() {
         <Row data-testid="become-dj-row">
           <div className="min-w-0"><p className="font-medium">Become a verified DJ</p><p className="text-xs text-gray-400">Claim your DJ page and get the verified mark</p></div>
           <Link to="/profile/dj" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{djState === 'pending' ? 'Pending' : djState === 'denied' ? 'Try again' : 'Start'}</Link>
+        </Row>
+        )}
+        {phase2 && !venues?.venues?.length && (
+        <Row data-testid="claim-venue-row">
+          <div className="min-w-0"><p className="font-medium">Run a venue?</p><p className="text-xs text-gray-400">Claim its page and keep the details right</p></div>
+          <Link to="/profile/venue" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{venueState === 'pending' ? 'Pending' : venueState === 'denied' ? 'Try again' : 'Claim'}</Link>
         </Row>
         )}
         {auth.user && auth.accessReady && !auth.canCreate && (!live || creator) && (

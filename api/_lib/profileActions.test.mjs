@@ -63,4 +63,43 @@ assert.equal(o.body.verdict, 'pending', 'check down -> review, never auto-shown'
 o = await call('profile-avatar', { body: { provider_url: 'https://evil.example/a.jpg' } }); assert.equal(o.statusCode, 400)
 const off = res(); await handler({ method: 'POST', query: { action: 'profile-avatar' }, headers: { authorization: 'Bearer good' }, body: { path: 'avatars/' + U + '/1-ab.jpg' } }, off, { env: { ...ENV, MEDIA_STORAGE: '' }, fetch: fetchFake, r2, log: () => {} })
 assert.equal(off.statusCode, 503); assert.equal(off.body.error, 'avatar_off')
+
+// ── account-delete (phase 2) ──
+{
+  const calls = []
+  let blocked = false, deployed = true, authStatus = 200
+  const listed = ['avatars/' + U + '/1-ab.jpg', 'avatars/' + U + '/9-old.jpg', 'avatars/other/x.jpg']
+  const fx = async (url, init = {}) => {
+    url = String(url)
+    if (url.endsWith('/auth/v1/user')) return new Response(JSON.stringify(init.headers.Authorization === 'Bearer good' ? { id: U } : {}), { status: init.headers.Authorization === 'Bearer good' ? 200 : 401 })
+    if (url.includes('/rest/v1/rpc/account_delete_check')) {
+      calls.push(['check', init.headers.Authorization])
+      if (!deployed) return new Response(JSON.stringify({ code: 'PGRST202', message: 'Could not find the function' }), { status: 404 })
+      return new Response(JSON.stringify(blocked ? { ok: false, blockers: [{ kind: 'events', count: 1, items: [{ name: 'Future Night' }], why: 'You manage it' }] } : { ok: true, blockers: [] }), { status: 200 })
+    }
+    if (url.includes('/rest/v1/rpc/account_anonymize')) { calls.push(['anon', init.headers.Authorization, JSON.parse(init.body).p_user]); return new Response(JSON.stringify({ ok: true, avatar_url: ENV.R2_PUBLIC_BASE + '/avatars/' + U + '/1-ab.jpg', private_keys: ['party/p1.jpg', '../evil'], kept: { reservations: 2 } }), { status: 200 }) }
+    if (url.includes('/auth/v1/admin/users/')) { calls.push(['auth', init.method, url.split('/').pop(), init.headers.Authorization]); return new Response('{}', { status: authStatus }) }
+    throw new Error('unexpected fetch ' + url)
+  }
+  const gone = [], privGone = []
+  const r2d = { ...r2, list: async (p) => { assert.equal(p, 'avatars/' + U + '/'); return listed }, del: async (k) => { gone.push(k) } }
+  const go = async (body, auth = 'Bearer good', env = ENV) => { const out = res(); await handler({ method: 'POST', query: { action: 'account-delete' }, headers: auth ? { authorization: auth } : {}, body }, out, { env, fetch: fx, r2: r2d, privateR2: () => ({ del: async (k) => { privGone.push(k) } }), log: () => {} }); return out }
+  let d = await go({ confirm: 'DELETE' }, 'Bearer bad'); assert.equal(d.statusCode, 401)
+  d = await go({ confirm: 'yes' }); assert.equal(d.statusCode, 400); assert.equal(d.body.error, 'confirm')
+  blocked = true
+  d = await go({ confirm: 'DELETE' }); assert.equal(d.statusCode, 409); assert.equal(d.body.error, 'blocked'); assert.equal(d.body.blockers[0].kind, 'events')
+  assert.ok(!calls.some(c => c[0] === 'anon' || c[0] === 'auth'), 'blocked: nothing removed')
+  assert.equal(calls[0][1], 'Bearer good', 'the check runs as the person')
+  blocked = false; deployed = false
+  d = await go({ confirm: 'DELETE' }); assert.equal(d.statusCode, 503); assert.equal(d.body.error, 'not_deployed')
+  deployed = true
+  d = await go({ confirm: 'DELETE' })
+  assert.equal(d.statusCode, 200); assert.equal(d.body.ok, true); assert.deepEqual(d.body.kept, { reservations: 2 })
+  const anonCall = calls.find(c => c[0] === 'anon'); assert.equal(anonCall[1], 'Bearer svc'); assert.equal(anonCall[2], U)
+  assert.deepEqual(gone.sort(), ['avatars/' + U + '/1-ab.jpg', 'avatars/' + U + '/9-old.jpg'], 'only their own avatars folder')
+  assert.deepEqual(privGone, ['party/p1.jpg'], 'birthday photo removed, unsafe key skipped')
+  const authCall = calls.find(c => c[0] === 'auth'); assert.deepEqual(authCall.slice(1), ['DELETE', U, 'Bearer svc'])
+  authStatus = 500
+  d = await go({ confirm: 'DELETE' }); assert.equal(d.statusCode, 502); assert.equal(d.body.error, 'auth_delete_failed')
+}
 console.log('profileActions: ok')

@@ -23,6 +23,7 @@ import MyTickets from './pages/MyTickets'
 import Profile from './pages/Profile'
 import Welcome from './pages/Welcome'
 import DjApplyPage from './pages/DjApplyPage'
+import VenueClaimPage from './pages/VenueClaimPage'
 import Unsubscribe from './pages/Unsubscribe'
 import EmailUnsubscribe from './pages/EmailUnsubscribe'
 import SignIn from './pages/SignIn'
@@ -85,11 +86,17 @@ function ShareRedirect() {
 }
 
 // Old-site event address /events/<slug> (the server redirects it; this covers an installed app that answers offline-first).
+// The old promoter address /p/<slug> when the name is not a pass link: the promoter page now lives at /promoter/<slug>.
+function PromoterMoved() {
+  const { slug } = useParams()
+  return <Navigate to={'/promoter/' + encodeURIComponent(slug || '')} replace />
+}
+
 function LandingKind() {
   const { kindSeg } = useParams()
   // /p/<name> is a promoter's landing page AND a pass link's address: PassLink asks the API first and shows the promoter page when the name is not a pass
-  if (kindSeg === 'p') return <PassLink fallback={<Landing />} />
-  return ['dj', 'venue'].includes(kindSeg) ? <Landing /> : <Navigate to="/" replace />
+  if (kindSeg === 'p') return <PassLink fallback={<PromoterMoved />} />
+  return ['dj', 'venue', 'promoter'].includes(kindSeg) ? <Landing /> : <Navigate to="/" replace />
 }
 
 function LegacyEventRedirect() {
@@ -159,6 +166,7 @@ export default function App() {
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/profile/dj" element={<RequireAuth title="Sign in to claim your DJ page" blurb="Find your page, add your Instagram and we’ll verify you."><DjApplyPage /></RequireAuth>} />
+        <Route path="/profile/venue" element={<RequireAuth title="Sign in to claim your venue" blurb="Find your venue, add its Instagram and we’ll verify you."><VenueClaimPage /></RequireAuth>} />
         <Route path="/welcome" element={<Welcome />} />
         <Route path="/admin/analytics" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminAnalytics /></Suspense></RequireAuth>} />
         <Route path="/admin/events/:id/listings" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><ListingKit /></Suspense></RequireAuth>} />

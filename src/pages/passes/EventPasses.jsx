@@ -6,6 +6,9 @@ import { BackIcon, GiftIcon, PlusIcon, LinkIcon, ClipboardIcon, UsersIcon } from
 import { showToast } from '../../lib/toast'
 import { dollars, headline, UNIT_LABEL } from '../../lib/passes'
 import ShareResults from '../../components/ShareResults'
+import GuestCardName from '../../components/tix/GuestCardName'
+import { useGuestCards } from '../../lib/accountApi'
+import { PROFILES_MOCK } from '../../lib/profileApi'
 
 // /me/events/<id>/passes: the event's passes (a manager sees every one, a promoter theirs). The giveaway meter is the discount given away against the event's
 // limit. Each pass shows the chain: who made it, who holds a batch, which guest got which unit and whether they claimed and came in.
@@ -13,7 +16,8 @@ const tone = { held: 'grey', sent: 'amber', claimed: 'green', kept: 'gold', payi
 
 function Tile({ label, value, testid }) { return <div className="rounded-xl bg-white/[0.04] py-2 text-center ring-1 ring-white/10" data-testid={testid}><p className="font-display text-[19px] font-bold leading-none">{value}</p><p className="mt-1 text-[10.5px] uppercase tracking-wide text-white/45">{label}</p></div> }
 
-function PassCard({ p, onChange }) {
+function PassCard({ p, onChange, cards }) {
+  const unitCard = (u) => cards?.byUnit?.get(p.id + ':' + u.no) || null
   const nav = useNavigate()
   const [busy, setBusy] = useState('')
   const c = p.counts || {}
@@ -33,12 +37,12 @@ function PassCard({ p, onChange }) {
         <div className="mt-3 rounded-xl bg-black/25 p-2.5 ring-1 ring-white/10" data-testid="pass-chain">
           <p className="text-[12.5px]"><span className="font-semibold text-brand">You</span> → <span className="font-semibold">{p.holder?.name || 'waiting for the holder'}</span>{p.holder?.name ? ' (holds ' + (p.qty) + ')' : ''}</p>
           {(p.units || []).map((u) => (
-            <p key={u.no} className="mt-1.5 flex items-center justify-between gap-2 border-t border-white/10 pt-1.5 text-[12.5px]" data-testid="chain-unit"><span className="min-w-0 truncate text-white/70">{u.no}. {u.name || '—'}</span><span className="flex items-center gap-1.5">{u.entered && <Chip tone="green">In</Chip>}<Chip tone={tone[u.state] || 'grey'}>{UNIT_LABEL[u.state] || u.state}</Chip></span></p>
+            <p key={u.no} className="mt-1.5 flex items-center justify-between gap-2 border-t border-white/10 pt-1.5 text-[12.5px]" data-testid="chain-unit"><span className="flex min-w-0 items-center gap-1 text-white/70">{u.no}. <GuestCardName card={u.name ? unitCard(u) : null} fallback={u.name || '—'} size={16} /></span><span className="flex items-center gap-1.5">{u.entered && <Chip tone="green">In</Chip>}<Chip tone={tone[u.state] || 'grey'}>{UNIT_LABEL[u.state] || u.state}</Chip></span></p>
           ))}
         </div>
       )}
       {p.kind === 'person' && (p.units || []).length > 0 && (
-        <div className="mt-3 rounded-xl bg-black/25 p-2.5 ring-1 ring-white/10">{p.units.map((u) => <p key={u.no} className="flex items-center justify-between gap-2 py-0.5 text-[12.5px]"><span className="truncate text-white/70">{u.no}. {u.name || 'Not claimed'}</span><Chip tone={tone[u.state] || 'grey'}>{UNIT_LABEL[u.state] || u.state}</Chip></p>)}</div>
+        <div className="mt-3 rounded-xl bg-black/25 p-2.5 ring-1 ring-white/10">{p.units.map((u) => <p key={u.no} className="flex items-center justify-between gap-2 py-0.5 text-[12.5px]"><span className="flex min-w-0 items-center gap-1 text-white/70">{u.no}. <GuestCardName card={u.name ? unitCard(u) : null} fallback={u.name || 'Not claimed'} size={16} /></span><Chip tone={tone[u.state] || 'grey'}>{UNIT_LABEL[u.state] || u.state}</Chip></p>)}</div>
       )}
       {p.kind === 'link' && (p.links || []).slice(0, 1).map((l) => <button key={l.token} type="button" onClick={() => copy(l.url)} className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl bg-black/25 px-3 py-2 text-left ring-1 ring-white/10"><span className="truncate font-mono text-[12.5px] text-brand">{l.url.replace(/^https?:\/\//, '')}</span><ClipboardIcon width="16" height="16" className="shrink-0 text-white/55" /></button>)}
       <p className="mt-2 text-[12px] text-white/45">{dollars(c.collected_cents || 0)} collected · {dollars(c.discount_cents || 0)} discount given</p>
@@ -58,6 +62,8 @@ export default function EventPasses() {
   const [d, setD] = useState(null)
   const [err, setErr] = useState('')
   const load = useCallback(() => getEventPasses(id).then(setD, (e) => setErr(e.status === 403 ? 'forbidden' : 'error')), [id])
+  // guest cards (user profiles phase 2): claimed units show the guest's display name and picture once the SQL is live
+  const cards = useGuestCards('passes', id, PROFILES_MOCK && d ? (d.passes || []).flatMap(p => (p.units || []).filter(u => u.name).map(u => ({ seat_id: p.id + ':' + u.no, pass_id: p.id, unit_no: u.no }))) : null)
   useEffect(() => { load() }, [load])
   if (err) return <Empty title={err === 'forbidden' ? 'Not your event' : 'Could not open this'}>{err === 'forbidden' ? 'Only the event’s owner or an admin sees its passes.' : 'Check your connection and try again.'}</Empty>
   if (!d) return <div className="page-compact mx-auto py-6" aria-busy="true"><div className="skeleton h-80" /></div>
@@ -73,7 +79,7 @@ export default function EventPasses() {
         <p className="mt-2 text-[12px] text-white/45">Open passes count every unit; a closed or expired pass counts only what was claimed. {d.settings?.one_comp ? 'One free pass per account per event.' : ''}</p>
       </div>
       {(d.passes || []).length === 0 ? <Empty title="No passes yet">Make a pass link with a price for a partner, or a batch for a DJ to hand out.</Empty>
-        : <ul className="space-y-3">{d.passes.map((p) => <PassCard key={p.id} p={p} onChange={load} />)}</ul>}
+        : <ul className="space-y-3">{d.passes.map((p) => <PassCard cards={cards} key={p.id} p={p} onChange={load} />)}</ul>}
       <div className="mt-3"><ShareResults mode="mine" eventId={id} days={90} title="What your shares brought in" /></div>
     </div>
   )

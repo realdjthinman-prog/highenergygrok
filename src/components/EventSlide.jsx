@@ -297,7 +297,7 @@ function EventSlide({
 
 export default memo(EventSlide)
 
-// "Presented by <name>": the name opens the promoter's public page (/p/<slug>, Landing), with a small follow toggle beside it
+// "Presented by <name>": the name opens the promoter's public page (/promoter/<slug>, Landing), with a small follow toggle beside it
 // (follow kind 'promoter', the same store the promoter page's Follow button uses). The tap areas extend vertically with
 // pseudo-elements so the line stays one tight row.
 function PromoterLink({ name, verified, sep }) {

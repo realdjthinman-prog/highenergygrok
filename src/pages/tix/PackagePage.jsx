@@ -9,12 +9,15 @@ import { Chip, GoldButton, GhostButton, RoundBtn, Empty, evWhen, timeIn } from '
 import LiveQr from '../../components/tix/LiveQr'
 import { PackageSteps, PackageFlyer } from '../../components/tix/PackageParts'
 import { BackIcon, GiftIcon, CheckIcon, ShareIcon, LockIcon, UsersIcon, UndoIcon } from '../../components/Icons'
+import GuestCardName from '../../components/tix/GuestCardName'
+import { useGuestCards } from '../../lib/accountApi'
+import { PROFILES_MOCK } from '../../lib/profileApi'
 import { STAGE_LABEL, dayLabel, packageOverdue, firstName, possessive } from '../../lib/partyPackage'
 
 // /me/packages/<id>: the host's page for one Birthday Package. Confirmation with the QR for entry 1 and the status of the flyer, the invites
 // (one link per entry; the guest claims it on /claim/<token> and gets their own QR), the flyer approval, and once approved the digital flyer
 // with Download and Share. The package comes from GET /api/rsvp/party-mine (only this account's own bookings).
-function SeatRow({ pkg, seat, onChange }) {
+function SeatRow({ pkg, seat, onChange, card = null }) {
   const [busy, setBusy] = useState('')
   const [label, setLabel] = useState(seat.label || '')
   const host = seat.seat_no === 1
@@ -45,7 +48,7 @@ function SeatRow({ pkg, seat, onChange }) {
     <li className="rounded-2xl bg-white/[0.04] p-3 ring-1 ring-white/10" data-testid="package-seat" data-state={host ? 'host' : seat.state}>
       <div className="flex items-center gap-2.5">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-[14px] font-bold tabular-nums">{seat.seat_no}</span>
-        <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold">{name}</span>
+        <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold">{!host && seat.state === 'claimed' ? <GuestCardName card={card} fallback={name} size={18} /> : name}</span>
           <span className="mt-0.5 flex items-center gap-1.5">
             {host ? <Chip tone="gold">Yours · QR above</Chip> : seat.state === 'claimed' ? <Chip tone="green" icon={CheckIcon}>Claimed</Chip> : seat.state === 'offered' ? <Chip tone="amber">Sent · waiting</Chip> : <Chip tone="grey">Not sent</Chip>}
             {seat.entered && <Chip tone="green">Entered</Chip>}</span></span>
@@ -77,6 +80,8 @@ export default function PackagePage() {
     const t = setTimeout(() => { tries.current += 1; load() }, 3000)
     return () => clearTimeout(t)
   }, [sp, pkg, load])
+  // guest cards (user profiles phase 2): claimed entries show the guest's display name and picture once the SQL is live
+  const cards = useGuestCards('package', pkg?.id || null, PROFILES_MOCK && pkg ? (pkg.seats || []).filter(x => x.state === 'claimed').map(x => ({ seat_id: x.seat_id })) : null)
   if (pkg === undefined) return <div className="mx-auto max-w-sm py-6" aria-busy="true"><div className="skeleton h-96" /></div>
   if (!pkg) return <Empty title="Booking not found">{error || 'This package is not on your account.'}</Empty>
   const ev = pkg.event || {}
@@ -106,7 +111,7 @@ export default function PackagePage() {
         <section data-testid="package-invites">
           <h2 className="mb-1 font-display text-[16px] font-semibold uppercase">Share invites</h2>
           <p className="mb-2 text-[13px] leading-snug text-white/55">Every link holds <b>one</b> entry. The guest adds their name to claim it and gets their own QR. Links work until the night starts. A claimed entry can’t be sent again.</p>
-          <ul className="space-y-2">{pkg.seats.map((s) => <SeatRow key={s.seat_id} pkg={pkg} seat={s} onChange={load} />)}</ul>
+          <ul className="space-y-2">{pkg.seats.map((s) => <SeatRow key={s.seat_id} pkg={pkg} seat={s} onChange={load} card={cards.bySeat.get(s.seat_id) || null} />)}</ul>
         </section>
       )}
       <div className="flex gap-2.5">

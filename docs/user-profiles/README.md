@@ -52,5 +52,42 @@ Other errors, such as being offline, also fall back to the old behaviour for tha
 
 ## Follow-ups (not in Phase 1)
 
-- Show guest names and pictures in the promoter pass dashboard, the door scan and the birthday guest list, using `profile_cards_for`, which is already built.
-- Promoter pages, venue owner editing, and Stripe Connect.
+- Guest cards, promoter pages and venue owner editing: done in Phase 2 (below). Stripe Connect is still open.
+
+
+# User profiles: Phase 2
+
+Owner's choice, Dec 15, 2026: "Build all of it, including the leftover guest cards".
+
+## What ships
+
+| Piece | Where |
+| --- | --- |
+| Database (not applied yet) | `supabase/migrations/20270110000000_user_profiles_phase2.sql`, with the undo, check and a plain list of what it does in `supabase/deploy/user-profiles-phase2/` |
+| Pure rules (sign-in methods, the venue form, delete copy, the download file, guest cards) | `src/lib/account.js` (tests: `src/lib/account.test.mjs`) |
+| Browser API with its own "not deployed" fallback (never touches the phase 1 store) | `src/lib/accountApi.js` (`usePhase2`, `useGuestCards`) |
+| Promoter pages | `/promoter/<slug>` (was `/p/<slug>`, which pass links share). Sitemap, crawler HTML, event-page links and "Presented by" use the new address. `/p/<slug>` that isn't a pass: 301 for crawlers, a client redirect for people. |
+| Venue pages | `/profile/venue` claim (search, or "It's not listed" with the shared `VenueFields`); Admin → Access → Venues ("Approve and link"); `VenueEditSheet` from Profile → Your venue pages and from the venue page ("Edit page"). Venue pages show About and the website. |
+| Sign-in methods | Profile → Ways to sign in: Google and Facebook through Supabase manual linking (`linkIdentity`), phone through `updateUser({ phone })` + the texted code. Never merges two existing accounts. |
+| Download my data | Profile → Download my data: `my_data_export()` + the sign-in basics, as `highenergy-my-data-<date>.json` |
+| Delete account | Profile → Delete account: blockers with the reason (venue / DJ pages can be let go right there), then type DELETE. `POST /api/rsvp/account-delete` (in `api/_lib/profileActions.js`): check as the user → `account_anonymize` (service role) → delete the picture and uploads from R2 → delete the auth user. |
+| Guest cards | Door guest list and scan result (event / pay link), the event's pass dashboard, pass stats, and the birthday package's entries: the guest's display name and picture, else today's text. The door also shows "Name on ticket" when it differs. Uses a new `guest_cards` function (same name + approved-picture rule as `profile_cards_for`, but from seat ids, which is what those screens have). |
+
+## Needs the owner
+
+- **Allow manual linking** must be on for Google / Facebook linking: Supabase dashboard → Authentication → Sign In / Providers → "Allow manual linking"
+  (`GOTRUE_SECURITY_MANUAL_LINKING_ENABLED`). It can't be read without a signed-in session; when it's off the Add button says "isn't switched on yet".
+- Adding a phone sends one Twilio Verify text per attempt (the same cost as phone sign-in).
+- Apply the SQL (own-words OK).
+
+## Fallback before the migration
+
+The first phase 2 call answering PGRST202 / 42883 / 404 sets `usePhase2() = false`: no Venues / Sign-in methods / Download / Delete rows, no "Run a venue?"
+row, no Venues tab, no claim / edit link on venue pages, `/profile/venue` says claims open soon, and every guest list shows today's names. Promoter
+pages at `/promoter/` need no SQL.
+
+## Follow-ups (not in Phase 2)
+
+- Venue logo upload (neither the claim nor the edit form has it, so they still match).
+- The venue phone isn't shown publicly: anon has no SELECT on `venues.phone` today.
+- Stripe Connect.

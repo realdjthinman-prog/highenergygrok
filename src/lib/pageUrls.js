@@ -22,7 +22,8 @@ const abs = (p) => (p ? SITE_ORIGIN + p : '')
 
 export const djPath = (name) => path('dj', name)
 export const venuePath = (name) => path('venue', name)
-export const promoterPath = (name) => path('p', name)
+// promoters moved from /p/<slug> (shared with promoter pass links) to /promoter/<slug>; /p/<slug> still opens the page (it redirects)
+export const promoterPath = (name) => path('promoter', name)
 export const genrePath = (slug) => path('genre', slug)
 export const THIS_WEEKEND_PATH = '/this-weekend'
 

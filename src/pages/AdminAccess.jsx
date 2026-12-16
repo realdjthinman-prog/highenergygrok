@@ -7,12 +7,17 @@ import { CheckIcon, CloseIcon } from '../components/Icons'
 import VerifiedMark from '../components/VerifiedMark'
 import Avatar from '../components/Avatar'
 import { useProfile } from '../lib/profileApi'
-import { djPath } from '../lib/pageUrls'
+import { djPath, venuePath } from '../lib/pageUrls'
+import { usePhase2 } from '../lib/accountApi'
 
-const TABS = [['pending', 'Pending'], ['dj', 'DJs'], ['approved', 'Approved'], ['denied', 'Denied']]
-// The DJ tab (user profiles phase 1) lists pending DJ claims; Pending keeps promoter / venue requests. Shown once the migration is live.
-const statusOf = (tab) => (tab === 'dj' ? 'pending' : tab)
-const forTab = (tab, rows) => (tab === 'dj' ? rows.filter(r => r.role === 'dj') : tab === 'pending' ? rows.filter(r => r.role !== 'dj') : rows)
+const TABS = [['pending', 'Pending'], ['dj', 'DJs'], ['venue', 'Venues'], ['approved', 'Approved'], ['denied', 'Denied']]
+// The DJ tab (user profiles phase 1) lists pending DJ claims; the Venues tab (phase 2) lists pending venue-page claims; Pending keeps
+// promoter / venue posting-access requests. Each shows once its migration is live.
+const isVenueClaim = (r) => r.role === 'venue' && (!!r.venue_id || !!r.new_venue)
+const statusOf = (tab) => (tab === 'dj' || tab === 'venue' ? 'pending' : tab)
+const forTab = (tab, rows) => (tab === 'dj' ? rows.filter(r => r.role === 'dj') : tab === 'venue' ? rows.filter(isVenueClaim)
+  : tab === 'pending' ? rows.filter(r => r.role !== 'dj' && !isVenueClaim(r)) : rows)
+const tabCounts = (all) => ({ pending: forTab('pending', all).length, dj: forTab('dj', all).length, venue: forTab('venue', all).length })
 
 // Admin "Access requests": promoter / venue requests from request_role. Approve grants the role in the same
 // transaction (admin_review_role_request); the role toggles call admin_set_user_role with a reason. Admins only
@@ -24,18 +29,19 @@ export default function AdminAccess() {
   const [error, setError] = useState('')
   const [counts, setCounts] = useState({})
   const djLive = useProfile().available === true
-  const tabs = djLive ? TABS : TABS.filter(([k]) => k !== 'dj')
+  const venueLive = usePhase2() === true
+  const tabs = TABS.filter(([k]) => (k !== 'dj' || djLive) && (k !== 'venue' || venueLive))
   const load = useCallback(async () => {
     setError('')
     try {
       const all = await listRoleRequests(statusOf(tab), 100, 0)
       setRows(forTab(tab, all))
-      if (tab === 'pending' || tab === 'dj') setCounts(c => ({ ...c, pending: forTab('pending', all).length, dj: forTab('dj', all).length }))
+      if (statusOf(tab) === 'pending') setCounts(c => ({ ...c, ...tabCounts(all) }))
     } catch (e) { setError(roleErrorText(e)); setRows([]) }
   }, [tab])
   useEffect(() => { if (auth.isAdmin) { setRows(null); load() } }, [load, auth.isAdmin])
   // Pending counts for the tab labels even while another tab is open.
-  useEffect(() => { if (auth.isAdmin && tab !== 'pending' && tab !== 'dj') listRoleRequests('pending', 100, 0).then(r => setCounts(c => ({ ...c, pending: forTab('pending', r).length, dj: forTab('dj', r).length })), () => {}) }, [tab, auth.isAdmin])
+  useEffect(() => { if (auth.isAdmin && statusOf(tab) !== 'pending') listRoleRequests('pending', 100, 0).then(r => setCounts(c => ({ ...c, ...tabCounts(r) })), () => {}) }, [tab, auth.isAdmin])
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
   if (!auth.isAdmin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
@@ -46,20 +52,20 @@ export default function AdminAccess() {
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
         <div className="mt-1 flex items-center justify-between gap-3"><h1 className="text-2xl font-semibold tracking-tight">Access requests</h1>
           <Link to="/admin/flags" className="touch rounded-control bg-raised px-3 text-sm" data-testid="flags-link">Flags</Link></div>
-        <p className="text-sm text-gray-400">{tab === 'dj' ? 'DJs claiming their page. Approve adds the DJ mark and links the page.' : 'Promoters and venues asking to post events.'}</p>
+        <p className="text-sm text-gray-400">{tab === 'dj' ? 'DJs claiming their page. Approve adds the DJ mark and links the page.' : tab === 'venue' ? 'Venues claiming their page. Approve makes them its manager (and adds the venue if it’s new).' : 'Promoters and venues asking to post events.'}</p>
       </div>
       <div className="flex gap-1 rounded-full bg-raised p-1" role="tablist">
         {tabs.map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-colors ${tab === k ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`}>
             {label}
-            {(k === 'pending' || k === 'dj') && counts[k] > 0 && <span className={`min-w-[20px] rounded-full px-1.5 text-[11px] leading-5 ${tab === k ? 'bg-black/20' : 'bg-primary/20 text-primary'}`}>{counts[k]}</span>}
+            {statusOf(k) === 'pending' && counts[k] > 0 && <span className={`min-w-[20px] rounded-full px-1.5 text-[11px] leading-5 ${tab === k ? 'bg-black/20' : 'bg-primary/20 text-primary'}`}>{counts[k]}</span>}
           </button>
         ))}
       </div>
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
       {rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
-        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'pending' ? 'All caught up. No requests waiting.' : tab === 'dj' ? 'No DJ claims waiting.' : `No ${tab} requests yet.`}</div>
+        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'pending' ? 'All caught up. No requests waiting.' : tab === 'dj' ? 'No DJ claims waiting.' : tab === 'venue' ? 'No venue claims waiting.' : `No ${tab} requests yet.`}</div>
         : <ul className="space-y-3 xl:grid xl:grid-cols-2 xl:items-start xl:gap-3 xl:space-y-0">{rows.map(r => <RequestCard key={r.id} r={r} onDone={load} djLive={djLive} />)}</ul>}
       {isMockMode() && <p className="text-center text-[11px] text-gray-500">Preview data. Nothing is saved.</p>}
     </div>
@@ -110,6 +116,15 @@ function RequestCard({ r, onDone, djLive }) {
           {r.person_taken && <p className="mt-1 text-[12px] text-amber-300" data-testid="dj-taken">Another account already manages this page. Approving will be refused until that’s sorted.</p>}
         </div>
       )}
+      {isVenueClaim(r) && (
+        <div className="mt-2 rounded-control bg-raised/60 px-3 py-2 text-sm" data-testid="venue-claim-card">
+          {r.venue_id
+            ? <p>Claims <Link to={venuePath(r.venue_name || '')} className="font-semibold text-primary">{r.venue_name || 'a venue'}</Link>{r.venue_address && <span className="text-gray-400"> · {r.venue_address}</span>}</p>
+            : <><p>New venue: <span className="font-semibold">{r.new_venue?.name || '(no name)'}</span></p>
+                <p className="text-[12px] text-gray-400">{[r.new_venue?.address, r.new_venue?.city, r.new_venue?.state, r.new_venue?.zip].filter(Boolean).join(', ')}{r.new_venue?.website ? ' · ' + r.new_venue.website.replace(/^https:\/\//, '') : ''}</p></>}
+          {r.venue_managers > 0 && <p className="mt-1 text-[12px] text-amber-300" data-testid="venue-has-managers">{r.venue_managers === 1 ? 'Another account already manages' : r.venue_managers + ' other accounts already manage'} this venue. Approving adds this person too.</p>}
+        </div>
+      )}
       {r.note && <p className="mt-2 whitespace-pre-line rounded-control bg-raised/60 px-3 py-2 text-sm text-foreground/90">{r.note}</p>}
       <p className="mt-2 text-[12px] text-gray-400">Current roles: {roles.length ? roles.map(x => ROLE_LABEL[x] || x).join(', ') : 'none'}</p>
 
@@ -133,7 +148,7 @@ function RequestCard({ r, onDone, djLive }) {
               <CloseIcon width="16" height="16" /> {busy === 'denied' ? 'Denying…' : 'Deny'}
             </button>
             <button type="button" onClick={() => decide('approved')} disabled={!!busy} className="flex min-h-[48px] flex-[1.4] items-center justify-center gap-1.5 rounded-control bg-brand font-bold text-brand-fg disabled:opacity-50" data-testid="approve">
-              <CheckIcon width="16" height="16" /> {busy === 'approved' ? 'Approving…' : r.role === 'dj' ? 'Approve and link' : 'Approve'}
+              <CheckIcon width="16" height="16" /> {busy === 'approved' ? 'Approving…' : r.role === 'dj' || isVenueClaim(r) ? 'Approve and link' : 'Approve'}
             </button>
           </div>
         </div>

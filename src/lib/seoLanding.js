@@ -41,7 +41,7 @@ function nextLine(upcoming, now) {
 // DJ / venue / promoter page.
 export function entityPageHtml(entity, { now = new Date(), origin = SITE_ORIGIN, redirect = '' } = {}) {
   const { upcoming, past } = splitByTime(entity.events, now)
-  const prefix = entity.kind === 'venue' ? 'venue' : entity.kind === 'promoter' ? 'p' : 'dj'
+  const prefix = entity.kind === 'venue' ? 'venue' : entity.kind === 'promoter' ? 'promoter' : 'dj'
   const path = `/${prefix}/${entity.slug}`
   const url = canonicalUrl(path)
   const city = entity.kind === 'venue' ? (entity.city || 'Detroit') : 'Detroit'
