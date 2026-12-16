@@ -33,6 +33,7 @@ import RequireAuth from './components/RequireAuth'
 import EventRecap from './pages/EventRecap'
 import MemorialView from './pages/MemorialView'
 import NotFound from './pages/NotFound'
+import RootSlug from './pages/passes/RootSlug'
 import EventCalendar from './pages/EventCalendar'
 import MyCalendar from './pages/MyCalendar'
 import ImportFlyers from './pages/ImportFlyers'
@@ -182,6 +183,8 @@ export default function App() {
         <Route path="/this-weekend" element={<Landing />} />
         <Route path="/:kindSeg/:slug" element={<LandingKind />} />
         {['/about', '/help', '/users/*', '/events'].map(p => <Route key={p} path={p} element={<Navigate to="/" replace />} />)}
+        {/* highenergy.app/<pass name>: a named pass link's short form (fixed routes above always win) */}
+        <Route path="/:slug" element={<RootSlug />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </AppShell>

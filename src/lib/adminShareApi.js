@@ -128,7 +128,7 @@ export const approveRoundup = (id, platforms, when) => rpc('social_roundup_appro
 
 // ---- helpers ---------------------------------------------------------------------------------------------------
 const today = () => todayKey('America/Detroit')
-export const siteOrigin = () => (typeof window !== 'undefined' ? window.location.origin : 'https://highenergygrok.vercel.app')
+export const siteOrigin = () => (typeof window !== 'undefined' ? window.location.origin : 'https://highenergy.app')
 function wire(filter) {
   const f = normalizeFilter(filter)
   const out = { venue_ids: f.venue_ids, promoter_ids: f.promoter_ids, dj_ids: f.dj_ids }

@@ -22,6 +22,7 @@ import { buildEntities, findEntity, genrePages, personKey, venueKey } from './sr
 import { genreBySlug, genresOf } from './src/lib/genres.js'
 import { packagePreview, invitePreview } from './src/lib/packagePreview.js'
 import { passPreview } from './src/lib/passPreview.js'
+import { rootSlugOf } from './src/lib/passSlug.js'
 import { entityPageHtml, genrePageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
 
 // Every page path except API routes, built assets and files (anything with a dot: /sitemap.xml, /robots.txt, images).
@@ -350,12 +351,14 @@ export async function invitePage(token, origin, fetchImpl = fetch) {
 }
 // A promoter pass link (/p/<name>) shared into a chat: pass_link_preview(slug) (anon; only an OPEN named link) + the event row for its flyer. A name that is
 // not a pass (a promoter's landing page, or a link that closed) returns null and the normal /p/<slug> handling runs. -> a Response, or null
-export async function passPage(slug, origin, fetchImpl = fetch) {
+// root = true: the short form highenergy.app/<name> (the card and its links name that address instead of /p/<name>).
+export async function passPage(slug, origin, fetchImpl = fetch, { root = false } = {}) {
   const info = await rpcJson('pass_link_preview', { p_slug: slug }, fetchImpl)
   if (!info?.event_id || !ID.test(info.event_id)) return null
   const ev = await fetchEvent(info.event_id, fetchImpl)
   const over = ev ? passPreview(info, ev, slug) : null
   if (!over) return null
+  if (root) over.override = { ...over.override, path: '/' + slug, open: '/' + slug + '?app=1' }
   return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
 async function rpcJson(fn, args, fetchImpl = fetch) {
@@ -401,6 +404,13 @@ export default async function middleware(request) {
   if (isStaticPage(path)) return passThrough(url)
   const legacy = legacyRoute(path)
   if (legacy) return handleLegacy(legacy, url)
+  // a root short link (highenergy.app/afro-jan7) shared into a chat: the same card as /p/<name>. Reserved names never get here (rootSlugOf);
+  // a name that is not an open pass falls through to the normal handling (the crawler 404 below).
+  const rs = rootSlugOf(path)
+  if (rs && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
+    const page = await passPage(rs, url.origin, fetch, { root: true })
+    if (page) return page
+  }
 
   const ua = request.headers.get('user-agent')
   // Not a crawler (or the explicit "open the app" hop): the app, untouched.

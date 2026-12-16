@@ -14,6 +14,7 @@ import { useSaved } from '../../lib/savedStore'
 import { shouldSavePaid, viewEventId, ensureSaved, paidState } from '../../lib/paidCalendar'
 import { metaPixel } from '../../lib/metaPixel'
 import { CalendarCheckIcon } from '../../components/Icons'
+import SiteMark from '../../components/SiteMark'
 
 const POLL_MS = 2000, POLL_FOR_MS = 30000
 const PAID_SAVE_WINDOW_MS = 25000   // the save only follows this page's own payment check, never a later reload of ?paid=1
@@ -138,6 +139,7 @@ export function Receipt({ r, signedIn, next }) {
         <span className="flex items-center gap-1.5 font-display text-[15px] font-bold tracking-wide text-brand"><ZapIcon width="18" height="18" />HIGH ENERGY</span>
         <span className="rounded-full bg-white/[0.07] px-2.5 py-1 font-mono text-[11.5px] text-white/55 ring-1 ring-white/10">/t/{String(r.receipt_no || r.view_id).replace(/^HE-/, '')}</span>
       </div>
+      <div className="mb-2 flex justify-center"><SiteMark /></div>
       <div className="rounded-[22px] border border-white/10 bg-white/[0.03] p-3.5">
         <div className="flex gap-3">
           {(ev.flyer_url) && <span className="block h-[64px] w-[52px] shrink-0 overflow-hidden rounded-lg bg-zinc-800"><FlyerImage src={flyerSrc(ev.flyer_url, { w: 160 })} alt="" className="h-full w-full object-cover" /></span>}

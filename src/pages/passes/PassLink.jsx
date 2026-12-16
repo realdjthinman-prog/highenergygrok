@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
 import { accountPrefill } from '../../lib/rsvp'
 import { requireContact, accountContactLine } from '../../lib/phoneAuth'
@@ -15,12 +15,21 @@ import { downloadIcs } from '../../lib/calendar'
 import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
 import MarketingOptIn from '../../components/MarketingOptIn'
 import { dollars, headline, LINK_STATE_TEXT } from '../../lib/passes'
+import SiteMark from '../../components/SiteMark'
+import GuestEmailStep from '../../components/tix/GuestEmailStep'
+import FinishAccount from '../../components/tix/FinishAccount'
+import { takeGuestClaim } from '../../lib/guestClaim'
+import { recordMarketingConsent } from '../../lib/emailApi'
+import { CalendarXIcon, UsersIcon } from '../../components/Icons'
 
 // /p/<name or token>: the page a pass link opens. Public to look at; claiming needs sign-in. The price shown comes from the database and was locked when the
 // link was made, so it is the same on every forward. Priced passes are paid right here (Apple Pay / Google Pay / saved card / card), never at the door.
 //   multi link  "Benga's link": one tap claims one pass for this account (one per person)
 //   seat link   one pass for one guest (sent by a person holding a batch, or one link per person)
 //   bundle link a batch for a person who hands them out: "Take your 4 passes", then My passes
+// a link that can't be claimed says why, with its own icon, and never shows a claim button
+const STATE_TITLE = { full: 'Event full', sold_out: 'All claimed', expired: 'Link expired', closed: 'Link closed', paused: 'Paused', claimed: 'Already claimed', revoked: 'Taken back' }
+const STATE_ICON = { full: UsersIcon, sold_out: UsersIcon, expired: CalendarXIcon, closed: CalendarXIcon, paused: ClockIcon, claimed: CheckIcon, revoked: CloseIcon }
 const firstName = (u) => String(u?.user_metadata?.full_name || u?.user_metadata?.name || '').trim()
 
 function Hero({ ev, from }) {
@@ -64,6 +73,7 @@ function Done({ seat, ev, pass, paid, nav }) {
           </div>
         </div>
       </div>
+      <FinishAccount />
       <div className="mt-auto space-y-2 pt-8">
         <GoldButton icon={QrIcon} onClick={() => nav(s.view_path || '/tickets')} data-testid="pass-open">Open ticket</GoldButton>
         <div className="flex gap-2">
@@ -80,6 +90,7 @@ export default function PassLink({ fallback = null }) {
   const key = params.key || params.slug
   const [sp] = useSearchParams()
   const nav = useNavigate()
+  const loc = useLocation()
   const { ready, user } = useAuth()
   const opt = useMarketingOptIn(user, 'claim')   // unchecked by default
   const [info, setInfo] = useState(null)
@@ -90,6 +101,8 @@ export default function PassLink({ fallback = null }) {
   const [hosted, setHosted] = useState(false)  // Stripe.js could not load: go to the hosted page instead
   const [name, setName] = useState('')
   const [wait, setWait] = useState(false)
+  const [moreWays, setMoreWays] = useState(false)   // a guest picked Google / password / phone instead of the e-mail code
+  const guestRan = useRef(false)
   useEffect(() => { const m = document.createElement('meta'); m.name = 'robots'; m.content = 'noindex, nofollow'; document.head.appendChild(m); return () => m.remove() }, [])
   // Remember that this device came in on this pass link (and through which button, if the link says), so the claim is credited to the link and its sharer.
   const evId = info?.event?.id
@@ -116,6 +129,28 @@ export default function PassLink({ fallback = null }) {
     }
   }, [user, info, seatQ, piQ, paidQ, done, key])
 
+  // a guest just typed the e-mail code: record the promo box (only when ticked), then claim as the new account in the same motion.
+  // A priced pass with wallets shows its pay sheet (one tap); hosted checkout goes straight to Stripe. The phase 2 booking check, when it
+  // applies, opens first and the guest taps Claim after it.
+  useEffect(() => {
+    if (!user || !info || done || guestRan.current) return
+    const g = takeGuestClaim(key)
+    if (!g) return
+    guestRan.current = true
+    if (g.name && !name) setName(g.name)
+    if (g.optIn) recordMarketingConsent({ optIn: true, source: 'claim', email: g.email || user.email })
+    if (info.state !== 'open' || info.kind === 'bundle' || info.mine) return
+    if (info.pass?.due_cents > 0 && (!info.pay?.available || (info.pay?.express && !hosted))) return
+    if (!requireContact(user)) return
+    setBusy(true); setError('')
+    passClaim({ key, name: g.name || firstName(user), email: user.email || g.email })
+      .then((r) => {
+        if (r.pay?.mode === 'hosted' && r.pay.checkout_url) { window.location.assign(r.pay.checkout_url); return }
+        if (r.state === 'claimed' || r.state === 'already') setDone({ seat: r.seat, paid: false }); else load()
+      }, (e) => setError(ticketErrorText(e)))
+      .finally(() => setBusy(false))
+  }, [user, info]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // /p/<promoter-slug>: not a pass, so the promoter's page (now at /promoter/<slug>). A failed load stays here with "try again", so the pass link isn't lost.
   if (err === 'not_found' && fallback) return fallback
   if (err === 'not_found') return <Empty title="This link isn’t valid">Check the link you were sent, or ask the person who sent it for a new one.</Empty>
@@ -128,7 +163,8 @@ export default function PassLink({ fallback = null }) {
   const bundle = info.kind === 'bundle'
   const open = info.state === 'open' || mine?.state === 'pay'
   const from = info.own ? 'your link' : info.from_short ? 'from ' + info.from_short : null
-  const next = '/p/' + encodeURIComponent(key)
+  // back here after sign-in: the address they opened (highenergy.app/<name> or /p/<name or token>)
+  const next = loc.pathname && loc.pathname !== '/' ? loc.pathname : '/p/' + encodeURIComponent(key)
   const fname = name.trim()
 
   const start = async () => {
@@ -170,13 +206,14 @@ export default function PassLink({ fallback = null }) {
   return (
     <div className="mx-auto max-w-sm pb-6" data-testid="pass-page" data-state={info.state} data-kind={info.kind}>
       <Hero ev={ev} from={from} />
-      <h1 className="mt-3 font-display text-[24px] font-semibold uppercase leading-tight">{bundle ? (info.from_short ? info.from_short + ' sent you ' + (info.left || pass.qty) + ' passes' : 'Your passes') : ev.title}</h1>
+      <div className="mt-3"><SiteMark /></div>
+      <h1 className="mt-2 font-display text-[24px] font-semibold uppercase leading-tight">{bundle ? (info.from_short ? info.from_short + ' sent you ' + (info.left || pass.qty) + ' passes' : 'Your passes') : ev.title}</h1>
       {bundle && <p className="text-[13px] text-white/60">{ev.title}</p>}
       <p className="mt-1 text-[15px] text-white/85">{ev.venue}</p>
       {ev.venue_address && <p className="flex items-center gap-1 text-[12.5px] text-white/50"><MapPinIcon width="13" height="13" />{ev.venue_address}</p>}
       <p className="mt-1 font-display text-[14px] font-semibold uppercase text-brand">{evWhen(ev)}</p>
 
-      <div className="mt-4 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10" data-testid="pass-card-info">
+      <div className={'mt-4 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10' + (open ? '' : ' opacity-45')} data-testid="pass-card-info">
         {bundle ? (
           <div className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-lg bg-white text-black"><GiftIcon width="24" height="24" /></span>
             <span className="min-w-0 flex-1"><span className="block font-semibold">{info.left || pass.qty} × {pass.tier_name || 'Ticket'}</span><span className="block text-[12px] text-white/50">{headline(pass)} each. You send each one to one guest.</span></span></div>
@@ -192,10 +229,11 @@ export default function PassLink({ fallback = null }) {
       <div className="mt-5 space-y-3">
         {wait && <p className="text-center text-[14px] text-white/60" role="status" data-testid="pass-wait">Confirming your payment…</p>}
         {!open && !wait && (
-          <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 text-center" data-testid="pass-closed"><p className="font-display text-[18px] font-semibold">{info.own ? 'You own this link' : 'Not available'}</p><p className="mt-1 text-[13.5px] text-white/55">{LINK_STATE_TEXT[info.state] || 'This pass is not available.'}</p>
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 text-center" data-testid="pass-closed">{(() => { const I = STATE_ICON[info.state] || CloseIcon; return <span className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white/80"><I width="22" height="22" /></span> })()}<p className="font-display text-[18px] font-semibold">{info.own ? 'You own this link' : STATE_TITLE[info.state] || 'Not available'}</p><p className="mt-1 text-[13.5px] text-white/55">{LINK_STATE_TEXT[info.state] || 'This pass is not available.'}</p>
             {info.own && <Link to="/me/passes" className="mt-3 inline-block text-brand">Go to My passes</Link>}</div>
         )}
-        {open && !wait && !user && <ClaimSignIn next={next} title={bundle ? 'Sign in to take your passes' : 'Sign in to claim'} sub={paid ? 'Then pay in one tap' : bundle ? 'You send each pass to one guest' : 'Then this pass is yours'} />}
+        {open && !wait && !user && !moreWays && !bundle && <GuestEmailStep passKey={key} next={next} paid={paid} cta={paid ? 'Continue to pay ' + dollars(pass.due_cents) : 'Claim'} onMore={() => setMoreWays(true)} />}
+        {open && !wait && !user && (moreWays || bundle) && <ClaimSignIn next={next} title={bundle ? 'Sign in to take your passes' : 'Sign in to claim'} sub={paid ? 'Then pay in one tap' : bundle ? 'You send each pass to one guest' : 'Then this pass is yours'} />}
         {open && !wait && user && (
           <>
             <div className="flex items-center gap-3 rounded-2xl bg-white/[0.04] px-3 py-2.5 ring-1 ring-white/10">

@@ -7,7 +7,7 @@ import { formatDay, formatTimeRange } from './eventTime.js'
 import { cleanTiers, priceOf } from './tiers.js'
 import { isPlaceholderName } from './lineup.js'
 
-export const DEFAULT_SITE_ORIGIN = 'https://highenergygrok.vercel.app'
+export const DEFAULT_SITE_ORIGIN = 'https://highenergy.app'
 export const IG_CAPTION_MAX = 2200
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
 const isLegacyDefaultTier = (t) => /^general admission$/i.test(t.name) && (t.price === 0 || t.price === null)

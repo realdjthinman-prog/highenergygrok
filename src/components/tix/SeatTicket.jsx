@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import SiteMark from '../SiteMark'
 import { useNavigate } from 'react-router-dom'
 import LiveQr, { useOnline } from './LiveQr'
 import QrCode from '../QrCode'
@@ -124,6 +125,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
           </div>
         </div>
       )}
+      <div className="mb-2 flex justify-center"><SiteMark /></div>
       {!online && <div className="mb-3 flex justify-center"><span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3.5 py-1.5 text-[14px] font-semibold text-white/75 ring-1 ring-white/10" role="status" data-testid="offline-pill"><WifiOffIcon width="16" height="16" />Offline</span></div>}
       <div className="overflow-hidden rounded-[22px] border border-white/10" style={{ background: 'linear-gradient(180deg, rgb(28 24 14), rgb(14 13 10) 60%)' }}>
         {standalone ? (

@@ -5,9 +5,10 @@ import { accountPrefill } from '../../lib/rsvp'
 import { requireContact } from '../../lib/phoneAuth'
 import { getQuote, getPassSettings, getEventPasses, passCreate, ticketErrorText } from '../../lib/ticketApi'
 import { Chip, GoldButton, RoundBtn, Empty, evWhen } from '../../components/tix/TixUi'
-import { BackIcon, LinkIcon, GiftIcon, UsersIcon, ShareIcon, CheckIcon, ClipboardIcon, ListIcon } from '../../components/Icons'
+import { BackIcon, LinkIcon, GiftIcon, UsersIcon, ShareIcon, CheckIcon, ClipboardIcon, ListIcon, TicketIcon } from '../../components/Icons'
 import { shareLink } from '../../lib/share'
 import { showToast } from '../../lib/toast'
+import { slugProblem } from '../../lib/passSlug'
 import { KINDS, SNAPS, dollars, dueFor, dueFromText, pctOff, snapOf, slugify, slugOk, giveaway, capMessage, passShare } from '../../lib/passes'
 
 // /me/events/<id>/passes/new: make a pass link (a price for anyone who opens it), a batch for one person to hand out, or one link per person.
@@ -92,7 +93,8 @@ export default function PassNew() {
   const cap = capMessage(committed, give, capCents)
   const paidOff = due > 0 && settings && settings.paid_ok === false
   const needLabel = kind === 'link' ? label.trim().length < 2 : false
-  const slugBad = kind === 'link' && slug !== '' && !slugOk(slug)
+  const slugMsg = kind === 'link' && slug !== '' ? (slugOk(slug) ? slugProblem(slug) : 'Use 2 to 30 letters, numbers or dashes.') : ''
+  const slugBad = !!slugMsg
 
   if (err === 'forbidden') return <Empty title="Not your event">Only the event’s owner or an admin can make passes.</Empty>
   if (err) return <Empty title="Could not open this">Check your connection and try again.</Empty>
@@ -100,7 +102,8 @@ export default function PassNew() {
   if (!settings.can_create) return <Empty title="Passes are not turned on yet">Promoter passes are not open for your account yet.</Empty>
   const ev = q.event || {}
   if (made) return <Ready made={made} ev={ev} nav={nav} />
-  if (!(q.tiers || []).length) return <Empty title="Add a ticket first">Passes sit on one of this event’s ticket types. Add a ticket price to the event, then come back.</Empty>
+  // no ticket types (an RSVP-only event): a link can still hand out spots, at no cost; charging needs a ticket price on the event first
+  const noTier = !(q.tiers || []).length
 
   const expiresAt = () => { const h = ends === 'night' ? 0 : Number(ends); if (!h) return null; const t = new Date(Date.now() + h * 3600e3); return ev.ends_at && new Date(ev.ends_at) < t ? null : t.toISOString() }
   const create = async () => {
@@ -113,7 +116,7 @@ export default function PassNew() {
     } catch (e) { setError(e.code === 'over_cap' ? 'This is over the giveaway limit for the event. Lower the discount or the number of passes.' : ticketErrorText(e)) }
     setBusy(false)
   }
-  const canGo = due != null && qty >= 1 && cap.ok && !needLabel && !slugBad && !paidOff && !!tierId
+  const canGo = due != null && qty >= 1 && cap.ok && !needLabel && !slugBad && !paidOff && (!!tierId || (noTier && due === 0))
   const KindIcon = { link: LinkIcon, bundle: GiftIcon, person: UsersIcon }
 
   return (
@@ -135,16 +138,21 @@ export default function PassNew() {
           <input value={label} onChange={(e) => setLabel(e.target.value.slice(0, 40))} placeholder={kind === 'link' ? 'Benga' : kind === 'bundle' ? 'DJ Benga' : 'Guest list'} aria-label="Label" data-testid="pass-label" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>
         {kind === 'link' && (
           <label className="block"><span className="mb-1 block text-[12.5px] text-white/55">Link name (optional)</span>
-            <span className="flex items-center rounded-xl bg-white/[0.07] ring-1 ring-white/10 focus-within:ring-brand/60"><span className="pl-3.5 text-[15px] text-white/45">highenergy.app/p/</span>
+            <span className="flex items-center rounded-xl bg-white/[0.07] ring-1 ring-white/10 focus-within:ring-brand/60"><span className="pl-3.5 text-[15px] text-white/45">highenergy.app/</span>
               <input value={slug} onChange={(e) => { setSlugTouched(true); setSlug(slugify(e.target.value)) }} placeholder="benga" aria-label="Link name" data-testid="pass-slug" className="h-12 min-w-0 flex-1 bg-transparent px-1 text-[16px] outline-none" /></span>
-            {slugBad && <span className="mt-1 block text-[12px] text-red-300">Use 2 to 30 letters, numbers or dashes.</span>}</label>
+            {slugBad && <span className="mt-1 block text-[12px] text-red-300" data-testid="pass-slug-error">{slugMsg}</span>}</label>
         )}
+        {noTier ? (
+          <p className="flex items-start gap-2 rounded-xl bg-black/25 p-2.5 text-[12.5px] text-white/60 ring-1 ring-white/10" data-testid="pass-no-tier"><TicketIcon width="16" height="16" className="mt-0.5 shrink-0 text-brand" />No ticket price on this event, so each claim is a spot at no cost. To charge, add a ticket with a price in Edit first.</p>
+        ) : (
         <div><span className="mb-1.5 block text-[12.5px] text-white/55">Ticket</span>
           <div className="space-y-1.5" role="radiogroup" aria-label="Ticket">
             {q.tiers.map((t) => <button key={t.id} type="button" role="radio" aria-checked={tierId === t.id} onClick={() => setTierId(t.id)} className={'flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left ring-1 ' + (tierId === t.id ? 'bg-brand/10 ring-brand/60' : 'bg-white/[0.04] ring-white/10')}><span className="text-[15px] font-semibold">{t.name}</span><span className="text-[14px] text-white/60">{dollars(t.price_cents)}</span></button>)}
           </div></div>
+        )}
       </div>
 
+      {!noTier && (
       <div className={'mt-3 ' + card} data-testid="pass-price-box">
         <p className="text-[12.5px] text-white/55">{kind === 'link' ? 'What each person pays' : 'What each guest pays'}</p>
         <p className="mt-1 font-display text-[44px] font-bold leading-none text-brand" data-testid="pass-due">{due == null ? '—' : due === 0 ? 'Free' : dollars(due)}</p>
@@ -156,6 +164,7 @@ export default function PassNew() {
           <input inputMode="decimal" value={custom} onFocus={() => setSnap('custom')} onChange={(e) => { setSnap('custom'); setCustom(e.target.value.slice(0, 7)) }} placeholder={'e.g. ' + (face ? ((face * 0.6) / 100).toFixed(2) : '12.00')} aria-label="Custom price" data-testid="pass-custom" className={'h-10 w-28 rounded-lg bg-white/[0.07] px-3 text-[15px] outline-none ring-1 ' + (snap === 'custom' && due == null ? 'ring-red-400/60' : 'ring-white/10 focus:ring-brand/60')} /></label>
         <p className="mt-2 flex items-center gap-1.5 text-[12px] text-white/45"><LinkIcon width="12" height="12" />The price is locked once you create it. Every forward costs the same.</p>
       </div>
+      )}
 
       <div className={'mt-3 space-y-3 ' + card}>
         <label className="flex items-center justify-between gap-3"><span className="text-[14px] font-semibold">{kind === 'link' ? 'How many people can claim' : kind === 'bundle' ? 'How many passes' : 'How many links'}</span>
@@ -166,16 +175,19 @@ export default function PassNew() {
           <button type="button" role="switch" aria-checked={hold} onClick={() => setHold((h) => !h)} data-testid="pass-hold" className={'relative mt-1 h-7 w-12 shrink-0 rounded-full transition ' + (hold ? 'bg-brand' : 'bg-white/20')}><span className={'absolute top-0.5 h-6 w-6 rounded-full bg-white transition-all ' + (hold ? 'left-[22px]' : 'left-0.5')} /></button></label>
       </div>
 
-      <div className={'mt-3 rounded-2xl p-3.5 ring-1 ' + (cap.ok ? 'bg-white/[0.04] ring-white/10' : 'bg-red-500/10 ring-red-400/40')} data-testid="pass-cap" data-ok={cap.ok}>
-        <div className="flex items-center justify-between text-[13px]"><span className="font-semibold">Giveaway limit</span><span className="text-white/60">{dollars(committed + give)} of {dollars(capCents)}</span></div>
-        <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10"><div className={'h-full rounded-full ' + (cap.ok ? 'bg-brand' : 'bg-red-400')} style={{ width: Math.min(100, Math.round(((committed + give) * 100) / Math.max(1, capCents))) + '%' }} /></div>
-        <p className={'mt-2 text-[12.5px] ' + (cap.ok ? 'text-white/55' : 'text-red-200')}>{cap.ok ? (give > 0 ? 'This gives away ' + dollars(give) + '. ' : 'No discount given. ') + cap.text + '.' : cap.text + '.'}</p>
-      </div>
+      {/* no ticket price: nothing is discounted, so there is no giveaway to count */}
+      {!noTier && (
+        <div className={'mt-3 rounded-2xl p-3.5 ring-1 ' + (cap.ok ? 'bg-white/[0.04] ring-white/10' : 'bg-red-500/10 ring-red-400/40')} data-testid="pass-cap" data-ok={cap.ok}>
+          <div className="flex items-center justify-between text-[13px]"><span className="font-semibold">Giveaway limit</span><span className="text-white/60">{dollars(committed + give)} of {dollars(capCents)}</span></div>
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10"><div className={'h-full rounded-full ' + (cap.ok ? 'bg-brand' : 'bg-red-400')} style={{ width: Math.min(100, Math.round(((committed + give) * 100) / Math.max(1, capCents))) + '%' }} /></div>
+          <p className={'mt-2 text-[12.5px] ' + (cap.ok ? 'text-white/55' : 'text-red-200')}>{cap.ok ? (give > 0 ? 'This gives away ' + dollars(give) + '. ' : 'No discount given. ') + cap.text + '.' : cap.text + '.'}</p>
+        </div>
+      )}
 
       {paidOff && <p className="mt-3 rounded-2xl bg-amber-400/10 p-3 text-[13px] text-amber-200 ring-1 ring-amber-400/30" role="alert" data-testid="pass-paid-off">{settings.paid_message || 'Paid passes are not open yet.'} Pick Free to continue.</p>}
       {error && <p className="mt-3 text-center text-sm text-red-300" role="alert" data-testid="pass-create-error">{error}</p>}
       <GoldButton icon={LinkIcon} busy={busy} disabled={!canGo} onClick={create} className="mt-4" data-testid="pass-create">{kind === 'link' ? 'Create link' : kind === 'bundle' ? 'Create ' + qty + ' passes' : 'Create ' + qty + ' links'}</GoldButton>
-      <p className="mt-2 text-center text-[11.5px] text-white/40">You are never charged. Each guest pays the price above, online, when they claim.</p>
+      <p className="mt-2 text-center text-[11.5px] text-white/40">{noTier ? 'You are never charged. Guests claim a spot and it shows in their tickets.' : 'You are never charged. Each guest pays the price above, online, when they claim.'}</p>
     </div>
   )
 }

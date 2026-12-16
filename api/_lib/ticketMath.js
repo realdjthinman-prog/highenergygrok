@@ -40,7 +40,8 @@ export function splitRefund(seats, amount = null) {
 export function transferBlock(seat, { viewerIsHolder = true } = {}) {
   if (!seat) return 'not_found'
   if (!viewerIsHolder) return 'forbidden'
-  if (seat.kind !== 'event' || ['comp', 'refunded', 'void', 'expired'].includes(seat.status)) return 'not_transferable'
+  // a free pass is a comp seat and can be sent on once; any other comp can't
+  if (seat.kind !== 'event' || ['refunded', 'void', 'expired'].includes(seat.status) || (seat.status === 'comp' && !seat.pass)) return 'not_transferable'
   if (seat.status === 'reserved' || seat.status === 'pending') return 'unpaid'
   if ((seat.hops || 0) >= 1) return 'already_sent'
   if (seat.entry && seat.entry.state !== 'never') return 'already_entered'

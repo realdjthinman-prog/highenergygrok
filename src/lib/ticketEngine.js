@@ -168,10 +168,13 @@ export function seatView(seat, now = Date.now()) {
   // Event postponed / cancelled: a strip INSIDE the ticket (tix-26) and a foot line. Postponed tickets stay valid for the new date.
   const strip = banner === 'postponed' ? { tone: 'amber', icon: 'calendar', text: 'Event postponed · new date soon' } : banner === 'cancelled' ? { tone: 'red', icon: 'calendar', text: 'Event cancelled' } : null
   const base = { key: 'void', payAtDoor: false, shareMode: 'off', tone: 'grey', qr: 'none', chip: null, note: '', canSend: false, sendBlock: '', canPay: false, payCents: 0, offCents: off, canRevoke: false, inside, ended, banner, strip, foot: banner === 'postponed' ? 'Your ticket stays valid for the new date' : '' }
-  const paidChip = s.status === 'comp' ? { text: 'Comp', tone: 'gold' }
+  // a free pass is a comp seat; the ticket already carries the pass chip ("Free pass"), so this one just says it is good
+  const paidChip = s.status === 'comp' && s.pass ? { text: 'Valid', tone: 'green' }
+    : s.status === 'comp' ? { text: 'Comp', tone: 'gold' }
     : s.status === 'free' ? { text: 'Free', tone: 'green' }
     : { text: `Paid ${usd(s.paid_cents ?? s.due_cents)}`, tone: 'green' }
-  if (s.list_state === 'sent_out' || tr.state === 'sent') return { ...base, key: 'transferred_out', chip: { text: `Sent to ${tr.counterpart_short || 'a friend'}`, tone: 'grey' } }
+  // a pass ticket sent on shows a plain "Forwarded" (it can go on once); other tickets say who got it
+  if (s.list_state === 'sent_out' || tr.state === 'sent') return { ...base, key: 'transferred_out', chip: { text: s.pass ? 'Forwarded' : `Sent to ${tr.counterpart_short || 'a friend'}`, tone: 'grey' } }
   // tix-25: a red strip over the crossed-out QR ("Refunded $15 · Dec 10 · void") and the foot line "This QR no longer admits"
   if (s.status === 'refunded') {
     const cents = s.refunded_cents ?? s.paid_cents
@@ -201,7 +204,8 @@ export function seatView(seat, now = Date.now()) {
   }
   if (!['paid', 'free', 'comp'].includes(s.status)) return base
   const received = tr.state === 'received' || Number(s.hops) >= 1
-  const sendBlock = ended ? 'ended' : s.status === 'comp' ? 'comp' : inside ? 'used' : received ? 'received' : ''
+  // a pass ticket is a comp seat but can go on once: only the server's answer (act.send) opens Send; a received one says it can't go on again
+  const sendBlock = ended ? 'ended' : s.status === 'comp' && !s.pass ? 'comp' : inside ? 'used' : received ? 'received' : s.pass && act.send === undefined ? 'forward' : ''
   const canSend = act.send !== undefined ? !!act.send : !sendBlock
   // paid and free seats keep the ticket transfer ("Send")
   const shareMode = canSend ? 'send' : 'off'
@@ -224,7 +228,7 @@ function hoursLeft(iso, now) {
   return h >= 1 ? `${h} h` : `${Math.max(1, Math.ceil(ms / 60e3))} min`
 }
 // Why Send is off, in the guest's words.
-export const SEND_BLOCK_TEXT = { unpaid: 'Pay first to send', received: 'Can’t be sent again', used: 'Used for entry', ended: 'Event ended', comp: 'Comp tickets can’t be sent' }
+export const SEND_BLOCK_TEXT = { forward: 'Pass tickets can be sent on once', unpaid: 'Pay first to send', received: 'Can’t be sent again', used: 'Used for entry', ended: 'Event ended', comp: 'Comp tickets can’t be sent' }
 
 // ───────────── a door scan result -> what the host sees (API_CONTRACT §7) ─────────────
 // The server sends tone / title / subtitle / deal / actions; this fills any gap from the contract's table (so an older or partial answer
