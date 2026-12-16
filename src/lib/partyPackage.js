@@ -6,6 +6,24 @@ export const PACKAGE_SEATS_MAX = 10
 export const PROCESS_DAYS = 2            // business days: the cutoff before the night and the time to make the flyer
 export const PACKAGE_TYPES = { birthday: { label: 'Birthday Package', short: 'Birthday', slug: 'birthday' } }
 const SLUG = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/
+// the guest's note on a booking: optional, plain text, 120 characters at most (the API and the database enforce the same limit).
+// The host sets the question per package ("Any special requests?" unless they change it) and can switch the note off.
+export const NOTE_MAX = 120
+export const NOTE_LABEL_MAX = 60
+export const NOTE_LABEL_DEFAULT = 'Any special requests?'
+// plain text: control characters and line breaks become spaces, runs of spaces collapse, trimmed, cut at max characters (code points)
+export function cleanNote(v, max = NOTE_MAX) {
+  if (typeof v !== 'string') return ''
+  const s = v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return Array.from(s).slice(0, max).join('').trim()
+}
+// the count the counter shows (code points, the same unit as the database's char_length)
+export const noteLength = (v) => Array.from(String(v ?? '')).length
+// the note settings of a package block: { on, label }. A package saved before this existed has the note on with the default question.
+export function noteOf(p) {
+  const n = p && typeof p === 'object' && p.note && typeof p.note === 'object' ? p.note : {}
+  return { on: n.on !== false, label: cleanNote(typeof n.label === 'string' ? n.label : '', NOTE_LABEL_MAX) || NOTE_LABEL_DEFAULT }
+}
 
 const isoDay = (v) => {                                   // 'YYYY-MM-DD' of a date / ISO string (the event's own calendar day, UTC like the database)
   const s = typeof v === 'string' ? v : v instanceof Date ? v.toISOString() : ''
@@ -64,7 +82,7 @@ export function packageOf(tier) {
   const type = Object.hasOwn(PACKAGE_TYPES, p.type) ? p.type : 'birthday'
   const n = p.needs && typeof p.needs === 'object' ? p.needs : {}
   return { type, slug: cleanSlug(p.slug) || PACKAGE_TYPES[type].slug, seats,
-    needs: { honoree: n.honoree !== false, birthday: n.birthday === true, photo: n.photo !== false, names: n.names === true } }
+    needs: { honoree: n.honoree !== false, birthday: n.birthday === true, photo: n.photo !== false, names: n.names === true }, note: noteOf(p) }
 }
 export const isPackageTier = (tier) => !!packageOf(tier)
 export function cleanSlug(v) {
@@ -75,12 +93,12 @@ export const packageTiers = (tiers) => (Array.isArray(tiers) ? tiers.filter(isPa
 export const tierBySlug = (tiers, slug) => packageTiers(tiers).find((t) => packageOf(t).slug === String(slug || '').toLowerCase()) || null
 
 // what the editor writes for a package tier. quantity = packages per night x seats (the database counts seats). perNight '' = no limit.
-export function packageTierFrom({ id, name, price, notes, seats, perNight, needs, slug, type = 'birthday' }) {
+export function packageTierFrom({ id, name, price, notes, seats, perNight, needs, note, slug, type = 'birthday' }) {
   const s = Math.min(PACKAGE_SEATS_MAX, Math.max(1, Math.floor(Number(seats) || 4)))
   const nn = Math.floor(Number(perNight))
   const t = { id, name: String(name || PACKAGE_TYPES[type]?.label || 'Package').trim(), price, ...(notes ? { notes } : {}), max_per_person: 1,
     package: { type, slug: cleanSlug(slug) || PACKAGE_TYPES[type].slug, seats: s,
-      needs: { honoree: needs?.honoree !== false, birthday: needs?.birthday === true, photo: needs?.photo !== false, names: needs?.names === true } } }
+      needs: { honoree: needs?.honoree !== false, birthday: needs?.birthday === true, photo: needs?.photo !== false, names: needs?.names === true }, note: noteOf({ note }) } }
   if (Number.isFinite(nn) && nn > 0) t.quantity = nn * s
   return t
 }

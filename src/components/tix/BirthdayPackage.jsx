@@ -4,7 +4,7 @@ import { GoldButton } from './TixUi'
 import { useAuth } from '../../lib/auth'
 import { partyBook, partyPhoto, ticketErrorText } from '../../lib/ticketApi'
 import { preparePhoto, uploadPhoto, browserPut } from '../../lib/partyUpload'
-import { packageCutoff, bookingsClosed, dayLabel, dueBy, detroitDay, PACKAGE_TYPES } from '../../lib/partyPackage'
+import { packageCutoff, bookingsClosed, dayLabel, dueBy, detroitDay, PACKAGE_TYPES, NOTE_MAX, cleanNote, noteLength, noteOf } from '../../lib/partyPackage'
 import { accountBookingName, accountPrefill } from '../../lib/rsvp'
 import { requireContact } from '../../lib/phoneAuth'
 import { usd } from '../../lib/ticketEngine'
@@ -21,6 +21,7 @@ export default function BirthdayPackage({ ev, tier, onBack }) {
   const { user } = useAuth()
   const pkg = tier.package
   const label = PACKAGE_TYPES[pkg.type]?.label || 'Package'
+  const noteCfg = noteOf(pkg)                                  // { on, label }: the host's question, or no note at all
   const [honoree, setHonoree] = useState('')
   const [birthday, setBirthday] = useState('')
   const [names, setNames] = useState(() => Array(Math.max(0, pkg.seats - 1)).fill(''))
@@ -55,7 +56,7 @@ export default function BirthdayPackage({ ev, tier, onBack }) {
       const who = accountPrefill(user)
       const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: total / 100, count: pkg.seats, kind: 'ticket' })
       const out = await partyBook({ eventId: ev.id, tierId: tier.id, key: sent.current.key, name: accountBookingName(user) || undefined, email: who.email || undefined,
-        honoree_name: honoree.trim(), honoree_birthday: birthday || undefined, names: names.map((n) => n.trim()), note: note.trim(), consent: true, photo, attr })
+        honoree_name: honoree.trim(), honoree_birthday: birthday || undefined, names: names.map((n) => n.trim()), note: noteCfg.on ? cleanNote(note) : '', consent: true, photo, attr })
       if (out.checkout_url) { window.location.assign(out.checkout_url); return }
       window.location.assign(out.package_path)
     } catch (e) { setError(e?.message && !e.code ? e.message : ticketErrorText(e)); if (e?.code === 'tier_sold_out') setError('That package just sold out') }
@@ -92,8 +93,15 @@ export default function BirthdayPackage({ ev, tier, onBack }) {
               <div><span className="mb-1 block text-[12.5px] text-white/55">Your party (optional). Names go on each invite</span>
                 <div className="grid grid-cols-3 gap-2">{names.map((n, i) => <input key={i} value={n} onChange={(e) => setNames((a) => a.map((x, j) => (j === i ? e.target.value.slice(0, 40) : x)))} placeholder={'Guest ' + (i + 2)} aria-label={'Guest ' + (i + 2) + ' name'} className="h-11 min-w-0 rounded-xl bg-white/[0.07] px-3 text-[15px] text-white outline-none ring-1 ring-white/10 placeholder:text-white/35 focus:ring-brand/60" />)}</div></div>
             )}
-            <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 1000))} rows={2} placeholder="Special accommodations (bottle choice, seating, a surprise)" aria-label="Special accommodations" data-testid="package-note"
-              className="w-full resize-none rounded-xl bg-white/[0.07] p-3.5 text-[15px] leading-relaxed text-white outline-none ring-1 ring-white/10 placeholder:text-white/35 focus:ring-brand/60" />
+            {noteCfg.on && (
+              <label className="block" data-testid="package-note-field">
+                <span className="mb-1 flex items-baseline justify-between gap-2 text-[12.5px] text-white/55"><span data-testid="package-note-label">{noteCfg.label} <span className="text-white/35">(optional)</span></span>
+                  <span aria-live="polite" className={'tabular-nums ' + (noteLength(note) >= NOTE_MAX ? 'text-amber-300' : noteLength(note) >= NOTE_MAX - 20 ? 'text-white/70' : 'text-white/35')} data-testid="package-note-count">{noteLength(note)}/{NOTE_MAX}</span></span>
+                <textarea value={note} onChange={(e) => setNote(Array.from(e.target.value.replace(/[\r\n]+/g, ' ')).slice(0, NOTE_MAX).join(''))} rows={3}
+                  placeholder="Cake at midnight, bottle choice, a surprise" aria-label={noteCfg.label} data-testid="package-note"
+                  className="w-full resize-none rounded-xl bg-white/[0.07] p-3.5 text-[15px] leading-relaxed text-white outline-none ring-1 ring-white/10 placeholder:text-white/35 focus:ring-brand/60" />
+              </label>
+            )}
           </div>
           <p className="mt-2.5 flex items-start gap-2 rounded-2xl bg-brand/[0.07] px-3 py-2.5 text-[13px] leading-snug text-brand ring-1 ring-brand/30" data-testid="package-cutoff"><ClockIcon width="16" height="16" className="mt-0.5 shrink-0" />
             <span>We need 2 business days (Mon to Fri) to make the flyer. Bookings close <b>{dayLabel(cutoff)}</b> at 11:59 PM Detroit time.{eta && <> Booked today, your flyer is ready by <b>{dayLabel(eta)}</b>.</>}</span></p>

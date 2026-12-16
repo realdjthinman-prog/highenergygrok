@@ -18,7 +18,7 @@ import { randomBytes } from 'node:crypto'
 import { r2Config, makeR2 } from './r2.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
 import { attrMeta } from './metaCapi.js'
-import { firstName, possessive } from '../../src/lib/partyPackage.js'
+import { firstName, possessive, cleanNote, noteLength, NOTE_MAX } from '../../src/lib/partyPackage.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -115,8 +115,12 @@ export function makePartyActions(h, tix) {
       if (off) throw new ApiError(503, 'payments_off', off)           // 503 before anything is booked
       needStripe(ctx)
       const ph = b.photo && typeof b.photo === 'object' ? b.photo : null
+      // the guest's note: plain text, trimmed, 120 characters at most (the form counts down; the database holds the same limit once
+      // deploy/package-note is applied, and drops the note when the host switched it off on that package)
+      const note = cleanNote(typeof b.note === 'string' ? b.note.slice(0, 4000) : '', 4000)
+      if (noteLength(note) > NOTE_MAX) throw new ApiError(400, 'validation', 'Keep the note to ' + NOTE_MAX + ' characters')
       const party = {
-        honoree_name: text(b.honoree_name, 80), honoree_birthday: text(b.honoree_birthday, 10), note: text(b.note, 1000), consent: b.consent === true,
+        honoree_name: text(b.honoree_name, 80), honoree_birthday: text(b.honoree_birthday, 10), note, consent: b.consent === true,
         names: Array.isArray(b.names) ? b.names.slice(0, 9).map((x) => text(String(x ?? ''), 40)) : [],
         ...(ph ? { photo: { key: text(ph.key, 200), thumb_key: text(ph.thumb_key, 200) || null, name: text(ph.name, 120), mime: text(ph.mime, 60), bytes: Number(ph.bytes) || null, w: Number(ph.w) || null, h: Number(ph.h) || null } } : {}),
       }
