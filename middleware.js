@@ -30,6 +30,8 @@ import { entityPageHtml, genrePageHtml, weekendPageHtml, browseLinks } from './s
 export const config = { matcher: ['/((?!api/|assets/|_vercel|.*\\..*).*)'], runtime: 'nodejs' }
 
 const CANONICAL_HOST = new URL(SITE_ORIGIN).hostname
+export const isDoorPath = (p) => /^\/d(\/|$)/.test(String(p || ''))
+export const DOOR_HEADERS = { 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer', 'cache-control': 'private, no-store' }
 
 // A merged duplicate's old link -> the event it was merged into (public.resolve_event_id; same id when not merged).
 // Fails open: any error or a non-uuid id means "no redirect".
@@ -402,6 +404,8 @@ export default async function middleware(request) {
   const path = url.pathname
   // www -> the bare domain, for everyone (vercel.json does the same; this covers any path it misses)
   if (url.hostname === 'www.' + CANONICAL_HOST) return redirect(`${SITE_ORIGIN}${path}${url.search}`, 308)
+  // a door link (/d/<token>, api/_lib/doorLinks.js): the app for everyone (crawlers too: no preview card), never indexed, cached or sent on as a referrer
+  if (isDoorPath(path)) return next({ headers: DOOR_HEADERS })
   // a Birthday Package invite (/claim/<token>) shared into a chat: crawlers get a card with the honoree's first name and the approved flyer. Anyone else, an
   // unknown / used / revoked link, or a crawler told to open the app gets the app as before.
   const inv = path.match(/^\/claim\/([A-Za-z0-9_-]{16,80})\/?$/)

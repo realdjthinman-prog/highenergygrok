@@ -5,6 +5,7 @@ import { getGuests, checkIn, getOrders, refundTicket } from '../lib/rsvpApi'
 import { filterGuests, tokenFromScan, perkText, tierChip, payState, money } from '../lib/rsvp'
 import { useAuth } from '../lib/auth'
 import { Link } from 'react-router-dom'
+import { DoorStaffButton } from './tix/DoorStaffSheet'
 import { engineOn } from '../lib/ticketApi'
 import { parseTicketQr } from '../lib/ticketEngine'
 import { ScanIcon, UsersIcon, CheckIcon, CloseIcon, SearchIcon, ChevronRightIcon, CardIcon, TicketIcon, RefundIcon } from './Icons'
@@ -127,6 +128,7 @@ export default function RsvpGuests({ ev }) {
           <ScanIcon width="26" height="26" /> Door
         </Link>
       )}
+      {engineOn() && <DoorStaffButton ctx={{ eventId: ev.id }} title={ev.title || ''} />}
       {scanning
         ? <RsvpScanner onCode={onScan} onClose={() => setScanning(false)} />
         : canScan()

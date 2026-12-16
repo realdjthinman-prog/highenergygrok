@@ -31,7 +31,8 @@ import { prefetchQuote } from '../lib/ticketApi'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
 import SignInSheet from './SignInSheet'
-import { ShareIcon, CalendarIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardIcon } from './Icons'
+import { ShareIcon, CalendarIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardIcon, ScanIcon } from './Icons'
+import { doorDay } from '../lib/doorDay'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { trackAction } from '../lib/trackAction'
 import { metaPixel } from '../lib/metaPixel'
@@ -417,6 +418,12 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
         <Link to="/calendar" aria-label="Calendar" data-testid="rail-calendar" className={`order-1 sm:order-none ${pill} ${solid}`}>
           <CalendarIcon width="24" height="24" />
         </Link>
+        {/* the host's own event, around event day: the door */}
+        {actEv?.id && engineOn() && doorDay(actEv, now) && canManageEvent(actEv, { userId: uid, isAdmin, owned }) && (
+          <Link to={'/door/' + encodeURIComponent(actEv.id)} aria-label="Door" data-testid="rail-door" className={`order-1 sm:order-none ${pill} border-brand/60 bg-brand/15 text-brand`}>
+            <ScanIcon width="24" height="24" />
+          </Link>
+        )}
         {actUpcoming ? (actTicket.show && ticket()) : (
           <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`order-3 sm:order-none ${pill} ${solid} action-side`}>
             <ClapperboardIcon width="26" height="26" />

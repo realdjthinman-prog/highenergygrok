@@ -19,7 +19,8 @@ assert.match(slugProblem('official-afro'), /looks official/)
 const app = readFileSync(new URL('../App.jsx', import.meta.url), 'utf8')
 const tops = [...app.matchAll(/path="\/([a-z][a-z0-9-]*)/g)].map((m) => m[1])
 assert.ok(tops.length > 20, 'found the routes')
-for (const t of new Set(tops)) assert.ok(RESERVED_SLUGS.includes(t), 'reserved: ' + t)
+// (a one-letter route like /d/<token> can never clash: a name is 2+ characters, slugProblem says so)
+for (const t of new Set(tops)) assert.ok(RESERVED_SLUGS.includes(t) || (t.length < 2 && slugProblem(t) !== ''), 'reserved: ' + t)
 // public/ files at the root (robots.txt, sw...) are reserved by their base name
 for (const f of ['robots', 'privacy', 'terms', 'favicon', 'og-default', 'push-sw']) assert.ok(RESERVED_SLUGS.includes(f), f)
 
