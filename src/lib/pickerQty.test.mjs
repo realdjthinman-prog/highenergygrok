@@ -1,6 +1,6 @@
 // Run with: node src/lib/pickerQty.test.mjs   (also part of `npm test`)
 import assert from 'node:assert/strict'
-import { heldCounts, pickerMax, initialPickerQty } from './pickerQty.js'
+import { heldCounts, pickerMax, initialPickerQty, moreTicketsState } from './pickerQty.js'
 
 // starting quantity
 assert.deepEqual(initialPickerQty(['plain']), { plain: 1 })
@@ -64,3 +64,25 @@ assert.equal('max_per_person' in cleanTiers([{ name: 'ADM', price: 20 }])[0], fa
 assert.equal(Math.min(pickerMax({ heldTotal: 1 }), Math.max(0, perPersonCap({ dueCents: 0 }) - 1)), 1, 'free: 2 cap, 1 held -> 1 more')
 assert.equal(Math.min(pickerMax({ heldTotal: 2 }), Math.max(0, perPersonCap({ dueCents: 0 }) - 2)), 0, 'free: at the cap')
 console.log('pickerQty caps ok')
+
+// "Get more tickets" on the held-ticket view
+{
+  const free = { key: 'f', cap: 2 }, pay = { key: 'p', cap: 10 }
+  const base = { max: 8, plainLeft: 0, salesOpen: true, tierIsSoldOut: () => false }
+  assert.deepEqual(moreTicketsState({ ...base, tiers: [free], held: { total: 1, byTier: { f: 1 } } }), { can: true, reason: '' }, 'one free of 2 held: room')
+  assert.deepEqual(moreTicketsState({ ...base, tiers: [free], held: { total: 2, byTier: { f: 2 } } }), { can: false, reason: 'limit' }, 'free tier at its cap')
+  assert.equal(moreTicketsState({ ...base, tiers: [free, pay], held: { total: 2, byTier: { f: 2 } } }).can, true, 'a paid tier still has room')
+  assert.equal(moreTicketsState({ ...base, tiers: [pay], max: 0, held: { total: 10, byTier: { p: 10 } } }).reason, 'limit', 'account limit')
+  assert.equal(moreTicketsState({ ...base, tiers: [pay], tierIsSoldOut: () => true, held: { total: 0, byTier: {} } }).reason, 'soldout')
+  assert.deepEqual(moreTicketsState({ ...base, salesOpen: false, tiers: [pay], held: { total: 0, byTier: {} } }), { can: false, reason: 'closed' })
+  // the birthday package: reachable while not held / not sold out / not closed (1 per person)
+  const pk = [{ id: 'bp', soldOut: false, closed: false }]
+  assert.equal(moreTicketsState({ ...base, tiers: [], pkgs: pk, held: { total: 1, byTier: {} } }).can, true, 'package only (AFRO Jan 7)')
+  assert.equal(moreTicketsState({ ...base, tiers: [free], pkgs: pk, held: { total: 2, byTier: { f: 2 } } }).can, true, 'free tier full but package open')
+  assert.equal(moreTicketsState({ ...base, tiers: [], pkgs: pk, held: { total: 6, byTier: { bp: 6 } } }).can, false, 'package already booked: 1 per person')
+  assert.equal(moreTicketsState({ ...base, tiers: [], pkgs: [{ id: 'bp', soldOut: true }], held: { total: 1, byTier: {} } }).can, false)
+  assert.equal(moreTicketsState({ ...base, tiers: [], pkgs: [{ id: 'bp', closed: true }], held: { total: 1, byTier: {} } }).can, false)
+  assert.equal(moreTicketsState({ ...base, max: 0, tiers: [], pkgs: pk, held: { total: 10, byTier: {} } }).can, false, 'package needs room under the account limit')
+  assert.equal(moreTicketsState({ ...base, plain: true, plainLeft: 1, held: { total: 1, byTier: {} } }).can, true, 'plain guests')
+  assert.equal(moreTicketsState({ ...base, plain: true, plainLeft: 0, held: { total: 2, byTier: {} } }).reason, 'limit')
+}

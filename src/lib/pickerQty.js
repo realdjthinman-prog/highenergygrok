@@ -28,3 +28,18 @@ export function rawTierMap(raw) {
   ;(Array.isArray(list) ? list : []).forEach((t, i) => { if (t && typeof t === 'object') m.set(String(t.id || '').trim() || `i${i + 1}`, t) })
   return m
 }
+
+// "Get more tickets" on a holder's ticket view: can this account still add anything? Some tier (or the plain guest count) under its
+// per-person cap and the per-account limit (max = pickerMax), or a package tier (1 per person: not already held) that is not sold out or closed.
+// tiers: [{ key, cap, stock }], pkgs: [{ id, soldOut, closed }], held: { total, byTier }.
+// -> { can, reason }: reason when can is false: 'closed' (nothing on sale), 'soldout' (every tier sold out), 'limit' (at the caps), '' (nothing to say).
+export function moreTicketsState({ plain = false, tiers = [], pkgs = [], held = null, max = 0, plainLeft = 0, salesOpen = true, tierIsSoldOut = () => false } = {}) {
+  if (!salesOpen) return { can: false, reason: 'closed' }
+  const by = held?.byTier || {}
+  const room = plain ? Math.min(max, plainLeft) > 0 : tiers.some(t => !tierIsSoldOut(t) && Math.min(max, Math.max(0, t.cap - (by[t.key] || 0))) > 0)
+  const pkg = max > 0 && pkgs.some(p => !p.soldOut && !p.closed && !(by[p.id] > 0))
+  if (room || pkg) return { can: true, reason: '' }
+  if (tiers.length && tiers.every(t => tierIsSoldOut(t))) return { can: false, reason: 'soldout' }
+  if (plain || tiers.length) return { can: false, reason: 'limit' }
+  return { can: false, reason: '' }
+}

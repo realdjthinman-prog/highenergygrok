@@ -69,10 +69,25 @@ function applyJeans() {
   TIERS.push({ id: 't85eefc', name: 'ADM', notes: null, price_cents: 2000, discount_cents: 0, due_cents: 2000 })
 }
 
+// ?tixEvent=afro : AFRO Plus Dancehall (Jan 7) the way it is live: no free tier, ONE Birthday Package tier (1 per person, tier id trgwxs7), and the guest holds
+// one free RSVP seat. The held-ticket sheet must still offer "Get more tickets" (the package) and "Cancel my ticket". Pair it with a patch of the
+// event row's ticket_pricing_tiers (the package block) in the screenshot script.
+const AFRO = () => q().get('tixEvent') === 'afro'
+function applyAfro() {
+  Object.assign(EV, { title: 'AFRO Plus Dancehall', venue: 'The Office Ultra Lounge', venue_address: '20143 Livernois, Detroit, MI', event_date: '2027-01-07', start_time: '21:00', end_time: '02:00', ends_at: '2027-01-08T07:00:00Z' })
+  TIERS.length = 0
+  TIERS.push({ id: 'trgwxs7', name: 'Birthday Package', notes: 'Includes: Custom Flyer, Booth, 6 Passes', price_cents: 12000, discount_cents: 0, due_cents: 12000 })
+}
+
 export function createStub() {
   const jeans = JEANS()
+  const afro = AFRO()
   if (jeans) applyJeans()
-  const seats = jeans ? [
+  if (afro) applyAfro()
+  const seats = afro ? [
+    seat({ seat_id: 'seat-a', view_id: 'Aq2Lm9xKp0ZaBcDeFgHiJ1', seat_no: 1, seat_count: 1, seat_label: '1 of 1', status: 'free', price_cents: 0, discount_cents: 0, due_cents: 0, paid_cents: 0, owes_cents: 0, paid_via: null, paid_at: null,
+      tier: null, actions: { pay: false, send: true, revoke: false, show_qr: true, cancel: true }, receipt_no: 'HE-AF7K2Q' }),
+  ] : jeans ? [
     seat({ seat_id: 'seat-1', view_id: '7Fq2Lm9xKp0ZaBcDeFgHiJ', seat_no: 1, seat_count: 1, seat_label: '1 of 1', status: 'reserved', price_cents: 2000, discount_cents: 0, due_cents: 2000, paid_cents: 0, owes_cents: 2000,
       paid_via: null, paid_at: null, tier: { id: 't85eefc', name: 'ADM', notes: null }, pay_at_door: true, actions: { pay: false, send: false, revoke: false, show_qr: true, cancel: true }, receipt_no: 'HE-7F3K2Q' }),
   ] : [
@@ -139,7 +154,7 @@ export function createStub() {
   const admitKeys = new Map()
   const h = {
     config: () => ({ payments: true, mode: 'test' }),
-    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: !jeans, payments: true, capacity: jeans ? null : 100, spots_left: jeans ? null : 37, tiers: q().get('tixSoldOut') ? TIERS.map((t, i) => (i === TIERS.length - 1 ? { ...t, sold_out: true } : t)) : TIERS }),
+    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: !jeans, ...(afro ? { party_packages: true } : {}), payments: true, capacity: jeans ? null : 100, spots_left: jeans ? null : 37, tiers: q().get('tixSoldOut') ? TIERS.map((t, i) => (i === TIERS.length - 1 ? { ...t, sold_out: true } : t)) : TIERS }),
     book: ({ body }) => {
       const items = (body.items || []).filter(i => i.qty > 0)
       if (jeans && body.mode === 'pay') err(409, 'closed', 'Ticket sales are off for this event')   // what the engine does today when sell_tickets is off
