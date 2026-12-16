@@ -8,7 +8,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      // 'prompt': a new version waits until the user taps "Reload" so an update never wipes a half-filled flyer form.
+      // 'prompt': a new version waits; components/UpdateToast.jsx applies it quietly (launch, route change, tab switch) but
+      // never while a form is in progress (lib/updateGuard.js), so an update never wipes a half-filled flyer form.
       registerType: 'prompt',
       includeAssets: ['favicon-32.png', 'apple-touch-icon.png', 'logo-wordmark.png'],
       manifest: {
