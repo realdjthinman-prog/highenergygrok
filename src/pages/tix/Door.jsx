@@ -105,7 +105,7 @@ export default function Door() {
         <>
           <button type="button" onClick={next} aria-label="Back to the scanner" className="relative mx-auto mt-2 block h-[96px] w-[100px] shrink-0" data-testid="door-viewfinder"><Corners /></button>
           <div className="mt-1 flex flex-1 flex-col">
-            <DoorResult result={result} head={headLine} busy={busy}
+            <DoorResult result={result} card={seatId ? gl.cards?.bySeat?.get(seatId) || null : null} head={headLine} busy={busy}
               onNext={next} onGuestList={toList}
               onAdmit={(legacySeat) => run('admit', () => admit({ scanId: result.scan_id, seatId: legacySeat }))}
               onRefuse={async () => { setBusy('refuse'); try { await refuse(result.scan_id) } catch { /* recorded only */ } setBusy(''); next() }}

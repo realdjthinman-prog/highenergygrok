@@ -4,6 +4,8 @@ import { ArrowInIcon, CheckIcon, ChevronRightIcon, FilterIcon, LockIcon, SearchI
 import { getDoorGuests, manualAdmit as sendManualAdmit, collect, ticketErrorText } from '../../lib/ticketApi'
 import { getKv, setKv } from '../../lib/ticketKeys'
 import { useOnline } from './LiveQr'
+import { useGuestCards } from '../../lib/accountApi'
+import { PROFILES_MOCK } from '../../lib/profileApi'
 import { collectOutcome, guestChips, guestFilter, guestView, initials, manualAdmit, manualIdempotencyKey, manualSyncOutcome, usd } from '../../lib/ticketEngine'
 
 // The guest list under the scanner (tix-24) and its offline twin inside the "No connection" panel (tix-33).
@@ -70,12 +72,21 @@ export function useDoorGuests(ctx) {
     await patch(g.seat_id, () => null)
     load(q)
   }, [load, q]) // eslint-disable-line react-hooks/exhaustive-deps
-  return { ...data, q, setQ, queue, syncing, flush, admitOffline, dismissRefused, collectRefused, reload: () => load(q) }
+  // guest cards (user profiles phase 2): the guest's own display name and approved picture, for owners / admins once the SQL is live
+  const cards = useGuestCards(ctx.eventId ? 'event' : 'pay_link', ctx.eventId || ctx.linkId, PROFILES_MOCK ? (data.list || []).map(g => ({ seat_id: g.seat_id })) : null)
+  return { ...data, cards, q, setQ, queue, syncing, flush, admitOffline, dismissRefused, collectRefused, reload: () => load(q) }
 }
 
-const Avatar = ({ g, badge }) => (
+// the name a row shows: the guest's display name when they set one, else the ticket's name (today's text)
+const ticketName = (g) => g.holder_short || g.name
+const cardOf = (gl, g) => gl?.cards?.bySeat?.get(g.seat_id) || null
+function GuestName({ g, card, className }) {
+  const shown = card?.name || ticketName(g)
+  return <span className={className}>{shown}</span>
+}
+const Avatar = ({ g, badge, card }) => (
   <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-[14px] font-bold">
-    {initials(g.holder_short || g.name)}
+    {card?.avatar ? <img src={card.avatar} alt="" className="h-11 w-11 rounded-full object-cover" loading="lazy" /> : initials(card?.name || ticketName(g))}
     {badge && <span className="absolute -bottom-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-emerald-400 text-emerald-950 ring-2 ring-[#15130d]"><ArrowInIcon width="11" height="11" strokeWidth="3" /></span>}
   </span>
 )
@@ -139,16 +150,16 @@ export function GuestList({ gl, tz }) {
             return (
               <li key={g.seat_id} data-testid="guest-row" data-kind={v.kind}>
                 <button type="button" onClick={() => setOpen(o => (o === g.seat_id ? '' : g.seat_id))} className="flex w-full items-center gap-3 py-3 text-left" aria-expanded={open === g.seat_id}>
-                  <Avatar g={g} badge={v.inside} />
+                  <Avatar g={g} badge={v.inside} card={cardOf(gl, g)} />
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2"><span className="truncate text-[17px] font-semibold">{g.holder_short || g.name}</span>{g.tier_name && <Chip tone={tierTone(g.tier_name)}>{g.tier_name}</Chip>}</span>
+                    <span className="flex items-center gap-2"><GuestName g={g} card={cardOf(gl, g)} className="truncate text-[17px] font-semibold" />{g.tier_name && <Chip tone={tierTone(g.tier_name)}>{g.tier_name}</Chip>}</span>
                     <span className="mt-1 block"><Chip tone={v.tone}>{v.text}</Chip></span>
                   </span>
                   <ChevronRightIcon width="18" height="18" className={`shrink-0 text-white/35 transition ${open === g.seat_id ? 'rotate-90' : ''}`} />
                 </button>
                 {open === g.seat_id && (
                   <p className="-mt-1 mb-3 ml-14 text-[12.5px] text-white/55" data-testid="guest-detail">
-                    Ticket {g.seat_label}{Number(g.price_cents) > 0 ? ` · ${usd(g.price_cents)}${Number(g.discount_cents) > 0 ? ` − ${usd(g.discount_cents)} off` : ''}` : ''}{g.paid_via ? ` · ${g.paid_via === 'in_person' ? 'collected in person' : 'card'}` : ''}
+                    {cardOf(gl, g)?.name && cardOf(gl, g).name !== ticketName(g) ? <>Name on ticket: {ticketName(g)} · </> : null}Ticket {g.seat_label}{Number(g.price_cents) > 0 ? ` · ${usd(g.price_cents)}${Number(g.discount_cents) > 0 ? ` − ${usd(g.discount_cents)} off` : ''}` : ''}{g.paid_via ? ` · ${g.paid_via === 'in_person' ? 'collected in person' : 'card'}` : ''}
                   </p>
                 )}
               </li>
@@ -183,9 +194,9 @@ export function OfflineGuests({ gl, tz }) {
             const no = refused.get(g.seat_id)
             return (
               <li key={g.seat_id} className="flex items-center gap-3 py-3" data-testid="offline-row" data-admit={m.ok ? '1' : '0'}>
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-[14px] font-bold">{initials(g.holder_short || g.name)}</span>
+                <Avatar g={g} card={cardOf(gl, g)} />
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2"><span className="truncate text-[17px] font-semibold">{g.holder_short || g.name}</span>{g.tier_name && <Chip>{g.tier_name}</Chip>}</span>
+                  <span className="flex items-center gap-2"><GuestName g={g} card={cardOf(gl, g)} className="truncate text-[17px] font-semibold" />{g.tier_name && <Chip>{g.tier_name}</Chip>}</span>
                   <span className="mt-1 block"><Chip tone={v.tone}>{v.text}</Chip></span>
                 </span>
                 {no ? <RefusedActions g={g} no={no} gl={gl} />

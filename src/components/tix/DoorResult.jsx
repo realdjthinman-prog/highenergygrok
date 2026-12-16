@@ -15,7 +15,8 @@ const LOOK = {
 }
 // head: the event this door is open on (for "Scanning for …" under a wrong-event result). onGuestList opens the guest list.
 // children: the offline guest list (tix-33), drawn between the header and the footnote.
-export default function DoorResult({ result, head = null, busy = '', onNext, onAdmit, onRefuse, onCollect, onRecheck, onUndo, onGuestList, children }) {
+// card: the guest's display name and picture (user profiles phase 2), or null for today's ticket name and initials.
+export default function DoorResult({ result, card = null, head = null, busy = '', onNext, onAdmit, onRefuse, onCollect, onRecheck, onUndo, onGuestList, children }) {
   const v = scanView(result)
   const L = LOOK[v.tone] || LOOK.grey
   const Icon = ICON[v.icon] || CloseIcon
@@ -33,11 +34,12 @@ export default function DoorResult({ result, head = null, busy = '', onNext, onA
       </div>
       {v.holder && (
         <div className="mt-4 flex items-center gap-3">
-          {result?.holder_photo_url
-            ? <img src={result.holder_photo_url} alt="" className="h-14 w-14 rounded-full object-cover" />
-            : <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/15 font-display text-[18px] font-bold">{initials(v.holder)}</span>}
+          {result?.holder_photo_url || card?.avatar
+            ? <img src={result?.holder_photo_url || card.avatar} alt="" className="h-14 w-14 rounded-full object-cover" data-testid="door-holder-photo" />
+            : <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/15 font-display text-[18px] font-bold">{initials(card?.name || v.holder)}</span>}
           <div>
-            <p className="font-display text-[24px] font-semibold leading-tight">{v.holder}</p>
+            <p className="font-display text-[24px] font-semibold leading-tight">{card?.name || v.holder}</p>
+            {card?.name && card.name !== v.holder && <p className="text-[12.5px] text-white/60" data-testid="door-ticket-name">Name on ticket: {v.holder}</p>}
             <p className="mt-0.5 flex items-center gap-2 text-[13px] text-white/70">{v.tier && <Chip>{v.tier}</Chip>}{v.seatLabel}{v.chip && <Chip tone="amber" icon={v.chip.icon === 'clock' ? ClockIcon : undefined}>{v.chip.text}</Chip>}</p>
           </div>
         </div>

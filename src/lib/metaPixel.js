@@ -19,7 +19,7 @@ export const OPT_OUT_KEY = 'he-meta-optout'
 export const FBCLID_KEY = 'he-fbclid'
 const LIVE_HOSTS = ['highenergy.app', 'www.highenergy.app']
 const SRC = 'https://connect.facebook.net/en_US/fbevents.js'
-export const PUBLIC_PATHS = [/^\/$/, /^\/calendar\/?$/, /^\/this-weekend\/?$/, /^\/genre\/[^/]+\/?$/, /^\/(dj|venue|p)\/[^/]+\/?$/, /^\/events\/[^/]+\/recap\/?$/, /^\/(privacy|terms)(-policy|-of-service)?\/?$/]
+export const PUBLIC_PATHS = [/^\/$/, /^\/calendar\/?$/, /^\/this-weekend\/?$/, /^\/genre\/[^/]+\/?$/, /^\/(dj|venue|promoter|p)\/[^/]+\/?$/, /^\/events\/[^/]+\/recap\/?$/, /^\/(privacy|terms)(-policy|-of-service)?\/?$/]
 export const isPublicPath = (p) => PUBLIC_PATHS.some(re => re.test(String(p || '')))
 // the address a private page is reported as (nothing secret leaves the browser)
 export const SCRUB = [[/^\/ticket\/[^/]+/, '/ticket/:token'], [/^\/claim\/[^/]+/, '/claim/:token'], [/^\/t\/[^/]+/, '/t/:id'], [/^\/pay\/[^/]+/, '/pay/:slug'], [/^\/reserve\/[^/]+/, '/reserve/:id']]

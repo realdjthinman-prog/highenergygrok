@@ -292,7 +292,7 @@ export async function eventLinks(ev) {
       const e = ents.djs.get(personKey(name)) || ents.promoters.get(personKey(name))
       if (!e || seen.has(e.kind + e.key)) continue
       seen.add(e.kind + e.key)
-      people.push({ path: `/${e.kind === 'dj' ? 'dj' : 'p'}/${e.slug}`, label: name })
+      people.push({ path: `/${e.kind === 'dj' ? 'dj' : 'promoter'}/${e.slug}`, label: name })
     }
     const pages = new Set(genrePages(data.events).map(g => g.slug))
     const genres = genresOf(ev).filter(g => pages.has(g.slug)).map(g => ({ path: `/genre/${g.slug}`, label: `${g.name} in Detroit` }))
@@ -307,7 +307,8 @@ export async function eventLinks(ev) {
 
 const PAGE_CACHE = { 'cache-control': 'public, max-age=0, s-maxage=600, stale-while-revalidate=3600' }
 
-// /dj/<slug>, /venue/<slug>, /p/<slug>, /genre/<slug>, /this-weekend -> a Response, or null when the path is none of these.
+// /dj/<slug>, /venue/<slug>, /promoter/<slug>, /genre/<slug>, /this-weekend -> a Response, or null when the path is none of these.
+// The old promoter address /p/<slug> (not a pass: passes are answered before this) redirects to /promoter/<slug> for good.
 async function landingPage(path, { origin, searchEngine }) {
   const appHop = (p) => (searchEngine ? '' : `${p}?app=1`)
   if (/^\/this-weekend\/?$/.test(path)) {
@@ -322,14 +323,15 @@ async function landingPage(path, { origin, searchEngine }) {
     if (slug !== m[1]) return redirect(`${origin}/genre/${slug}`)
     return html(genrePageHtml(slug, data.events, { origin, redirect: appHop(`/genre/${slug}`) }), 200, PAGE_CACHE)
   }
-  m = path.match(/^\/(dj|venue|p)\/([^/]+)\/?$/)
+  m = path.match(/^\/(dj|venue|promoter|p)\/([^/]+)\/?$/)
   if (m) {
-    const kind = m[1] === 'p' ? 'promoter' : m[1] === 'venue' ? 'venue' : 'dj'
+    const kind = m[1] === 'p' || m[1] === 'promoter' ? 'promoter' : m[1] === 'venue' ? 'venue' : 'dj'
     let slug = ''
     try { slug = decodeURIComponent(m[2]) } catch { slug = '' }
     const data = await loadLandingData()
     const hit = slug ? findEntity(buildEntities(data.events, data.peopleRows), kind, slug) : null
     if (!hit) return html(notFoundHtml(), 404, { ...PAGE_CACHE, 'x-robots-tag': 'noindex' })
+    if (m[1] === 'p') return new Response(null, { status: 301, headers: { location: `${origin}/promoter/${hit.redirect || hit.entity.slug}`, 'cache-control': 'public, max-age=0, s-maxage=3600' } })
     if (hit.redirect) return redirect(`${origin}/${m[1]}/${hit.redirect}`)
     return html(entityPageHtml(hit.entity, { origin, redirect: appHop(`/${m[1]}/${hit.entity.slug}`) }), 200, { ...PAGE_CACHE, ...(hit.entity.indexable ? {} : { 'x-robots-tag': 'noindex' }) })
   }

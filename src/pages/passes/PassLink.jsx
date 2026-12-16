@@ -116,7 +116,8 @@ export default function PassLink({ fallback = null }) {
     }
   }, [user, info, seatQ, piQ, paidQ, done, key])
 
-  if (err && fallback) return fallback   // /p/<promoter-slug>: not a pass, or the passes SQL is not applied yet (503): the promoter page shows as before
+  // /p/<promoter-slug>: not a pass, so the promoter's page (now at /promoter/<slug>). A failed load stays here with "try again", so the pass link isn't lost.
+  if (err === 'not_found' && fallback) return fallback
   if (err === 'not_found') return <Empty title="This link isn’t valid">Check the link you were sent, or ask the person who sent it for a new one.</Empty>
   if (err) return <Empty title="Could not open the link">Check your connection and try again.</Empty>
   if (!info || !ready) return <div className="mx-auto max-w-sm py-6" aria-busy="true"><div className="skeleton h-96" /></div>

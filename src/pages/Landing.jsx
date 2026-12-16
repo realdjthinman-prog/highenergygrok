@@ -1,7 +1,7 @@
-// Landing / link-in-bio pages: /dj/:slug, /venue/:slug, /p/:slug, /genre/:slug, /this-weekend.
+// Landing / link-in-bio pages: /dj/:slug, /venue/:slug, /promoter/:slug, /genre/:slug, /this-weekend.
 // Event-first and chronological: upcoming events as big tappable flyer tiles, then the past.
 // Crawlers get the server-rendered twin of these pages from middleware.js (src/lib/seoLanding.js).
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { getLandingData } from '../lib/landingClient.js'
 import { findEntity, splitByTime, genrePages, genreEvents, weekendEvents } from '../lib/landing.js'
@@ -19,6 +19,40 @@ import { ShareIcon, LinkIcon, InstagramIcon, CheckIcon, PlusIcon, MapPinIcon, Ca
 import { loadFeatured } from '../lib/featuredApi.js'
 import { attributedUrl, makeAttribution } from '../lib/shareAttribution.js'
 import { useShareRef } from '../lib/useShareRef.js'
+import { supabase } from '../lib/supabase.js'
+import { myVenues, usePhase2 } from '../lib/accountApi.js'
+const VenueEditSheet = lazy(() => import('../components/profile/VenueEditSheet.jsx'))
+
+// Venue pages (user profiles phase 2): the "About" text and website, and for signed-in people "Claim this venue" or, for its managers,
+// "Edit page". About is read straight from the venue row (public columns only); nothing here shows until it loads.
+function useVenueAbout(id) {
+  const [bio, setBio] = useState('')
+  useEffect(() => {
+    if (!id) return
+    let live = true
+    supabase.from('venues').select('bio').eq('id', id).maybeSingle().then(({ data }) => { if (live && data?.bio) setBio(String(data.bio)) }, () => {})
+    return () => { live = false }
+  }, [id])
+  return bio
+}
+function VenueManage({ venue }) {
+  const { user } = useAuth() || {}
+  const live = usePhase2()
+  const [mine, setMine] = useState(null)
+  const [editing, setEditing] = useState(false)
+  useEffect(() => { if (user) myVenues().then(setMine, () => setMine(null)) }, [user])
+  if (!user || live !== true || !venue?.id) return null
+  const managed = mine?.venues?.find(v => v.venue_id === venue.id)
+  if (managed) {
+    return (
+      <>
+        <button type="button" onClick={() => setEditing(true)} className="mt-3 flex h-10 items-center gap-1.5 rounded-full bg-raised px-4 text-sm font-semibold" data-testid="venue-edit-page">Edit page</button>
+        {editing && <Suspense fallback={null}><VenueEditSheet venue={managed} onClose={() => setEditing(false)} onSaved={(v) => setMine(m => ({ ...m, venues: m.venues.map(x => (x.venue_id === v?.venue_id ? v : x)) }))} /></Suspense>}
+      </>
+    )
+  }
+  return <Link to="/profile/venue" className="mt-3 text-sm font-medium text-primary underline-offset-2 hover:underline" data-testid="venue-claim-link">Run this venue? Claim the page</Link>
+}
 
 // Featured events (lib/featured.js): ids featured right now. Empty until it loads, or when nothing is featured / the SQL is not applied.
 function useFeaturedIds() {
@@ -27,7 +61,7 @@ function useFeaturedIds() {
   return ids
 }
 
-const KIND_OF = { dj: 'dj', venue: 'venue', p: 'promoter' }
+const KIND_OF = { dj: 'dj', venue: 'venue', p: 'promoter', promoter: 'promoter' }
 const FOLLOW_KIND = { dj: 'entertainer', venue: 'venue', promoter: 'promoter' }
 
 function useData() {
@@ -184,6 +218,7 @@ export function EntityPage() {
 
   useEffect(() => { if (hit?.redirect) navigate(`/${kindSeg}/${hit.redirect}`, { replace: true }) }, [hit, kindSeg, navigate])
   const e = hit?.entity
+  const about = useVenueAbout(kind === 'venue' ? e?.venue?.id : null)
   useTitle(e ? `${e.name} · ${kind === 'venue' ? 'Events' : 'Upcoming Events'} · High Energy Events` : '')
 
   if (!data && !error) return <Skeleton />
@@ -205,6 +240,8 @@ export function EntityPage() {
         <h1 className="mt-3 font-display text-[28px] font-bold leading-tight">{e.name}</h1>
         {sub && <p className="mt-1 flex items-center gap-1 text-sm text-muted-foreground">{kind === 'venue' && <MapPinIcon width="14" height="14" />}{sub}</p>}
         {kind === 'venue' && e.venue?.address && <p className="mt-0.5 text-xs text-muted-foreground">{e.venue.address}</p>}
+        {kind === 'venue' && about && <p className="mt-2 max-w-md whitespace-pre-line text-sm text-foreground/85" data-testid="venue-about">{about}</p>}
+        {kind === 'venue' && /^https:\/\//.test(e.venue?.website || '') && <a href={e.venue.website} target="_blank" rel="noopener noreferrer" className="mt-1 text-sm font-medium text-primary" data-testid="venue-website">{e.venue.website.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '')}</a>}
         <p className="mt-1 text-xs text-muted-foreground">{upcoming.length} upcoming · {past.length} past</p>
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <button type="button" data-testid="landing-follow"
@@ -227,6 +264,7 @@ export function EntityPage() {
             <button type="button" onClick={() => copyText(SITE_ORIGIN + path, 'Page link copied: paste it in your bio')} className="shrink-0 rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-brand-fg">Copy your page link</button>
           </div>
         )}
+        {kind === 'venue' && <VenueManage venue={e.venue} />}
       </header>
       <EventSections upcoming={upcoming} past={past} emptyText={`No upcoming events yet. Follow ${e.name} to see new ones first.`} />
     </div>

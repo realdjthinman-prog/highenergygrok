@@ -1,7 +1,7 @@
 // Landing pages (pure model, shared by the crawler HTML in middleware.js and the app pages in src/pages/Landing.jsx):
 //   /dj/<slug>     a DJ / sound system / artist billed as an entertainer
 //   /venue/<slug>  a venue
-//   /p/<slug>      a promoter (the "Presented by" names)
+//   /promoter/<slug>  a promoter (the "Presented by" names); the old /p/<slug> redirects here
 //   /genre/<slug>  afrobeats, dancehall, soca, reggae (+ amapiano when it has enough events)  -- src/lib/genres.js
 //   /this-weekend  Friday to Sunday
 //
@@ -148,7 +148,7 @@ export function findEntity(entities, kind, slug) {
 // Pages worth indexing, biggest first (sitemap, home "Browse" links).
 export function indexablePages(entities) {
   const list = (map, prefix) => [...map.values()].filter(e => e.indexable).sort((a, b) => b.count - a.count).map(e => ({ path: `/${prefix}/${e.slug}`, label: e.name, count: e.count, kind: e.kind }))
-  return { djs: list(entities.djs, 'dj'), venues: list(entities.venues, 'venue'), promoters: list(entities.promoters, 'p') }
+  return { djs: list(entities.djs, 'dj'), venues: list(entities.venues, 'venue'), promoters: list(entities.promoters, 'promoter') }
 }
 
 export function genrePages(events) {

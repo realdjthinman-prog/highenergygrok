@@ -166,6 +166,16 @@ export function makeR2(cfg, fetchImpl = fetch) {
       if (!r.ok) throw new Error(await formatR2Error('GET', r))
       return r
     },
+    // Keys under a prefix (ListObjectsV2, first `max` only). Used to clear one person's avatars/<user id>/ folder.
+    async list(prefix, max = 200) {
+      if (!isSafeKey(String(prefix || '').replace(/\/$/, '') + '/x')) throw new Error('unsafe prefix')
+      const u = new URL(endpoint)
+      u.searchParams.set('list-type', '2'); u.searchParams.set('prefix', prefix); u.searchParams.set('max-keys', String(Math.max(1, Math.min(1000, max))))
+      const r = await send(u.toString(), { method: 'GET' })
+      if (!r.ok) throw new Error(await formatR2Error('LIST', r))
+      const xml = await r.text()
+      return [...xml.matchAll(/<Key>([^<]{1,1024})<\/Key>/g)].map(m => m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'"))
+    },
     async del(key) {
       const r = await send(objUrl(key), { method: 'DELETE' })
       if (!r.ok && r.status !== 404) throw new Error(await formatR2Error('DELETE', r))

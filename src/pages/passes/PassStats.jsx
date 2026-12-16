@@ -9,6 +9,9 @@ import { showToast } from '../../lib/toast'
 import { dollars, headline, partnerKey, countUnits, UNIT_LABEL } from '../../lib/passes'
 import ShareLinkRow from '../../components/ShareLinkRow'
 import { passRef } from '../../lib/shareAttribution'
+import GuestCardName from '../../components/tix/GuestCardName'
+import { useGuestCards } from '../../lib/accountApi'
+import { PROFILES_MOCK } from '../../lib/profileApi'
 
 // /me/passes/stats/<id>: one deal's numbers. The owner (and an admin) sees names, every link and the controls. A partner (the link's person, e.g. Benga) opens the
 // stats key the owner shared at /pass-stats?k=...: it is READ ONLY: counts, revenue, and first names only. The server decides what a viewer may see.
@@ -32,6 +35,8 @@ export default function PassStats() {
   const [busy, setBusy] = useState('')
   const load = useCallback(() => getPassStats(id).then(setD, (e) => setErr(e.status === 403 || e.status === 404 ? 'forbidden' : 'error')), [id])
   useEffect(() => { load() }, [load])
+  // guest cards (user profiles phase 2): the guest's display name and picture for the pass's maker / the event's owner, once the SQL is live
+  const cards = useGuestCards('pass', id, PROFILES_MOCK && d ? (d.claims || []).map((x, i) => ({ seat_id: x.seat_id, pass_id: id, unit_no: i + 1 })) : null)
   if (err) return <Empty title={err === 'forbidden' ? 'Not available' : 'Could not open this'}>{err === 'forbidden' ? 'These stats are only for the person who made the link, an admin, or the partner it was shared with.' : 'Check your connection and try again.'}</Empty>
   if (!d) return <div className="page-compact mx-auto py-6" aria-busy="true"><div className="skeleton h-80" /></div>
   const { pass, counts: c, event: ev, claims = [], by_day: days = [], links, units } = d
@@ -66,10 +71,10 @@ export default function PassStats() {
       <div className="mt-3 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10" data-testid="claims-list">
         <p className="mb-2 text-[13px] font-semibold">{owner ? 'Who claimed' : 'Who claimed (first names)'}</p>
         {claims.length === 0 && <p className="text-[12.5px] text-white/40">No claims yet</p>}
-        <ul className="divide-y divide-white/10">{claims.map((x) => <li key={x.seat_id} className="flex items-center justify-between gap-2 py-2 text-[13.5px]" data-testid="claim-row"><span className="min-w-0 truncate">{x.name || 'Guest'}{x.via && <span className="text-white/45"> · via {x.via}</span>}</span><span className="flex shrink-0 items-center gap-1.5">{x.entered && <Chip tone="green">In</Chip>}<Chip tone={tone[x.status] || 'grey'}>{x.paid_cents > 0 ? dollars(x.paid_cents) : x.status === 'pending' ? 'Paying' : 'Free'}</Chip></span></li>)}</ul>
+        <ul className="divide-y divide-white/10">{claims.map((x) => <li key={x.seat_id} className="flex items-center justify-between gap-2 py-2 text-[13.5px]" data-testid="claim-row"><span className="min-w-0 truncate"><GuestCardName card={cards.bySeat.get(x.seat_id) || null} fallback={x.name || 'Guest'} />{x.via && <span className="text-white/45"> · via {x.via}</span>}</span><span className="flex shrink-0 items-center gap-1.5">{x.entered && <Chip tone="green">In</Chip>}<Chip tone={tone[x.status] || 'grey'}>{x.paid_cents > 0 ? dollars(x.paid_cents) : x.status === 'pending' ? 'Paying' : 'Free'}</Chip></span></li>)}</ul>
       </div>
       {owner && units && units.length > 0 && (
-        <div className="mt-3 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10"><p className="mb-1 text-[13px] font-semibold">Passes</p>{units.map((x) => <p key={x.no} className="flex items-center justify-between gap-2 py-1 text-[13px]"><span className="truncate text-white/70">{x.no}. {x.name || '—'}</span><Chip tone="grey">{UNIT_LABEL[x.state] || x.state}</Chip></p>)}</div>
+        <div className="mt-3 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10"><p className="mb-1 text-[13px] font-semibold">Passes</p>{units.map((x) => <p key={x.no} className="flex items-center justify-between gap-2 py-1 text-[13px]"><span className="flex min-w-0 items-center gap-1 text-white/70">{x.no}. <GuestCardName card={x.name ? cards.byUnit.get(id + ':' + x.no) || null : null} fallback={x.name || '—'} size={16} /></span><Chip tone="grey">{UNIT_LABEL[x.state] || x.state}</Chip></p>)}</div>
       )}
       {owner && (
         <div className="mt-3 space-y-2">

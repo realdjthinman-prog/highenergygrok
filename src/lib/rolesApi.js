@@ -66,6 +66,10 @@ function seed() {
     { id: uuid(), user_id: uuid(), email: 'info@cliffbells.com', name: 'Cliff Bell’s', role: 'venue', ig_handle: 'cliffbells', note: '', status: 'approved', created_at: ago(400), reviewed_at: ago(380), reviewer_email: 'admin@highenergy.app', review_note: null, current_roles: ['venue'], events_posted: 8, earlier_requests: 0 },
     { id: uuid(), user_id: uuid(), email: 'promo@example.net', name: null, role: 'promoter', ig_handle: 'ticketsnow', note: 'We sell tickets for all events', status: 'denied', created_at: ago(120), reviewed_at: ago(110), reviewer_email: 'admin@highenergy.app', review_note: 'Reseller, not an organiser.', current_roles: [], events_posted: 0, earlier_requests: 2 },
   ]
+  // user profiles phase 2 screenshots (?profilesMock=1): two venue claims for the Venues tab
+  if (/[?&]profilesMock=1\b/.test(search)) reqs.push(
+    { id: uuid(), user_id: uuid(), email: 'gm@spotlounge.com', name: 'Tasha Reid', role: 'venue', ig_handle: 'spotlounge', note: 'General manager since 2021.', status: 'pending', created_at: ago(5), current_roles: [], events_posted: 0, earlier_requests: 0, venue_id: 'v-1', venue_name: 'Spot Lounge', venue_address: '100 Woodward Ave, Detroit', venue_managers: 1, new_venue: null },
+    { id: uuid(), user_id: uuid(), email: 'owner@thevault313.com', name: 'Andre Mensah', role: 'venue', ig_handle: 'thevault313', note: '', status: 'pending', created_at: ago(9), current_roles: [], events_posted: 0, earlier_requests: 0, venue_id: null, venue_name: null, venue_address: null, venue_managers: null, new_venue: { name: 'The Vault', address: '1500 Michigan Ave', city: 'Detroit', state: 'MI', zip: '48216', phone: null, website: 'https://thevault313.com', instagram: 'thevault313', bio: null } })
   const badges = st === 'signed-out' ? [] : [{ label: 'DJ', kind: 'standard' }, { label: 'Selector', kind: 'custom' }, { label: 'Host', kind: 'standard' }]
   return { st, roles, mine, reqs, badges }
 }

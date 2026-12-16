@@ -6,7 +6,14 @@
 //                                   checked with the same content categories as flyers (supabase/functions/_shared/moderation.ts) and saved with
 //                                   profile_set_avatar (service role): none -> shown; low or no answer -> kept for review (hidden from others, an
 //                                   admin flag in /admin/flags); high -> refused, the file deleted, and a strike. -> { profile, verdict }
+//   POST /api/rsvp/account-delete   signed in  { confirm: 'DELETE' } (phase 2). Asks account_delete_check as the person (409 'blocked' with the
+//                                   reasons when something still needs them), then account_anonymize (service role: bookings and history kept as
+//                                   "Deleted user", profile / contact / links removed), deletes their pictures (avatars/<user id>/ in the media
+//                                   bucket, birthday photos in the private bucket), and finally the sign-in account (Supabase auth admin API).
+//                                   Nothing is emailed. Safe to retry: a second call finds nothing left to anonymize and deletes the account.
 import { makeR2, r2Config, uploadsOnR2 } from './r2.js'
+import { SUPABASE_URL, ANON_KEY } from './supabaseAdmin.js'
+import { privateR2 } from './partyPackages.js'
 import { makeGrok, grokKey, grokModel } from './grok.js'
 import { isOwnAvatarKey, avatarKey, AVATAR_MAX_BYTES } from '../../src/lib/mediaKeys.js'
 
@@ -88,6 +95,24 @@ export function providerPhotoUrl(meta) {
   return u.toString()
 }
 
+// PostgREST call -> { ok, status, json } (the caller reads the stable code in json.details)
+async function postRpc(fetchImpl, bearerToken, apikey, fn, body) {
+  const r = await fetchImpl(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey, Authorization: `Bearer ${bearerToken}`, 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
+  const text = await r.text().catch(() => '')
+  let json = null; try { json = text ? JSON.parse(text) : null } catch { /* not json */ }
+  return { ok: r.ok, status: r.status, json }
+}
+const notDeployed = (res) => res.status === 404 || ['PGRST202', '42883', '42P01', 'PGRST205'].includes(String(res.json?.code || ''))
+
+// avatars/<user id>/ keys of a user's pictures: the one on the profile plus any listed in the bucket (earlier uploads, ones kept for review)
+export function avatarKeysFor(userId, avatarUrl, listed = []) {
+  const keys = new Set()
+  const fromUrl = (() => { try { const p = new URL(String(avatarUrl || '')).pathname.replace(/^\/+/, ''); return decodeURIComponent(p) } catch { return '' } })()
+  if (isOwnAvatarKey(fromUrl, userId)) keys.add(fromUrl)
+  for (const k of listed || []) if (isOwnAvatarKey(k, userId)) keys.add(k)
+  return [...keys]
+}
+
 export function makeProfileActions({ ApiError, needSvc, requireSignedIn, readJson }) {
   async function check(ctx, imageUrl) {
     const key = grokKey(ctx.env)
@@ -132,6 +157,52 @@ export function makeProfileActions({ ApiError, needSvc, requireSignedIn, readJso
       const reason = c?.flagged?.[0]?.reason || (c ? '' : 'The automatic check could not be made')
       const out = await svc('profile_set_avatar', { p_user: user.id, p_url: verdict === 'refused' ? null : url, p_verdict: verdict, p_categories: c?.flagged || [], p_reason: reason || null })
       return { verdict, profile: out }
+    },
+    async 'account-delete'(req, ctx) {
+      if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+      const user = await requireSignedIn(req, ctx)
+      const b = await readJson(req)
+      if (b?.confirm !== 'DELETE') throw new ApiError(400, 'confirm', 'Type DELETE to confirm')
+      const key = ctx.env?.SUPABASE_SERVICE_ROLE_KEY
+      const svc = needSvc(ctx)
+      if (!key) throw new ApiError(500, 'not_configured', 'SUPABASE_SERVICE_ROLE_KEY is not set')
+      // 1. what blocks it, asked as the person (the same answer the Profile screen showed)
+      const chk = await postRpc(ctx.fetch, user.token, ANON_KEY, 'account_delete_check', {})
+      if (!chk.ok) {
+        if (notDeployed(chk)) throw new ApiError(503, 'not_deployed', 'Deleting an account isn’t switched on yet')
+        throw new ApiError(502, 'db_error', 'Could not check your account')
+      }
+      if (!chk.json?.ok) throw Object.assign(new ApiError(409, 'blocked', 'Something still needs you first'), { extra: { blockers: Array.isArray(chk.json?.blockers) ? chk.json.blockers : [] } })
+      // 2. keep the history, remove the person
+      const anon = await postRpc(ctx.fetch, key, key, 'account_anonymize', { p_user: user.id })
+      if (!anon.ok) {
+        if (anon.json?.details === 'blocked') throw Object.assign(new ApiError(409, 'blocked', 'Something still needs you first'), { extra: { blockers: [] } })
+        throw new ApiError(502, 'db_error', 'Could not delete your account')
+      }
+      const out = anon.json || {}
+      // 3. their pictures (best effort: a leftover file is found by the storage sweep; it is never shown once the profile is gone)
+      const files = { avatars: 0, private: 0 }
+      try {
+        if (r2Config(ctx.env).ok) {
+          const r2 = ctx.r2 || makeR2(r2Config(ctx.env), ctx.fetch)
+          let listed = []
+          try { listed = typeof r2.list === 'function' ? await r2.list('avatars/' + user.id.toLowerCase() + '/') : [] } catch { listed = [] }
+          for (const k of avatarKeysFor(user.id, out.avatar_url, listed)) { try { await r2.del(k); files.avatars++ } catch { /* sweep */ } }
+        }
+      } catch (e) { ctx.log({ action: 'account-delete', files_error: String(e?.message || e).slice(0, 120) }) }
+      const priv = (Array.isArray(out.private_keys) ? out.private_keys : []).filter(k => typeof k === 'string' && k && !k.includes('..'))
+      if (priv.length) {
+        const pr = ctx.privateR2 ? ctx.privateR2() : privateR2(ctx.env, ctx.fetch)
+        if (pr) for (const k of priv) { try { await pr.del(k); files.private++ } catch { /* sweep */ } }
+      }
+      // 4. the sign-in account itself
+      const del = await ctx.fetch(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(user.id)}`, { method: 'DELETE', headers: { apikey: key, Authorization: `Bearer ${key}` } })
+      if (!del.ok && del.status !== 404) {
+        ctx.log({ action: 'account-delete', auth_delete_status: del.status })
+        throw new ApiError(502, 'auth_delete_failed', 'Your details were removed, but the sign-in could not be deleted. Try again.')
+      }
+      ctx.log({ action: 'account-delete', ok: true, kept: out.kept || null, files })
+      return { ok: true, kept: out.kept || null, files }
     },
   }
 }
