@@ -41,6 +41,17 @@ function variant(s) {
   const ev = { ...s.event }
   const out = { ...s, event: ev }
   if (v === 'free') Object.assign(out, { status: 'free', price_cents: 0, discount_cents: 0, due_cents: 0, paid_cents: 0, owes_cents: 0, paid_via: null, paid_at: null, tier: { id: null, name: null, notes: null }, actions: { pay: false, send: true, revoke: false, show_qr: true, cancel: true } })
+  // a promoter pass ticket (free, claimed from highenergy.app/afro-jan7): pass = the claimer holding it with a forward left; passfwd = the sender after it
+  // went on (Forwarded); passrecv = the friend who got it (can't be sent again); passoffer = the link is out
+  else if (v === 'pass' || v === 'passfwd' || v === 'passrecv' || v === 'passoffer') {
+    Object.assign(ev, { title: 'AFRO Plus Dancehall', venue: 'The Office Ultra Lounge', venue_address: '20143 Livernois, Detroit, MI', event_date: '2027-01-07', start_time: '21:00', ended: false, ends_at: '2027-01-08T07:00:00Z', end_time: '02:00' })
+    Object.assign(out, { status: 'comp', price_cents: 0, discount_cents: 0, due_cents: 0, paid_cents: 0, owes_cents: 0, paid_via: null, paid_at: null, seat_count: 1, seat_no: 1, seat_label: '1 of 1', tier: null,
+      pass: { id: 'pass-1', label: 'AFRO Jan 7', kind: 'multi', due_cents: 0, face_cents: 0, pct_off: 0, from_short: null },
+      actions: { pay: false, send: true, revoke: false, show_qr: true, cancel: false } })
+    if (v === 'passfwd') Object.assign(out, { list_state: 'sent_out', transfer: { state: 'sent', expires_at: null, counterpart_short: 'K. M.' }, actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } })
+    if (v === 'passrecv') Object.assign(out, { hops: 1, holder_short: 'Kofi M.', transfer: { state: 'received', expires_at: null, counterpart_short: 'J. D.' }, actions: { pay: false, send: false, revoke: false, show_qr: true, cancel: false } })
+    if (v === 'passoffer') Object.assign(out, { transfer: { state: 'offered', expires_at: '2027-01-06T20:00:00Z', counterpart_short: null }, actions: { pay: false, send: false, revoke: true, show_qr: false, cancel: false } })
+  }
   else if (v === 'refunded') Object.assign(out, { status: 'refunded', refunded_cents: 1500, refunded_at: '2026-12-10T15:00:00Z', actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } })
   else if (v === 'void') Object.assign(out, { status: 'void', actions: { pay: false, send: false, revoke: false, show_qr: false, cancel: false } })
   else if (v === 'postponed' || v === 'cancelled') ev.status = v
@@ -145,7 +156,7 @@ export function createStub() {
       { id: 'p2', status: 'new', guests: 12, note: 'Birthday, a cake at 11', name: 'Kim M.', email: 'kim@example.com', created_at: '2026-12-10T04:30:00Z', event: { id: EV.id, title: EV.title, event_date: EV.event_date, start_time: EV.start_time } },
       { id: 'p3', status: 'quoted', guests: 6, note: '', name: 'Tre R.', email: 'tre@example.com', admin_note: '$420 for 6', created_at: '2026-12-09T22:00:00Z', event: { id: EV.id, title: EV.title, event_date: EV.event_date, start_time: EV.start_time } }] }),
     'party-request-set': ({ body }) => ({ ok: true, id: body.id, status: body.status, admin_note: body.admin_note || null }),
-    mine: ({ query } = {}) => mineMode === 'many' ? { seats: query?.when === 'past' ? many.past : many.upcoming, orders: [] } : mineMode === 'one' ? { seats: [seats[0]], orders: [] } : mineMode === 'none' || q().get('tixHeld') === 'none' ? { seats: [], orders: [] } : ({ seats: seats.map(variant).map(s => (offers[s.seat_id] ? { ...s, transfer: offers[s.seat_id], actions: { ...s.actions, send: false, revoke: true, show_qr: false } } : s)), orders: [{ order_id: 'order-1', kind: 'event', status: 'mixed', created_at: '2026-12-09T19:10:00Z', seat_ids: seats.map(s => s.seat_id) }] }),
+    mine: ({ query } = {}) => mineMode === 'many' ? { seats: query?.when === 'past' ? many.past : many.upcoming, orders: [] } : mineMode === 'one' ? { seats: [variant(seats[0])], orders: [] } : mineMode === 'none' || q().get('tixHeld') === 'none' ? { seats: [], orders: [] } : ({ seats: seats.map(variant).map(s => (offers[s.seat_id] ? { ...s, transfer: offers[s.seat_id], actions: { ...s.actions, send: false, revoke: true, show_qr: false } } : s)), orders: [{ order_id: 'order-1', kind: 'event', status: 'mixed', created_at: '2026-12-09T19:10:00Z', seat_ids: seats.map(s => s.seat_id) }] }),
     view: ({ query }) => {
       const s = find(query.view_id)
       if (!s) err(404, 'not_found', 'Ticket not found')

@@ -88,6 +88,15 @@ assert.deepEqual([v.key, v.qr, v.chip.text], ['transferred_out', 'none', 'Sent t
 assert.deepEqual([seatView(seat({ status: 'refunded' })).qr, seatView(seat({ status: 'void' })).qr, seatView(seat({ status: 'expired' })).qr], ['crossed', 'crossed', 'none'])
 assert.equal(seatView(seat({ status: 'free', paid_cents: 0 })).chip.text, 'Free')
 assert.equal(seatView(seat({ status: 'comp' })).canSend, false, 'comp can’t be sent (contract)')
+// a free pass is a comp seat that can go on once (the server's actions.send decides); after that the friend can't, and the sender sees Forwarded
+const PASS = { id: 'p1', label: 'AFRO Jan 7', kind: 'multi', due_cents: 0, face_cents: 0 }
+v = seatView(seat({ status: 'comp', paid_cents: 0, pass: PASS, actions: { send: true, show_qr: true } }))
+assert.deepEqual([v.canSend, v.shareMode, v.chip.text, v.sendBlock], [true, 'send', 'Valid', ''], 'a free pass can be sent on while a forward is left')
+v = seatView(seat({ status: 'comp', paid_cents: 0, pass: PASS, hops: 1, transfer: { state: 'received', counterpart_short: 'J. D.' }, actions: { send: false, show_qr: true } }))
+assert.deepEqual([v.key, v.canSend, v.shareMode, v.sendBlock], ['received', false, 'off', 'received'], 'the friend who got it can not send it on')
+assert.match(v.note, /can’t be sent again/)
+v = seatView(seat({ status: 'comp', paid_cents: 0, pass: PASS, list_state: 'sent_out', transfer: { state: 'sent', counterpart_short: 'K. M.' } }))
+assert.deepEqual([v.key, v.qr, v.chip.text], ['transferred_out', 'none', 'Forwarded'], 'the sender sees Forwarded, no QR')
 assert.equal(seatView(seat({ status: 'pending' })).key, 'pending')
 v = seatView(seat({ event: { ended: true } }))
 assert.deepEqual([v.key, v.qr, v.canSend], ['ended', 'none', false])

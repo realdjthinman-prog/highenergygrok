@@ -5,6 +5,7 @@ import { buildTicketEmail, ticketDealLine } from './emailTemplates.js'
 import { sendTicketEmail, queueTicketEmail, ticketFrom } from './ticketEmail.js'
 import { allow, clientIp, resetLimits } from './rateLimit.js'
 import { makePassActions } from './passActions.js'
+import { makeTicketActions } from './ticketActions.js'
 import { passPage } from '../../middleware.js'
 
 const EV = { id: 'eeeeeeee-0000-4000-8000-000000000001', title: 'AFRO Plus Dancehall', event_date: '2027-01-07T00:00:00+00:00', start_time: '21:00', end_time: '02:00',
@@ -178,6 +179,29 @@ const rejects = async (p, status, re) => { try { await p } catch (e) { assert.eq
   assert.match(await old.text(), /og:url" content="https:\/\/highenergy\.app\/p\/afro-jan7"/)
   const none = await passPage('nope', 'https://highenergy.app', async () => ({ ok: false, json: async () => null }), { root: true })
   assert.equal(none, null, 'not a pass: no card (the normal 404 runs)')
+}
+
+// ── a forwarded pass ticket: the friend's claim e-mails the FRIEND (their own key), never the sender, and a second hop is refused by the database
+{
+  resetLimits()
+  const w = ctxWith({ seats: [seat({ pass: { due_cents: 0 } })] })
+  const queued = []
+  const calls = []
+  const rpc = async (fn, args) => { calls.push(fn); if (fn === 'tkt_claim') { if (args.p_token === 'B'.repeat(32)) { const e = new Error('already_sent: Already sent once'); e.status = 409; e.code = 'already_sent'; throw e } return { ok: true, seat: { seat_id: S1 }, view_path: '/t/VIEW123456' } } return w.ctx.svc(fn, args) }
+  class ApiErr extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code } }
+  const h = { ApiError: ApiErr, needSvc: () => rpc, needStripe: () => { throw new Error('no') }, paymentsOn: () => false, stripeMode: () => null, siteOrigin: () => 'https://highenergy.app',
+    requireSignedIn: async () => ({ id: '00000000-0000-4000-a000-0000000000f7', email: 'friend@example.test' }), requireManager: async () => ({}), requireAdmin: async () => ({}), optionalUser: async () => null, isAdmin: async () => false, readJson: async (r) => r.body }
+  const t = makeTicketActions(h)
+  const ctx = { ...w.ctx, waitUntil: (p) => queued.push(p), now: () => Date.now() }
+  const req = (token) => ({ method: 'POST', url: '/api/rsvp/claim', body: { token, agreement_accepted: true, name: 'Friend Seven' }, headers: { 'x-forwarded-for': '198.51.100.9' } })
+  const out = await t.claim(req('A'.repeat(32)), ctx)
+  assert.equal(out.ok, true); assert.equal(queued.length, 1, "the friend's e-mail is queued"); await Promise.all(queued)
+  assert.deepEqual(w.sent[0].body.to, ['friend@example.test'], 'the friend, not the sender')
+  const key = w.sent[0].headers['Idempotency-Key'] || w.sent[0].headers['idempotency-key']
+  assert.match(key, new RegExp('^ticket/' + S1 + '/h-00000000$'), 'keyed to the seat AND the new holder, so the sender e-mail does not swallow it')
+  assert.match(w.sent[0].body.html, /Free pass/)
+  queued.length = 0
+  await rejects(t.claim(req('B'.repeat(32)), ctx), 409); assert.equal(queued.length, 0, 'a refused second hop sends nothing')
 }
 
 console.log('ticket email + claim link tests passed')

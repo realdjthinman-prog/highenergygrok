@@ -46,3 +46,19 @@ Once on: **My events** shows a "Passes" button on an event row (needs a ticket t
 
 ### Root short links (highenergy.app/<name>): pass_slug_guard.sql
 5. `pass_slug_guard.sql` (same as `supabase/migrations/20270110120000_pass_slug_guard.sql`). Idempotent. A trigger on `ticket_passes` refuses link names that are a page of the site, look official, look like another open link (digit-for-letter swaps) or match another upcoming event's name. Existing names are not touched. Check: `check_pass_slug_guard.sql` must say `ok|t|t|t|t`. Undo: `pass_slug_guard_undo.sql`.
+
+### Forwarding a pass ticket once: pass_forward.sql
+6. `pass_forward.sql` (same as `supabase/migrations/20270111000000_pass_forward.sql`). Idempotent. **Apply after step 5 (or on its own after step 2).** Undo: `pass_forward_undo.sql` (a ticket that was already forwarded stays with its new holder). Checks: `check_pass_forward.sql`, expect `ok|f|f|f|f|f` before and **`ok|t|t|t|t|t`** after.
+   - Before: the `he_pass_no_transfer` trigger refused every transfer of a pass seat, and a free pass (a "comp" seat) could never be offered. After: the person who **claimed** the pass can send it on **once** through the normal one-time `/claim/<token>` link (PRs #74 / #75 / #80); the friend can't send it on again.
+   - How it stays safe: the engine already locks the seat and the transfer row (`FOR UPDATE`), counts the hop (`ticket_seats.hops`, one maximum) and ends the offer when it is claimed, so two people tapping one link can't both win and the link is dead after the first claim. The seat's QR secret is replaced at the claim, so **the old QR stops working and the door QR is always the current holder's** (rotating 30 s code, checked by the server at the door). Taking an unclaimed offer back (Revoke) kills the link and also changes the secret.
+   - The pass stays one pass: the price lock and "stays in its pass" triggers still apply, the spot stays counted against the link's quantity and the event cap, and the sender can't claim the same pass again after sending it on (`he_pass_finalize`: "no claim, forward, claim again"). Each forward writes a `forwarded` line to the pass ledger. Only a plain comp that is **not** a pass is still refused.
+   - Changes five existing functions to their current bodies plus one small edit each: `tkt_transfer_offer`, `tkt_claim`, `tkt_seat_json`, `he_pass_finalize`, `he_pass_no_transfer`; adds `he_pass_seat_forwarded` (ledger trigger).
+   - Old pass tests: `promoter_passes_test.sql` case 4u ("a paid pass can not be sent on") describes the behaviour **without** this file; `run_promoter_passes.sh` doesn't apply it. `supabase/tests/run_pass_forward.sh` (after the runner above) applies it twice, runs `pass_forward_test.sql`, then the undo twice and the old pass test again.
+   - Friend's e-mail: the claim sends the friend their own "Your ticket" e-mail (keyed to the seat and the new holder), never the sender's.
+
+### Anti-clone notes (claim links)
+- Link and transfer tokens are 32 random letters/digits. Names (`highenergy.app/<name>`) are checked against site pages, official-sounding words and lookalikes (`pass_slug_guard.sql`).
+- A guest on a claim link gets a 6-digit e-mail code (Supabase email OTP) before any ticket is issued; then the per-account limits, `holder_id` and My Tickets all apply to a real account. The API also rate-limits tries per IP and per account (`api/_lib/rateLimit.js`, per server instance).
+- The ticket is a **live, rotating code (30 s)** held only in the signed-in account; screenshots and forwarded e-mails don't admit. The door check is on the server. Old, static or legacy codes show amber and need staff to decide.
+- A pass ticket moves at most once and only through the one-time link; the **QR always belongs to the current holder** (secret replaced at the claim).
+- Pages and e-mails carry "Verified · highenergy.app"; e-mails are sent only from the verified domain.
