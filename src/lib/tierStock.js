@@ -32,11 +32,12 @@ export function tierStepperMax({ base, tier = null }) {
   return r === null ? base : Math.min(base, r)
 }
 
-// Event-wide "full" errors: the server's message can be "Only N spots left". Buyers must not see that number (user, 2026-12-10).
+// Event-wide "full" errors: only "This event is full" now (a booking that starts while anything is left is accepted whole). An older message
+// with a number in it is never shown; the buyer gets "This event is sold out".
 // "This event is full" (no number) is kept as is.
 export function fullErrorText(message) {
   const m = String(message || '')
-  return /full/i.test(m) && !/\d/.test(m) ? m : 'Not enough spots left'
+  return /full/i.test(m) && !/\d/.test(m) ? m : 'This event is sold out'
 }
 
 // The whole event is sold out: no spots left (RSVP cap / capacity), or every ticket tier is sold out. Only a yes/no reaches the page, never a count.

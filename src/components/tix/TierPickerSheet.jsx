@@ -113,8 +113,9 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const isPkg = (t) => !!packageOf(raw.get(t.id))
   const tiers = useMemo(() => (q?.tiers || []).filter(t => !isPkg(t)).map(t => ({ key: t.id, id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100,
     cap: perPersonCap({ tier: raw.get(t.id), dueCents: t.due_cents ?? (t.price_cents - (t.discount_cents || 0)), sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }),
-    // stock comes from the quote only (sold_out for everyone; remaining only when the server sends it to the owner / an admin)
-    stock: { sold_out: t.sold_out === true, remaining: t.remaining } })), [q, raw])
+    // stock: sold_out only. The picker always honours a whole order while the tier is not sold out (the booking goes through, then it flips to sold out), so a
+    // remaining count (owner / admin only) never caps the stepper either.
+    stock: { sold_out: t.sold_out === true } })), [q, raw])
   // package tiers (Birthday Package) are not steppers: each is a card that opens its own form. Shown only when the server says a package could be paid for.
   const pkgCards = useMemo(() => (q?.party_packages === true && q?.sell_tickets === true && q?.payments ? (q?.tiers || []).filter(isPkg).map(t => ({ id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, package: packageOf(raw.get(t.id)), soldOut: t.sold_out === true })) : []), [q, raw]) // eslint-disable-line react-hooks/exhaustive-deps
   const plain = q && !(q.tiers || []).length   // no tiers at all: one plain reservation with a guest count
@@ -125,7 +126,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const canReserve = !!q && (plain || q.reserve_pay_later || allFree)
   const door = payAtDoorQuote(q) && !canPay   // reserve-only: card checkout is off, guests pay at the door
   const heldTotal = held?.total || 0
-  const max = pickerMax({ spotsLeft: q?.spots_left ?? q?.max_order ?? null, heldTotal })   // more this account can add (10 per account, minus held; spots left)
+  const max = pickerMax({ spotsLeft: q?.max_order ?? null, heldTotal })   // more this account can add (10 per account, minus held; spots left)
   const plainCap = perPersonCap({ dueCents: 0, ...flags })
   const capLeft = (t) => Math.max(0, t.cap - (held?.byTier?.[t.key] || 0))   // more of this tier within its per-person cap, minus what they hold
   const plainLeft = Math.max(0, plainCap - heldTotal)

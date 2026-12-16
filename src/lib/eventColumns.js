@@ -17,11 +17,13 @@ export const EVENT_COLUMNS = [
   'flyer_media_type', 'flyer_media_url', 'removed_at', 'status_before_removed', 'hidden_before_removed',
   'flyer_hash', 'flyer_phash', 'flyer_width', 'flyer_height', 'flyer_bytes', 'flyer_mime', 'flyer_fp_version',
   'flyer_fp_verified', 'primary_extracted', 'field_sources', 'media_count', 'primary_media_id', 'status_reason',
-  'memorial_group_id', 'end_date', 'event_dates', 'rsvp_enabled', 'rsvp_capacity', 'rsvp_perk', 'moderation_status',
+  'memorial_group_id', 'end_date', 'event_dates', 'rsvp_enabled', 'rsvp_perk', 'moderation_status',
   'moderation_reason', 'moderated_at', 'sell_tickets', 'ticket_link_code', 'reserve_pay_later',
 ]
 
+// events.rsvp_capacity (the ticket / RSVP total) is host-only (supabase/deploy/oversell/oversell.sql takes the column away from anon / authenticated): guests never
+// read it. The owner's Edit gets it from my_events() / the admin list, or from GET /api/rsvp/tier-stock (capacity). Never select it in a browser query.
 // Private on purpose; never add these to EVENT_COLUMNS.
-export const EVENT_PRIVATE_COLUMNS = ['owner_id', 'created_by', 'removed_by', 'moderated_by', 'payee_stripe_account', 'legacy_id', 'legacy_created_by', 'legacy_created_at', 'legacy_extra', 'parent_legacy_id', 'import_notes', 'inserted_via', 'hidden_batch', 'flyer_storage_paths', 'series_match_score', 'series_match_method', 'series_match_details', 'series_matched_at', 'ticket_tier_quantities']
+export const EVENT_PRIVATE_COLUMNS = ['owner_id', 'created_by', 'removed_by', 'moderated_by', 'payee_stripe_account', 'legacy_id', 'legacy_created_by', 'legacy_created_at', 'legacy_extra', 'parent_legacy_id', 'import_notes', 'inserted_via', 'hidden_batch', 'flyer_storage_paths', 'series_match_score', 'series_match_method', 'series_match_details', 'series_matched_at', 'ticket_tier_quantities', 'rsvp_capacity']
 
 export const EVENT_SELECT = EVENT_COLUMNS.join(',')

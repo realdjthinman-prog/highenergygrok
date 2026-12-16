@@ -55,12 +55,15 @@ export function makeTicketActions(h) {
   // The quote's top level as guests see it: no capacity, spots left or any other count, whatever the database sends.
   const COUNT_KEY = /capacity|spots|left|taken|remaining|claimed|count|sold$|quantity/i
   const guestQuote = (out) => Object.fromEntries(Object.entries(out || {}).filter(([k]) => !COUNT_KEY.test(k)))
-  // One order's ceiling and the sold-out flag, for everyone (the picker caps its steppers with max_order).
+  // One order's ceiling (ORDER_MAX, or 0 once sold out) and the sold-out flag, for everyone (the picker caps its steppers with max_order).
   const ORDER_MAX = 10
   const quoteCaps = (out, tiers) => {
+    // Oversell-to-sold-out (user, 2026-12-16): while anything is left the picker allows a whole order (up to ORDER_MAX); the booking is accepted and the
+    // event / tier flips to sold out after it. So the guest never learns a small remaining number: max_order is ORDER_MAX or 0.
     const spots = out?.spots_left == null || out.spots_left === '' ? null : Math.max(0, Math.floor(Number(out.spots_left)) || 0)
     const list = Array.isArray(tiers) ? tiers : []
-    return { max_order: spots == null ? ORDER_MAX : Math.min(spots, ORDER_MAX), sold_out: spots === 0 || (list.length > 0 && list.every((t) => t.sold_out === true)) }
+    const sold = spots === 0 || (list.length > 0 && list.every((t) => t.sold_out === true))
+    return { max_order: sold ? 0 : ORDER_MAX, sold_out: sold }
   }
   // A quote tier as guests see it: only these fields (no quantity, count or number left, whatever the database sends).
   const guestTier = (t) => ({ id: t?.id ?? null, name: t?.name ?? null, notes: t?.notes ?? null, price_cents: t?.price_cents ?? null,
@@ -268,7 +271,7 @@ export function makeTicketActions(h) {
       const out = await svc('tkt_quote', { p_event_id: id })
       const tiers = Array.isArray(out?.tiers) ? out.tiers.map(guestTier) : out?.tiers
       const manager = !!req.headers?.authorization && (await canManage(req, ctx, id))
-      // Everyone: max_order (how many one order may take: min(spots left, 10)) and sold_out (yes/no). Guests never get capacity / spots_left or any
+      // Everyone: max_order (10, or 0 once sold out) and sold_out (yes/no). Guests never get capacity / spots_left or any
       // other count (user, 2026-12-16: "yes hide it"); the database still enforces the real capacity at booking (tkt_book / rsvp_book / pass claims).
       const caps = quoteCaps(out, tiers)
       const pub = manager ? { ...out } : guestQuote(out)
@@ -288,7 +291,9 @@ export function makeTicketActions(h) {
       await requireManager(req, ctx, id)
       let rows
       try { rows = await needSvc(ctx)('tkt_tier_stock', { p_event_id: id }) } catch (e) { throw isDbMissing(e) ? new ApiError(503, 'not_ready', 'Ticket quantities are not switched on yet') : e }
-      return { tiers: (rows || []).map((x) => ({ id: x.id, name: x.name, quantity: x.quantity ?? null, taken: x.taken ?? 0, remaining: x.left ?? null, sold_out: x.sold_out === true })) }
+      // the host's ticket total too (Edit shows it; it is no longer a public column). tkt_quote is service-role only and carries 'capacity'.
+      const cq = await maybe(needSvc(ctx)('tkt_quote', { p_event_id: id }))
+      return { capacity: cq && cq.capacity != null ? cq.capacity : null, tiers: (rows || []).map((x) => ({ id: x.id, name: x.name, quantity: x.quantity ?? null, taken: x.taken ?? 0, remaining: x.left ?? null, sold_out: x.sold_out === true })) }
     },
 
     async book(req, ctx) {

@@ -21,7 +21,7 @@ export const EVENT_PUBLIC_COLUMNS = [
   'ticket_url', 'category', 'promoter', 'performers', 'special_details', 'slug', 'status', 'updated_at', 'event_tz', 'starts_at',
   'ends_at', 'is_hidden', 'is_discontinued', 'removed_at', 'main_page_status', 'moderation_status', 'memorial_group_id', 'venue_id',
   'flyer_width', 'flyer_height', 'flyer_media_type', 'flyer_media_url', 'video_url', 'primary_media_id', 'end_date', 'event_dates',
-  'ticket_pricing_tiers', 'ticket_price_raw', 'recurring_group_id', 'status_changed_at', 'rsvp_enabled', 'rsvp_capacity',
+  'ticket_pricing_tiers', 'ticket_price_raw', 'recurring_group_id', 'status_changed_at', 'rsvp_enabled',
 ].join(',')
 // The venue row, embedded through events.venue_id (no phone: not public).
 export const VENUE_EMBED = 'venue_info:venues(id,name,address,city,state,zip,lat,lng,logo_url,website,socials)'

@@ -15,13 +15,17 @@ const sql = readFileSync(new URL('../../supabase/migrations/20261231000001_data_
 const grant = sql.match(/grant select \(([\s\S]*?)\) on public\.events to anon, authenticated;/)
 assert.ok(grant, 'events column grant found')
 const granted = grant[1].split(',').map(s => s.trim()).filter(Boolean)
-assert.deepEqual([...granted].sort(), [...EVENT_COLUMNS].sort(), 'SQL grant and src/lib/eventColumns.js differ')
+// part 2 granted rsvp_capacity; oversell.sql takes just that column back (host-only), so the browser list is the grant minus it
+assert.deepEqual(granted.filter(c => c !== 'rsvp_capacity').sort(), [...EVENT_COLUMNS].sort(), 'SQL grant and src/lib/eventColumns.js differ')
+assert.ok(!EVENT_COLUMNS.includes('rsvp_capacity') && EVENT_PRIVATE_COLUMNS.includes('rsvp_capacity'), 'the ticket total is host-only')
+const over = readFileSync(new URL('../../supabase/deploy/oversell/oversell.sql', import.meta.url), 'utf8')
+assert.match(over, /revoke select \(rsvp_capacity\) on public\.events from anon, authenticated/, 'oversell.sql hides the column')
 
 // my_events() strips every private column except owner_id and ticket_tier_quantities (the caller's own row; 12_tier_quantity_private.sql)
 const p1 = readFileSync(new URL('../../supabase/migrations/20261231000000_data_lockdown.sql', import.meta.url), 'utf8')
 const stripped = (p1.match(/to_jsonb\(m\) - array\[([^\]]+)\]/) || [])[1]
 assert.ok(stripped, 'my_events strip list found')
-assert.deepEqual(stripped.split(',').map(s => s.trim().replace(/'/g, '')).sort(), EVENT_PRIVATE_COLUMNS.filter(c => c !== 'owner_id' && c !== 'ticket_tier_quantities').sort(), 'my_events() must strip the private columns')
+assert.deepEqual(stripped.split(',').map(s => s.trim().replace(/'/g, '')).sort(), EVENT_PRIVATE_COLUMNS.filter(c => c !== 'owner_id' && c !== 'ticket_tier_quantities' && c !== 'rsvp_capacity').sort(), 'my_events() must strip the private columns')
 
 // no call site reads events with * or names a private column
 const root = new URL('../../', import.meta.url).pathname

@@ -542,24 +542,27 @@ r = await call(w, 'POST', 'claim', { token: OTHER, body: { token: 'Z'.repeat(32)
     const cw = world({ tkt_quote: cq, tkt_tier_stock: () => [] }, { managers: [ADMIN] })
     for (const token of [undefined, MEMBER]) {
       const g = (await call(cw, 'GET', 'quote', { token, query: '?event_id=' + EV })).json()
-      assert.equal(g.capacity, undefined); assert.equal(g.spots_left, undefined); assert.equal(g.taken, undefined); assert.equal(g.max_order, 4); assert.equal(g.sold_out, false); assert.equal(g.rsvp_enabled, true)
+      assert.equal(g.capacity, undefined); assert.equal(g.spots_left, undefined); assert.equal(g.taken, undefined); assert.equal(g.max_order, 10, 'a whole order is always allowed while anything is left'); assert.equal(g.sold_out, false); assert.equal(g.rsvp_enabled, true)
       assert.doesNotMatch(JSON.stringify(g), /"(capacity|spots_left|taken|remaining|quantity)"/)
     }
-    const m = (await call(cw, 'GET', 'quote', { token: ADMIN, query: '?event_id=' + EV })).json(); assert.equal(m.capacity, 30); assert.equal(m.spots_left, 4); assert.equal(m.max_order, 4)
+    const m = (await call(cw, 'GET', 'quote', { token: ADMIN, query: '?event_id=' + EV })).json(); assert.equal(m.capacity, 30); assert.equal(m.spots_left, 4); assert.equal(m.max_order, 10, 'the picker ignores the host count too')
+    const ts = await call(cw, 'GET', 'tier-stock', { token: ADMIN, query: '?event_id=' + EV }); assert.equal(ts.statusCode, 200); assert.equal(ts.json().capacity, 30, 'a host / admin still gets the ticket total (tier-stock)')
     const big = (await call(world({ tkt_quote: () => ({ event: { id: EV }, capacity: 300, spots_left: 250, tiers: [] }) }), 'GET', 'quote', { query: '?event_id=' + EV })).json(); assert.equal(big.max_order, 10); assert.equal(big.spots_left, undefined)
+    const one = (await call(world({ tkt_quote: () => ({ event: { id: EV }, capacity: 30, spots_left: 1, tiers: [] }) }), 'GET', 'quote', { query: '?event_id=' + EV })).json(); assert.equal(one.max_order, 10, 'one spot left still allows a whole order (it is accepted, then sold out)'); assert.equal(one.sold_out, false)
     const none = (await call(world({ tkt_quote: () => ({ event: { id: EV }, capacity: null, spots_left: null, tiers: [] }) }), 'GET', 'quote', { query: '?event_id=' + EV })).json(); assert.equal(none.max_order, 10); assert.equal(none.sold_out, false)
     const full = (await call(world({ tkt_quote: () => ({ event: { id: EV }, capacity: 30, spots_left: 0, tiers: [] }) }), 'GET', 'quote', { query: '?event_id=' + EV })).json(); assert.equal(full.max_order, 0); assert.equal(full.sold_out, true)
     const tiersOut = (await call(world({ tkt_quote: tq }), 'GET', 'quote', { query: '?event_id=' + EV })).json(); assert.equal(tiersOut.sold_out, false, 'one tier left: not sold out')
     // an older "Only N spots left" message never reaches the guest with its number
     const fw = world({ tkt_book: () => sqlError('full', 'Only 3 spots left') })
     const fr = await call(fw, 'POST', 'book', { token: MEMBER, body: { event_id: EV, mode: 'reserve', items: [{ tier_id: 'ga', qty: 4 }], name: 'Ada', email: 'ada@example.com' } })
-    assert.equal(fr.statusCode, 409); assert.equal(fr.json().error, 'full'); assert.doesNotMatch(fr.json().message, /\d/)
+    assert.equal(fr.statusCode, 409); assert.equal(fr.json().error, 'full'); assert.doesNotMatch(fr.json().message, /\d/); assert.equal(fr.json().message, 'This event is full')
   }
   // tier-stock: manager only
   r = await call(w, 'GET', 'tier-stock', { token: MEMBER, query: `?event_id=${EV}` }); assert.equal(r.statusCode, 403)
   r = await call(w, 'GET', 'tier-stock', { query: `?event_id=${EV}` }); assert.equal(r.statusCode, 401)
   r = await call(w, 'GET', 'tier-stock', { token: ADMIN, query: `?event_id=${EV}` }); assert.equal(r.statusCode, 200)
   assert.deepEqual(r.json().tiers[0], { id: 'ga', name: 'GA', quantity: 3, taken: 3, remaining: 0, sold_out: true })
+  assert.equal(r.json().capacity, null, 'tier-stock also carries the host-only ticket total (null = none)')
   w = world({ tkt_tier_stock: () => Response.json({ message: 'function does not exist' }, { status: 404 }) }, { managers: [ADMIN] })
   r = await call(w, 'GET', 'tier-stock', { token: ADMIN, query: `?event_id=${EV}` }); assert.equal(r.statusCode, 503); assert.equal(r.json().error, 'not_ready')
 }

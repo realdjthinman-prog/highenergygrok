@@ -29,9 +29,9 @@ console.log('tierStock v1.5 ok')
 
 // "Only N spots left" hidden from buyers (user, 2026-12-10)
 import { fullErrorText } from './tierStock.js'
-assert.equal(fullErrorText('Only 3 spots left'), 'Not enough spots left')
+assert.equal(fullErrorText('Only 3 spots left'), 'This event is sold out')
 assert.equal(fullErrorText('This event is full'), 'This event is full')
-assert.equal(fullErrorText('Only 1 spot left'), 'Not enough spots left')
+assert.equal(fullErrorText('Only 1 spot left'), 'This event is sold out')
 console.log('spots text ok')
 
 // the whole event sold out (yes/no only)
