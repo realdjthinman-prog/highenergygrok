@@ -234,7 +234,7 @@ export function EntityPage() {
   return (
     <div className="page-content mx-auto animate-page-in px-4 pb-20 pt-6" data-testid="landing-entity">
       <header className="flex flex-col items-center text-center">
-        <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-brand to-amber-700 text-3xl font-display font-bold text-brand-fg shadow-[0_8px_30px_hsl(var(--brand)/0.3)] ring-2 ring-brand/40">
+        <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-brand to-amber-700 text-3xl font-display font-bold text-brand-fg shadow-[0_2px_4px_rgb(0_0_0/0.5)] ring-2 ring-brand/40">
           {photo ? <img src={photo} alt={e.name} className="h-full w-full object-cover" /> : initials(e.name)}
         </div>
         <h1 className="mt-3 font-display text-[28px] font-bold leading-tight">{e.name}</h1>

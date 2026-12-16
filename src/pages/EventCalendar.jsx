@@ -187,7 +187,7 @@ export default function EventCalendar() {
           const on = filters[kind]
           const name = on ? options[kind]?.find(o => o.key === on)?.name : ''
           return (
-            <span key={kind} className={`flex min-h-[40px] shrink-0 items-center rounded-full border text-[13px] font-semibold ${on ? 'border-primary/50 bg-primary/20 text-primary' : 'border-white/15 bg-white/5 text-white/85'}`}>
+            <span key={kind} className={`chrome relative flex min-h-[40px] shrink-0 items-center rounded-full text-[13px] font-semibold ${on ? 'chrome-on' : 'text-white/85'}`}>
               <button type="button" onClick={() => setSheet(kind)} className="flex min-h-[44px] items-center gap-1 pl-3.5 pr-3" aria-haspopup="dialog" data-testid={`filter-${kind}`}>
                 <span className="max-w-[10rem] truncate">{name || l}</span>
                 {!on && <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>}

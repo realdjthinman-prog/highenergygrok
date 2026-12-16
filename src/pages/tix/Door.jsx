@@ -84,7 +84,7 @@ export default function Door() {
           <div className="relative mx-auto mt-5 aspect-square w-[176px] overflow-hidden rounded-[26px] bg-gradient-to-b from-white/[0.05] to-black/60 ring-1 ring-white/10" data-testid="door-camera">
             {canScan() && <RsvpScanner bare onCode={onCode} paused={!!busy} />}
             <Corners gold />
-            <span className="pointer-events-none absolute inset-x-7 top-1/2 h-px bg-brand/80 shadow-[0_0_14px_3px_rgb(232_186_48/0.45)]" aria-hidden="true" />
+            <span className="pointer-events-none absolute inset-x-7 top-1/2 h-px bg-brand/80 shadow-[0_0_4px_rgb(232_186_48/0.6)]" aria-hidden="true" />
             {busy === 'scan' && <span className="absolute inset-0 flex items-center justify-center bg-black/40"><span className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-brand" /></span>}
           </div>
           <div className="mt-3 flex justify-center">

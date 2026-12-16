@@ -42,7 +42,7 @@ function MonthGrid({ ym, today, selected, onSelect, isHoliday, dayMark, labelFor
                   {inSpan && <i aria-hidden="true" className={`absolute inset-y-[3px] ${re ? 'bg-primary/25' : 'bg-primary/15'} ${day === rs ? 'left-1/2 right-0' : day === re ? 'left-0 right-1/2' : 'inset-x-0'} ${c === 0 && day !== rs ? 'rounded-l-full' : ''} ${c === 6 && day !== re ? 'rounded-r-full' : ''}`} />}
                   <button type="button" onClick={() => onSelect(day)} aria-pressed={isSel} aria-label={label} data-day={day}
                     className={`no-press relative flex h-11 w-11 flex-col items-center justify-center rounded-full text-[15px] tabular-nums transition-colors
-                      ${isSel ? 'bg-primary font-bold text-primary-foreground shadow-[0_4px_14px_hsl(var(--brand)/0.35)]' : isToday ? 'font-bold text-primary' : 'text-foreground/90'}`}>
+                      ${isSel ? 'gold font-bold text-primary-foreground' : isToday ? 'font-bold text-primary' : 'text-foreground/90'}`}>
                     <span className="leading-none">{n}</span>
                     {mark?.dots ? (
                       <span className="absolute bottom-[5px] flex gap-[3px]" aria-hidden="true">

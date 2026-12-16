@@ -1089,14 +1089,14 @@ export default function CreateEvent() {
             <button
               type="button"
               onClick={() => cameraRef.current?.click()}
-              className="px-4 min-h-[48px] bg-raised rounded-control text-sm font-medium [@media(hover:hover)_and_(pointer:fine)]:hidden"
+              className="chrome relative px-4 min-h-[48px] rounded-control text-sm font-medium [@media(hover:hover)_and_(pointer:fine)]:hidden"
             >
               Take photo
             </button>
             <button
               type="button"
               onClick={() => libraryRef.current?.click()}
-              className="px-4 min-h-[48px] bg-brand text-brand-fg rounded-control text-sm font-bold"
+              className="gold relative px-4 min-h-[48px] text-brand-fg rounded-control text-sm font-bold"
             >
               Choose photo or video
             </button>

@@ -50,7 +50,7 @@ export default function PartyRequest({ ev, onBack, onDone }) {
       {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="party-error">{error}</p>}
       <div className="mt-3 flex justify-end">
         <button type="button" onClick={send} disabled={busy || clamp(guests) < PARTY_MIN} aria-label="Send request" data-testid="party-send"
-          className="flex h-16 w-16 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_8px_26px_rgb(232_186_48/0.3)] transition active:scale-95 disabled:opacity-55">
+          className="flex h-16 w-16 items-center justify-center gold relative rounded-full text-brand-fg transition active:scale-95 disabled:opacity-55">
           {busy ? <span className="inline-block h-6 w-6 animate-spin rounded-full border-[3px] border-black/20 border-t-black" aria-label="Sending" /> : <SendIcon width="28" height="28" />}
         </button>
       </div>

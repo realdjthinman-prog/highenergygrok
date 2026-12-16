@@ -281,7 +281,7 @@ function EventSlide({
       )}
       {/* Phones: the leftover height goes here, after the details, so Share / Calendar / Tickets stay at the bottom. */}
       <div className="min-h-0 flex-1 sm:hidden" aria-hidden="true" data-testid="card-spacer" />
-      <div className="mt-1.5 flex h-9 shrink-0 items-center px-1 sm:mt-2.5 sm:h-12" data-testid="card-bottom-row">
+      <div className="mt-1.5 flex h-11 shrink-0 items-center px-1 sm:mt-2.5 sm:h-12" data-testid="card-bottom-row">
         {actions || <CardActionsStatic ev={ev} now={now} />}
       </div>
       {moreOpen && (

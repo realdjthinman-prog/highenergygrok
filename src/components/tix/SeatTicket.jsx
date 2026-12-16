@@ -150,7 +150,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
             <div className="relative h-[196px] w-[196px] overflow-hidden rounded-[26px] border border-red-400/40 bg-white/[0.04] p-3" data-testid="qr-off">
               <QrCode text={`${origin}/t/${seat.view_id}`} label="Void ticket" className="h-full w-full opacity-30 !bg-transparent" />
               <svg className="absolute inset-0 h-full w-full text-red-400/80" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M10 10 90 90M90 10 10 90" stroke="currentColor" strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>
-              <span className="absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-red-500 text-white shadow-[0_0_30px_rgb(239_68_68/0.5)]">{v.key === 'refunded' ? <UndoIcon width="30" height="30" /> : <BanIcon width="30" height="30" />}</span>
+              <span className="absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-red-500 text-white shadow-[0_0_4px_rgb(239_68_68/0.6)]">{v.key === 'refunded' ? <UndoIcon width="30" height="30" /> : <BanIcon width="30" height="30" />}</span>
             </div>
           )}
           {v.qr === 'none' && (

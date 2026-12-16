@@ -349,12 +349,12 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // event). SOLID buttons now that nothing scrolls behind them (user, 2026-12-11). Reserving saves the event to My Calendar on its own.
   const renderActions = () => {
     if (!actEv) return null
-    const pill = 'pointer-events-auto relative flex h-9 min-w-0 flex-1 sm:h-12 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
-    const solid = 'border-white/15 bg-[#1f1f23] text-white shadow-[0_6px_16px_rgb(0_0_0/0.35)]'
+    const pill = 'pointer-events-auto relative flex h-11 min-w-0 flex-1 sm:h-12 items-center justify-center rounded-2xl transition-transform active:scale-[0.97]'
+    const solid = 'chrome text-white'
     const ticketWrap = 'relative order-3 flex min-w-0 flex-1 sm:order-none'
     const ticket = () => {
       const isRsvp = actTicket.mode === 'rsvp'
-      // Booked: I hold n tickets for this event. A check with a soft glow; tapping still opens the reserve sheet (adds another).
+      // Booked: I hold n tickets for this event. A check with a tight glow; tapping still opens the reserve sheet (adds another).
       const booked = isRsvp && user ? heldFor(myTickets.list, actEv.id) : 0
       if (booked > 0) {
         const paid = paidFor(myTickets.list, actEv.id)
@@ -374,7 +374,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       const pillAnim = pillAnimFor({ deal: actTicket.dealFace, canFlip: actTicket.canFlip }, { disabled: pillAnimOff })
       const ariaText = pillAnim === 'flip' ? `${actTicket.dealFace}, ${actTicket.priceFace}` : pillText
       const aria = isRsvp ? ['Reserve', ariaText].filter(Boolean).join(', ') : (ariaText ? `Tickets, ${ariaText}` : 'Tickets')
-      const cls = `${pill} ${solid} action-side w-full px-1.5 ${ticketOpen ? '!border-primary/60' : ''}`
+      const cls = `${pill} ${solid} action-side w-full px-1.5 ${ticketOpen ? 'chrome-on' : ''}`
       const textCls = 'min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight'
       const inner = <>
         {pillAnim === 'flip' ? (
@@ -411,7 +411,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       <div className="flex min-w-0 flex-1 items-center gap-2" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
         onClickCapture={(e) => { if (ticketOpen && !e.target.closest?.('[data-ticket-wrap]')) closeTickets() }} data-testid="card-actions">
         <button ref={shareBtnRef} type="button" onClick={openShare} aria-haspopup="dialog" aria-expanded={shareOpen} aria-label="Share" data-testid="share-bar"
-          className={`order-2 sm:order-none ${pill} border-brand bg-brand text-brand-fg shadow-[0_6px_16px_rgb(0_0_0/0.35)] ${!cueSeen ? 'anim-share-cue' : ''}`}>
+          className={`order-2 sm:order-none ${pill} gold text-brand-fg ${!cueSeen ? 'anim-share-cue' : ''}`}>
           <ShareIcon width="24" height="24" />
         </button>
         <Link to="/calendar" aria-label="Calendar" data-testid="rail-calendar" className={`order-1 sm:order-none ${pill} ${solid}`}>

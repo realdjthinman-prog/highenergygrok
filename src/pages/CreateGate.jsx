@@ -97,7 +97,7 @@ function GateError({ code, onRetry }) {
 export function Hero({ title, children }) {
   return (
     <div className="flex flex-col items-center px-2 pt-2 text-center">
-      <span className="flex h-14 w-14 items-center justify-center rounded-full border border-primary/40 bg-primary/10 text-primary shadow-[0_0_24px_rgb(232_186_48/0.18)]"><ZapIcon width="26" height="26" /></span>
+      <span className="flex h-14 w-14 items-center justify-center rounded-full border border-primary/40 bg-primary/10 text-primary"><ZapIcon width="26" height="26" /></span>
       <h1 className="mt-3 font-display text-2xl font-bold tracking-tight">{title}</h1>
       <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-gray-400">{children}</p>
     </div>
@@ -166,7 +166,7 @@ function RequestForm({ initialRole, initialIg, again, refresh }) {
             const on = role === r
             return (
               <button key={r} type="button" role="radio" aria-checked={on} onClick={() => { setRole(r); setError('') }}
-                className={`relative min-h-[76px] rounded-card border px-3.5 py-3 text-left transition-colors press ${on ? 'border-primary/70 bg-primary/10 shadow-[0_0_18px_rgb(232_186_48/0.16)]' : 'border-white/10 bg-surface'}`}>
+                className={`relative min-h-[76px] rounded-card border px-3.5 py-3 text-left transition-colors press ${on ? 'border-primary/70 bg-primary/10' : 'border-white/10 bg-surface'}`}>
                 <span className={`block font-display text-base font-bold ${on ? 'text-primary' : 'text-foreground'}`}>{ROLE_LABEL[r]}</span>
                 <span className="mt-0.5 block text-[12px] leading-snug text-gray-400">{ROLE_HINT[r]}</span>
                 {on && <span className="absolute right-2.5 top-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground"><CheckIcon width="12" height="12" /></span>}
