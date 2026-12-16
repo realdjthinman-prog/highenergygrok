@@ -38,3 +38,11 @@ export function fullErrorText(message) {
   const m = String(message || '')
   return /full/i.test(m) && !/\d/.test(m) ? m : 'Not enough spots left'
 }
+
+// The whole event is sold out: no spots left (RSVP cap / capacity), or every ticket tier is sold out. Only a yes/no reaches the page, never a count.
+export function eventSoldOut(q) {
+  if (!q || typeof q !== 'object') return false
+  if (q.spots_left === 0) return true
+  const tiers = Array.isArray(q.tiers) ? q.tiers : []
+  return tiers.length > 0 && tiers.every(tierSoldOut)
+}

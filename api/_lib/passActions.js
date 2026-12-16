@@ -247,6 +247,22 @@ export function makePassActions(h, tix) {
       return { ...publicPassInfo(info, owner), key, pay: { available: info.pass?.due_cents > 0 ? off === '' : true, express: off === '' && !!publishableKey(ctx.env), publishable_key: off === '' ? publishableKey(ctx.env) || null : null, message: info.pass?.due_cents > 0 && off ? off : null } }
     },
 
+    // GET pass-where ?key=<link name>  anyone. Where a named link that can't be claimed any more sends people: { open, event_id }. A full / closed /
+    // expired / paused link (or an open one on an event with no spots left) -> open: false, and the visitor goes to the event's own page. Only the
+    // event id (public) and a yes/no: no counts, no sender, no token. Opens are NOT counted (the crawler card uses it). Unknown names -> 404.
+    async 'pass-where'(req, ctx) {
+      get(req)
+      const key = q(req).get('key') || ''
+      const ip = clientIp(req)
+      if (ip && !allow('where:' + ip, 120, 60e3, ctx.now?.())) throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
+      if (!KEY.test(key)) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const info = await svcCall(ctx, 'tkt_pass_info', { p_key: key, p_user_id: null, p_count: false })
+      if (!info || info.kind !== 'multi' || !UUID.test(String(info.event?.id || ''))) throw new ApiError(404, 'not_found', 'That link is not valid')
+      let open = info.state === 'open'
+      if (open) { const qt = await maybe(needSvc(ctx)('tkt_quote', { p_event_id: info.event.id })); if (qt && qt.spots_left === 0) open = false }
+      return { open, event_id: info.event.id }
+    },
+
     async 'pass-claim'(req, ctx) {
       post(req)
       const user = await requireSignedIn(req, ctx)

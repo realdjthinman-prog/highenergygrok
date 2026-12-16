@@ -33,3 +33,8 @@ assert.equal(fullErrorText('Only 3 spots left'), 'Not enough spots left')
 assert.equal(fullErrorText('This event is full'), 'This event is full')
 assert.equal(fullErrorText('Only 1 spot left'), 'Not enough spots left')
 console.log('spots text ok')
+
+// the whole event sold out (yes/no only)
+{ const { eventSoldOut } = await import('./tierStock.js')
+  assert.equal(eventSoldOut({ spots_left: 0, tiers: [] }), true); assert.equal(eventSoldOut({ spots_left: 3, tiers: [{ sold_out: true }, { sold_out: false }] }), false)
+  assert.equal(eventSoldOut({ spots_left: null, tiers: [{ sold_out: true }, { sold_out: true }] }), true); assert.equal(eventSoldOut({ spots_left: null, tiers: [] }), false); assert.equal(eventSoldOut(null), false) }

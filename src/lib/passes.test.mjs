@@ -23,3 +23,10 @@ console.log('pass helper tests passed')
 
 // a pass ticket never shows its place in the batch
 { const { seatNumberLabel } = await import('./passes.js'); assert.equal(seatNumberLabel({ seat_label: '3 of 10', pass: { id: 'x' } }), ''); assert.equal(seatNumberLabel({ seat_label: '1 of 2' }), '1 of 2'); assert.equal(seatNumberLabel(null), '') }
+
+// a full / closed link sends a guest to the event page; the sender, an owner (counts) and a claimer stay
+{ const { fullLinkTarget } = await import('./passes.js')
+  const i = { kind: 'multi', state: 'sold_out', event: { id: 'e1' }, own: false, mine: null }
+  assert.equal(fullLinkTarget(i), '/e/e1?from=pass-full'); for (const st of ['full', 'closed', 'expired', 'paused']) assert.equal(fullLinkTarget({ ...i, state: st }), '/e/e1?from=pass-full')
+  assert.equal(fullLinkTarget({ ...i, state: 'open' }), null); assert.equal(fullLinkTarget({ ...i, own: true }), null); assert.equal(fullLinkTarget({ ...i, left: 0 }), null)
+  assert.equal(fullLinkTarget({ ...i, mine: { state: 'pay' } }), null); assert.equal(fullLinkTarget({ ...i, kind: 'seat', state: 'claimed' }), null); assert.equal(fullLinkTarget(null), null) }

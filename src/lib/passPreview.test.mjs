@@ -53,3 +53,29 @@ r = await ask('/p/some-promoter', FB); body = await r.text(); assert.ok(calls.in
 assert.ok(!body.includes('sent you'), 'a name that is not a pass falls through to the promoter page handling')
 globalThis.fetch = realFetch
 console.log('pass preview tests passed')
+
+// a full / closed link: crawlers get a 302 to the event's own page (its regular share card); people still get the app (it sends them there); unknown names keep the 404
+{
+  const { passFullRedirect } = await import('../../middleware.js')
+  const real = globalThis.fetch
+  const seen = []
+  globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(url); seen.push(u.pathname + u.search)
+    if (u.pathname === '/api/rsvp/pass-where') { const k = u.searchParams.get('key'); return k === 'full-one' ? Response.json({ open: false, event_id: EV }) : k === 'benga' ? Response.json({ open: true, event_id: EV }) : new Response('{}', { status: 404 }) }
+    if (u.pathname.endsWith('/rpc/pass_link_preview')) return JSON.parse(init.body).p_slug === 'benga' ? Response.json({ ...info, event_id: EV }) : Response.json(null)
+    if (u.pathname.endsWith('/rpc/resolve_event_id')) return Response.json(EV)
+    if (u.pathname.endsWith('/rest/v1/events')) return Response.json([rev])
+    return Response.json([])
+  }
+  for (const path of ['/full-one', '/p/full-one']) {
+    const res = await ask(path, FB)
+    assert.equal(res.status, 302, path); assert.equal(res.headers.get('location'), 'https://highenergy.app/e/' + EV + '?from=pass-full'); assert.equal(res.headers.get('cache-control'), 'private, no-store')
+  }
+  assert.ok(seen.some((x) => x === '/api/rsvp/pass-where?key=full-one'))
+  const n2 = seen.length; const ppl = await ask('/full-one', 'Mozilla/5.0 (iPhone) Safari/604.1'); assert.notEqual(ppl.status, 302); assert.equal(seen.length, n2, 'people: no lookup, the app redirects')
+  const open = await ask('/benga', FB); assert.equal(open.status, 200); assert.match(await open.text(), /Claim your ticket/)
+  const unknown = await ask('/no-such-link', FB); assert.equal(unknown.status, 404, 'an unknown name keeps the Not Found page')
+  assert.equal(passFullRedirect(EV).status, 302)
+  globalThis.fetch = real
+}
+console.log('pass full-link redirect tests passed')

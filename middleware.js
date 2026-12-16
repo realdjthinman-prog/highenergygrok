@@ -353,13 +353,28 @@ export async function invitePage(token, origin, fetchImpl = fetch) {
 // not a pass (a promoter's landing page, or a link that closed) returns null and the normal /p/<slug> handling runs. -> a Response, or null
 // root = true: the short form highenergy.app/<name> (the card and its links name that address instead of /p/<name>).
 export async function passPage(slug, origin, fetchImpl = fetch, { root = false } = {}) {
-  const info = await rpcJson('pass_link_preview', { p_slug: slug }, fetchImpl)
+  // the card's facts (anon pass_link_preview: open links only) and, side by side, whether the link can still be claimed (pass-where, no opens counted)
+  const [info, where] = await Promise.all([rpcJson('pass_link_preview', { p_slug: slug }, fetchImpl), passWhere(slug, origin, fetchImpl)])
+  // full / closed / expired / paused (or no spots left on the event): the event's own page and its regular share card. 302: a link can reopen.
+  if (where && where.open === false && UUID.test(String(where.event_id || ''))) return passFullRedirect(where.event_id)
   if (!info?.event_id || !ID.test(info.event_id)) return null
   const ev = await fetchEvent(info.event_id, fetchImpl)
   const over = ev ? passPreview(info, ev, slug) : null
   if (!over) return null
   if (root) over.override = { ...over.override, path: '/' + slug, open: '/' + slug + '?app=1' }
   return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+}
+export const passFullRedirect = (eventId) => new Response(null, { status: 302, headers: { location: SITE_ORIGIN + '/e/' + encodeURIComponent(eventId) + '?from=pass-full', 'cache-control': 'private, no-store' } })
+// GET /api/rsvp/pass-where?key=<name> (api/_lib/passActions.js): { open, event_id } for a named link, 404 for anything else. Fails open (null).
+async function passWhere(slug, origin, fetchImpl = fetch) {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 2500)
+  try {
+    const res = await fetchImpl(String(origin || SITE_ORIGIN).replace(/\/$/, '') + '/api/rsvp/pass-where?key=' + encodeURIComponent(slug), { signal: ctl.signal, headers: { accept: 'application/json' } })
+    if (!res.ok) return null
+    const j = await res.json()
+    return j && typeof j === 'object' && typeof j.open === 'boolean' ? j : null
+  } catch { return null } finally { clearTimeout(timer) }
 }
 async function rpcJson(fn, args, fetchImpl = fetch) {
   const ctl = new AbortController()

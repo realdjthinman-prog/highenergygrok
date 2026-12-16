@@ -198,3 +198,22 @@ const PAYSTART = { seat_id: SEAT, order_id: 'o1', amount_cents: 1600, event_id: 
   await rejects(ev.actions['pass-event'](req('GET', null, '?event_id=x'), ev.ctx), 400)
 }
 console.log('pass action tests passed')
+
+// ── pass-where: where a link that can't be claimed any more sends people (event id + yes/no only; opens never counted)
+{
+  const base = { kind: 'multi', state: 'open', pass: PASS, left: 20, event: { id: EV }, from_short: 'Benga', own: false, mine: null }
+  const w = build({ signedIn: false, svc: { tkt_pass_info: async () => base, tkt_quote: async () => ({ spots_left: 5 }) } })
+  const o = await w.actions['pass-where'](req('GET', null, '?key=afro-jan7'), w.ctx)
+  assert.deepEqual(o, { open: true, event_id: EV }); assert.equal(w.calls[0].args.p_count, false, 'a lookup never counts an open')
+  for (const st of ['sold_out', 'closed', 'expired', 'paused']) {
+    const c = build({ svc: { tkt_pass_info: async () => ({ ...base, state: st }) } })
+    assert.deepEqual(await c.actions['pass-where'](req('GET', null, '?key=afro-jan7'), c.ctx), { open: false, event_id: EV }, st)
+  }
+  const full = build({ svc: { tkt_pass_info: async () => base, tkt_quote: async () => ({ spots_left: 0 }) } })
+  assert.equal((await full.actions['pass-where'](req('GET', null, '?key=afro-jan7'), full.ctx)).open, false, 'no spots left on the event')
+  const seat = build({ svc: { tkt_pass_info: async () => ({ ...base, kind: 'seat' }) } }); await rejects(seat.actions['pass-where'](req('GET', null, '?key=' + TOKEN), seat.ctx), 404)
+  const none = build({ svc: { tkt_pass_info: async () => null } }); await rejects(none.actions['pass-where'](req('GET', null, '?key=nope-nope'), none.ctx), 404)
+  await rejects(w.actions['pass-where'](req('GET', null, '?key=a%20b'), w.ctx), 404)
+  assert.doesNotMatch(JSON.stringify(o), /left|qty|Benga|token/)
+}
+console.log('pass-where tests passed')

@@ -14,7 +14,7 @@ import { CloseIcon, MapPinIcon, QrIcon, LockIcon, CheckIcon, TicketIcon, GiftIco
 import { downloadIcs } from '../../lib/calendar'
 import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
 import MarketingOptIn from '../../components/MarketingOptIn'
-import { dollars, headline, LINK_STATE_TEXT } from '../../lib/passes'
+import { dollars, headline, LINK_STATE_TEXT, fullLinkTarget } from '../../lib/passes'
 import SiteMark from '../../components/SiteMark'
 import GuestEmailStep from '../../components/tix/GuestEmailStep'
 import FinishAccount from '../../components/tix/FinishAccount'
@@ -116,6 +116,9 @@ export default function PassLink({ fallback = null }) {
   const load = useCallback(() => getPassLink(key).then(setInfo, (e) => setErr(e.code === 'not_found' || e.status === 404 ? 'not_found' : 'error')), [key])
   useEffect(() => { if (ready) load() }, [ready, user?.id, key]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (user && !name) setName(firstName(user)) }, [user]) // eslint-disable-line react-hooks/exhaustive-deps
+  // a full / closed / expired / paused link: the guest goes to the event's own page (RSVP or buy there, or see it is sold out)
+  const fullTo = fullLinkTarget(info)
+  useEffect(() => { if (fullTo) nav(fullTo, { replace: true }) }, [fullTo]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // coming back from a wallet / bank redirect (?payment_intent=...&seat=...) or from the hosted page (?paid=1): finish the claim
   const seatQ = sp.get('seat'); const piQ = sp.get('payment_intent'); const paidQ = sp.get('paid')
@@ -155,7 +158,7 @@ export default function PassLink({ fallback = null }) {
   if (err === 'not_found' && fallback) return fallback
   if (err === 'not_found') return <Empty title="This link isn’t valid">Check the link you were sent, or ask the person who sent it for a new one.</Empty>
   if (err) return <Empty title="Could not open the link">Check your connection and try again.</Empty>
-  if (!info || !ready) return <div className="mx-auto max-w-sm py-6" aria-busy="true"><div className="skeleton h-96" /></div>
+  if (!info || !ready || fullTo) return <div className="mx-auto max-w-sm py-6" aria-busy="true"><div className="skeleton h-96" /></div>
   const { pass, event: ev, mine } = info
   const paid = pass.due_cents > 0
   if (done) return <Done seat={done.seat} ev={ev} pass={pass} paid={done.paid && paid} nav={nav} />
