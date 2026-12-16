@@ -54,6 +54,9 @@ import EventPasses from './pages/passes/EventPasses'
 import PassStats, { PassPartner } from './pages/passes/PassStats'
 import MyPasses from './pages/passes/MyPasses'
 import PassAdmin from './pages/passes/PassAdmin'
+import { showToast } from './lib/toast'
+import { getQuote } from './lib/ticketApi'
+import { eventSoldOut } from './lib/tierStock'
 const AdminShare = lazy(() => import('./pages/AdminShare'))
 const ListingKit = lazy(() => import('./pages/ListingKit'))
 const AdminAnalytics = lazy(() => import('./pages/AdminAnalytics'))
@@ -75,6 +78,11 @@ function ShareRedirect() {
     if (att) {
       if (!seenThisSession(r + '|' + att.source + '|' + att.ref)) trackAction('share_open', { eventId: r, channel: att.source, ref: att.ref })
       rememberTouch(r, att)
+    }
+    // arrived from an invite link that is full / closed (?from=pass-full): a small note, never a count
+    if (/[?&]from=pass-full\b/.test(location.search)) {
+      const note = (sold) => showToast({ text: sold ? 'This event is sold out.' : 'That invite link is full, but you can still get in here.', ms: 6000 })
+      getQuote(r).then((q) => note(eventSoldOut(q)), () => note(false))
     }
     setTo(r)
   }); return () => { live = false } }, [id])

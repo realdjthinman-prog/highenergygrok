@@ -14,7 +14,7 @@ import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap } fro
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
 import { accountBookingName, accountPrefill } from '../../lib/rsvp'
 import { requireContact } from '../../lib/phoneAuth'
-import { tierSoldOut, tierStepperMax } from '../../lib/tierStock'
+import { tierSoldOut, tierStepperMax, eventSoldOut } from '../../lib/tierStock'
 import { useAuth } from '../../lib/auth'
 import { showToast } from '../../lib/toast'
 import LiveQr from './LiveQr'
@@ -140,6 +140,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   // At the per-person limit already (e.g. 2 door reservations): the picker has nothing to add, so show the reservation they hold (its QR) instead of a greyed-out Reserve.
   const canAddMore = plain ? Math.min(max, plainLeft) > 0 : tiers.some(t => !tierSoldOut(t.stock) && Math.min(max, capLeft(t)) > 0)
   const showHeld = started && !!held && heldSeats.length > 0 && !canAddMore
+  const soldOutAll = !!q && started && !showHeld && eventSoldOut(q)   // the whole event is sold out: say so (no count), no dead Pay / Reserve buttons
   const nothingOffered = !!q && started && !canPay && !canReserve && !showHeld && !pkgCards.length   // card checkout and reserve are both off for this event: say so, not an empty sheet
   const heldOwes = heldSeats.reduce((n, x) => n + (x.pay_at_door === true ? Math.max(0, Number(x.owes_cents) || 0) : 0), 0)
   const pkgOpenCard = pkgOpen ? pkgCards.find(c => c.id === pkgOpen) || null : null
@@ -194,7 +195,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
           {q && user && <button type="button" onClick={() => setParty(true)} aria-label="Party of 5 or more" data-testid="picker-party" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-brand"><UsersIcon width="22" height="22" /></button>}
         </div>
         {(!q || !started) && !error && <div className="space-y-2" aria-busy="true"><div className="skeleton h-16" /><div className="skeleton h-16" /></div>}
-        {started && plain && !nothingOffered && (
+        {started && plain && !nothingOffered && !soldOutAll && (
           <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
             <span className="flex flex-1 items-center gap-2 text-[17px] font-semibold">Guests<HeldBadge n={heldTotal} /></span>
             <span className="flex flex-col items-end">
@@ -262,9 +263,10 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
           </div>
         )}
         {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
+        {soldOutAll && !nothingOffered && !error && <p className="mt-3 flex items-center justify-center gap-2 text-center text-[14px] font-semibold text-white/70" data-testid="picker-sold-out"><SoldOutChip />This event is sold out.</p>}
         {nothingOffered && !error && <p className="mt-3 text-center text-[14px] text-white/55" data-testid="picker-closed">{ticketErrorText({ code: 'reserve_off' })}</p>}
-        {q && (tiers.length > 0 || plain) && !nothingOffered && <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />}
-        {q && (tiers.length > 0 || plain) && (
+        {q && (tiers.length > 0 || plain) && !nothingOffered && !soldOutAll && <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />}
+        {q && (tiers.length > 0 || plain) && !soldOutAll && (
           <div className="mt-3 flex gap-2.5">
             {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
             {canReserve && (door

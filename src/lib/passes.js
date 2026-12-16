@@ -58,3 +58,11 @@ export const passPath = (key) => '/p/' + encodeURIComponent(key)
 export const passShare = (p, url, who) => ({ title: p.event?.title ? 'Pass · ' + p.event.title : 'A pass', text: [who ? who + ': ' : '', headline(p.pass || p), p.event?.title ? ' · ' + p.event.title : ''].join(''), url })
 // A pass seat's "3 of 10" is its place in the promoter's batch, which a guest must not see: no seat number for a pass ticket.
 export const seatNumberLabel = (seat) => (seat?.pass || seat?.pass_id ? '' : seat?.seat_label || '')
+// A named link that can't be claimed any more (full, closed, expired, paused) sends a guest to the event's own page, where they can still RSVP or buy
+// (or see it is sold out). The link's sender / the event's owner (they get counts: left != null) and anyone with a claim on it stay on the pass page.
+export const FULL_LINK_STATES = ['sold_out', 'full', 'closed', 'expired', 'paused']
+export function fullLinkTarget(info) {
+  if (!info || info.kind !== 'multi' || info.own || info.mine || info.left != null) return null
+  if (!FULL_LINK_STATES.includes(info.state) || !info.event?.id) return null
+  return '/e/' + encodeURIComponent(info.event.id) + '?from=pass-full'
+}
