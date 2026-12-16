@@ -153,7 +153,11 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       if (gap === 0) return
       const g = Math.abs(gap)
       if (!dir && g > 1) dir = Math.sign(gap)
-      if (pending && g < 3) applySelect()
+      // Within 3px of the snap: land now, then commit. The commit is a long React render (the next card's live buttons, images,
+      // heading); if the flyer is still easing its last 1-3px, the frames after it are slow and that tail lands in visible
+      // 1px hops, which the buttons' bright 1px chrome / gold rims make read as a shimmy. Landing first means nothing moves
+      // while React renders (the jump left is at most one normal frame of the spring).
+      if (pending && g < 3) { dir = 0; embla.scrollTo(embla.selectedScrollSnap(), true); applySelect(); return }
       if (g < 0.5 || g < Math.abs(engine.scrollBody.velocity()) || (dir && Math.sign(gap) !== dir)) { dir = 0; embla.scrollTo(embla.selectedScrollSnap(), true) }
     }
     const onRelease = () => {
@@ -420,7 +424,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
         </Link>
         {/* the host's own event, around event day: the door */}
         {actEv?.id && engineOn() && doorDay(actEv, now) && canManageEvent(actEv, { userId: uid, isAdmin, owned }) && (
-          <Link to={'/door/' + encodeURIComponent(actEv.id)} aria-label="Door" data-testid="rail-door" className={`order-1 sm:order-none ${pill} border-brand/60 bg-brand/15 text-brand`}>
+          <Link to={'/door/' + encodeURIComponent(actEv.id)} aria-label="Door" data-testid="rail-door" className={`order-1 sm:order-none ${pill} border border-brand/60 bg-brand/15 text-brand`}>
             <ScanIcon width="24" height="24" />
           </Link>
         )}

@@ -14,7 +14,7 @@ export default function FloatingActions({ label, onClick, type = 'button', busy 
       )}
       {blocked ? (
         <button type="button" onClick={onClick} aria-disabled="true" aria-label={label} title={label} data-testid={testid}
-          className="pointer-events-auto relative flex h-16 w-16 items-center justify-center rounded-full chrome relative text-white/45">
+          className="pointer-events-auto relative flex h-16 w-16 items-center justify-center rounded-full chrome chrome-glass text-white/45">
           <CheckIcon width="30" height="30" />
           <span className="absolute -right-0.5 -top-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-red-400 text-black ring-2 ring-[#0a0a0a]"><TicketIcon width="14" height="14" /></span>
         </button>

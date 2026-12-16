@@ -80,16 +80,21 @@
    .chrome  smoked, bevelled glass: a top highlight fading to a darker lower edge, thin chrome edge, tight 2px drop.
    .gold    brushed-gold primary: banded gold, chrome-gold rim, inset highlight, tight 2px drop. Text stays #17120a.
    .chrome-blur adds a small backdrop blur for controls that sit over a flyer (kept off the solid-background pills).
-   The edge is a ::before ring (mask), so the fill can stay translucent. The host must be positioned (relative / absolute / fixed). */
+   .chrome and .gold paint the edge as a border-box background layer under an opaque padding-box fill: one paint, no mask,
+   so nothing re-rasterises separately while a swipe lands on a sub-pixel offset (the masked ring did: the "shimmy" after a
+   swipe). The chrome inside is the old 74% smoke pre-mixed over the page (rgb 14 14 16); the ring pixels are unchanged.
+   .chrome-glass keeps a see-through fill for controls over a flyer; its edge is a masked ::before ring, so that host must be
+   positioned (relative / absolute / fixed). .chrome-blur implies .chrome-glass. */
 :root {
   --chrome-edge: linear-gradient(135deg, rgb(255 255 255 / 0.62), rgb(170 200 255 / 0.22) 28%, rgb(255 255 255 / 0.07) 50%, rgb(255 170 230 / 0.22) 74%, rgb(255 255 255 / 0.5));
   --gold-edge: linear-gradient(135deg, #FFF4C8, #B8860B 40%, #FFE9A0 70%, #8A6508);
   --chrome-fill: rgb(16 16 19 / 0.74);
   --chrome-bevel: linear-gradient(180deg, rgb(255 255 255 / 0.09), rgb(255 255 255 / 0.02) 48%, rgb(0 0 0 / 0.22));
   --gold-fill: linear-gradient(180deg, #FBE08A 0%, #EDBE36 42%, #DCA61C 58%, #E9B832 100%);
+  --chrome-solid: rgb(14 14 16);
 }
 .chrome, .gold, .fill-pill { border: 1px solid transparent; }
-.chrome::before, .gold::before, .fill-pill::before, .share-arc-btn::before, .glass-btn > .glass-round::before, .glass-round-ring::before {
+.chrome-glass::before, .chrome-blur::before, .fill-pill::before, .share-arc-btn::before, .glass-btn > .glass-round::before, .glass-round-ring::before {
   content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
   background: var(--edge, var(--chrome-edge)); opacity: var(--edge-o, 1);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -97,27 +102,34 @@
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 .chrome {
-  background-color: var(--chrome-fill);
-  background-image: var(--chrome-bevel);
+  --cb: var(--chrome-bevel);
+  /* inside: bevel over the solid smoke. Ring (1px border box): edge over bevel over the 74% smoke, as before. */
+  background:
+    var(--cb) padding-box,
+    linear-gradient(var(--chrome-solid), var(--chrome-solid)) padding-box,
+    var(--edge, var(--chrome-edge)) border-box,
+    var(--cb) border-box,
+    linear-gradient(var(--chrome-fill), var(--chrome-fill)) border-box;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.10), 0 2px 4px rgb(0 0 0 / 0.45);
 }
+.chrome-glass, .chrome-blur { background: var(--cb, var(--chrome-bevel)) border-box, linear-gradient(var(--chrome-fill), var(--chrome-fill)) border-box; }
 .chrome-blur { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 /* Selected / on state of a chrome control (view toggle, chips): lighter glass, gold glyph, brighter bevel. */
 .chrome-on {
-  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.18), rgb(255 255 255 / 0.04));
+  --cb: linear-gradient(180deg, rgb(255 255 255 / 0.18), rgb(255 255 255 / 0.04));
   color: #F2C744;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.30), inset 0 1px 0 rgb(255 255 255 / 0.32), 0 1px 2px rgb(0 0 0 / 0.4);
 }
 .gold {
-  --edge: var(--gold-edge);
+  background: var(--gold-fill) padding-box, var(--gold-edge) border-box;
   background-color: #E9B832;
-  background-image: var(--gold-fill);
   color: #17120a;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), inset 0 -1px 0 rgb(120 80 0 / 0.25), 0 2px 4px rgb(0 0 0 / 0.5);
 }
 /* Segmented track (the pill that holds the Month / Week / Day toggles): a slim smoked trough, no outer drop. */
 .chrome-track {
-  background: rgb(16 16 19 / 0.6);
+  /* inside: the 60% smoke pre-mixed over the page; ring: edge over the 60% smoke. */
+  background: linear-gradient(rgb(13 13 15), rgb(13 13 15)) padding-box, var(--chrome-edge) border-box, linear-gradient(rgb(16 16 19 / 0.6), rgb(16 16 19 / 0.6)) border-box;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5), inset 0 -1px 0 rgb(255 255 255 / 0.06);
 }
 
@@ -583,10 +595,13 @@
 /* Booked: the account holds a ticket for this event. Mint, not gold: a check in a filled circle with a tight 2-4px glow that breathes
    (a 3px ring pulses out every 2.8s). Distinct from the gold deal shimmer / flip. Reduced motion: still, glow kept. */
 .fill-pill-booked {
-  border-color: rgb(110 231 183 / 0.55) !important;
+  border-color: transparent !important; /* the mint rim is painted by .chrome's ring layers below */
   background-color: rgb(16 185 129 / calc(0.18 + var(--f, 0) * 0.2)) !important;
   color: rgb(209 250 229) !important;
   --edge: linear-gradient(135deg, rgb(209 250 229 / 0.85), rgb(52 211 153 / 0.45) 50%, rgb(110 231 183 / 0.85));
+  /* .chrome paints from these: the mint 18% over the page (inside) and the old mint border under the ring. */
+  --chrome-solid: rgb(10 40 30);
+  --chrome-fill: rgb(110 231 183 / 0.55); /* under the ring: the old 55% mint border */
   box-shadow: 0 0 3px rgb(52 211 153 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.1);
 }
 .booked-check {
