@@ -67,6 +67,34 @@ export const cancelHold = (body) => call('cancel', { method: 'POST', body })
 export const cancelSeats = (seatIds, { access = '' } = {}) => call('cancel-seat', { method: 'POST', body: { seat_ids: seatIds }, access })
 // ── holder views (§6.5-6.7) ──
 export const getMine = (when) => call('mine', { query: { when } })
+// The ticket sheet opens on the last quote for this event straight away (prefetched when the event card shows its Tickets / Booked
+// pill, or kept from the last open) and refreshes it in the background; the server re-checks every amount and the stock on book.
+const QUOTE_TTL_MS = 60_000
+const quotes = new Map()   // event id -> { at, p, value }
+export function prefetchQuote(eventId, { maxAge = QUOTE_TTL_MS } = {}) {
+  if (!eventId) return Promise.resolve(null)
+  const hit = quotes.get(eventId)
+  if (hit && Date.now() - hit.at < maxAge) return hit.p
+  const entry = { at: Date.now(), value: null }
+  entry.p = getQuote(eventId).then((v) => { entry.value = v; return v }, (e) => { if (quotes.get(eventId) === entry) quotes.delete(eventId); throw e })
+  entry.p.catch(() => {})
+  quotes.set(eventId, entry)
+  return entry.p
+}
+export const cachedQuote = (eventId) => quotes.get(eventId)?.value || null
+export function rememberQuote(eventId, value) { if (eventId && value) quotes.set(eventId, { at: Date.now(), value, p: Promise.resolve(value) }) }
+// code-key for several QR tiles at once: tiles that mount together (My Tickets, the ticket sheet) share ONE request.
+const keyBatches = new Map()   // access -> { ids, p }
+export function batchCodeKeys(seatId, { access = '', waitMs = 15 } = {}) {
+  let b = keyBatches.get(access)
+  if (!b) {
+    b = { ids: new Set() }
+    b.p = new Promise((r) => setTimeout(r, waitMs)).then(() => { keyBatches.delete(access); return getCodeKeys([...b.ids].slice(0, 50), { access }) })
+    keyBatches.set(access, b)
+  }
+  b.ids.add(seatId)
+  return b.p
+}
 export const getView = (viewId, { sync = false, access = '' } = {}) => call('view', { query: { view_id: viewId, sync: sync ? 1 : '' }, access })
 export const getCodeKeys = (seatIds, { access = '' } = {}) => call('code-key', { method: 'POST', body: seatIds ? { seat_ids: seatIds } : {}, access, auth: !access })
 // ── transfer (§6.13-6.15) ──

@@ -218,9 +218,12 @@ const actions = {
     const user = await requireSignedIn(req, ctx)
     const svc = needSvc(ctx)
     const when = new URL(req.url, 'http://local').searchParams.get('when')
-    const list = await svc('rsvp_mine', { p_user_id: user.id })
+    // both reads at once (they were one after the other: a whole extra database round trip on every My Tickets / ticket sheet open)
+    const [list, mine] = await Promise.all([
+      svc('rsvp_mine', { p_user_id: user.id }),
+      maybe(svc('tkt_mine', { p_user_id: user.id, p_when: when === 'past' || when === 'upcoming' ? when : null })),
+    ])
     const old = { reservations: Array.isArray(list) ? list : [] }
-    const mine = await maybe(svc('tkt_mine', { p_user_id: user.id, p_when: when === 'past' || when === 'upcoming' ? when : null }))
     return mine ? { ...mine, ...old } : old
   },
 

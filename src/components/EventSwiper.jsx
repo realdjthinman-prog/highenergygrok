@@ -27,6 +27,7 @@ import ReserveSheet from './ReserveSheet'
 import TierPickerSheet from './tix/TierPickerSheet'
 import { engineOn } from '../lib/ticketApi'
 import { useMyTickets } from '../lib/myTicketsStore'
+import { prefetchQuote } from '../lib/ticketApi'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
 import SignInSheet from './SignInSheet'
@@ -285,6 +286,9 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   }, [actEv?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const actUpcoming = actEv ? eventStatus(actEv, now) !== 'past' : false
   const actTicket = actEv ? ticketAction(actEv, typeof window !== 'undefined' ? window.location.origin : '') : { show: false, label: '', mode: 'noop', tiers: [], link: { kind: 'none' } }
+  // Booked on this card: warm the ticket sheet's quote now, so tapping the Booked pill opens straight on their tickets (cached a minute).
+  const actBooked = !!(actEv && user && actTicket.mode === 'rsvp' && heldFor(myTickets.list, actEv.id) > 0)
+  useEffect(() => { if (actBooked && engineOn()) prefetchQuote(actEv.id) }, [actBooked, actEv?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const pill = 'fill-pill pointer-events-auto relative flex h-14 min-w-0 flex-1 items-center justify-center rounded-2xl border transition-transform active:scale-[0.97]'
   const closeShare = useCallback(() => setShareOpen(false), [])
   const openShare = useCallback(() => { markCueSeen(); setTicketOpen(false); setShareOpen(true) }, [markCueSeen])
@@ -392,7 +396,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           {/* High Energy code for a non-Eventbrite outside link: a small copyable chip just above the Tickets pill. */}
           {actTicket.codeChip && !ticketOpen && !reserveOpen && <TicketCodeChip code={actTicket.codeChip} className="absolute bottom-[calc(100%+6px)] right-0 z-10" />}
           {isRsvp ? (
-            <button type="button" onClick={openReserve} aria-haspopup="dialog" aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</button>
+            <button type="button" onClick={openReserve} onPointerDown={user && engineOn() ? () => prefetchQuote(actEv.id) : undefined} aria-haspopup="dialog" aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</button>
           ) : isInternal ? (
             <Link to={actTicket.link.path} onClick={() => trackAction('ticket_tap', { eventId: actEv?.id, channel: 'link' })} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</Link>
           ) : isExternal ? (

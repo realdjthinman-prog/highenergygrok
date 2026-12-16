@@ -34,6 +34,7 @@ import ShareSheet from '../components/ShareSheet'
 import TicketSheet from '../components/TicketSheet'
 import ReserveSheet from '../components/ReserveSheet'
 import TierPickerSheet from '../components/tix/TierPickerSheet'
+import { prefetchQuote } from '../lib/ticketApi'
 import SignInSheet from '../components/SignInSheet'
 import MediaViewer from '../components/MediaViewer'
 import TicketCodeChip from '../components/TicketCodeChip'
@@ -129,6 +130,8 @@ function Loaded({ ev, pkg, onChanged }) {
   const canEdit = canManageEvent(ev, { userId: uid, isAdmin, owned })
   const src = flyerSrc(ev.flyer_url, { w: 960 })
   const booked = act.mode === 'rsvp' && user ? heldFor(myTickets.list, ev.id) : 0
+  // booked: warm the ticket sheet's quote so it opens straight on their tickets
+  useEffect(() => { if (booked > 0 && engineOn()) prefetchQuote(ev.id) }, [booked, ev.id])
   const paid = booked > 0 ? paidFor(myTickets.list, ev.id) : false
 
   useEffect(() => { let live = true; verifiedForCards([ev]).then(v => { if (live) setVerified(v) }, () => {}); return () => { live = false } }, [ev])
