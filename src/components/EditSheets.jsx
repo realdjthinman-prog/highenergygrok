@@ -178,7 +178,7 @@ export function TiersSheet({ form, setForm, setTier, errors, onDone, eventDate =
           )}
           {n >= TIER_MAX && <span className="flex-1" />}
           <button type="button" onClick={done} disabled={!ready} aria-label="Done" data-testid="tier-done"
-            className="flex h-14 w-20 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_10px_30px_rgb(0_0_0/0.55),0_0_0_1px_rgb(255_255_255/0.25)_inset] disabled:bg-white/10 disabled:text-white/30 disabled:shadow-none"><CheckIcon width="28" height="28" /></button>
+            className="flex h-14 w-20 shrink-0 items-center justify-center gold relative rounded-full text-brand-fg disabled:text-white/30 disabled:opacity-60"><CheckIcon width="28" height="28" /></button>
         </div>
       </div>
     </>

@@ -19,7 +19,7 @@ export function ReserveFine({ sell }) {
 function Tile({ icon: Icon, title, sub, note, on, onClick, testid, disabled }) {
   return (
     <button type="button" role="radio" aria-checked={on} aria-disabled={disabled || undefined} onClick={disabled ? undefined : onClick} data-testid={testid}
-      className={`relative flex min-h-[128px] flex-col items-center justify-center gap-1.5 rounded-2xl px-2 py-3 text-center transition ${on ? 'bg-brand text-brand-fg shadow-[0_6px_24px_rgb(232_186_48/0.22)]' : 'bg-white/[0.06] text-white ring-1 ring-white/10'} ${disabled ? 'opacity-45' : ''}`}>
+      className={`relative flex min-h-[128px] flex-col items-center justify-center gap-1.5 rounded-2xl px-2 py-3 text-center transition ${on ? 'gold text-brand-fg' : 'bg-white/[0.06] text-white ring-1 ring-white/10'} ${disabled ? 'opacity-45' : ''}`}>
       <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${on ? 'bg-black/10' : 'bg-white/10 text-brand'}`}><Icon width="26" height="26" /></span>
       <span>
         <span className="block font-display text-[20px] font-semibold leading-tight">{title}</span>
@@ -40,7 +40,7 @@ function TierBlock({ tiers, needTier, onAdd, onOpen }) {
     return (
       <div className="px-3.5 pb-1 pt-3" data-testid="tier-block">
         <button type="button" onClick={onAdd} aria-label="Add a ticket tier" data-testid="tier-add-big"
-          className={`flex h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl ring-1 ring-dashed ${needTier ? 'bg-red-400/[0.08] text-red-300 ring-red-400/70' : 'bg-brand/[0.07] text-brand shadow-[0_0_24px_rgb(232_186_48/0.12)] ring-brand/60'}`}>
+          className={`flex h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl ring-1 ring-dashed ${needTier ? 'bg-red-400/[0.08] text-red-300 ring-red-400/70' : 'bg-brand/[0.07] text-brand ring-brand/60'}`}>
           <PlusIcon width="22" height="22" /><TicketIcon width="26" height="26" />
         </button>
         {needTier && <p className="mt-2 flex items-center justify-center gap-1.5 text-[13.5px] font-medium text-red-300" role="alert" data-testid="tier-hint"><WarnIcon width="16" height="16" />{SELL_NEEDS_TIER}</p>}
@@ -132,7 +132,7 @@ export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, 
           ? <button type="button" onClick={onAddTier || onTiers} data-testid="reserve-ok" aria-disabled="true" aria-label="OK. Add a tier first"
               className="flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-white/[0.08] text-[18px] font-bold text-white/40 ring-1 ring-white/10"><LockIcon width="22" height="22" />OK</button>
           : <button type="button" onClick={onOk} data-testid="reserve-ok" aria-label="OK"
-              className="flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-brand text-[18px] font-bold text-brand-fg shadow-[0_6px_24px_rgb(232_186_48/0.25)] active:scale-[0.98]"><CheckIcon width="22" height="22" />OK</button>}
+              className="flex h-14 w-full items-center justify-center gap-2.5 gold relative rounded-2xl text-[18px] font-bold text-brand-fg active:scale-[0.98]"><CheckIcon width="22" height="22" />OK</button>}
       </div>
       <div className="pb-1 text-center">
         <button type="button" onClick={onLink} data-testid="reserve-add-link" className="inline-flex min-h-[40px] items-center gap-1.5 px-3 text-[13px] text-white/50 underline decoration-white/25 underline-offset-4"><LinkIcon width="14" height="14" />Have a ticket link? Add it</button>

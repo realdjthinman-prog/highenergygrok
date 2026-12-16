@@ -75,6 +75,52 @@
   }
 }
 
+/* ---- Smoked chrome: bevelled dark glass + brushed gold ------------------------------------------------------------
+   One material for every button and round control (replaces the old wide glows; nothing here spreads past 4px).
+   .chrome  smoked, bevelled glass: a top highlight fading to a darker lower edge, thin chrome edge, tight 2px drop.
+   .gold    brushed-gold primary: banded gold, chrome-gold rim, inset highlight, tight 2px drop. Text stays #17120a.
+   .chrome-blur adds a small backdrop blur for controls that sit over a flyer (kept off the solid-background pills).
+   The edge is a ::before ring (mask), so the fill can stay translucent. The host must be positioned (relative / absolute / fixed). */
+:root {
+  --chrome-edge: linear-gradient(135deg, rgb(255 255 255 / 0.62), rgb(170 200 255 / 0.22) 28%, rgb(255 255 255 / 0.07) 50%, rgb(255 170 230 / 0.22) 74%, rgb(255 255 255 / 0.5));
+  --gold-edge: linear-gradient(135deg, #FFF4C8, #B8860B 40%, #FFE9A0 70%, #8A6508);
+  --chrome-fill: rgb(16 16 19 / 0.74);
+  --chrome-bevel: linear-gradient(180deg, rgb(255 255 255 / 0.09), rgb(255 255 255 / 0.02) 48%, rgb(0 0 0 / 0.22));
+  --gold-fill: linear-gradient(180deg, #FBE08A 0%, #EDBE36 42%, #DCA61C 58%, #E9B832 100%);
+}
+.chrome, .gold, .fill-pill { border: 1px solid transparent; }
+.chrome::before, .gold::before, .fill-pill::before, .share-arc-btn::before, .glass-btn > .glass-round::before, .glass-round-ring::before {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: var(--edge, var(--chrome-edge)); opacity: var(--edge-o, 1);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.chrome {
+  background-color: var(--chrome-fill);
+  background-image: var(--chrome-bevel);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.10), 0 2px 4px rgb(0 0 0 / 0.45);
+}
+.chrome-blur { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+/* Selected / on state of a chrome control (view toggle, chips): lighter glass, gold glyph, brighter bevel. */
+.chrome-on {
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.18), rgb(255 255 255 / 0.04));
+  color: #F2C744;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.30), inset 0 1px 0 rgb(255 255 255 / 0.32), 0 1px 2px rgb(0 0 0 / 0.4);
+}
+.gold {
+  --edge: var(--gold-edge);
+  background-color: #E9B832;
+  background-image: var(--gold-fill);
+  color: #17120a;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), inset 0 -1px 0 rgb(120 80 0 / 0.25), 0 2px 4px rgb(0 0 0 / 0.5);
+}
+/* Segmented track (the pill that holds the Month / Week / Day toggles): a slim smoked trough, no outer drop. */
+.chrome-track {
+  background: rgb(16 16 19 / 0.6);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5), inset 0 -1px 0 rgb(255 255 255 / 0.06);
+}
+
 /* ---- Event card: floating action pills that fill in with the card's scroll ------------------------------------ */
 /* --fill (0 at the top of the card -> 1 at the end of its scroll) is set on the action bar by EventSwiper from one
    rAF-throttled scroll listener; everything below is plain CSS maths on it, so no React render happens per frame.
@@ -82,16 +128,16 @@
 .fill-pill {
   --f: var(--fill, 0);
   background-color: rgb(0 0 0 / calc(0.15 + var(--f) * 0.6));
-  border-color: rgb(255 255 255 / calc(0.14 + var(--f) * 0.18));
+  background-image: linear-gradient(180deg, rgb(255 255 255 / calc(0.03 + var(--f) * 0.06)), rgb(255 255 255 / 0.01) 48%, rgb(0 0 0 / calc(0.05 + var(--f) * 0.17)));
+  --edge-o: calc(0.55 + var(--f) * 0.45);
   color: rgb(255 255 255 / calc(0.85 + var(--f) * 0.15));
   -webkit-backdrop-filter: blur(calc(var(--f) * 20px)) saturate(calc(1.15 + var(--f) * 0.35));
   backdrop-filter: blur(calc(var(--f) * 20px)) saturate(calc(1.15 + var(--f) * 0.35));
-  box-shadow: 0 calc(6px + var(--f) * 8px) calc(16px + var(--f) * 16px) rgb(0 0 0 / calc(0.12 + var(--f) * 0.36)), inset 0 1px 0 rgb(255 255 255 / calc(0.04 + var(--f) * 0.08));
+  box-shadow: 0 2px 4px rgb(0 0 0 / calc(0.2 + var(--f) * 0.25)), inset 0 1px 0 rgb(255 255 255 / calc(0.05 + var(--f) * 0.07));
 }
 /* Share: the same fill, but the tint blends from clear glass to gold as --f rises (and is fully gold while open). */
 .fill-pill-gold {
   background-color: rgb(calc(232 * var(--f)) calc(186 * var(--f)) calc(48 * var(--f)) / calc(0.15 + var(--f) * 0.27));
-  border-color: rgb(calc(255 - 23 * var(--f)) calc(255 - 69 * var(--f)) calc(255 - 207 * var(--f)) / calc(0.14 + var(--f) * 0.41));
   color: rgb(calc(255 - 23 * var(--f)) calc(255 - 69 * var(--f)) calc(255 - 207 * var(--f)) / calc(0.85 + var(--f) * 0.15));
 }
 .fill-pill-open { --f: 1; --fill: 1; }
@@ -126,8 +172,9 @@
   animation-timing-function: cubic-bezier(0.4, 0, 1, 1);
 }
 
-/* Frosted glass with a thin gold rim, a soft gold glow, and a drop shadow. Press is a short scale. */
+/* Smoked bevel glass with a chrome rim and a tight drop shadow (no halo). Press is a short scale. */
 .share-arc-btn {
+  position: relative;
   display: flex;
   width: 52px;
   height: 52px;
@@ -135,17 +182,12 @@
   justify-content: center;
   border-radius: 9999px;
   color: hsl(var(--brand));
-  background: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(18 14 6 / 0.55) 46%, rgb(8 7 5 / 0.62));
-  border: 1px solid rgb(232 186 48 / 0.45);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.22),
-    inset 0 0 0 1px rgb(232 186 48 / 0.08),
-    0 1px 2px rgb(0 0 0 / 0.45),
-    0 8px 20px rgb(0 0 0 / 0.55),
-    0 14px 32px rgb(0 0 0 / 0.35),
-    0 0 16px rgb(232 186 48 / 0.22);
-  -webkit-backdrop-filter: blur(18px) saturate(1.55);
-  backdrop-filter: blur(18px) saturate(1.55);
+  background-color: rgb(16 16 19 / 0.68);
+  background-image: var(--chrome-bevel);
+  border: 1px solid transparent;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 2px 4px rgb(0 0 0 / 0.5);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   transition: transform 90ms ease-out;
 }
 .share-arc-btn:active { transform: scale(0.9); }
@@ -271,13 +313,11 @@
 }
 .sticky-day-label {
   animation: sticky-day-in 200ms ease both;
-  /* Soft glow around the words only — not a bar or a box. */
+  /* Crisp edge on the words only (tight, no wide halo); the radial wash below carries legibility over a flyer. */
   text-shadow:
     0 1px 1px rgb(0 0 0 / 1),
-    0 0 6px rgb(0 0 0 / 1),
-    0 2px 12px rgb(0 0 0 / 0.95),
-    0 0 24px rgb(0 0 0 / 0.8);
-  box-shadow: 0 0 18px 10px rgb(0 0 0 / 0.28);
+    0 0 3px rgb(0 0 0 / 0.9),
+    0 1px 4px rgb(0 0 0 / 0.7);
   background: radial-gradient(closest-side, rgb(0 0 0 / 0.32), transparent 78%);
 }
 .sticky-heading-arrow {
@@ -291,7 +331,7 @@
   color: rgb(255 255 255 / 0.96);
   /* Soft radial wash only — no border, no hard circle. */
   background: radial-gradient(circle at center, rgb(0 0 0 / 0.5) 0%, rgb(0 0 0 / 0.2) 52%, transparent 72%);
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.9)) drop-shadow(0 0 8px rgb(0 0 0 / 0.55));
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.9));
 }
 .sticky-heading-arrow:disabled {
   color: rgb(255 255 255 / 0.28);
@@ -312,7 +352,11 @@
 @keyframes burst-ring { from { transform: scale(0.7); opacity: 0.9 } to { transform: scale(1.9); opacity: 0 } }
 @keyframes burst-dot { from { transform: rotate(var(--a)) translateY(-10px); opacity: 1 } to { transform: rotate(var(--a)) translateY(-30px) scale(0.3); opacity: 0 } }
 @keyframes pop { 0% { transform: scale(1) } 40% { transform: scale(1.28) } 100% { transform: scale(1.05) } }
-@keyframes share-cue { 0% { box-shadow: 0 0 0 0 hsl(var(--accent) / 0.65) } 100% { box-shadow: 0 0 0 14px hsl(var(--accent) / 0) } }
+/* Share cue: a tight 3px ring that pulses out and fades (it keeps the button's bevel and drop while it runs). */
+@keyframes share-cue {
+  0% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), 0 2px 4px rgb(0 0 0 / 0.5), 0 0 0 0 rgb(255 232 150 / 0.75) }
+  100% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), 0 2px 4px rgb(0 0 0 / 0.5), 0 0 0 3px rgb(255 232 150 / 0) }
+}
 .burst-ring { position: absolute; inset: 0; border-radius: 0.75rem; border: 2px solid hsl(var(--accent)); animation: burst-ring 0.6s ease-out forwards; pointer-events: none }
 .burst-dot { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 9999px; background: hsl(var(--accent)); animation: burst-dot 0.6s ease-out forwards; pointer-events: none }
 .anim-pop { animation: pop 0.35s cubic-bezier(.2,.9,.3,1.4) both }
@@ -334,7 +378,7 @@
   letter-spacing: -0.005em;
   white-space: nowrap;
 }
-.he-chip-role { background: rgb(232 186 48 / 0.16); color: rgb(244 205 92); box-shadow: inset 0 0 0 1px rgb(232 186 48 / 0.55), 0 0 10px rgb(232 186 48 / 0.12); }
+.he-chip-role { background: rgb(232 186 48 / 0.16); color: rgb(244 205 92); box-shadow: inset 0 0 0 1px rgb(232 186 48 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.12); }
 .he-chip-badge { color: rgb(255 255 255 / 0.86); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22); }
 .he-chip-add { color: rgb(244 205 92); box-shadow: inset 0 0 0 1px rgb(232 186 48 / 0.4); border: 0; background: transparent; }
 .he-chip-on { background: rgb(232 186 48 / 0.92); color: #17120a; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28); }
@@ -406,6 +450,7 @@
   color: #fff;
 }
 .glass-btn > .glass-round {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -416,16 +461,25 @@
 }
 .glass-btn:active > .glass-round { transform: scale(0.94); }
 .glass-round {
-  background: rgb(12 10 6 / 0.26);
-  border: 1px solid rgb(255 255 255 / 0.18);
-  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.16);
-  backdrop-filter: blur(14px) saturate(1.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  /* Smoked bevel glass over the flyer: tight 2px drop, small blur, chrome edge (::before above). */
+  background-color: rgb(16 16 19 / 0.58);
+  background-image: var(--chrome-bevel);
+  border: 1px solid transparent;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 2px 4px rgb(0 0 0 / 0.45);
+  backdrop-filter: blur(8px) saturate(1.3);
+  -webkit-backdrop-filter: blur(8px) saturate(1.3);
 }
-.ptr-ind.glass-round { background: rgb(14 11 6 / 0.78); border-color: rgb(255 255 255 / 0.28); }
+.ptr-ind.glass-round { background-color: rgb(14 11 6 / 0.82); }
+.ptr-ind.glass-round::before { content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; background: var(--chrome-edge);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
 .glass-round-gold {
-  background: hsl(var(--brand) / 0.88);
-  border-color: rgb(255 255 255 / 0.28);
+  --edge: var(--gold-edge);
+  background-color: #E9B832;
+  background-image: var(--gold-fill);
+  color: #17120a;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), 0 2px 4px rgb(0 0 0 / 0.5);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 /* ---- Floating layers --------------------------------------------------------------------------------------------------
    Bottom sheets (.float-sheet) float UP over the screen, inset from the edges, with a dim behind. Nothing behind them moves.
@@ -526,13 +580,14 @@
   .deal-shimmer::after { animation: none !important; opacity: 0 !important; }
 }
 
-/* Booked: the account holds a ticket for this event. Mint, not gold: a check in a filled circle with a soft glow that breathes
-   (a ring pulses out every 2.8s). Distinct from the gold deal shimmer / flip. Reduced motion: still, glow kept. */
+/* Booked: the account holds a ticket for this event. Mint, not gold: a check in a filled circle with a tight 2-4px glow that breathes
+   (a 3px ring pulses out every 2.8s). Distinct from the gold deal shimmer / flip. Reduced motion: still, glow kept. */
 .fill-pill-booked {
   border-color: rgb(110 231 183 / 0.55) !important;
   background-color: rgb(16 185 129 / calc(0.18 + var(--f, 0) * 0.2)) !important;
   color: rgb(209 250 229) !important;
-  box-shadow: 0 0 18px rgb(52 211 153 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --edge: linear-gradient(135deg, rgb(209 250 229 / 0.85), rgb(52 211 153 / 0.45) 50%, rgb(110 231 183 / 0.85));
+  box-shadow: 0 0 3px rgb(52 211 153 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.1);
 }
 .booked-check {
   position: relative; display: inline-flex; height: 30px; width: 30px; align-items: center; justify-content: center;
@@ -545,12 +600,12 @@
 .anim-booked { animation: booked-glow 2.8s ease-in-out infinite; }
 @keyframes booked-pulse {
   0%   { box-shadow: 0 0 0 0 rgb(52 211 153 / 0.55); }
-  55%  { box-shadow: 0 0 0 10px rgb(52 211 153 / 0); }
-  100% { box-shadow: 0 0 0 10px rgb(52 211 153 / 0); }
+  55%  { box-shadow: 0 0 0 3px rgb(52 211 153 / 0); }
+  100% { box-shadow: 0 0 0 3px rgb(52 211 153 / 0); }
 }
 @keyframes booked-glow {
-  0%, 100% { box-shadow: 0 0 14px rgb(52 211 153 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.08); }
-  50%      { box-shadow: 0 0 24px rgb(52 211 153 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.08); }
+  0%, 100% { box-shadow: 0 0 2px rgb(52 211 153 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.08); }
+  50%      { box-shadow: 0 0 4px rgb(52 211 153 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.08); }
 }
 /* Paid by card: a small card mark beside the check on the booked pill. */
 .booked-paid { display: inline-flex; align-items: center; color: rgb(167 243 208); opacity: 0.9; }
@@ -581,7 +636,7 @@
   pointer-events: none;
   will-change: transform;
 }
-.ptr-ind.is-armed { border-color: hsl(var(--brand) / 0.75); color: hsl(var(--brand)); }
+.ptr-ind.is-armed { --edge: var(--gold-edge); color: hsl(var(--brand)); }
 .ptr-ico { display: flex; }
 .ptr-ind.is-refreshing .ptr-ico { animation: ptr-spin 800ms linear infinite; }
 @keyframes ptr-spin { to { transform: rotate(360deg) } }

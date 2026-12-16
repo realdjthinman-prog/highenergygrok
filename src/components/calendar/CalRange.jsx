@@ -10,18 +10,18 @@ import { calendarFeatured } from '../../lib/featured'
 
 const DOW = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 const VIEWS = [['month', 'Month', MonthViewIcon], ['week', 'Week', WeekViewIcon], ['day', 'Day', DayViewIcon]]
-const round = (on) => `flex h-11 w-11 items-center justify-center rounded-full border ${on ? 'border-primary/50 bg-primary/20 text-primary' : 'border-white/15 bg-white/5 text-white/85'}`
+const round = (on) => `chrome relative flex h-11 w-11 items-center justify-center rounded-full ${on ? 'chrome-on' : 'text-white/85'}`
 
 // One row under the filter chips: [Month | Week | Day] icon segmented control, then Today and Range. All 44px targets.
 export function CalToolbar({ view, onView, picking, onRange, onToday }) {
   return (
     <div className="flex items-center justify-between" data-testid="cal-toolbar">
-      <div className="flex items-center gap-0.5 rounded-full border border-white/15 bg-white/5 p-0.5" role="group" aria-label="Calendar view">
+      <div className="chrome chrome-track relative flex items-center gap-0.5 rounded-full p-0.5" role="group" aria-label="Calendar view">
         {VIEWS.map(([k, name, Icon]) => {
           const on = !picking && view === k
           return (
             <button key={k} type="button" onClick={() => onView(k)} aria-pressed={on} aria-label={name} data-testid={`view-${k}`}
-              className={`flex h-11 w-[52px] items-center justify-center rounded-full ${on ? 'bg-primary/25 text-primary ring-1 ring-primary/50' : 'text-white/80'}`}><Icon /></button>
+              className={`relative flex h-11 w-[52px] items-center justify-center rounded-full ${on ? 'chrome chrome-on' : 'text-white/80'}`}><Icon /></button>
           )
         })}
       </div>
@@ -45,7 +45,7 @@ export function WeekStrip({ days, today, selected, onSelect, dayMark }) {
             <span key={day} role="gridcell" className="flex items-center justify-center">
               <button type="button" onClick={() => onSelect(day)} aria-pressed={isSel} data-day={day}
                 aria-label={`${DOW_LONG[dow(day)]}, ${day}${isToday ? ', today' : ''}${mark?.dots ? ', ' + mark.label : ''}`}
-                className={`no-press relative flex h-11 w-11 flex-col items-center justify-center rounded-full text-[15px] tabular-nums transition-colors ${isSel ? 'bg-primary font-bold text-primary-foreground shadow-[0_4px_14px_hsl(var(--brand)/0.35)]' : isToday ? 'font-bold text-primary' : 'text-foreground/90'}`}>
+                className={`no-press relative flex h-11 w-11 flex-col items-center justify-center rounded-full text-[15px] tabular-nums transition-colors ${isSel ? 'gold font-bold text-primary-foreground' : isToday ? 'font-bold text-primary' : 'text-foreground/90'}`}>
                 <span className="leading-none">{Number(day.slice(8))}</span>
                 {mark?.dots ? <span className="absolute bottom-[5px] flex gap-[3px]" aria-hidden="true">{Array.from({ length: Math.min(3, mark.dots) }, (_, i) => <i key={i} className={`block h-[5px] w-[5px] rounded-full ${isSel ? 'bg-primary-foreground/80' : 'bg-primary/75'}`} />)}</span> : null}
               </button>

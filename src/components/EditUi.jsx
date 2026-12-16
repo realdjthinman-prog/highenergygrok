@@ -97,7 +97,7 @@ export const Chip = ({ active, onClick, children, label }) => (
 )
 
 // The subtle "check this" mark: a small amber dot (the flyer reading was unsure about this field).
-export const CheckMark = ({ className = '' }) => <span className={`inline-block h-2 w-2 shrink-0 rounded-full bg-amber-400 shadow-[0_0_6px_rgb(251_191_36/0.7)] ${className}`} role="img" aria-label="Check this" data-testid="check-mark" />
+export const CheckMark = ({ className = '' }) => <span className={`inline-block h-2 w-2 shrink-0 rounded-full bg-amber-400 shadow-[0_0_3px_rgb(251_191_36/0.7)] ${className}`} role="img" aria-label="Check this" data-testid="check-mark" />
 
 // One accordion section of the Edit screen: icon chip, title, a one-line summary while it is closed, a chevron. `marked` = something
 // inside is worth a second look (amber dot, so it shows even while closed).

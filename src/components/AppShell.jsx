@@ -63,7 +63,7 @@ function PersonalActions({ canCreate }) {
       {canCreate && (
         <NavLink to="/create" aria-label="Create event" data-testid="top-create"
           className="ml-0.5 flex h-11 w-11 shrink-0 items-center justify-center md:hidden">
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_4px_14px_hsl(var(--brand)/0.35)]"><PlusIcon width="18" height="18" /></span>
+          <span className="gold relative flex h-8 w-8 items-center justify-center rounded-full text-brand-fg"><PlusIcon width="18" height="18" /></span>
         </NavLink>
       )}
     </div>

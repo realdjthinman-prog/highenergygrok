@@ -144,7 +144,7 @@ export default function Claim() {
     return (
       <div className="mx-auto flex min-h-[70dvh] max-w-sm flex-col pb-6" data-testid="claim-done">
         <div className="flex flex-col items-center pt-10 text-center">
-          <span className="flex h-24 w-24 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_0_50px_rgb(232_186_48/0.35)]"><CheckIcon width="40" height="40" /></span>
+          <span className="flex h-24 w-24 items-center justify-center rounded-full gold relative text-brand-fg"><CheckIcon width="40" height="40" /></span>
           <h1 className="mt-5 font-display text-[30px] font-bold">{isPkg ? `You’re on the list${guestName.trim() ? ', ' + guestName.trim().split(/\s+/)[0] : ''}` : 'It’s yours'}</h1>
           <p className="text-[13px] text-white/50">Added to My Tickets</p>
         </div>

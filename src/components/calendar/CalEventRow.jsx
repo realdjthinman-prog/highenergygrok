@@ -38,7 +38,7 @@ export default function CalEventRow({ ev, day, saved, onToggleSave, onIcs, showD
           </button>
         ) : onToggleSave ? (
           <button type="button" onClick={() => onToggleSave(ev)} aria-pressed={!!saved} aria-label={saved ? 'Remove from my calendar' : 'Save to my calendar'} data-testid="cal-save"
-            className={`flex h-11 w-11 items-center justify-center rounded-xl border ${saved ? 'border-primary/50 bg-primary/40 text-primary' : 'border-white/10 text-white/80'}`}>
+            className={`chrome relative flex h-11 w-11 items-center justify-center rounded-xl ${saved ? 'chrome-on' : 'text-white/80'}`}>
             {saved ? <CalendarCheckIcon width="22" height="22" /> : <CalendarPlusIcon width="22" height="22" />}
           </button>
         ) : null}

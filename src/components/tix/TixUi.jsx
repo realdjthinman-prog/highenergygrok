@@ -38,7 +38,7 @@ export function Chip({ tone = 'gold', icon: Icon, children, testid }) {
 export function GoldButton({ icon: Icon, children, className = '', busy = false, ...p }) {
   return (
     <button type="button" {...p} disabled={busy || p.disabled}
-      className={`flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-brand text-[17px] font-bold text-brand-fg shadow-[0_6px_24px_rgb(232_186_48/0.25)] transition active:scale-[0.98] disabled:opacity-55 ${className}`}>
+      className={`flex h-14 w-full items-center justify-center gap-2.5 gold relative rounded-2xl text-[17px] font-bold text-brand-fg transition active:scale-[0.98] disabled:opacity-55 ${className}`}>
       {busy ? <span className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-black/25 border-t-black" aria-hidden="true" /> : Icon && <Icon width="22" height="22" />}
       {children}
     </button>

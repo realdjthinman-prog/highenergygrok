@@ -9,11 +9,11 @@ import { ShareIcon, CalendarIcon, TicketIcon, ClapperboardIcon } from './Icons'
 export default function CardActionsStatic({ ev, now }) {
   const upcoming = eventStatus(ev, now) !== 'past'
   const t = upcoming ? ticketAction(ev, typeof window !== 'undefined' ? window.location.origin : '') : null
-  const pill = 'flex h-9 min-w-0 flex-1 sm:h-12 items-center justify-center rounded-2xl border shadow-[0_6px_16px_rgb(0_0_0/0.35)]'
-  const solid = 'border-white/15 bg-[#1f1f23] text-white'
+  const pill = 'relative flex h-11 min-w-0 flex-1 sm:h-12 items-center justify-center rounded-2xl'
+  const solid = 'chrome text-white'
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2" aria-hidden="true" data-testid="card-actions-static">
-      <span className={`order-2 sm:order-none ${pill} border-brand bg-brand text-brand-fg`}><ShareIcon width="24" height="24" /></span>
+      <span className={`order-2 sm:order-none ${pill} gold text-brand-fg`}><ShareIcon width="24" height="24" /></span>
       <span className={`order-1 sm:order-none ${pill} ${solid}`}><CalendarIcon width="24" height="24" /></span>
       {!upcoming ? (
         <span className={`order-3 sm:order-none ${pill} ${solid}`}><ClapperboardIcon width="26" height="26" /></span>
