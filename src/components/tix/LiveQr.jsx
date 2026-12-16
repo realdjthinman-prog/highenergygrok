@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import QrCode from '../QrCode'
-import { getCodeKeys } from '../../lib/ticketApi'
+import { batchCodeKeys } from '../../lib/ticketApi'
 import { getKv, saveCodeKeys, seatKeyName } from '../../lib/ticketKeys'
 import { b64ToBytes, liveCode, secondsLeft, seatUrl, windowAt } from '../../lib/ticketEngine'
-import { RefreshIcon, WifiOffIcon } from '../Icons'
+import { WifiOffIcon } from '../Icons'
 
 // The live, rotating QR (API_CONTRACT §4): https://highenergy.app/t/<view_id>#c=<code>, a new 8-character code every 30 s, generated ON
-// THE PHONE from the seat's cached secret, so it keeps working offline after one online load. A gold ring around the tile counts the
-// window down; the chip under it shows the seconds ("23s"), or "live" once the guest is inside (the same QR re-enters).
-// Never a screenshot-able static ticket: a static /t link scans as "Static link" at the door.
+// THE PHONE from the seat's cached secret, so it keeps working offline after one online load. The code still changes every 30 s
+// (a screenshot stops working). A gold ring around the tile counts the window down (full once the guest is inside); the seconds chip
+// under it is gone (user, 2026-12-16: "remove countdown timer from qr codes" / "keep the ring"). Only an "offline" chip shows when the
+// phone has no connection. Never a screenshot-able static ticket: a static /t link scans as
+// "Static link" at the door.
+// A key saved this recently is used as is (no refetch on every open); older ones are shown at once and refreshed in the background.
+const KEY_FRESH_MS = 5 * 60_000
 const online = () => typeof navigator === 'undefined' || navigator.onLine !== false
 
 export function useLiveCode(seat, { access = '' } = {}) {
@@ -30,8 +34,9 @@ export function useLiveCode(seat, { access = '' } = {}) {
       const cached = await getKv(seatKeyName(id))
       if (live && cached) { setKey(cached); setState('ready') }
       if (!online()) { if (live && !cached) setState('no_cache'); return }
+      if (cached && Date.now() - (Number(cached.saved_at) || 0) < KEY_FRESH_MS) return
       try {
-        const ans = await getCodeKeys([id], { access })
+        const ans = await batchCodeKeys(id, { access })   // tiles that open together share one request
         await saveCodeKeys(ans)
         const fresh = await getKv(seatKeyName(id))
         if (!live) return
@@ -43,7 +48,7 @@ export function useLiveCode(seat, { access = '' } = {}) {
     document.addEventListener('visibilitychange', onVis)
     return () => { live = false; document.removeEventListener('visibilitychange', onVis) }
   }, [id, access])
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])   // the gold ring counts the 30 s window down
   const t = now + (Number(key?.server_offset_ms) || 0)
   const win = windowAt(t)
   const secret = useMemo(() => { try { return key?.qr_secret ? b64ToBytes(key.qr_secret) : null } catch { return null } }, [key])
@@ -69,7 +74,7 @@ export default function LiveQr({ seat, inside = false, access = '', size = 'h-[2
   useEffect(() => { onState?.(state) }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const ready = state === 'ready' && code
-  const pct = inside ? 100 : (left / 30) * 100
+  const pct = inside ? 100 : (left / 30) * 100   // the ring: full once inside, else the time left in this 30 s window
   if (!ready && !isOnline && state !== 'loading') {
     return (
       <div className="flex h-[196px] w-[196px] flex-col items-center justify-center rounded-[26px] border-2 border-dashed border-white/20 bg-white/[0.04]" data-testid="live-qr" data-state="no_cache">
@@ -94,9 +99,9 @@ export default function LiveQr({ seat, inside = false, access = '', size = 'h-[2
                   : state === 'unavailable' ? 'No live code for this ticket' : 'Open once online first'}
               </div>}
         </div>
-        {ready && (
-          <span className="absolute -bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-[#1b1709] px-2.5 py-[3px] text-[13px] font-semibold tabular-nums text-brand ring-1 ring-brand/50" data-testid="qr-countdown">
-            {isOnline ? <RefreshIcon width="13" height="13" /> : <WifiOffIcon width="13" height="13" />}{!isOnline ? 'offline · live' : inside ? 'live' : `${left}s`}
+        {ready && !isOnline && (
+          <span className="absolute -bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-[#1b1709] px-2.5 py-[3px] text-[13px] font-semibold text-brand ring-1 ring-brand/50" data-testid="qr-offline">
+            <WifiOffIcon width="13" height="13" />offline · still works
           </span>
         )}
       </div>

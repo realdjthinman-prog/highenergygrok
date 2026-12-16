@@ -9,7 +9,8 @@ import { saveOnReserve } from '../../lib/reserveCalendar'
 import { useSaved } from '../../lib/savedStore'
 import PartyRequest from './PartyRequest'
 import SoldOutChip from '../SoldOutChip'
-import { book, getQuote, getMine, ticketErrorText } from '../../lib/ticketApi'
+import { book, getQuote, getMine, ticketErrorText, cachedQuote, prefetchQuote, rememberQuote } from '../../lib/ticketApi'
+import { myTicketsStore } from '../../lib/myTicketsStore'
 import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap } from '../../lib/pickerQty'
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
 import { accountBookingName, accountPrefill } from '../../lib/rsvp'
@@ -87,23 +88,28 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const nav = useNavigate()
   const { user } = useAuth()
   const opt = useMarketingOptIn(user, 'rsvp')   // unchecked by default; separate from the booking
-  const [q, setQ] = useState(null)
+  const [q, setQ] = useState(() => cachedQuote(ev.id))   // the prefetched / last quote at once; refreshed below
   const [error, setError] = useState('')
   const [qty, setQty] = useState({})
   const [busy, setBusy] = useState('')
   const [pkgOpen, setPkgOpen] = useState(null)   // the Birthday Package form (a package tier's id) replaces the picker inside the same sheet
   const [party, setParty] = useState(false)   // the party request (5+ guests) replaces the picker inside the same sheet
-  const [held, setHeld] = useState(null)   // { total, byTier }: tickets the account already holds for this event; null while loading
-  const [heldSeats, setHeldSeats] = useState([])   // those tickets (engine seats), so a guest who is already at the limit can still get to their QR
+  // What the account already holds, from the event screen's /api/rsvp/mine (myTicketsStore) at once; refreshed below.
+  const storeMine = () => { const s = myTicketsStore.get(); return user && s.ready && s.uid === user.id && s.mine ? s.mine : null }
+  const heldSeatsOf = (m) => (Array.isArray(m?.seats) ? m.seats : []).filter(x => x?.kind !== 'link' && x?.event?.id === ev.id && x.list_state !== 'sent_out' && x.actions?.show_qr && x.seat_id && x.view_id)
+  const [held, setHeld] = useState(() => { const m = storeMine(); return m ? heldCounts(m, ev.id) : null })   // { total, byTier }: tickets the account already holds for this event; null while loading
+  const [heldSeats, setHeldSeats] = useState(() => heldSeatsOf(storeMine()))   // those tickets (engine seats), so a guest who is already at the limit can still get to their QR
   const [confirmed, setConfirmed] = useState(null)   // { guests, doorNote } after a successful Reserve: the confirmation replaces the picker in the same sheet
   useEffect(() => {
     let live = true
-    getQuote(ev.id).then(r => { if (live) setQ(r) }, e => { if (live) setError(ticketErrorText(e)) })
+    // fresh quote: reuse one fetched in the last few seconds (the pill's prefetch), else ask now
+    prefetchQuote(ev.id, { maxAge: 5000 }).then(r => { if (live) setQ(r) }, e => { if (live && !cachedQuote(ev.id)) setError(ticketErrorText(e)) })
     if (user) getMine().then(m => {
       if (!live) return
+      myTicketsStore.setMine(user.id, m)
       setHeld(heldCounts(m, ev.id))
-      setHeldSeats((Array.isArray(m?.seats) ? m.seats : []).filter(x => x?.kind !== 'link' && x?.event?.id === ev.id && x.list_state !== 'sent_out' && x.actions?.show_qr && x.seat_id && x.view_id))
-    }, () => { if (live) setHeld({ total: 0, byTier: {} }) })
+      setHeldSeats(heldSeatsOf(m))
+    }, () => { if (live) setHeld(h => h || { total: 0, byTier: {} }) })
     else setHeld({ total: 0, byTier: {} })
     return () => { live = false }
   }, [ev.id, user])
@@ -173,6 +179,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
         // Reserve: the confirmation shows in this sheet, over the event (like the earlier reserve sheet); closing it leaves the guest on the event.
         // The reservation stays in My Tickets.
         saveOnReserve(supabase, ev.id)   // into My Calendar by default (user, 2026-12-11); never blocks the confirmation
+        if (user) myTicketsStore.attach(user.id, { force: true })   // the Booked pill and the next open of this sheet see the new seats
         setConfirmed({ guests: count, doorNote: door && cart.net > 0 ? `${usd(cart.net)} at the door` : '', seat: out.seats?.[0] || null, path: out.ticket_path || '' })
         setBusy('')
         return
@@ -181,7 +188,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
       onClose()
       nav(out.ticket_path || '/tickets')
     } catch (e) {
-      if (e?.code === 'tier_sold_out') { showToast({ text: 'That ticket just sold out. Pick another.', ms: 3500 }); getQuote(ev.id).then(setQ, () => {}) }
+      if (e?.code === 'tier_sold_out') { showToast({ text: 'That ticket just sold out. Pick another.', ms: 3500 }); getQuote(ev.id).then(r => { rememberQuote(ev.id, r); setQ(r) }, () => {}) }
       else setError(ticketErrorText(e))
     }
     setBusy('')
