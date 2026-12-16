@@ -202,6 +202,8 @@ r = await call(world({ door_redeem: () => ({ ok: false, error: 'locked', locked_
 assert.equal(r.statusCode, 429); assert.equal(r.json().error, 'locked')
 r = await call(world({ door_redeem: () => ({ ok: false, error: 'ended' }) }), 'POST', 'door-redeem', { body: { token: TOKEN, code: '123456' } }); assert.equal(r.statusCode, 409)
 r = await call(world(), 'POST', 'door-redeem', { body: { token: 'short', code: '123456' } }); assert.equal(r.statusCode, 404)
+r = await call(world({ door_redeem: () => ({ ok: false, error: 'not_found' }) }), 'POST', 'door-redeem', { body: { token: TOKEN, code: '123456' } }); assert.equal(r.statusCode, 404); assert.match(r.json().message, /doesn’t work/)
+r = await call(world({ door_redeem: () => ({ ok: false, error: 'off' }) }), 'POST', 'door-redeem', { body: { token: TOKEN, code: '123456' } }); assert.match(r.json().message, /turned off/)
 // the in-memory limiter: 30 tries per address in 15 minutes
 resetLimits(); w = world({ door_redeem: () => ({ ok: false, error: 'bad_code' }) })
 for (let i = 0; i < 30; i++) await call(w, 'POST', 'door-redeem', { body: { token: TOKEN, code: '000000' } })

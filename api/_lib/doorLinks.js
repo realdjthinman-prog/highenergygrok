@@ -252,7 +252,8 @@ export function makeDoorActions(h) {
         const err = r?.error
         if (err === 'locked') { const e = new ApiError(429, 'locked', 'Too many wrong codes. This link is paused for 15 minutes.'); e.extra = { locked_until: r.locked_until ?? null }; throw e }
         if (err === 'ended') throw new ApiError(409, 'event_ended', 'This event is over')
-        if (err === 'off' || err === 'not_found') throw new ApiError(404, 'not_found', 'This door link was turned off')
+        if (err === 'off') throw new ApiError(404, 'not_found', 'This door link was turned off')
+        if (err === 'not_found') throw new ApiError(404, 'not_found', 'This door link doesn’t work')
         throw new ApiError(400, 'bad_code', 'That code didn’t work. Check the e-mail or ask the host for a new one.')
       }
       const secs = (Date.parse(r.expires_at) - ctx.now()) / 1000
