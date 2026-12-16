@@ -9,6 +9,7 @@ export PGOPTIONS="-c client_min_messages=warning"
 cd "$(dirname "$0")"
 export DB=${DB:-hecg_promoter_passes}
 D=../deploy/oversell
+cmp -s $D/oversell.sql ../migrations/20270112000000_oversell.sql || { echo "FAIL: migration mirror differs from $D/oversell.sql"; exit 1; }
 q() { psql -v ON_ERROR_STOP=1 -q -d "$DB" "$@"; }
 fp() { q -At -c "select md5(string_agg(pg_get_functiondef(p.oid), E'\n' order by p.proname)) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('tkt_book', 'rsvp_book', 'tkt_seats_tier_quantity')"; }
 before=$(fp)
