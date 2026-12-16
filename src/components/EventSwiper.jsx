@@ -153,7 +153,11 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       if (gap === 0) return
       const g = Math.abs(gap)
       if (!dir && g > 1) dir = Math.sign(gap)
-      if (pending && g < 3) applySelect()
+      // Within 3px of the snap: land now, then commit. The commit is a long React render (the next card's live buttons, images,
+      // heading); if the flyer is still easing its last 1-3px, the frames after it are slow and that tail lands in visible
+      // 1px hops, which the buttons' bright 1px chrome / gold rims make read as a shimmy. Landing first means nothing moves
+      // while React renders (the jump left is at most one normal frame of the spring).
+      if (pending && g < 3) { dir = 0; embla.scrollTo(embla.selectedScrollSnap(), true); applySelect(); return }
       if (g < 0.5 || g < Math.abs(engine.scrollBody.velocity()) || (dir && Math.sign(gap) !== dir)) { dir = 0; embla.scrollTo(embla.selectedScrollSnap(), true) }
     }
     const onRelease = () => {
@@ -409,7 +413,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       )
     }
     return (
-      <div className="flex min-w-0 flex-1 items-center gap-2" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
+      <div className="grid min-w-0 flex-1 grid-flow-col auto-cols-fr items-center gap-2" role="group" aria-label={`Actions for ${eventTitle(actEv)}`}
         onClickCapture={(e) => { if (ticketOpen && !e.target.closest?.('[data-ticket-wrap]')) closeTickets() }} data-testid="card-actions">
         <button ref={shareBtnRef} type="button" onClick={openShare} aria-haspopup="dialog" aria-expanded={shareOpen} aria-label="Share" data-testid="share-bar"
           className={`order-2 sm:order-none ${pill} gold text-brand-fg ${!cueSeen ? 'anim-share-cue' : ''}`}>
@@ -420,7 +424,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
         </Link>
         {/* the host's own event, around event day: the door */}
         {actEv?.id && engineOn() && doorDay(actEv, now) && canManageEvent(actEv, { userId: uid, isAdmin, owned }) && (
-          <Link to={'/door/' + encodeURIComponent(actEv.id)} aria-label="Door" data-testid="rail-door" className={`order-1 sm:order-none ${pill} border-brand/60 bg-brand/15 text-brand`}>
+          <Link to={'/door/' + encodeURIComponent(actEv.id)} aria-label="Door" data-testid="rail-door" className={`order-1 sm:order-none ${pill} border border-brand/60 bg-brand/15 text-brand`}>
             <ScanIcon width="24" height="24" />
           </Link>
         )}
@@ -468,7 +472,9 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} actions={i === selected ? cardActions : null} />
+                    <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} actions={i === selected ? cardActions : null}
+                      staticBooked={user && Math.abs(i - selected) <= 2 ? heldFor(myTickets.list, ev.id) : 0} staticPaid={user && Math.abs(i - selected) <= 2 ? paidFor(myTickets.list, ev.id) : false}
+                      staticDoor={Math.abs(i - selected) <= 2 && !!ev.id && engineOn() && doorDay(ev, now) && canManageEvent(ev, { userId: uid, isAdmin, owned })} />
                   </div>
                 ))}
               </div>
