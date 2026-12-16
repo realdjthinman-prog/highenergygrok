@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   shouldApply, showToast, isBusy, routeHolds, createFieldTracker, createHoldStore, fieldIgnored, fieldDirty,
   lastAutoReload, markAutoReload, LAUNCH_WINDOW_MS, RELOAD_GUARD_MS, LONG_HOLD_MS,
+  noteOutbound, outboundStart, outboundRecent, OUTBOUND_HOLD_MS,
 } from './updateGuard.js'
 
 const now = 10_000_000
@@ -11,9 +12,9 @@ assert.equal(shouldApply({ needRefresh: false, reason: 'launch', busy: false, no
 assert.equal(shouldApply({ needRefresh: true, reason: 'launch', sinceLoadMs: 1500, busy: false, now }), 'apply')
 // found mid-browse (periodic check): wait for a route change / tab switch instead of reloading under them
 assert.equal(shouldApply({ needRefresh: true, reason: 'launch', sinceLoadMs: LAUNCH_WINDOW_MS + 1, busy: false, now }), 'wait')
-for (const reason of ['route', 'visible', 'hidden', 'released']) assert.equal(shouldApply({ needRefresh: true, reason, sinceLoadMs: 9e9, busy: false, now }), 'apply')
+for (const reason of ['route', 'visible', 'released']) assert.equal(shouldApply({ needRefresh: true, reason, sinceLoadMs: 9e9, busy: false, now }), 'apply')
 // a form in progress holds it, whatever the moment
-for (const reason of ['launch', 'route', 'visible', 'hidden', 'released']) assert.equal(shouldApply({ needRefresh: true, reason, busy: true, now }), 'hold')
+for (const reason of ['launch', 'route', 'visible', 'released']) assert.equal(shouldApply({ needRefresh: true, reason, busy: true, now }), 'hold')
 // loop guard: one automatic reload a minute
 assert.equal(shouldApply({ needRefresh: true, reason: 'launch', busy: false, lastAutoReloadAt: now - 5000, now }), 'guarded')
 assert.equal(shouldApply({ needRefresh: true, reason: 'launch', busy: false, lastAutoReloadAt: now - RELOAD_GUARD_MS - 1, now }), 'apply')
@@ -82,4 +83,16 @@ markAutoReload(ss, 1234)
 assert.equal(lastAutoReload(ss), 1234)
 assert.equal(lastAutoReload(undefined), 0)
 assert.equal(lastAutoReload({ getItem: () => { throw new Error('blocked') } }), 0)
+// never while hidden (a share sheet or another app may be over the page)
+assert.equal(shouldApply({ needRefresh: true, reason: 'hidden', busy: false, now }), 'wait')
+// a share sheet / WhatsApp / another app just opened: busy while open and for 30 s after
+assert.equal(outboundRecent(), false)
+const done = outboundStart()
+assert.equal(outboundRecent(Date.now() + 10 * 60_000), true) // still open, however long
+done()
+assert.equal(outboundRecent(), true)
+assert.equal(outboundRecent(Date.now() + OUTBOUND_HOLD_MS + 1), false)
+noteOutbound(now)
+assert.equal(outboundRecent(now + 5000), true)
+assert.equal(isBusy({ outbound: true }), true)
 console.log('updateGuard ok')

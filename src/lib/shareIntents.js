@@ -34,3 +34,13 @@ export function canOpenSms(nav = typeof navigator !== 'undefined' ? navigator : 
   const ua = nav.userAgent || ''
   return /iPhone|iPad|iPod|Android/i.test(ua) || (/Macintosh/i.test(ua) && (nav.maxTouchPoints || 0) > 1)
 }
+
+// Open a link in a new tab from a tap. -> true when it opened. No 'noopener' feature: with it, browsers return null even
+// when the tab DID open (so a working share read as "blocked"); the opener is cut by hand instead.
+export function openTab(href, openImpl = typeof window !== 'undefined' ? (...a) => window.open(...a) : null) {
+  let w = null
+  try { w = openImpl ? openImpl(href, '_blank') : null } catch { w = null }
+  if (!w) return false
+  try { w.opener = null } catch { /* ignore */ }
+  return true
+}

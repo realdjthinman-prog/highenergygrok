@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 import { attributedUrl, makeAttribution } from '../lib/shareAttribution'
-import { canOpenSms, facebookShareUrl, smsHref, xIntentUrl } from '../lib/shareIntents'
-import { whatsappUrl } from '../lib/whatsappShare'
+import { canOpenSms, facebookShareUrl, openTab, smsHref, xIntentUrl } from '../lib/shareIntents'
+import { openWhatsAppText } from '../lib/whatsappShare'
+import { noteOutbound } from '../lib/updateGuard'
 import { shareLink } from '../lib/share'
 import { copyText } from '../lib/clipboard'
 import { trackAction } from '../lib/trackAction'
@@ -19,14 +20,14 @@ export default function ShareLinkRow({ path, text = '', campaign = 'link', event
   const ref = refCode || mine
   const urlFor = useMemo(() => (ch) => attributedUrl(path, makeAttribution(ch, { slug: campaign }, ref), origin || SITE_ORIGIN), [path, campaign, ref, origin])
   const count = (ch) => trackAction('share', { eventId, channel: ch, ref })
-  const open = (ch, href) => { let ok = false; try { ok = !!window.open(href, '_blank', 'noopener') } catch { /* blocked */ } if (ok) count(ch); else showToast({ text: 'Couldn’t open it. Allow pop-ups and try again', ms: 2600 }) }
+  const open = (ch, href) => { const ok = openTab(href); if (ok) count(ch); else showToast({ text: 'Couldn’t open it. Allow pop-ups and try again', ms: 2600 }) }
   const msg = (ch) => [text, urlFor(ch)].filter(Boolean).join('\n')
   const items = [
-    { key: 'whatsapp', label: 'WhatsApp', Icon: WhatsAppIcon, run: () => open('whatsapp', whatsappUrl(msg('whatsapp'))) },
+    { key: 'whatsapp', label: 'WhatsApp', Icon: WhatsAppIcon, run: () => { if (openWhatsAppText(msg('whatsapp')) === 'opened') count('whatsapp'); else showToast({ text: 'Couldn’t open WhatsApp. Allow pop-ups and try again', ms: 2600 }) } },
     { key: 'facebook', label: 'Facebook', Icon: FacebookIcon, run: () => open('facebook', facebookShareUrl(urlFor('facebook'))) },
     { key: 'x', label: 'X', Icon: XLogoIcon, run: () => open('x', xIntentUrl({ text, url: urlFor('x') })) },
     { key: 'sms', label: 'Text', Icon: ChatIcon, run: async () => {
-      if (canOpenSms()) { count('sms'); window.location.href = smsHref(msg('sms')); return }
+      if (canOpenSms()) { count('sms'); noteOutbound(); window.location.href = smsHref(msg('sms')); return }
       if (await copyText(msg('sms'))) { count('sms'); showToast({ text: 'Message copied. Paste it into a text', ms: 2400 }) }
     } },
     { key: 'copy', label: 'Copy link', Icon: LinkIcon, run: async () => { const ok = await copyText(urlFor('copy')); if (ok) count('copy'); showToast({ text: ok ? 'Link copied' : 'Couldn’t copy the link', ms: 2000 }) } },
