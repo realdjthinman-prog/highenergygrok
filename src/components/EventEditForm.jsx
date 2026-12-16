@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useUpdateHold } from '../lib/useUpdateHold'
 import { supabase } from '../lib/supabase'
 import { CalendarIcon, CloseIcon, FilterIcon, FlagIcon, ImageIcon, MapPinIcon, MusicIcon, NoteIcon, PencilIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
 import TicketsBody, { useSellTickets } from './EditTickets'
@@ -74,6 +75,8 @@ export default function EventEditForm({ ev, onSaved, onCancel, onPatched, extras
 export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) {
   const analysed = useMemo(() => analysedValues(ev), [ev])
   const accuracy = useMemo(() => accuracyOf(ev), [ev])
+  // Edit matches Create: quiet app updates wait while an edit form is open, and apply once it is saved or closed.
+  useUpdateHold(true)
   const [form, setForm] = useState(() => fullFormFromEvent(ev, people))
   const first = useRef(JSON.stringify(form)) // the form as opened: anything different from it counts as a change, even one that would not save (an emptied title)
   const [errors, setErrors] = useState({})

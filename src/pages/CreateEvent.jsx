@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useUpdateHold } from '../lib/useUpdateHold'
 import { errorCode } from '../lib/roles'
 import { supabase } from '../lib/supabase'
 import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom'
@@ -306,6 +307,8 @@ export default function CreateEvent() {
   const [promo, setPromo] = useState([]) // [{ file, url, isVideo }]
   const promoRef = useRef(null)
   const [done, setDone] = useState(null) // { eventId, waiting, title, promo: null | 'busy' | results }
+  // Quiet app updates wait while this form is in progress (a flyer picked, read, or any step past the first).
+  useUpdateHold(!!(file || preview || analyzing || loading || step > 1 || promo.length || importId))
   const [checkedRequired, setCheckedRequired] = useState(false) // set when publishing found an empty title / date / venue
   // Empty required fields (title, date, venue), only once publishing has been tried: each one is highlighted in the form.
   const missing = checkedRequired ? missingRequired(eff) : {}
