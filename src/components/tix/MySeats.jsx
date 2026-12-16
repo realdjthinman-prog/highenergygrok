@@ -126,15 +126,15 @@ function NextUp({ seat, onShare, onCancel }) {
           <span className="block h-[84px] w-[66px] shrink-0 overflow-hidden rounded-lg bg-zinc-800">{ev.flyer_url && <FlyerImage src={flyerSrc(ev.flyer_url, { w: 160 })} alt="" className="h-full w-full object-cover" />}</span>
           <div className="min-w-0 flex-1">
             <p className="font-display text-[18px] font-semibold uppercase leading-tight">{titleOf(seat)}</p>
-            {ev.event_date && <p className="mt-1 text-[14px] text-brand">{evWhen(ev)}</p>}
+            {ev.event_date && <p className="mt-0.5 text-[13px] text-white/60" data-testid="seat-when">{evWhen(ev)}</p>}
             {ev.venue && <p className="truncate text-[13px] text-white/55">{ev.venue}</p>}
             <p className="mt-0.5 text-[12px] text-white/45">Ticket {seat.seat_label}{seat.tier?.name ? ` · ${seat.tier.name}` : ''}</p>
           </div>
         </div>
         {showQr ? (
           <>
-            <button type="button" onClick={(e) => { e.stopPropagation(); setFull(true) }} className="pointer-events-auto relative mt-3 flex w-full flex-col items-center rounded-2xl bg-white px-3 pb-3 pt-3" aria-label="Show QR full screen" data-testid="my-seats-next-qr">
-              <LiveQr seat={seat} inside={v.inside} size="h-[164px] w-[164px]" />
+            <button type="button" onClick={(e) => { e.stopPropagation(); setFull(true) }} className="pointer-events-auto relative mt-3 flex w-full flex-col items-center rounded-2xl pb-1 pt-1" aria-label="Show QR full screen" data-testid="my-seats-next-qr">
+              <LiveQr seat={seat} inside={v.inside} size="h-[216px] w-[216px]" compact />
             </button>
             <p className="mt-4 flex items-center justify-center gap-1.5 text-[12px] text-white/50"><QrIcon width="14" height="14" />{pt("Tap the QR for full screen")}</p>
           </>

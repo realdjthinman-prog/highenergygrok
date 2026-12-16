@@ -42,7 +42,7 @@ export const CONFIRM_QR_AUTO_CLOSE_MS = 12000   // with the ticket QR on the con
 // The ticket QR, as on the earlier reserve sheet's confirmation: the engine's live ticket QR for the booked seat (the same one My Tickets
 // shows), else the plain ticket link the booking returned.
 function ConfirmationQr({ seat, path, compact = false }) {
-  if (seat?.seat_id && seat?.view_id) return <div data-testid="reserved-qr"><LiveQr seat={seat} size={compact ? 'h-[124px] w-[124px]' : 'h-[150px] w-[150px]'} /></div>
+  if (seat?.seat_id && seat?.view_id) return <div data-testid="reserved-qr"><LiveQr seat={seat} compact size={compact ? 'h-[160px] w-[160px]' : 'h-[192px] w-[192px]'} /></div>
   if (!path) return null
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const url = /^https?:/.test(path) ? path : `${origin}${path}`

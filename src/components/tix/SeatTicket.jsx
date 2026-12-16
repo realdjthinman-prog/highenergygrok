@@ -132,7 +132,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
         {standalone ? (
           <div className="flex gap-3 p-3.5 pb-1">
             {ev.flyer_url && <span className="block h-[72px] w-[56px] shrink-0 overflow-hidden rounded-lg bg-zinc-800"><FlyerImage src={flyerSrc(ev.flyer_url, { w: 160 })} alt="" className="h-full w-full object-cover" /></span>}
-            <div className="min-w-0"><p className="font-display text-[18px] font-semibold uppercase leading-tight">{ev.title || seat.link?.title}</p>{ev.event_date && <p className="text-[14px] text-brand">{evWhen(ev)}</p>}{ev.venue && <p className="truncate text-[13px] text-white/55">{[ev.venue, ev.venue_address].filter(Boolean).join(' · ')}</p>}</div>
+            <div className="min-w-0"><p className="font-display text-[18px] font-semibold uppercase leading-tight">{ev.title || seat.link?.title}</p>{ev.event_date && <p className="text-[13px] text-white/55" data-testid="seat-when">{evWhen(ev)}</p>}{ev.venue && <p className="truncate text-[13px] text-white/55">{[ev.venue, ev.venue_address].filter(Boolean).join(' · ')}</p>}</div>
           </div>
         ) : <FlyerBand ev={seat.link ? { title: seat.link.title } : ev} dim={v.key === 'pending'} />}
         <div className="flex flex-col items-center px-4 pb-4 pt-4">

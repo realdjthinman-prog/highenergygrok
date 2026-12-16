@@ -4,12 +4,12 @@ import { batchCodeKeys } from '../../lib/ticketApi'
 import { getKv, saveCodeKeys, seatKeyName } from '../../lib/ticketKeys'
 import { b64ToBytes, liveCode, secondsLeft, seatUrl, windowAt } from '../../lib/ticketEngine'
 import { WifiOffIcon } from '../Icons'
+import { tierFrame } from '../../lib/tierFrame'
 
 // The live, rotating QR (API_CONTRACT §4): https://highenergy.app/t/<view_id>#c=<code>, a new 8-character code every 30 s, generated ON
 // THE PHONE from the seat's cached secret, so it keeps working offline after one online load. The code still changes every 30 s
-// (a screenshot stops working). A gold ring around the tile counts the window down (full once the guest is inside); the seconds chip
-// under it is gone (user, 2026-12-16: "remove countdown timer from qr codes" / "keep the ring"). Only an "offline" chip shows when the
-// phone has no connection. Never a screenshot-able static ticket: a static /t link scans as
+// (a screenshot stops working). No countdown shows around the tile (user 2026-12-16: "remove the timer glow from around the ticket"); only an
+// "offline" chip shows when the phone has no connection. Never a screenshot-able static ticket: a static /t link scans as
 // "Static link" at the door.
 // A key saved this recently is used as is (no refetch on every open); older ones are shown at once and refreshed in the background.
 const KEY_FRESH_MS = 5 * 60_000
@@ -48,7 +48,7 @@ export function useLiveCode(seat, { access = '' } = {}) {
     document.addEventListener('visibilitychange', onVis)
     return () => { live = false; document.removeEventListener('visibilitychange', onVis) }
   }, [id, access])
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])   // the gold ring counts the 30 s window down
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])   // rolls the code over on the 30 s boundary
   const t = now + (Number(key?.server_offset_ms) || 0)
   const win = windowAt(t)
   const secret = useMemo(() => { try { return key?.qr_secret ? b64ToBytes(key.qr_secret) : null } catch { return null } }, [key])
@@ -69,12 +69,28 @@ export function useOnline() {
 }
 
 // onState(state): 'loading' | 'ready' | 'no_cache' | 'unavailable', so the ticket can word its foot line (tix-28 / tix-29).
-export default function LiveQr({ seat, inside = false, access = '', size = 'h-[204px] w-[204px]', onState }) {
-  const { state, code, left, online: isOnline, clockOff } = useLiveCode(seat, { access })
+// The look (user 2026-12-16): a lightning bolt in the centre of the code (QrCode bolt: level H, centre cleared) and a frame coloured by tier
+// with the tier's name on it (lib/tierFrame.js). The countdown ring and its glow are gone ("remove the timer glow from around the ticket");
+// nothing around the tile animates. The code still changes every 30 s. The code is drawn ~24% bigger than before (252px, was 204px) because level H
+// packs it tighter (41 modules, was 33): each module stays the same size on screen, so it scans as well as the old plain code. `inside` is kept for callers but no longer changes the look.
+export const TICKET_QR_SIZE = 'h-[252px] w-[252px]'
+export function TierFrame({ tier, children, compact = false }) {
+  const f = tierFrame(tier)
+  return (
+    <div className={`relative ${compact ? 'rounded-[20px] px-[7px] pb-[7px] pt-[22px]' : 'rounded-[24px] px-[9px] pb-[9px] pt-[26px]'}`}
+      style={{ background: `linear-gradient(160deg, ${f.from}, ${f.to})` }} data-testid="tier-frame" data-tone={f.tone}>
+      <span className={`absolute inset-x-2 top-0 truncate text-center font-display font-extrabold tracking-[0.16em] ${compact ? 'text-[11px] leading-[22px]' : 'text-[13px] leading-[26px]'}`}
+        style={{ color: f.ink }} data-testid="tier-frame-label">{f.label}</span>
+      {children}
+    </div>
+  )
+}
+
+export default function LiveQr({ seat, inside = false, access = '', size = TICKET_QR_SIZE, onState, compact = false }) { // eslint-disable-line no-unused-vars
+  const { state, code, online: isOnline, clockOff } = useLiveCode(seat, { access })
   useEffect(() => { onState?.(state) }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const ready = state === 'ready' && code
-  const pct = inside ? 100 : (left / 30) * 100   // the ring: full once inside, else the time left in this 30 s window
   if (!ready && !isOnline && state !== 'loading') {
     return (
       <div className="flex h-[196px] w-[196px] flex-col items-center justify-center rounded-[26px] border-2 border-dashed border-white/20 bg-white/[0.04]" data-testid="live-qr" data-state="no_cache">
@@ -85,20 +101,17 @@ export default function LiveQr({ seat, inside = false, access = '', size = 'h-[2
   }
   return (
     <div className="flex flex-col items-center" data-testid="live-qr" data-state={state}>
-      <div className="relative rounded-[26px] p-[5px]">
-        <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <rect x="1.5" y="1.5" width="97" height="97" rx="13" fill="none" stroke="rgb(255 255 255 / .12)" strokeWidth="3" vectorEffect="non-scaling-stroke" />
-          <rect x="1.5" y="1.5" width="97" height="97" rx="13" fill="none" stroke="hsl(var(--brand))" strokeWidth="4" vectorEffect="non-scaling-stroke"
-            pathLength="100" strokeDasharray="100" strokeDashoffset={100 - pct} style={{ transition: 'stroke-dashoffset 1s linear' }} />
-        </svg>
-        <div className="rounded-[22px] bg-white p-2.5">
-          {ready
-            ? <QrCode text={seatUrl(origin, seat.view_id, code)} label={`Live ticket ${seat.seat_label || ''}`.trim()} className={`${size} !rounded-none`} />
-            : <div className={`${size} flex items-center justify-center text-center text-[13px] font-medium text-black/60`}>
-                {state === 'loading' ? <span className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-black/15 border-t-black/60" aria-label="Loading code" />
-                  : state === 'unavailable' ? 'No live code for this ticket' : 'Open once online first'}
-              </div>}
-        </div>
+      <div className="relative">
+        <TierFrame tier={seat?.tier} compact={compact}>
+          <div className={`${compact ? 'rounded-[15px] p-2' : 'rounded-[18px] p-2.5'} bg-white`}>
+            {ready
+              ? <QrCode text={seatUrl(origin, seat.view_id, code)} bolt label={`Live ticket ${seat.seat_label || ''}`.trim()} className={`${size} !rounded-none`} />
+              : <div className={`${size} flex items-center justify-center text-center text-[13px] font-medium text-black/60`}>
+                  {state === 'loading' ? <span className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-black/15 border-t-black/60" aria-label="Loading code" />
+                    : state === 'unavailable' ? 'No live code for this ticket' : 'Open once online first'}
+                </div>}
+          </div>
+        </TierFrame>
         {ready && !isOnline && (
           <span className="absolute -bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-[#1b1709] px-2.5 py-[3px] text-[13px] font-semibold text-brand ring-1 ring-brand/50" data-testid="qr-offline">
             <WifiOffIcon width="13" height="13" />offline · still works
