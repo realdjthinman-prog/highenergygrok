@@ -5,9 +5,10 @@ import { copyText } from './clipboard'
 import { shareOnWhatsApp } from './whatsappShare'
 import { trackAction } from './trackAction'
 import { makeAttribution } from './shareAttribution'
-import { canOpenSms, facebookShareUrl, shareLine, smsHref, xIntentUrl } from './shareIntents'
+import { canOpenSms, facebookShareUrl, openTab, shareLine, smsHref, xIntentUrl } from './shareIntents'
 import { useShareRef } from './useShareRef'
 import { SITE_ORIGIN } from './eventSeo'
+import { noteOutbound } from './updateGuard'
 
 // The share buttons of an event, one place for the swiper's Share sheet and the desktop event page.
 // Every link made here is tagged (utm_source / utm_medium / utm_campaign, plus ref for a signed-in promoter / DJ) and every tap is counted
@@ -19,7 +20,6 @@ export function useShareActions({ say = () => {}, markCueSeen = () => {} } = {})
   const count = useCallback((ev, channel) => trackAction('share', { eventId: ev.id, channel, ref }), [ref])
   // always the public site: the other app fetches the link preview from it
   const urlOf = useCallback((ev, channel) => buildEventShare(ev, new Date(), SITE_ORIGIN, att(ev, channel)), [att])
-  const openTab = (href) => { try { return !!window.open(href, '_blank', 'noopener') } catch { return false } }
 
   return useMemo(() => ({
     ref,
@@ -58,7 +58,7 @@ export function useShareActions({ say = () => {}, markCueSeen = () => {} } = {})
       markCueSeen()
       const s = urlOf(ev, 'sms')
       const body = s.copyText
-      if (canOpenSms()) { count(ev, 'sms'); window.location.href = smsHref(body); return }
+      if (canOpenSms()) { count(ev, 'sms'); noteOutbound(); window.location.href = smsHref(body); return }
       const ok = await copyText(body)
       if (ok) { count(ev, 'sms'); say('Message copied. Paste it into a text') } else say('Couldn’t copy the message')
     },

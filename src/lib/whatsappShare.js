@@ -16,6 +16,7 @@ import { eventTitle } from './text.js'
 import { formatDateRange, formatTime } from './eventTime.js'
 import { SHARE_SOURCES } from './shareSource.js'
 import { attributedEventUrl, isAttribution } from './shareAttribution.js'
+import { noteOutbound } from './updateGuard.js'
 
 // Links always use the public site (never a *.vercel.app address), the same origin the backend's share captions use.
 export const WA_SITE_ORIGIN = 'https://highenergy.app'
@@ -68,23 +69,57 @@ export function buildWhatsAppShare(events, { origin = WA_SITE_ORIGIN, now = new 
   return { text, url, trimmed: level > 0, tooLong: url.length > maxUrl }
 }
 
-/** Open the WhatsApp chooser with the text ready. `win` = a tab reserved during the tap (see reserveWhatsAppTab), so pop-up
- *  blockers allow it even when the event rows had to be fetched first. -> 'opened' | 'blocked' */
-export function openWhatsApp(url, win) {
+// Phones skip the web page and hand the message straight to the WhatsApp app. Opening api.whatsapp.com in a new tab
+// (or, in the home-screen app, iOS's in-app browser) made iOS ask "Open in WhatsApp?" from that tab, and Cancel left
+// people on a blank, stuck page (user, 2026-12-16: "tried sharing to whatsapp and cancelling crashed the browser").
+// whatsapp:// keeps them on our page: Cancel just closes iOS's prompt. Android gets an intent:// link that falls back
+// to the web page when WhatsApp is not installed.
+export const WA_APP_BASE = 'whatsapp://send?text='
+export const whatsappAppUrl = (text) => WA_APP_BASE + encodeURIComponent(text)
+export const whatsappIntentUrl = (text) => 'intent://send?text=' + encodeURIComponent(text) + '#Intent;scheme=whatsapp;package=com.whatsapp;S.browser_fallback_url=' + encodeURIComponent(whatsappUrl(text)) + ';end'
+/** 'ios' | 'android' | '' (desktop). iPadOS reports a Mac user agent, so touch points tell it apart. */
+export function phoneKind(nav = typeof navigator !== 'undefined' ? navigator : null) {
+  const ua = String(nav?.userAgent || '')
+  if (/Android/i.test(ua)) return 'android'
+  if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && (nav?.maxTouchPoints || 0) > 1)) return 'ios'
+  return ''
+}
+
+/** Desktop: open the WhatsApp chooser page with the text ready. win = a tab reserved during the tap (see reserveWhatsAppTab),
+ *  so pop-up blockers allow it even when the event rows had to be fetched first. -> 'opened' | 'blocked'
+ *  No 'noopener' feature: with it, browsers return null even when the tab DID open, which read as "blocked" and copied the
+ *  message with a wrong "WhatsApp didn't open" toast. The new tab's opener is cut by hand instead. */
+export function openWhatsApp(url, win, openImpl = typeof window !== 'undefined' ? (...a) => window.open(...a) : null) {
+  noteOutbound()
   if (win && !win.closed) { try { win.opener = null } catch { /* ignore */ } win.location.href = url; return 'opened' }
-  const w = typeof window !== 'undefined' ? window.open(url, '_blank', 'noopener') : null
-  return w ? 'opened' : 'blocked'
+  let w = null
+  try { w = openImpl ? openImpl(url, '_blank') : null } catch { w = null }
+  if (!w) return 'blocked'
+  try { w.opener = null } catch { /* ignore */ }
+  return 'opened'
 }
 export function reserveWhatsAppTab() {
   try { return typeof window !== 'undefined' ? window.open('', '_blank') : null } catch { return null }
 }
 
-/** Build and open. `events` = full event rows. Falls back to copying the message when the browser blocks the new tab.
+/** Open WhatsApp with this message from a tap: the app on phones, the web page on desktop. -> 'opened' | 'blocked' */
+export function openWhatsAppText(text, { win = null, nav = typeof navigator !== 'undefined' ? navigator : null, go = null, openImpl } = {}) {
+  const phone = win ? '' : phoneKind(nav)
+  if (phone) {
+    noteOutbound()
+    const href = phone === 'android' ? whatsappIntentUrl(text) : whatsappAppUrl(text)
+    try { (go || ((h) => { window.location.href = h }))(href); return 'opened' } catch { /* fall through to the web page */ }
+  }
+  return openWhatsApp(whatsappUrl(text), win, openImpl)
+}
+
+/** Build and open. events = full event rows. Phones (and no reserved tab): straight to the app. Desktop: the web page,
+ *  falling back to copying the message when the browser blocks the new tab.
  *  -> 'opened' | 'copied' | 'blocked' | 'empty' */
-export async function shareOnWhatsApp(events, { win = null, now = new Date(), src = '' } = {}) {
+export async function shareOnWhatsApp(events, { win = null, now = new Date(), src = '', nav = typeof navigator !== 'undefined' ? navigator : null, go = null, openImpl } = {}) {
   const r = buildWhatsAppShare(events, { now, src })
   if (!r.text) { try { win?.close() } catch { /* ignore */ } return 'empty' }
-  if (openWhatsApp(r.url, win) === 'opened') return 'opened'
-  const ok = await navigator.clipboard?.writeText(r.text).then(() => true, () => false)
+  if (openWhatsAppText(r.text, { win, nav, go, openImpl }) === 'opened') return 'opened'
+  const ok = await nav?.clipboard?.writeText(r.text).then(() => true, () => false)
   return ok ? 'copied' : 'blocked'
 }

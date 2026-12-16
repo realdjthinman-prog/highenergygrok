@@ -16,14 +16,25 @@ export function routeHolds(pathname = '') {
 }
 
 // holds: active useUpdateHold() count; dirtyFields: edited form fields still on screen with something in them.
-export function isBusy({ holds = 0, dirtyFields = 0, pathname = '' } = {}) {
-  return holds > 0 || dirtyFields > 0 || routeHolds(pathname)
+export function isBusy({ holds = 0, dirtyFields = 0, pathname = '', outbound = false } = {}) {
+  return holds > 0 || dirtyFields > 0 || outbound || routeHolds(pathname)
 }
 
-// reason: 'launch' | 'route' | 'visible' | 'hidden' | 'released'
+// A share sheet / WhatsApp / another app was just opened from a tap: no reload while it is up or for a while after,
+// so coming back (or cancelling) always lands on the same page.
+export const OUTBOUND_HOLD_MS = 30_000
+let outboundAt = 0
+let outboundOpen = 0
+export function noteOutbound(now = Date.now()) { outboundAt = now }
+export function outboundStart(now = Date.now()) { outboundOpen++; outboundAt = now; return () => { outboundOpen = Math.max(0, outboundOpen - 1); outboundAt = Date.now() } }
+export function outboundRecent(now = Date.now()) { return outboundOpen > 0 || (!!outboundAt && now - outboundAt < OUTBOUND_HOLD_MS) }
+
+// reason: 'launch' | 'route' | 'visible' | 'hidden' | 'released'. Never while hidden: iOS may have a share sheet or another
+// app over the page, and a reload under it is what people see as a crash.
 export function shouldApply({ needRefresh, reason, sinceLoadMs = 0, busy, lastAutoReloadAt = 0, now = Date.now() }) {
   if (!needRefresh) return 'no'
   if (lastAutoReloadAt && now - lastAutoReloadAt < RELOAD_GUARD_MS) return 'guarded'
+  if (reason === 'hidden') return 'wait'
   if (busy) return 'hold'
   if (reason === 'launch' && sinceLoadMs > LAUNCH_WINDOW_MS) return 'wait'
   return 'apply'

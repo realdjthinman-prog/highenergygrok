@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { buildWhatsAppShare, eventBlock, whatsappUrl, eventLink, WA_URL_MAX, WA_BASE } from './whatsappShare.js'
+import { buildWhatsAppShare, eventBlock, whatsappUrl, eventLink, WA_URL_MAX, WA_BASE, phoneKind, openWhatsApp, openWhatsAppText, shareOnWhatsApp, whatsappAppUrl, WA_APP_BASE } from './whatsappShare.js'
+import { openTab } from './shareIntents.js'
+import { outboundRecent } from './updateGuard.js'
 
 const now = new Date('2026-12-08T12:00:00-05:00')
 const A = { id: 'a', title: 'BEST OF THE BEST 2026', event_date: '2026-12-12T00:00:00+00:00', start_time: '21:00', venue: 'Club Caribbean', description: 'must never appear', performers: ['DJ X'], ticket_pricing_tiers: [{ name: 'Door', price: 15 }] }
@@ -56,4 +58,36 @@ const l3 = buildWhatsAppShare(many, { now, maxUrl: 1900 }); assert.ok(!l3.text.i
 // rows without an id (uploads without an event) are skipped; nothing to share -> empty text
 assert.equal(buildWhatsAppShare([{ flyer_key: 'u/1/x.jpg' }, A], { now }).text.match(/https:\/\/\S+/g).length, 1)
 assert.equal(buildWhatsAppShare([], { now }).text, '')
+// opening (user, 2026-12-16: cancelling a WhatsApp share "crashed the browser")
+const IPHONE = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1' }
+const IPAD = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.1 Safari/605.1.15', maxTouchPoints: 5 }
+const MAC = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.1 Safari/605.1.15', maxTouchPoints: 0 }
+const ANDROID = { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36' }
+assert.equal(phoneKind(IPHONE), 'ios'); assert.equal(phoneKind(IPAD), 'ios'); assert.equal(phoneKind(MAC), ''); assert.equal(phoneKind(ANDROID), 'android')
+// iPhone: straight to the app, no new tab / in-app browser (Cancel stays on our page)
+{
+  const went = []; const opened = []
+  const r = await shareOnWhatsApp([A], { now, nav: IPHONE, go: (h) => went.push(h), openImpl: (...a) => { opened.push(a); return {} } })
+  assert.equal(r, 'opened'); assert.equal(opened.length, 0); assert.equal(went.length, 1)
+  assert.ok(went[0].startsWith(WA_APP_BASE)); assert.ok(decodeURIComponent(went[0].slice(WA_APP_BASE.length)).includes('https://highenergy.app/e/a'))
+  assert.equal(outboundRecent(), true) // a waiting app update holds while WhatsApp is up / after a cancel
+}
+// Android: intent:// with the web page as fallback
+{ const went = []; openWhatsAppText('hi', { nav: ANDROID, go: (h) => went.push(h) }); assert.ok(went[0].startsWith('intent://send?text=hi#Intent;scheme=whatsapp;package=com.whatsapp;S.browser_fallback_url=')); assert.ok(went[0].includes(encodeURIComponent(whatsappUrl('hi')))) }
+assert.equal(whatsappAppUrl('a b'), 'whatsapp://send?text=a%20b')
+// desktop: the web page in a new tab, WITHOUT 'noopener' (that made a working open read as "blocked")
+{
+  const calls = []; const tab = { opener: 'x' }
+  assert.equal(await shareOnWhatsApp([A], { now, nav: MAC, openImpl: (...a) => { calls.push(a); return tab } }), 'opened')
+  assert.equal(calls.length, 1); assert.ok(calls[0][0].startsWith(WA_BASE)); assert.equal(calls[0][1], '_blank'); assert.equal(calls[0].length, 2); assert.equal(tab.opener, null)
+}
+// desktop, really blocked: copy the message
+{ let copied = ''; const nav = { ...MAC, clipboard: { writeText: async (t) => { copied = t } } }
+  assert.equal(await shareOnWhatsApp([A], { now, nav, openImpl: () => null }), 'copied'); assert.ok(copied.includes('https://highenergy.app/e/a')) }
+// a reserved tab (admin multi-share) keeps the web page even on a phone
+{ const win = { closed: false, location: {} }; const went = []
+  assert.equal(await shareOnWhatsApp([A], { now, nav: IPHONE, win, go: (h) => went.push(h) }), 'opened'); assert.equal(went.length, 0); assert.ok(win.location.href.startsWith(WA_BASE)) }
+assert.equal(openWhatsApp('u', null, () => { throw new Error('blocked') }), 'blocked')
+// openTab: true when the tab opened, opener cut
+{ const t = { opener: 1 }; assert.equal(openTab('https://x', () => t), true); assert.equal(t.opener, null); assert.equal(openTab('https://x', () => null), false) }
 console.log('whatsappShare tests ok')

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import {
-  shouldApply, showToast, isBusy, holdStore, fieldTracker, lastAutoReload, markAutoReload,
+  shouldApply, showToast, isBusy, holdStore, fieldTracker, lastAutoReload, markAutoReload, noteOutbound, outboundStart, outboundRecent,
   CHECK_EVERY_MS, CHECK_THROTTLE_MS, LONG_HOLD_MS,
 } from '../lib/updateGuard'
 
@@ -15,9 +15,23 @@ if (typeof document !== 'undefined') {
   document.addEventListener('input', touch, true)
   document.addEventListener('change', touch, true)
 }
+// Every share sheet and new tab (all call sites: event share, WhatsApp, Story, flyer save, passes) marks the page as
+// "just left for another app", so a waiting update never reloads under it or right after a cancel.
+if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && !navigator.share.__heWrapped) {
+  const orig = navigator.share.bind(navigator)
+  const wrapped = (data) => { const done = outboundStart(); let p; try { p = orig(data) } catch (e) { done(); throw e } return Promise.resolve(p).finally(done) }
+  wrapped.__heWrapped = true
+  try { navigator.share = wrapped } catch { /* read-only: the WhatsApp / open paths still mark it */ }
+}
+if (typeof window !== 'undefined' && typeof window.open === 'function' && !window.open.__heWrapped) {
+  const origOpen = window.open.bind(window)
+  const wrappedOpen = (...a) => { noteOutbound(); return origOpen(...a) }
+  wrappedOpen.__heWrapped = true
+  try { window.open = wrappedOpen } catch { /* ignore */ }
+}
 
 // New versions download in the background and apply themselves quietly: right at launch, on a route change, or when
-// the tab is hidden / shown again, but never while a form is in progress (Create / Edit event, flyer upload,
+// the tab is shown again (never while hidden), but never while a form is in progress (Create / Edit event, flyer upload,
 // checkout). Held updates apply as soon as the form is saved or left. The toast only shows as a fallback.
 export default function UpdateToast() {
   const loc = useLocation()
@@ -50,7 +64,7 @@ export default function UpdateToast() {
   pathRef.current = loc.pathname
 
   const tryApply = useCallback((reason) => {
-    const busy = isBusy({ holds: holdStore.count(), dirtyFields: fieldTracker.count(), pathname: pathRef.current })
+    const busy = isBusy({ holds: holdStore.count(), dirtyFields: fieldTracker.count(), pathname: pathRef.current, outbound: outboundRecent() })
     const verdict = shouldApply({ needRefresh, reason, sinceLoadMs: Date.now() - loadedAt, busy, lastAutoReloadAt: lastAutoReload(session) })
     if (verdict === 'apply') {
       markAutoReload(session)
@@ -65,11 +79,15 @@ export default function UpdateToast() {
   // a version found at launch (or by the periodic check)
   useEffect(() => { if (needRefresh) tryApply('launch') }, [needRefresh, tryApply])
   // route changes: leaving a form is the usual moment a held update goes in
+  // (only on a real route change: tryApply changes identity when an update is found, and re-running this effect then
+  // used to reload mid-browse)
+  const tryApplyRef = useRef(tryApply)
+  tryApplyRef.current = tryApply
   const firstRoute = useRef(true)
   useEffect(() => {
     if (firstRoute.current) { firstRoute.current = false; return }
-    tryApply('route')
-  }, [loc.key, tryApply])
+    tryApplyRef.current('route')
+  }, [loc.key])
   // the last Create / Edit hold released (saved or cancelled)
   useEffect(() => holdStore.subscribe((n) => { if (n === 0) setTimeout(() => tryApply('released'), 0) }), [tryApply])
   // back to the app: check for a new version (installed home-screen apps rarely reload), and apply a waiting one
