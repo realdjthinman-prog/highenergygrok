@@ -28,7 +28,7 @@ import { CalendarXIcon, UsersIcon } from '../../components/Icons'
 //   seat link   one pass for one guest (sent by a person holding a batch, or one link per person)
 //   bundle link a batch for a person who hands them out: "Take your 4 passes", then My passes
 // a link that can't be claimed says why, with its own icon, and never shows a claim button
-const STATE_TITLE = { full: 'Event full', sold_out: 'All claimed', expired: 'Link expired', closed: 'Link closed', paused: 'Paused', claimed: 'Already claimed', revoked: 'Taken back' }
+const STATE_TITLE = { full: 'Full', sold_out: 'Full', expired: 'Link expired', closed: 'Link closed', paused: 'Paused', claimed: 'Already claimed', revoked: 'Taken back' }
 const STATE_ICON = { full: UsersIcon, sold_out: UsersIcon, expired: CalendarXIcon, closed: CalendarXIcon, paused: ClockIcon, claimed: CheckIcon, revoked: CloseIcon }
 const firstName = (u) => String(u?.user_metadata?.full_name || u?.user_metadata?.name || '').trim()
 
@@ -161,6 +161,7 @@ export default function PassLink({ fallback = null }) {
   if (done) return <Done seat={done.seat} ev={ev} pass={pass} paid={done.paid && paid} nav={nav} />
   if (mine && (mine.state === 'claimed' || mine.state === 'already')) return <Done seat={mine.seat} ev={ev} pass={pass} paid={paid} nav={nav} />
   const bundle = info.kind === 'bundle'
+  const bundleCount = info.left || pass.qty || 0   // a bundle holder sees how many they were handed; a link recipient never gets a count
   const open = info.state === 'open' || mine?.state === 'pay'
   const from = info.own ? 'your link' : info.from_short ? 'from ' + info.from_short : null
   // back here after sign-in: the address they opened (highenergy.app/<name> or /p/<name or token>)
@@ -207,7 +208,7 @@ export default function PassLink({ fallback = null }) {
     <div className="mx-auto max-w-sm pb-6" data-testid="pass-page" data-state={info.state} data-kind={info.kind}>
       <Hero ev={ev} from={from} />
       <div className="mt-3"><SiteMark /></div>
-      <h1 className="mt-2 font-display text-[24px] font-semibold uppercase leading-tight">{bundle ? (info.from_short ? info.from_short + ' sent you ' + (info.left || pass.qty) + ' passes' : 'Your passes') : ev.title}</h1>
+      <h1 className="mt-2 font-display text-[24px] font-semibold uppercase leading-tight">{bundle ? (info.from_short ? info.from_short + ' sent you ' + (bundleCount) + ' passes' : 'Your passes') : ev.title}</h1>
       {bundle && <p className="text-[13px] text-white/60">{ev.title}</p>}
       <p className="mt-1 text-[15px] text-white/85">{ev.venue}</p>
       {ev.venue_address && <p className="flex items-center gap-1 text-[12.5px] text-white/50"><MapPinIcon width="13" height="13" />{ev.venue_address}</p>}
@@ -216,14 +217,16 @@ export default function PassLink({ fallback = null }) {
       <div className={'mt-4 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10' + (open ? '' : ' opacity-45')} data-testid="pass-card-info">
         {bundle ? (
           <div className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-lg bg-white text-black"><GiftIcon width="24" height="24" /></span>
-            <span className="min-w-0 flex-1"><span className="block font-semibold">{info.left || pass.qty} × {pass.tier_name || 'Ticket'}</span><span className="block text-[12px] text-white/50">{headline(pass)} each. You send each one to one guest.</span></span></div>
+            <span className="min-w-0 flex-1"><span className="block font-semibold">{bundleCount} × {pass.tier_name || 'Ticket'}</span><span className="block text-[12px] text-white/50">{headline(pass)} each. You send each one to one guest.</span></span></div>
         ) : (
           <>
             <div className="flex items-center justify-between gap-3"><Price pass={pass} /><span className="flex flex-col items-end gap-1">{pass.tier_name && <Chip>{pass.tier_name}</Chip>}{pass.label && <span className="max-w-[150px] truncate text-[11.5px] text-white/45">{pass.label}</span>}</span></div>
             <p className="mt-2 flex items-center gap-1.5 text-[12px] text-white/45"><LockIcon width="12" height="12" />{paid ? 'This price is locked. Nothing to pay at the door.' : 'Free · one per account'}</p>
           </>
         )}
-        {info.state === 'open' && info.kind === 'multi' && info.left != null && info.left <= 10 && <p className="mt-2 flex items-center gap-1.5 text-[12.5px] text-amber-300"><ClockIcon width="13" height="13" />Only {info.left} left on this link</p>}
+        {info.state === 'open' && info.kind === 'multi' && (info.left != null
+          ? info.left <= 10 && <p className="mt-2 flex items-center gap-1.5 text-[12.5px] text-amber-300"><ClockIcon width="13" height="13" />Only {info.left} left on this link</p>
+          : <p className="mt-2 flex items-center gap-1.5 text-[12.5px] text-amber-300" data-testid="pass-limited"><ClockIcon width="13" height="13" />Limited spots</p>)}
       </div>
 
       <div className="mt-5 space-y-3">
@@ -243,7 +246,7 @@ export default function PassLink({ fallback = null }) {
             {!firstName(user) && <label className="block"><span className="mb-1 block px-1 text-[12.5px] text-white/55">Your name (it goes on the ticket)</span><input value={name} onChange={(e) => setName(e.target.value.slice(0, 80))} placeholder="Your name" aria-label="Your name" autoComplete="name" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] text-white outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>}
             <MarketingOptIn opt={opt} tone="sheet" />
             {bundle
-              ? <GoldButton icon={SendIcon} busy={busy} disabled={!fname} onClick={claimBundle} data-testid="pass-take">Take my {info.left || pass.qty} passes</GoldButton>
+              ? <GoldButton icon={SendIcon} busy={busy} disabled={!fname} onClick={claimBundle} data-testid="pass-take">Take my {bundleCount} passes</GoldButton>
               : express
                 ? <div data-testid="pass-express"><PassPay publishableKey={info.pay.publishable_key} amount={pass.due_cents} start={start} onPaid={afterPay} onError={(e) => setError(ticketErrorText(e))} onUnavailable={() => setHosted(true)} returnUrl={(seatId) => window.location.origin + next + '?seat=' + seatId} /></div>
                 : <GoldButton icon={paid ? LockIcon : TicketIcon} busy={busy} disabled={!fname || (paid && !info.pay?.available)} onClick={claim} data-testid="pass-claim">{paid ? 'Claim and pay ' + dollars(pass.due_cents) : 'Claim my free pass'}</GoldButton>}

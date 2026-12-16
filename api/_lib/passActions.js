@@ -33,6 +33,34 @@ const KINDS = ['link', 'bundle', 'person']
 const OPS = ['pause', 'resume', 'close', 'void_seat', 'reset_partner']
 const MODES = ['off', 'admins', 'owners']
 
+// What a link's RECIPIENT may see. Only the pass's creator / the link's sender (own), the event's owner or an admin (canManage) see how many are on a
+// link: everyone else gets no qty, opens or remaining count, just limited: true while it is open ("Limited spots" on the page). A bundle's holder keeps
+// "left" (the passes they were handed to send on). Server-side, so the numbers never reach a recipient's browser.
+const PRIVATE_PASS_KEYS = ['qty', 'opens', 'claimed', 'claimed_count', 'remaining', 'left', 'view_token', 'partner_linked']
+export function hidePassCounts(pass) {
+  if (!pass || typeof pass !== 'object') return pass
+  const out = { ...pass }
+  for (const k of PRIVATE_PASS_KEYS) delete out[k]
+  return out
+}
+export function publicPassInfo(info, owner = false) {
+  if (!info || owner) return info
+  const out = { ...info, pass: hidePassCounts(info.pass) }
+  if (out.kind !== 'bundle') delete out.left
+  if (out.mine?.pass) out.mine = { ...out.mine, pass: hidePassCounts(out.mine.pass) }
+  if (out.mine?.seat) out.mine = { ...out.mine, seat: hideSeatCount(out.mine.seat) }
+  if (out.kind !== 'bundle') out.limited = out.state === 'open'
+  return out
+}
+// a pass seat's "3 of 10" is its place in the batch: dropped for the guest (the ticket just says Pass)
+export function hideSeatCount(seat) {
+  if (!seat || typeof seat !== 'object' || !(seat.pass || seat.pass_id)) return seat
+  const { seat_no, seat_count, seat_label, ...rest } = seat
+  return { ...rest, pass: hidePassCounts(rest.pass) }
+}
+// a claim's answer: never a pass count or batch seat number (the bundle holder's own "count" stays)
+const claimView = (out) => (!out || typeof out !== 'object' ? out : { ...out, ...(out.pass ? { pass: hidePassCounts(out.pass) } : {}), ...(out.seat ? { seat: hideSeatCount(out.seat) } : {}) })
+
 export function makePassActions(h, tix) {
   const { ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson } = h
   const { checkoutFor, seatMeta, canManage, maybe } = tix._internal
@@ -109,7 +137,7 @@ export function makePassActions(h, tix) {
 
   const seatNow = async (ctx, user, seatId) => {
     const rows = await needSvc(ctx)('tkt_seats_json', { p_seat_ids: [seatId], p_viewer: user.id, p_as_holder: true })
-    return Array.isArray(rows) ? rows[0] || null : rows
+    return hideSeatCount(Array.isArray(rows) ? rows[0] || null : rows)   // the guest's own ticket: no batch seat number
   }
 
   const actions = {
@@ -213,8 +241,10 @@ export function makePassActions(h, tix) {
         const qt = await maybe(needSvc(ctx)('tkt_quote', { p_event_id: info.event.id }))
         if (qt && qt.spots_left === 0) info.state = 'full'
       }
+      // counts only for the pass's creator / the link's sender, the event's owner or an admin (he_can_manage covers admins)
+      const owner = !!info.own || (!!user && !!info.event?.id && (await canManage(req, ctx, info.event.id)))
       const off = paidAllowed(ctx)
-      return { ...info, key, pay: { available: info.pass?.due_cents > 0 ? off === '' : true, express: off === '' && !!publishableKey(ctx.env), publishable_key: off === '' ? publishableKey(ctx.env) || null : null, message: info.pass?.due_cents > 0 && off ? off : null } }
+      return { ...publicPassInfo(info, owner), key, pay: { available: info.pass?.due_cents > 0 ? off === '' : true, express: off === '' && !!publishableKey(ctx.env), publishable_key: off === '' ? publishableKey(ctx.env) || null : null, message: info.pass?.due_cents > 0 && off ? off : null } }
     },
 
     async 'pass-claim'(req, ctx) {
@@ -234,10 +264,10 @@ export function makePassActions(h, tix) {
       const out = await svcCall(ctx, 'tkt_pass_claim', { p_user_id: user.id, p_key: key, p_name: name, p_email: email, p_livemode: stripeMode(ctx.env) === 'live' })
       // a free pass is a ticket now: it is in My Tickets, and the e-mail goes to the account's address (a batch is not a ticket yet)
       if (out.state === 'claimed' && out.seat_id) queueTicketEmail(ctx, { seatIds: [out.seat_id], to: user.email || email, name })
-      if (out.state !== 'pay') return { ok: true, ...out }
+      if (out.state !== 'pay') return { ok: true, ...claimView(out) }
       const p = await startPay(req, ctx, user, out.seat_id, key)
-      if (p.done) return { ok: true, ...out, state: 'claimed', seat: await seatNow(ctx, user, out.seat_id) }
-      return { ok: true, ...out, ...p }
+      if (p.done) return { ok: true, ...claimView(out), state: 'claimed', seat: await seatNow(ctx, user, out.seat_id) }
+      return { ok: true, ...claimView(out), ...p }
     },
 
     async 'pass-pay'(req, ctx) {

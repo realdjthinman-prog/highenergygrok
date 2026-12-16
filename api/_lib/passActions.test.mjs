@@ -85,6 +85,23 @@ const CREATE = { event_id: EV, kind: 'link', label: ' Benga ', tier_id: 'ga', du
   const fl = build({ env: { STRIPE_SECRET_KEY: 'sk_live_fake' }, svc: { tkt_pass_info: async () => ({ ...info, pass: { ...PASS, due_cents: 0 } }) } })
   const free = await fl.actions['pass-link'](req('GET', null, '?key=benga'), fl.ctx)
   assert.equal(free.pay.available, true, 'a free pass needs no card')
+  // a recipient never gets a count: no qty / opens / left, just limited: true while open
+  assert.equal(r.pass.qty, undefined); assert.equal(r.pass.opens, undefined); assert.equal(r.left, undefined); assert.equal(r.limited, true)
+  assert.doesNotMatch(JSON.stringify(r), /"(qty|left|opens|remaining|claimed_count)"/)
+  const signed = build({ svc: { tkt_pass_info: async () => ({ ...info, pass: { ...PASS, opens: 5 } }), tkt_quote: async () => ({ spots_left: 9 }) } })
+  const sg = await signed.actions['pass-link'](req('GET', null, '?key=benga'), signed.ctx); assert.equal(sg.left, undefined); assert.equal(sg.pass.opens, undefined)
+  const shut = build({ signedIn: false, svc: { tkt_pass_info: async () => ({ ...info, state: 'sold_out', left: 0 }) } })
+  const sh = await shut.actions['pass-link'](req('GET', null, '?key=benga'), shut.ctx); assert.equal(sh.state, 'sold_out'); assert.equal(sh.limited, false); assert.equal(sh.left, undefined)
+  const seatMine = build({ svc: { tkt_pass_info: async () => ({ ...info, mine: { state: 'claimed', seat: { seat_no: 3, seat_count: 10, seat_label: '3 of 10', pass: { id: PID, qty: 50 } } } }), tkt_quote: async () => ({ spots_left: 9 }) } })
+  const sm = await seatMine.actions['pass-link'](req('GET', null, '?key=benga'), seatMine.ctx); assert.equal(sm.mine.seat.seat_label, undefined); assert.equal(sm.mine.seat.pass.qty, undefined)
+  // the link's sender, the event's owner or an admin keep the numbers
+  const own = build({ svc: { tkt_pass_info: async () => ({ ...info, own: true }) } })
+  const o = await own.actions['pass-link'](req('GET', null, '?key=benga'), own.ctx); assert.equal(o.left, 20); assert.equal(o.pass.qty, 50)
+  const mgr = build({ manager: true, svc: { tkt_pass_info: async () => info, tkt_quote: async () => ({ spots_left: 9 }) } })
+  const m = await mgr.actions['pass-link'](req('GET', null, '?key=benga'), mgr.ctx); assert.equal(m.left, 20); assert.equal(m.pass.qty, 50)
+  // a bundle's holder keeps how many they were handed
+  const bun = build({ svc: { tkt_pass_info: async () => ({ ...info, kind: 'bundle', left: 4 }) } })
+  const bb = await bun.actions['pass-link'](req('GET', null, '?key=' + TOKEN), bun.ctx); assert.equal(bb.left, 4); assert.equal(bb.pass.qty, undefined)
 }
 // ── claim: free -> a ticket; priced -> the payment (express with a publishable key, hosted without); the price is the database's
 const FREE_INFO = { kind: 'seat', state: 'open', pass: { ...PASS, due_cents: 0 }, mine: null }
