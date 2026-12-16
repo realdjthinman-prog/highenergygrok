@@ -1,7 +1,8 @@
 # Door links (staff phones without an account)
 
-**Status: NOT applied to production.** The app ships ready for it: until these functions exist the host's "Door staff"
-button stays hidden, /d/<token> says the link doesn't work, and the owner's own door screen works exactly as before.
+**Status: applied to production (amcigukirevotwxzjlxq) on 2026-12-16 with the owner's OK; check said ok|t|t|t|t|t.**
+Mirrored as supabase/migrations/20270113000000_door_links.sql (run_door_links.sh fails if the two differ). Before it was applied
+the host's "Door staff" button stayed hidden and /d/<token> said the link doesn't work.
 
 ## What it does, in plain words
 

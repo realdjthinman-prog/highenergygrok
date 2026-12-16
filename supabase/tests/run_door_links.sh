@@ -9,6 +9,7 @@ export PGOPTIONS="-c client_min_messages=warning"
 cd "$(dirname "$0")"
 DB=$(printenv DB || echo hecg_ticketing_engine); export DB
 D=../deploy/door-links
+cmp -s $D/door_links.sql ../migrations/20270113000000_door_links.sql || { echo "FAIL: migration mirror differs from $D/door_links.sql"; exit 1; }
 q() { psql -v ON_ERROR_STOP=1 -q -d "$DB" "$@"; }
 if [ -n "$(printenv TIX_READY || true)" ]; then q -f $D/door_links_undo.sql >/dev/null; else bash run_ticketing_engine.sh >/dev/null; fi
 r=$(q -At -f $D/check_door_links.sql); [ "$r" = "CHECK|f|f|f|f|f" ] || { echo "FAIL: check before ($r)"; exit 1; }
