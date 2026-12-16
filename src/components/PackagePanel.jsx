@@ -1,5 +1,5 @@
 import { GiftIcon, MinusIcon, PlusIcon } from './Icons'
-import { PACKAGE_SEATS_MAX, PROCESS_DAYS, dayLabel, packageCutoff, packageOf, perNightOf } from '../lib/partyPackage'
+import { NOTE_LABEL_DEFAULT, NOTE_LABEL_MAX, NOTE_MAX, PACKAGE_SEATS_MAX, PROCESS_DAYS, dayLabel, packageCutoff, packageOf, perNightOf } from '../lib/partyPackage'
 import { priceOf } from '../lib/tiers'
 
 // The "This is a package" panel inside a ticket tier (the one shared tier editor: Create and Edit both render it through TiersSheet, so
@@ -11,7 +11,7 @@ const NEEDS = [
   { k: 'photo', label: 'Photo for the flyer' },
   { k: 'names', label: 'Guest names' },
 ]
-const SEED = { type: 'birthday', slug: 'birthday', seats: 4, needs: { honoree: true, birthday: false, photo: true, names: false } }
+const SEED = { type: 'birthday', slug: 'birthday', seats: 4, needs: { honoree: true, birthday: false, photo: true, names: false }, note: { on: true, label: NOTE_LABEL_DEFAULT } }
 
 const money = (n) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`)
 
@@ -32,6 +32,9 @@ export default function PackagePanel({ t, i, setTier, eventDate = '' }) {
     if (perNight) setTier(i, 'quantity', perNight * seats)
   }
   const setNeed = (k, v) => setTier(i, 'package', { ...(t.package || SEED), needs: { ...(p?.needs || SEED.needs), [k]: v } })
+  // the guest's note: on/off and the question the form asks. The label is kept as typed here (packageOf cleans it when the tier is saved).
+  const rawNote = t.package?.note && typeof t.package.note === 'object' ? t.package.note : {}
+  const setNote = (patch) => setTier(i, 'package', { ...(t.package || SEED), note: { on: p?.note.on !== false, label: typeof rawNote.label === 'string' ? rawNote.label : (p?.note.label || NOTE_LABEL_DEFAULT), ...patch } })
   const setPerNight = (raw) => {
     const n = Math.floor(Number(raw))
     setTier(i, 'quantity', raw === '' || !(n > 0) ? '' : n * (p?.seats || 1))
@@ -70,6 +73,18 @@ export default function PackagePanel({ t, i, setTier, eventDate = '' }) {
                 )
               })}
             </div>
+          </div>
+          <div data-testid="package-note-settings">
+            <div className="flex items-center gap-3">
+              <span className="flex-1 text-white/70">Guest note <span className="text-white/40">(optional, {NOTE_MAX} characters)</span></span>
+              <button type="button" aria-pressed={p.note.on} onClick={() => setNote({ on: !p.note.on })} data-testid="package-note-toggle"
+                className={`min-h-9 rounded-full px-3.5 text-[13px] ${p.note.on ? 'bg-brand text-brand-fg font-semibold' : 'bg-white/10 text-white/70'}`}>{p.note.on ? 'On' : 'Off'}</button>
+            </div>
+            {p.note.on && (
+              <input aria-label="Question the guest sees" value={typeof rawNote.label === 'string' ? rawNote.label : p.note.label} maxLength={NOTE_LABEL_MAX}
+                onChange={(e) => setNote({ label: e.target.value.slice(0, NOTE_LABEL_MAX) })} placeholder={NOTE_LABEL_DEFAULT} data-testid="package-note-label"
+                className="mt-2 h-10 w-full rounded-full bg-white/[0.07] px-4 text-[14px] text-white outline-none placeholder:text-white/30 focus:ring-1 focus:ring-brand/60" />
+            )}
           </div>
           <p className="text-xs leading-relaxed text-white/45" data-testid="package-cutoff">
             {cutoff ? `Bookings close ${dayLabel(cutoff)} (${PROCESS_DAYS} business days before). ` : `Bookings close ${PROCESS_DAYS} business days before the night. `}

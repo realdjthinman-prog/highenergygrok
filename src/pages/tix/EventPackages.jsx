@@ -9,7 +9,7 @@ import FlyerImage from '../../components/FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
 import { showToast } from '../../lib/toast'
 import { BackIcon, GiftIcon, DownloadIcon, SendIcon, ImageIcon, UsersIcon, ClockIcon, TrashIcon } from '../../components/Icons'
-import { packageTiers, packageOf, perNightOf, packageCutoff, dayLabel, STAGE_LABEL } from '../../lib/partyPackage'
+import { packageTiers, packageOf, perNightOf, packageCutoff, dayLabel, noteOf, STAGE_LABEL } from '../../lib/partyPackage'
 import { usd } from '../../lib/ticketEngine'
 import { evWhen } from '../../components/tix/TixUi'
 
@@ -31,7 +31,7 @@ function Thumb({ p }) {
   return <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/10 text-white/40">{src ? <img src={src} alt="" className="h-full w-full object-cover" /> : <ImageIcon width="22" height="22" />}</span>
 }
 
-function Row({ p, onChange }) {
+function Row({ p, onChange, noteLabel = 'Note' }) {
   const { user } = useAuth()
   const [busy, setBusy] = useState('')
   const file = useRef(null)
@@ -73,7 +73,8 @@ function Row({ p, onChange }) {
           </span>
         </span>
       </div>
-      {(p.note || (p.seats || []).some((s) => s.label)) && <p className="mt-2 text-[12.5px] leading-snug text-white/60">{(p.seats || []).some((s) => s.label) && <>Party: {(p.seats || []).filter((s) => s.label).map((s) => s.label).join(', ')}. </>}{p.note && <>Note: {p.note}</>}</p>}
+      {p.note && <div className="mt-2 rounded-xl bg-brand/[0.07] px-3 py-2 ring-1 ring-brand/25" data-testid="package-admin-note"><p className="text-[11.5px] font-semibold text-brand">{noteLabel}</p><p className="mt-0.5 break-words text-[14px] leading-snug text-white/90">{p.note}</p></div>}
+      {(p.seats || []).some((s) => s.label) && <p className="mt-2 text-[12.5px] leading-snug text-white/60">Party: {(p.seats || []).filter((s) => s.label).map((s) => s.label).join(', ')}.</p>}
       {!p.consent && <p className="mt-1 text-[12px] text-amber-300">No photo consent on this booking.</p>}
       {p.host_note && p.stage === 'processing' && <p className="mt-1 rounded-lg bg-amber-400/10 px-2.5 py-1.5 text-[12.5px] text-amber-200">The host asked for a change: {p.host_note}</p>}
       <div className="mt-2.5 flex flex-wrap gap-2">
@@ -103,6 +104,7 @@ export default function EventPackages() {
   const swap = (p) => setRows((l) => (l || []).map((x) => (x.id === p.id ? { ...x, ...p, buyer: x.buyer, note: x.note, consent: x.consent } : x)))
   const tiers = packageTiers(typeof ev?.ticket_pricing_tiers === 'string' ? JSON.parse(ev.ticket_pricing_tiers) : ev?.ticket_pricing_tiers)
   const live = (rows || []).filter((p) => p.stage !== 'cancelled' && p.stage !== 'refunded')
+  const noteLabelOf = (tierId) => { const t = tiers.find((x) => x.id === tierId); return t ? noteOf(packageOf(t)).label : 'Note' }   // the question the guest answered
   const cap = tiers.reduce((n, t) => n + (perNightOf(t) || 0), 0)
   const revenue = live.reduce((n, p) => n + (p.amount_cents || 0), 0)
   const count = (k) => (rows || []).filter((p) => inTab(p, k)).length
@@ -127,7 +129,7 @@ export default function EventPackages() {
       {error && <p className="mb-2 text-sm text-red-300" role="alert">{error}</p>}
       {!rows && !error && <div className="skeleton h-40" />}
       {rows && !shown.length && !error && <p className="py-8 text-center text-sm text-white/45">Nothing here</p>}
-      <ul className="space-y-2">{shown.map((p) => <Row key={p.id} p={p} onChange={swap} />)}</ul>
+      <ul className="space-y-2">{shown.map((p) => <Row key={p.id} p={p} onChange={swap} noteLabel={noteLabelOf(p.tier_id)} />)}</ul>
       <p className="mt-4 text-center text-[11.5px] leading-snug text-white/40">Photos are private to the booking, the event owner and admins. They are deleted 90 days after the night.</p>
     </div>
   )

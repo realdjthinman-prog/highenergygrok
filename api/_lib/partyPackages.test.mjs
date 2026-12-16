@@ -35,6 +35,19 @@ const ANS = { order_id: 'o1', party_id: PID, pending_seat_ids: ['s1', 's2', 's3'
   assert.deepEqual(a.p_party.names, ['Marcus', '', 'Jasmine']); assert.ok(!('price_cents' in a) && !('p_price' in a), 'no price goes to the database')
   assert.equal(w.checkouts[0].successPath, '/me/packages/' + PID + '?paid=1'); assert.deepEqual(w.checkouts[0].ids, ANS.pending_seat_ids)
   assert.equal(w.checkouts[0].meta.party_id, PID)
+  assert.equal(a.p_party.note, 'Bottle choice')
+}
+// ── the guest's note: plain text, trimmed; more than 120 characters is refused before anything is booked
+{
+  const w = build({ svc: { tkt_party_book: async () => ANS } })
+  await w.actions['party-book'](req('POST', { ...BOOK, note: '  Cake at\nmidnight\u0000 ' + 'x'.repeat(5) + '  ' }), w.ctx)
+  assert.equal(w.calls[0].args.p_party.note, 'Cake at midnight xxxxx')
+  await w.actions['party-book'](req('POST', { ...BOOK, note: 'é'.repeat(120) }), w.ctx)
+  assert.equal(w.calls[1].args.p_party.note.length, 120)
+  await w.actions['party-book'](req('POST', { ...BOOK, note: 7 }), w.ctx)
+  assert.equal(w.calls[2].args.p_party.note, '')
+  const e = await rejects(w.actions['party-book'](req('POST', { ...BOOK, note: 'y'.repeat(121) }), w.ctx), 400, 'validation')
+  assert.match(e.message, /120 characters/); assert.equal(w.calls.length, 3, 'nothing booked')
 }
 // ── a live Stripe key refuses package payments (503) before anything is booked, unless PARTY_PACKAGES_LIVE=on
 {

@@ -154,8 +154,9 @@ export function tiersOf(ev) {
   if (typeof t === 'string') { try { t = JSON.parse(t) } catch { t = [] } }
   return tiersWithQuantities(ev, cleanTiers(t))
 }
-// One editable tier row. id / currency ride along unchanged so an untouched list saves as it was; notes = the "fine print".
-const tierRow = (t) => ({ ...(t.id ? { id: t.id } : {}), name: t.name || '', price: t.price ?? '', ...(t.currency ? { currency: t.currency } : {}), notes: t.notes || '', quantity: t.quantity ?? '', ...(t.discount != null && t.discount !== '' ? { discount: t.discount } : {}), ...(t.max_per_person != null && t.max_per_person !== '' ? { max_per_person: t.max_per_person } : {}) })
+// One editable tier row. id / currency / package ride along unchanged so an untouched list saves as it was; notes = the "fine print".
+// (package: a Birthday Package tier must open in Edit as a package, or saving any other change would turn it back into a plain tier.)
+const tierRow = (t) => ({ ...(t.id ? { id: t.id } : {}), name: t.name || '', price: t.price ?? '', ...(t.currency ? { currency: t.currency } : {}), notes: t.notes || '', quantity: t.quantity ?? '', ...(t.discount != null && t.discount !== '' ? { discount: t.discount } : {}), ...(t.max_per_person != null && t.max_per_person !== '' ? { max_per_person: t.max_per_person } : {}), ...(t.package && typeof t.package === 'object' ? { package: t.package } : {}) })
 // A new row from "+ Tier" (the owner names it; a flyer-read tier may have only a price).
 export const newTierRow = () => ({ name: '', price: '', notes: '', quantity: '', discount: '', _new: true })
 export function moveTier(tiers, i, by) {
