@@ -774,7 +774,7 @@ Deal `kind`: `paid`, `paid_discount`, `reserved_owes`, `collected`, `free`, `com
 These are saved through the existing `edit_event` by the event's owner (a creator) or an admin:
 - **Per-tier `discount`** (dollars off), stored in `ticket_pricing_tiers[i].discount`.
 - **`events.reserve_pay_later`** (bool, default false): the "RESERVE · PAY ON USE" switch.
-- **`events.rsvp_capacity`**: the existing limit.
+- **`events.rsvp_capacity`**: the existing limit. Host-only since `deploy/oversell/oversell.sql`: anon / authenticated can't select the column; the owner reads it from `my_events()`, the `update_event` / `edit_event` answer, `admin_list_events` and `GET tier-stock` (`capacity`). Guests get `max_order` and `sold_out` from `GET quote`, never a count.
 
 How they become editable: `ticket_pricing_tiers` was already in `he_editable_columns()`, and `edit_event` stores the tiers array as sent, so a tier's `discount` key is saved with it (the UI must keep the key when it cleans tiers). `05_legacy_wrappers.sql` adds `reserve_pay_later` to `he_editable_columns()`. **`sell_tickets` stays admin-only** through `sell`. `rsvp_perk` stays stored; the server still accepts it from the old Edit event screen, and the new UI just doesn't offer it.
 
@@ -789,6 +789,7 @@ How they become editable: `ticket_pricing_tiers` was already in `he_editable_col
 **Per-tier quantity (v1.5, `11_tier_quantity.sql`, `12_tier_quantity_private.sql`).**
 - Enforced by the database for every booking path: `book` (Reserve, Pay now, free) and the legacy `reserve` / `checkout` (a trigger on
   `ticket_seats`). Answer: 409 `tier_sold_out`. `rsvp_capacity` still limits the whole event (409 `full`, checked first).
+- Oversell (`oversell.sql`): `book` / the legacy `reserve` accept a whole order (up to 10) while at least ONE spot (event) or ONE ticket (tier) is left at booking time, even when the order is bigger than what is left; the event / tier is then sold out and the next order gets 409 `full` / `tier_sold_out`. Race-safe (event row lock); the overshoot is at most one order. Pass links, pay links and party requests stay strict (the seat trigger is relaxed only for the seats `book` / `reserve` mint). The message never says "Pick fewer".
 - Never refused: paying for a seat already held, a late Stripe payment, the door, transfers. Lowering a quantity below what is taken keeps
   every seat and refuses new ones.
 - Privacy (12): the trigger on `events` takes `quantity` out of each tier and keeps it in `events.ticket_tier_quantities`, which only the

@@ -143,10 +143,10 @@ const TEXT = {
   already_sent: 'Already sent once · can’t be sent again', already_paid: 'Already paid · ask the host for a refund', not_cancelable: 'This ticket can’t be cancelled', already_entered: 'Used for entry · can’t be sent', event_ended: 'Event ended',
   already_claimed: 'Already claimed', own_ticket: 'This is already your ticket', expired: 'This link expired', revoked: 'The sender took this ticket back',
   sold_out: 'Sold out', over_cap: 'That is over the giveaway limit for this event', not_paid: 'The payment did not go through. Try again', revoked: 'The sender took this pass back', tier_sold_out: 'That ticket just sold out. Pick another.', not_ready: 'Party requests aren’t on yet. Try again soon.', closed: 'This link is closed', over_limit: 'That’s more than the limit for one payer', over_cap: 'That’s over the $500 limit per payer',
-  payments_off: 'Card payments aren’t on yet', reserve_off: 'Reserve isn’t on for this event', full: 'Not enough spots left', rate_limited: 'Too many tries. Wait a minute.',
+  payments_off: 'Card payments aren’t on yet', reserve_off: 'Reserve isn’t on for this event', full: 'This event is full', rate_limited: 'Too many tries. Wait a minute.',
 }
 export const ticketErrorText = (e) => {
-  // buyers never see a spots count: the server's "Only N spots left" becomes "Not enough spots left" (user, 2026-12-10)
+  // buyers never see a spots count: an older "Only N spots left" never shows its number
   if (e?.code === 'full') return fullErrorText(e.message)
   return e?.message && e.code !== 'network' && e.code !== 'error' ? e.message : TEXT[e?.code] || 'Something went wrong. Try again.'
 }

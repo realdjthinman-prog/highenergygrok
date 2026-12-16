@@ -288,6 +288,7 @@ export function applySaved(ev, row, patch, lineup) {
   for (const k of Object.keys(patch || {})) next[k] = row && k in row ? row[k] : patch[k]
   // privacy step 12: the saved row carries the private per-tier quantities; keep them so Edit shows the numbers again
   if (row && typeof row === 'object' && 'ticket_tier_quantities' in row) next.ticket_tier_quantities = row.ticket_tier_quantities
+  if (row && typeof row === 'object' && 'rsvp_capacity' in row) next.rsvp_capacity = row.rsvp_capacity   // the ticket total is host-only too (oversell.sql)
   if (lineup?.entertainers) next.performers = lineup.entertainers.map(name => ({ name }))
   if (lineup?.promoters) { next.organizers = lineup.promoters; next.promoter = lineup.promoters[0] ?? null }
   return next

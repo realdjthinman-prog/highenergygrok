@@ -10,9 +10,11 @@
 //   * not among them (an admin editing someone else's event, or an owner past my_events()'s 200 rows) -> the existing
 //     GET /api/rsvp/tier-stock?event_id=… (owner or admin, checked by he_can_manage), whose per-tier quantity is the stored limit.
 //   * nothing found / not allowed / offline -> unchanged (the boxes then use the tier's own quantity, as before step 12).
+// The ticket total (rsvp_capacity) rides along the same way: my_events() / the admin list carry it, tier-stock answers { capacity }.
 import { supabase } from './supabase.js'
 
-export const hasTierQuantities = (ev) => !!ev && typeof ev === 'object' && Object.prototype.hasOwnProperty.call(ev, 'ticket_tier_quantities')
+// A row Edit can open as is: it carries the tier quantities AND the ticket total (rsvp_capacity: host-only since oversell.sql, so a public row never has it).
+export const hasTierQuantities = (ev) => !!ev && typeof ev === 'object' && Object.prototype.hasOwnProperty.call(ev, 'ticket_tier_quantities') && Object.prototype.hasOwnProperty.call(ev, 'rsvp_capacity')
 
 // tier-stock answer { tiers: [{ id, quantity }] } -> { "<tier id>": n } with only the tiers that have a limit (null = no limit).
 export function quantitiesFromStock(stock) {
@@ -46,11 +48,11 @@ export async function loadEditTierQuantities(ev, deps = {}) {
   try {
     const rows = await mine()
     const row = (Array.isArray(rows) ? rows : []).find(r => r && r.id === ev.id)
-    if (row && hasTierQuantities(row)) return { ...ev, ticket_tier_quantities: row.ticket_tier_quantities ?? null }
+    if (row && hasTierQuantities(row)) return { ...ev, ticket_tier_quantities: row.ticket_tier_quantities ?? null, rsvp_capacity: row.rsvp_capacity ?? null }
   } catch { /* fall through to tier-stock */ }
   try {
     const s = await stock(ev.id)
-    if (s && Array.isArray(s.tiers)) return { ...ev, ticket_tier_quantities: quantitiesFromStock(s) }
+    if (s && Array.isArray(s.tiers)) return { ...ev, ticket_tier_quantities: quantitiesFromStock(s), rsvp_capacity: s.capacity ?? null }
   } catch { /* keep the public row */ }
   return ev
 }

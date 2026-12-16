@@ -9,10 +9,11 @@ const quantities = { ga: 80, vip: 12 }
 // 1. owner opens Edit from the feed / ☰: my_events() has the private map
 let stockCalls = 0
 let ev = await loadEditTierQuantities(publicAfter12, {
-  myEvents: async () => [{ id: 'other' , ticket_tier_quantities: { x: 1 } }, { id: 'e1', ticket_tier_quantities: quantities }],
+  myEvents: async () => [{ id: 'other' , ticket_tier_quantities: { x: 1 } }, { id: 'e1', ticket_tier_quantities: quantities, rsvp_capacity: 30 }],
   tierStock: async () => { stockCalls++; return null },
 })
 assert.deepEqual(ev.ticket_tier_quantities, quantities)
+assert.equal(ev.rsvp_capacity, 30, 'the ticket total (host-only) comes from my_events()'); assert.equal(fullFormFromEvent(ev).rsvp_capacity, '30')
 assert.equal(stockCalls, 0, 'owner: no tier-stock call')
 assert.deepEqual(tiersOf(ev).map(t => t.quantity), [80, 12, undefined], 'boxes fill from ticket_tier_quantities')
 assert.deepEqual(fullFormFromEvent(ev).tiers.map(t => t.quantity), [80, 12, ''])
@@ -28,7 +29,7 @@ assert.equal(editRequest(ev, form).patch.ticket_pricing_tiers, undefined)
 assert.equal(editRequest(ev, { ...form, title: 'Night 2' }).patch.ticket_pricing_tiers, undefined)
 
 // owner whose event has no limits: my_events() row carries the key as null -> kept, no tier-stock call
-ev = await loadEditTierQuantities(publicAfter12, { myEvents: async () => [{ id: 'e1', ticket_tier_quantities: null }], tierStock: async () => { stockCalls++; return null } })
+ev = await loadEditTierQuantities(publicAfter12, { myEvents: async () => [{ id: 'e1', ticket_tier_quantities: null, rsvp_capacity: null }], tierStock: async () => { stockCalls++; return null } })
 assert.ok(hasTierQuantities(ev)); assert.equal(stockCalls, 0)
 assert.deepEqual(fullFormFromEvent(ev).tiers.map(t => t.quantity), ['', '', ''])
 
@@ -36,14 +37,14 @@ assert.deepEqual(fullFormFromEvent(ev).tiers.map(t => t.quantity), ['', '', ''])
 const asked = []
 ev = await loadEditTierQuantities(publicAfter12, {
   myEvents: async () => [{ id: 'mine', ticket_tier_quantities: {} }],
-  tierStock: async (id) => { asked.push(id); return { tiers: [{ id: 'ga', quantity: 80, taken: 3 }, { id: 'vip', quantity: 12 }, { id: 'door', quantity: null }] } },
+  tierStock: async (id) => { asked.push(id); return { capacity: 45, tiers: [{ id: 'ga', quantity: 80, taken: 3 }, { id: 'vip', quantity: 12 }, { id: 'door', quantity: null }] } },
 })
 assert.deepEqual(asked, ['e1'])
-assert.deepEqual(ev.ticket_tier_quantities, quantities)
+assert.deepEqual(ev.ticket_tier_quantities, quantities); assert.equal(ev.rsvp_capacity, 45, 'an admin gets the total from tier-stock')
 assert.deepEqual(fullFormFromEvent(ev).tiers.map(t => t.quantity), [80, 12, ''])
 
 // 3. My events / admin list rows already carry the key: unchanged, no request
-const fromMyEvents = { ...publicAfter12, ticket_tier_quantities: quantities }
+const fromMyEvents = { ...publicAfter12, ticket_tier_quantities: quantities, rsvp_capacity: 30 }
 let calls = 0
 assert.equal(await loadEditTierQuantities(fromMyEvents, { myEvents: async () => { calls++; return [] }, tierStock: async () => { calls++; return null } }), fromMyEvents)
 assert.equal(calls, 0)
@@ -63,4 +64,6 @@ assert.deepEqual(tiersOf(ev).map(t => t.quantity), [100])
 
 assert.deepEqual(quantitiesFromStock({ tiers: [{ id: 'a', quantity: '5' }, { id: '', quantity: 3 }, { id: 'b', quantity: 0 }] }), { a: 5 })
 assert.deepEqual(quantitiesFromStock(null), {})
+// a public row has neither key, so Edit always loads both
+assert.equal(hasTierQuantities({ id: 'x', ticket_tier_quantities: null }), false, 'quantities without the total still load')
 console.log('editTierQuantities ok')
