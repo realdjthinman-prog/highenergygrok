@@ -116,8 +116,8 @@ function NextUp({ seat, onShare, onCancel }) {
             {v.shareMode === 'send' && (
               <button type="button" onClick={() => onShare(seat, v)} aria-label="Send to a friend" data-testid="seat-share" className="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-full bg-brand/15 text-brand ring-1 ring-brand/35"><ShareIcon width="17" height="17" /></button>
             )}
-            {reserved && seat.actions?.cancel && (
-              <button type="button" onClick={() => onCancel(seat)} aria-label="Cancel reservation" data-testid="seat-cancel" className="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.07] text-white/60 ring-1 ring-white/10"><CloseIcon width="17" height="17" /></button>
+            {seat.actions?.cancel && (
+              <button type="button" onClick={() => onCancel(seat)} aria-label={reserved ? 'Cancel reservation' : 'Cancel ticket'} data-testid="seat-cancel" className="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.07] text-white/60 ring-1 ring-white/10"><CloseIcon width="17" height="17" /></button>
             )}
             <StatusChip v={v} reserved={reserved} />
           </span>
@@ -192,8 +192,8 @@ function SeatRow({ seat, onShare, onCancel, past = false }) {
           <button type="button" onClick={() => onShare(seat, v)} aria-label="Send to a friend" data-testid="seat-share" data-share={v.shareMode}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand ring-1 ring-brand/35"><ShareIcon width="18" height="18" /></button>
         )}
-        {!past && reserved && seat.actions?.cancel && (
-          <button type="button" onClick={() => onCancel(seat)} aria-label="Cancel reservation" data-testid="seat-cancel"
+        {!past && seat.actions?.cancel && (
+          <button type="button" onClick={() => onCancel(seat)} aria-label={reserved ? 'Cancel reservation' : 'Cancel ticket'} data-testid="seat-cancel"
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-white/60 ring-1 ring-white/10"><CloseIcon width="18" height="18" /></button>
         )}
       </div>
@@ -216,17 +216,17 @@ function PastSection({ open, onToggle, seats, loading, error }) {
   )
 }
 
-// Cancel a reservation that wasn't paid (`cancel-seat`, §6.4a): the seat becomes void and the spot goes back on sale. Paid seats are
+// Cancel a ticket that wasn't paid (a reservation or a free RSVP; `cancel-seat`, §6.4a): the seat becomes void and the spot goes back on sale. Paid seats are
 // refunded by an admin instead, so the button only exists when the server says seat.actions.cancel.
 function CancelSeatSheet({ seat, onClose, onDone }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const go = async () => {
     setBusy(true); setError('')
-    try { await cancelSeats([seat.seat_id]); showToast({ text: 'Reservation cancelled', ms: 2500 }); onDone() } catch (e) { setError(ticketErrorText(e)); setBusy(false) }
+    try { await cancelSeats([seat.seat_id]); showToast({ text: 'Ticket cancelled', ms: 2500 }); onDone() } catch (e) { setError(ticketErrorText(e)); setBusy(false) }
   }
   return (
-    <FloatSheet label="Cancel reservation" onClose={onClose} testid="cancel-seat-sheet">
+    <FloatSheet label="Cancel ticket" onClose={onClose} testid="cancel-seat-sheet">
       {(close) => (
         <div className="pb-1">
           <p className="font-display text-[19px] font-semibold">Cancel ticket {seat.seat_label}?</p>

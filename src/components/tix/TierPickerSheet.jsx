@@ -3,15 +3,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import FloatSheet from '../FloatSheet'
 import { Stepper, GoldButton, GhostButton, evWhen } from './TixUi'
-import { TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon, CalendarCheckIcon } from '../Icons'
+import { BackIcon, CloseIcon, TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon, CalendarCheckIcon } from '../Icons'
 import { supabase } from '../../lib/supabase'
 import { saveOnReserve } from '../../lib/reserveCalendar'
 import { useSaved } from '../../lib/savedStore'
 import PartyRequest from './PartyRequest'
 import SoldOutChip from '../SoldOutChip'
-import { book, getQuote, getMine, ticketErrorText, cachedQuote, prefetchQuote, rememberQuote } from '../../lib/ticketApi'
+import { book, cancelSeats, getQuote, getMine, ticketErrorText, cachedQuote, prefetchQuote, rememberQuote } from '../../lib/ticketApi'
 import { myTicketsStore } from '../../lib/myTicketsStore'
-import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap } from '../../lib/pickerQty'
+import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap, moreTicketsState } from '../../lib/pickerQty'
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
 import { accountBookingName, accountPrefill } from '../../lib/rsvp'
 import { requireContact } from '../../lib/phoneAuth'
@@ -41,18 +41,19 @@ export const CONFIRM_AUTO_CLOSE_MS = 5000
 export const CONFIRM_QR_AUTO_CLOSE_MS = 12000   // with the ticket QR on the confirmation, a little longer so the guest can show it at the door
 // The ticket QR, as on the earlier reserve sheet's confirmation: the engine's live ticket QR for the booked seat (the same one My Tickets
 // shows), else the plain ticket link the booking returned.
-function ConfirmationQr({ seat, path }) {
-  if (seat?.seat_id && seat?.view_id) return <div data-testid="reserved-qr"><LiveQr seat={seat} size="h-[150px] w-[150px]" /></div>
+function ConfirmationQr({ seat, path, compact = false }) {
+  if (seat?.seat_id && seat?.view_id) return <div data-testid="reserved-qr"><LiveQr seat={seat} size={compact ? 'h-[124px] w-[124px]' : 'h-[150px] w-[150px]'} /></div>
   if (!path) return null
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const url = /^https?:/.test(path) ? path : `${origin}${path}`
   return <div className="rounded-2xl bg-white p-2.5" data-testid="reserved-qr"><QrCode text={url} label="Ticket QR code" className="h-[150px] w-[150px] !rounded-none" /></div>
 }
 
-function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = true, onTickets = null }) {
+function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = true, onTickets = null, onMore = null, moreNote = '', onCancel = null, cancelNote = '' }) {
   const ok = useRef(onOk)
   ok.current = onOk
   const hasQr = !!((seat?.seat_id && seat?.view_id) || path)
+  const extras = !!(onMore || onCancel || moreNote)   // the held view's extra actions: a smaller QR so all of it fits a phone without scrolling
   useEffect(() => {
     if (!auto) return undefined
     const t = setTimeout(() => ok.current?.(), hasQr ? CONFIRM_QR_AUTO_CLOSE_MS : CONFIRM_AUTO_CLOSE_MS)
@@ -63,9 +64,11 @@ function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = t
   return (
     <div className="flex flex-col items-center pb-1 pt-2 text-center" role="status" data-testid="reserved-confirmation">
       <span className={`flex items-center justify-center rounded-full bg-primary text-[#17120a] ${hasQr ? 'mb-2 h-9 w-9' : 'mb-3 h-12 w-12'}`} aria-hidden="true"><CheckIcon width={hasQr ? 20 : 26} height={hasQr ? 20 : 26} /></span>
-      {hasQr && <div className="mb-5 mt-1"><ConfirmationQr seat={seat} path={path} /></div>}
+      {hasQr && <div className={extras ? 'mb-3 mt-0.5' : 'mb-5 mt-1'}><ConfirmationQr seat={seat} path={path} compact={extras} /></div>}
       <h2 className={`font-display font-bold uppercase tracking-wide text-white ${hasQr ? 'text-[22px]' : 'text-[24px]'}`} data-testid="reserved-title">Reserved</h2>
       <p className="mt-1 max-w-full break-words font-display text-[17px] font-semibold uppercase leading-tight text-primary" data-testid="reserved-event">{ev.title}</p>
+      {/* the night: "Thu, Jan 7 · 9PM" (the app's evWhen: the event's own calendar day and start time, no time-zone shift) */}
+      {evWhen(ev) && <p className="mt-1 text-[14px] font-semibold text-white/70" data-testid="reserved-when">{evWhen(ev)}</p>}
       <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
         <span className={`${chip} border-white/15 bg-white/5 text-white/90`} aria-label={guests === 1 ? '1 guest' : `${guests} guests`} data-testid="reserved-guests"><UserIcon width="16" height="16" />{guests === 1 ? '1 guest' : `${guests} guests`}</span>
         {/* Reserving put it in My Calendar on its own (no button, user 2026-12-11): this chip just says so. */}
@@ -76,6 +79,9 @@ function ReservedConfirmation({ ev, guests, doorNote, seat, path, onOk, auto = t
         {onTickets && <GhostButton icon={TicketIcon} onClick={onTickets} aria-label="My Tickets" data-testid="reserved-tickets" className="!w-16 shrink-0 !gap-0" />}
         <GoldButton onClick={onOk} data-testid="reserved-ok" className="!text-[16px]">OK</GoldButton>
       </div>
+      {onMore && <GhostButton icon={TicketIcon} onClick={onMore} data-testid="reserved-more" className="mt-2 !h-12 !text-[16px]">Get more tickets</GhostButton>}
+      {!onMore && moreNote && <p className="mt-3 text-[13px] text-white/50" data-testid="reserved-more-note">{moreNote}</p>}
+      {onCancel && <button type="button" onClick={onCancel} data-testid="reserved-cancel" className="mt-1 flex h-10 items-center justify-center gap-1.5 px-3 text-[14px] font-semibold text-red-300/90"><CloseIcon width="16" height="16" />{cancelNote || 'Cancel my ticket'}</button>}
     </div>
   )
 }
@@ -99,6 +105,9 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const heldSeatsOf = (m) => (Array.isArray(m?.seats) ? m.seats : []).filter(x => x?.kind !== 'link' && x?.event?.id === ev.id && x.list_state !== 'sent_out' && x.actions?.show_qr && x.seat_id && x.view_id)
   const [held, setHeld] = useState(() => { const m = storeMine(); return m ? heldCounts(m, ev.id) : null })   // { total, byTier }: tickets the account already holds for this event; null while loading
   const [heldSeats, setHeldSeats] = useState(() => heldSeatsOf(storeMine()))   // those tickets (engine seats), so a guest who is already at the limit can still get to their QR
+  const [browsing, setBrowsing] = useState(false)   // a holder tapped "Get more tickets": the picker (with the held badges) replaces their ticket view
+  const [cancelling, setCancelling] = useState(false)   // the "Cancel my ticket" confirm step inside the same sheet
+  const [cancelBusy, setCancelBusy] = useState(false)
   const [confirmed, setConfirmed] = useState(null)   // { guests, doorNote } after a successful Reserve: the confirmation replaces the picker in the same sheet
   useEffect(() => {
     let live = true
@@ -146,9 +155,24 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   }, [started, q, held, plain, tiers, max, plainLeft]) // eslint-disable-line react-hooks/exhaustive-deps
   // At the per-person limit already (e.g. 2 door reservations): the picker has nothing to add, so show the reservation they hold (its QR) instead of a greyed-out Reserve.
   const canAddMore = plain ? Math.min(max, plainLeft) > 0 : tiers.some(t => !tierSoldOut(t.stock) && Math.min(max, capLeft(t)) > 0)
-  const showHeld = started && !!held && heldSeats.length > 0 && !canAddMore
+  const showHeld = started && !!held && heldSeats.length > 0 && !canAddMore && !browsing
   const soldOutAll = !!q && started && !showHeld && eventSoldOut(q)   // the whole event is sold out: say so (no count), no dead Pay / Reserve buttons
   const nothingOffered = !!q && started && !canPay && !canReserve && !showHeld && !pkgCards.length   // card checkout and reserve are both off for this event: say so, not an empty sheet
+  // "Get more tickets" on the held view: only when some tier (or a birthday package, 1 per person) still has room and sales are open; else say why.
+  const salesOpen = !!q && (plain || q.reserve_pay_later === true || (q.sell_tickets === true && !!q.payments) || tiers.some(x => x.price - x.discount <= 0))
+  const more = moreTicketsState({ plain, tiers, pkgs: pkgCards.map(c => ({ id: c.id, soldOut: c.soldOut, closed: bookingsClosed(ev.event_date) })), held, max, plainLeft, salesOpen, tierIsSoldOut: x => tierSoldOut(x.stock) })
+  const moreNote = !q ? '' : more.reason === 'limit' ? 'You’ve reached the limit for this event.' : more.reason === 'soldout' ? 'Sold out. No more tickets to get.' : more.reason === 'closed' ? 'Ticket sales are closed.' : ''
+  const cancelable = heldSeats.filter(x => x.actions?.cancel)
+  const cancelNote = cancelable.length > 1 ? 'Cancel my tickets' : 'Cancel my ticket'
+  const doCancel = async (close) => {
+    setCancelBusy(true)
+    try {
+      await cancelSeats(cancelable.slice(0, 10).map(x => x.seat_id))
+      if (user) myTicketsStore.attach(user.id, { force: true })   // the Booked pill and My Tickets drop them
+      showToast({ text: cancelable.length > 1 ? 'Tickets cancelled' : 'Ticket cancelled', ms: 2500 })
+      close()
+    } catch (e) { showToast({ text: ticketErrorText(e) }); setCancelBusy(false) }
+  }
   const heldOwes = heldSeats.reduce((n, x) => n + (x.pay_at_door === true ? Math.max(0, Number(x.owes_cents) || 0) : 0), 0)
   const pkgOpenCard = pkgOpen ? pkgCards.find(c => c.id === pkgOpen) || null : null
   // a package link (/e/<id>/birthday) opens straight on that package's form, once
@@ -194,14 +218,25 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
     setBusy('')
   }
   return (
-    <FloatSheet label={confirmed || showHeld ? 'Reserved' : pkgOpenCard ? (PACKAGE_TYPES[pkgOpenCard.package.type]?.label || 'Package') : party ? 'Party request' : 'Tickets'} onClose={onClose} testid={confirmed ? 'reserve-confirmed' : showHeld ? 'reserve-held' : 'tier-picker'}>
-      {(close) => (showHeld && !confirmed && !party ? <ReservedConfirmation ev={ev} guests={heldSeats.length} doorNote={heldOwes > 0 ? `${usd(heldOwes)} at the door` : ''} seat={heldSeats[0]} auto={false}
+    <FloatSheet label={confirmed || showHeld ? (cancelling ? 'Cancel ticket' : 'Reserved') : pkgOpenCard ? (PACKAGE_TYPES[pkgOpenCard.package.type]?.label || 'Package') : party ? 'Party request' : 'Tickets'} onClose={onClose} testid={confirmed ? 'reserve-confirmed' : showHeld ? 'reserve-held' : 'tier-picker'}>
+      {(close) => (showHeld && !confirmed && !party && cancelling ? (
+        <div className="pb-1" data-testid="reserve-cancel-confirm">
+          <p className="font-display text-[19px] font-semibold">{cancelable.length > 1 ? `Cancel ${cancelable.length} tickets?` : 'Cancel your ticket?'}</p>
+          <p className="mt-1 text-[14px] text-white/60">{ev.title}{evWhen(ev) ? ` · ${evWhen(ev)}` : ''}. Your spot goes back on sale. You can get a ticket again if there’s room.</p>
+          <div className="mt-4 flex gap-2.5">
+            <button type="button" onClick={() => setCancelling(false)} disabled={cancelBusy} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-white/[0.08] text-[16px] font-semibold ring-1 ring-white/10">Keep it</button>
+            <button type="button" onClick={() => doCancel(close)} disabled={cancelBusy} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-red-500/15 text-[16px] font-bold text-red-200 ring-1 ring-red-400/50 disabled:opacity-60" data-testid="reserve-cancel-yes"><CloseIcon width="19" height="19" />{cancelBusy ? '…' : 'Cancel it'}</button>
+          </div>
+        </div>
+      ) : showHeld && !confirmed && !party ? <ReservedConfirmation ev={ev} guests={heldSeats.length} doorNote={heldOwes > 0 ? `${usd(heldOwes)} at the door` : ''} seat={heldSeats[0]} auto={false}
+        onMore={more.can ? () => setBrowsing(true) : null} moreNote={moreNote} onCancel={cancelable.length ? () => setCancelling(true) : null} cancelNote={cancelNote}
         onTickets={() => { close(); setTimeout(() => nav('/tickets'), 0) }} onOk={close} /> : confirmed ? <ReservedConfirmation ev={ev} guests={confirmed.guests} doorNote={confirmed.doorNote} seat={confirmed.seat} path={confirmed.path} onOk={close} /> : pkgOpenCard ? <BirthdayPackage ev={ev} tier={pkgOpenCard} onBack={() => setPkgOpen(null)} /> : party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
         <div className="mb-3 flex items-center gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><TicketIcon width="22" height="22" /></span>
           <span className="min-w-0 flex-1"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
           {q && user && <button type="button" onClick={() => setParty(true)} aria-label="Party of 5 or more" data-testid="picker-party" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-brand"><UsersIcon width="22" height="22" /></button>}
         </div>
+        {browsing && heldSeats.length > 0 && <button type="button" onClick={() => setBrowsing(false)} data-testid="picker-back-held" className="-mt-1 mb-2 flex h-9 items-center gap-1 pr-2 text-[14px] font-semibold text-white/65"><BackIcon width="18" height="18" />Your ticket</button>}
         {(!q || !started) && !error && <div className="space-y-2" aria-busy="true"><div className="skeleton h-16" /><div className="skeleton h-16" /></div>}
         {started && plain && !nothingOffered && !soldOutAll && (
           <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
