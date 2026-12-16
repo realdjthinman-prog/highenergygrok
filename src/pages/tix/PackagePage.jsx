@@ -101,7 +101,7 @@ export default function PackagePage() {
         <p className="font-display text-[15px] font-semibold uppercase text-brand">{ev.title}</p>
         <p className="text-[13px] text-white/60">{[evWhen(ev), ev.venue].filter(Boolean).join(' · ')}</p>
         <div className="mt-2 flex flex-wrap justify-center gap-1.5"><Chip tone="grey" icon={UsersIcon}>{(pkg.seats || []).length} entries</Chip>{pkg.honoree_name && <Chip tone="gold" icon={GiftIcon}>{pkg.honoree_name}</Chip>}</div>
-        {paid && mine1?.view_id && <div className="mt-4 flex flex-col items-center" data-testid="package-qr"><LiveQr seat={{ seat_id: mine1.seat_id, view_id: mine1.view_id, seat_label: '1 of ' + pkg.seats.length }} size="h-[180px] w-[180px]" /><p className="mt-2 text-[12.5px] text-white/55">Your entry · 1 of {pkg.seats.length}. The other {pkg.seats.length - 1} you can send as invites</p></div>}
+        {paid && mine1?.view_id && <div className="mt-4 flex flex-col items-center" data-testid="package-qr"><LiveQr seat={{ seat_id: mine1.seat_id, view_id: mine1.view_id, seat_label: '1 of ' + pkg.seats.length }} size="h-[224px] w-[224px]" compact /><p className="mt-2 text-[12.5px] text-white/55">Your entry · 1 of {pkg.seats.length}. The other {pkg.seats.length - 1} you can send as invites</p></div>}
         {pkg.stage === 'awaiting_payment' && <p className="mt-3 text-[13px] text-white/55">If you just paid, this updates in a few seconds.</p>}
       </section>
       {pkg.stage !== 'cancelled' && pkg.stage !== 'refunded' && <PackageSteps pkg={pkg} />}

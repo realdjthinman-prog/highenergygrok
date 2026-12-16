@@ -5,7 +5,7 @@
 // not_found, not_staff, offline); tixViewer=guest|holder|other_account; tixClaim=open|claimed|revoked|expired|over|own_ticket|already_entered;
 // tixSeat=refunded|void|postponed|cancelled|ended changes how the example seats read; tixRefund=inperson makes `refund` answer not_stripe;
 // tixManual=<code> refuses the offline manual admit (not_paid | refunded | void | expired | not_admissible | wrong_event | conflict), =replay answers replayed:true;
-// tixWrong=noflyer makes the wrong_event scan result carry flyer_url: null.
+// tixTier=vip|bday|ga puts the example seat on that tier at AFRO Plus Dancehall; tixWrong=noflyer makes the wrong_event scan result carry flyer_url: null.
 const FLYER = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/legacy/objects/uploads/f97ed0f9-4e16-4251-b6fa-bef121770fa5.jpeg'
 const EV = {
   id: 'bff966c7-1ce9-45fc-ba5b-8e015f48eb87', title: 'BEST OF THE BEST 2026', event_date: '2026-12-12', end_date: null, start_time: '21:00', end_time: null,
@@ -35,7 +35,15 @@ function seat(over) {
 }
 
 // ?tixSeat=… : the same example seat in another state (refunded / void / postponed / cancelled / ended), for screenshots and tests
-function variant(s) {
+// ?tixTier=vip|bday|ga : the example seat on that tier at AFRO Plus Dancehall (the tier-coloured QR frame), for screenshots
+const AFRO_EV = { id: '6a718b46-53f1-43d3-9efb-83a51376f364', flyer_url: 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/1797270177150-prrwcsnb.jpg', title: 'AFRO Plus Dancehall', venue: 'The Office Ultra Lounge', venue_address: '20143 Livernois, Detroit, MI', event_date: '2027-01-07', start_time: '21:00', ended: false, ends_at: '2027-01-08T07:00:00Z', end_time: '02:00' }
+function tierVariant(s) {
+  const t = q().get('tixTier')
+  const tier = t === 'vip' ? { id: 'tvip01', name: 'VIP', notes: 'Fast entry' } : t === 'bday' ? { id: 'tpkg01', name: 'Birthday Package', notes: 'Party of 6' } : t === 'ga' ? { id: 'tga001', name: 'GA', notes: 'General' } : null
+  return tier && s.seat_id === 'seat-1' ? { ...s, tier, event: { ...s.event, ...AFRO_EV } } : s
+}
+function variant(s0) {
+  const s = tierVariant(s0)
   const v = q().get('tixSeat')
   if (!v || s.seat_id !== 'seat-1') return s
   const ev = { ...s.event }
@@ -154,7 +162,7 @@ export function createStub() {
   const admitKeys = new Map()
   const h = {
     config: () => ({ payments: true, mode: 'test' }),
-    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: !jeans, ...(afro ? { party_packages: true } : {}), payments: true, capacity: jeans ? null : 100, spots_left: jeans ? null : 37, tiers: q().get('tixSoldOut') ? TIERS.map((t, i) => (i === TIERS.length - 1 ? { ...t, sold_out: true } : t)) : TIERS }),
+    quote: () => ({ event: EV, rsvp_enabled: true, reserve_pay_later: true, sell_tickets: !jeans, ...(afro ? { party_packages: true } : {}), payments: true, capacity: jeans ? null : 100, spots_left: jeans ? null : 37, tiers: q().get('tixSoldOut') === 'all' ? TIERS.map(t => ({ ...t, sold_out: true })) : q().get('tixSoldOut') ? TIERS.map((t, i) => (i === TIERS.length - 1 ? { ...t, sold_out: true } : t)) : TIERS }),
     book: ({ body }) => {
       const items = (body.items || []).filter(i => i.qty > 0)
       if (jeans && body.mode === 'pay') err(409, 'closed', 'Ticket sales are off for this event')   // what the engine does today when sell_tickets is off
