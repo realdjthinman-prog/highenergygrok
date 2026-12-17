@@ -42,10 +42,6 @@
     {
       "path": "/api/social-import/tick",
       "schedule": "30 13 * * *"
-    },
-    {
-      "path": "/api/rsvp/email-reminders",
-      "schedule": "0 20 * * *"
     }
   ],
   "redirects": [
