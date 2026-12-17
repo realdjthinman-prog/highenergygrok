@@ -40,6 +40,9 @@ import { BLANK_TIX, applyTicketsPlan, planIsEmpty, ticketProblems, ticketsPlan, 
 import { setSellTickets } from '../lib/rsvpApi'
 import { ReviewRow, TallSheet, reviewInput, round } from '../components/ReviewParts'
 import ReviewTickets from '../components/ReviewTickets'
+import CategoryPicker, { useCategoryMeta } from '../components/CategoryPicker'
+import { blankCats, createCategoryPatch, genreSlugs, labelOf, normCategory, EVENT_TYPES } from '../lib/categories'
+import { genresOf } from '../lib/genres'
 import ReviewPeople, { personName } from '../components/ReviewPeople'
 import RecurrenceChip from '../components/RecurrenceChip'
 import MediaViewer from '../components/MediaViewer'
@@ -264,6 +267,11 @@ export default function CreateEvent() {
   const [sponsors, setSponsors] = useState([])
   const [igTags, setIgTags] = useState([])
   const [genreTags, setGenreTags] = useState([])
+  // type / genres / holiday & theme (CategoryPicker, the same one Edit uses). genres etc. are saved after publishing, and only once
+  // the categories SQL is applied (catMeta.on); before that only events.category goes out, as always.
+  const [cats, setCats] = useState(blankCats)
+  const genresTouched = useRef(false)
+  const catMeta = useCategoryMeta()
   // Organizers/entertainers the flyer analysis saw (text or logo) but was not sure enough to fill in: one tap to add.
   const [suggestions, setSuggestions] = useState({ promoters: [], entertainers: [], hosts: [], sponsors: [] })
   const [loading, setLoading] = useState(false)
@@ -445,6 +453,11 @@ export default function CreateEvent() {
     if (Array.isArray(data.sponsors)) setSponsors(data.sponsors)
     if (Array.isArray(data.ig_tags)) setIgTags(data.ig_tags)
     if (Array.isArray(data.genre_tags)) setGenreTags(data.genre_tags)
+    {
+      const fromAi = genreSlugs(data.genre_tags)
+      genresTouched.current = false
+      setCats({ ...blankCats(), genres: fromAi.length ? fromAi : genresOf({ title: data.title, description: data.description }).map(g => g.slug) })
+    }
     setSuggestions({ promoters: [], entertainers: [], hosts: [], sponsors: [], ...(data.suggestions && typeof data.suggestions === 'object' ? data.suggestions : {}) })
 
     setDateMeta({
@@ -821,6 +834,7 @@ export default function CreateEvent() {
         importItemId: importCtx?.itemId || null,
         fpUnchecked: !!importCtx && !serverFp,
         tickets: ticketsPlan({ ticket_url: form.ticket_url, tix }),
+        cats: createCategoryPatch(cats, { on: catMeta.on, genresTouched: genresTouched.current }),
         series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
         args: { ...args, p_fp: importCtx && !serverFp ? null : fpForSubmit(media, serverFp, browserSha),
                 p_extracted: withAiMeta({ event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null }, aiMetaRef.current) },
@@ -867,6 +881,11 @@ export default function CreateEvent() {
       if (res?.action === 'created' && res.event_id && !planIsEmpty(cur.tickets) && !(IMPORT_MOCK && cur.importItemId)) {
         const { failed } = await applyTicketsPlan({ rpc: (n, a) => supabase.rpc(n, a), setSell: setSellTickets }, res.event_id, cur.tickets)
         if (failed.length) showToast({ text: 'Posted, but the ticket choices did not save. Set them in Edit.', ms: 7000 })
+      }
+      // Genres / host-picked holidays & themes: publish_event keeps only the columns it knows, so they go through edit_event now (only when
+      // the categories SQL is applied; cur.cats is null otherwise). The event is posted either way.
+      if (res?.action === 'created' && res.event_id && cur.cats && !(IMPORT_MOCK && cur.importItemId)) {
+        try { const { error: ce } = await supabase.rpc('edit_event', { p_event_id: res.event_id, p_patch: cur.cats, p_lineup: null }); if (ce) throw ce } catch { showToast({ text: 'Posted, but the genres did not save. Set them in Edit.', ms: 7000 }) }
       }
       // Promo media queued on Review: attached once the new event exists (the success screen shows how it went).
       const created = res?.action === 'created' && !!res.event_id
@@ -1251,7 +1270,8 @@ export default function CreateEvent() {
               </Field>
             </div>
             <Field id="category" label="Category">
-              <input id="category" value={form.category} onChange={e => updateField('category', e.target.value)} placeholder="Category" className={inputClass} />
+              <CategoryPicker category={form.category} setCategory={v => updateField('category', v)} cats={cats} setCats={setCats} onGenresTouched={() => { genresTouched.current = true }}
+                source={{ title: form.title, description: form.description, event_date: eff.event_date }} />
             </Field>
           </FormSection>
 
@@ -1372,6 +1392,11 @@ export default function CreateEvent() {
                   ? <span className="block truncate text-[15px] text-white">{people.join(', ')}</span>
                   : <span className={`${round} h-10 w-10 border border-dashed border-white/25 text-white/60`} aria-hidden="true"><PlusIcon width="20" height="20" /></span>} />
 
+              <ReviewRow icon={FilterIcon} name="Category" testid="row-category" sheet onOpen={() => { closeRow(); setSheet('category') }}
+                view={normCategory(form.category) || form.category || (catMeta.on && cats.genres.length)
+                  ? <span className="block truncate text-[15px] text-white">{[normCategory(form.category) ? labelOf(catMeta.types || EVENT_TYPES, normCategory(form.category)) : form.category, ...(catMeta.on ? cats.genres.map(g => labelOf(catMeta.genres, g)) : [])].filter(Boolean).join(' · ')}</span>
+                  : <span className={`${round} h-10 w-10 border border-dashed border-white/25 text-white/60`} aria-hidden="true"><PlusIcon width="20" height="20" /></span>} />
+
               <ReviewRow icon={NoteIcon} name="Description" testid="row-description" sheet onOpen={() => { closeRow(); setSheet('description') }}
                 view={form.description || ageDress
                   ? <>
@@ -1439,6 +1464,12 @@ export default function CreateEvent() {
               <TallSheet title="Entertainers" icon={MusicIcon} onClose={() => setSheet('')} peek={preview} peekIsVideo={previewIsVideo} testid="sheet-entertainers">
                 <ReviewPeople lists={{ entertainers, hosts, sponsors }} onAdd={addPerson} onRemove={removePerson} suggestions={suggestions} igTags={igTags} genreTags={genreTags}
                   matchPanel={<MatchPanel status={matchStatus} selections={{ venue: null, people: selections.people }} onVenue={() => {}} onPerson={setPersonSel} />} />
+              </TallSheet>
+            )}
+            {sheet === 'category' && (
+              <TallSheet title="Category" icon={FilterIcon} onClose={() => setSheet('')} peek={preview} peekIsVideo={previewIsVideo} testid="sheet-category">
+                <CategoryPicker category={form.category} setCategory={v => updateField('category', v)} cats={cats} setCats={setCats} onGenresTouched={() => { genresTouched.current = true }}
+                  source={{ title: form.title, description: form.description, event_date: eff.event_date }} />
               </TallSheet>
             )}
             {sheet === 'description' && (

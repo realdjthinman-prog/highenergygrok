@@ -7,6 +7,7 @@ import { STATUS_CHOICES, addDateRow, moveTier, namesFromText, newTierRow, remove
 import { SELL_NEEDS_TIER, TIER_MAX, TIER_NOTES_MAX } from '../lib/tiers'
 import { useAuth } from '../lib/auth'
 import PackagePanel from './PackagePanel'
+import CategoryPicker from './CategoryPicker'
 
 // The focused sheets of the app-like Edit screen. Each one holds ONLY its section's controls and writes straight into the one form
 // state the screen owns (nothing is saved until the check button). Same fields, same validation messages as the old stacked form.
@@ -238,7 +239,7 @@ export function DescriptionSheet({ form, set, analysed }) {
 }
 
 const AGES = ['All ages', '18+', '21+']
-export function DetailsSheet({ form, set, errors, analysed }) {
+export function DetailsSheet({ form, set, errors, analysed, ev }) {
   const f = (k, label, extra = '') => <input aria-label={label} value={form[k]} onChange={e => set(k, e.target.value)} placeholder={label} className={`${fieldCls} ${extra} ${errors[k] ? bad : ''}`} />
   return (
     <>
@@ -249,7 +250,9 @@ export function DetailsSheet({ form, set, errors, analysed }) {
         {analysed?.fields.age_restriction != null && <Hint analysed={analysed.fields.age_restriction} current={form.age_restriction} onUse={() => set('age_restriction', analysed.fields.age_restriction)} />}
         {f('dress_code', 'Dress code')}
         {analysed?.fields.dress_code != null && <Hint analysed={analysed.fields.dress_code} current={form.dress_code} onUse={() => set('dress_code', analysed.fields.dress_code)} />}
-        {f('category', 'Category')}
+        {/* the SAME picker Create uses (type, genres, holiday & theme) */}
+        <div className="pt-2"><CategoryPicker category={form.category} setCategory={v => set('category', v)} cats={form.cats} setCats={v => set('cats', v)}
+          source={{ title: form.title, description: form.description, special_details: ev?.special_details, event_date: form.event_date }} /></div>
       </div>
     </>
   )
