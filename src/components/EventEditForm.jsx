@@ -15,7 +15,7 @@ import { entertainmentSummary, firstProblemRow, moreSummary, rowsWithProblems, s
 import { SECTION_OF_ROW, accuracyOf, openSections, sectionMarked } from '../lib/editAccuracy'
 import { sectionStartsOpen } from '../lib/formSections'
 import { namesFromText, newTierRow } from '../lib/myEvents'
-import { hasTier, isBlankNewTier, pruneBlankTiers } from '../lib/tiers'
+import { dropAutoFreeRsvp, hasTier, isBlankNewTier, pruneBlankTiers, withFreeRsvp } from '../lib/tiers'
 import { hasTierQuantities, loadEditTierQuantities } from '../lib/editTierQuantities'
 import { buildLineupMap } from '../lib/lineup'
 import { statusSummaryWithVisibility } from '../lib/eventVisibility'
@@ -97,6 +97,10 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
     // check button saves nothing stale. Sell off leaves booking as it is.
     // An outside ticket link hides in-app booking for guests (rsvpOffered), so it is cleared in the form, as picking "Sell or Reserve" does;
     // it is saved with the check button.
+    // Sell ON starts the tier list with a $0 Free RSVP tier (same as Create); Sell OFF takes back only the one Sell added and the host never touched.
+    // An event that LOADED with Sell on and no free tier is left alone (the card offers "Add Free RSVP tier").
+    if (v && !sell.on) setForm(f => ({ ...f, tiers: withFreeRsvp(f.tiers, { auto: true }) }))
+    else if (!v && sell.on) setForm(f => ({ ...f, tiers: dropAutoFreeRsvp(f.tiers) }))
     if (v) setForm(f => {
       const clearLink = String(f.ticket_url ?? '').trim() !== ''
       if (f.rsvp_enabled === true && !clearLink) return f
@@ -269,7 +273,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
         <Section id="tickets" icon={TicketIcon} title="Tickets" summary={ticketsSectionSummary(form, { mode })} open={!!open.tickets} onToggle={() => toggle('tickets')} marked={sectionMarked(marks, 'tickets')} problem={secBad('tickets') || sellNoTier}>
           {String(ev.ticket_price_raw ?? '').trim() && <div className="px-3.5 py-3"><FlyerSays value={ev.ticket_price_raw} /></div>}
           {!cardLink ? (
-            <ReserveDefault tiers={form.tiers} spots={cardSpotsValue} setSpots={v => setCardSpots(v)} sell={cardSell} setSell={v => { setCardChoice(v ? 'sell' : 'rsvp'); sell.flip(v) }} onAddTier={openNewTier} softSell={sellLoadedOn}
+            <ReserveDefault tiers={form.tiers} spots={cardSpotsValue} setSpots={v => setCardSpots(v)} sell={cardSell} setSell={v => { setCardChoice(v ? 'sell' : 'rsvp'); sell.flip(v) }} onAddTier={openNewTier} onAddFree={() => setForm(f => ({ ...f, tiers: withFreeRsvp(f.tiers) }))} softSell={sellLoadedOn}
               canSell={sell.ready && sell.cfg?.payments === true} sellNote={sellNote} done={cardDone}
               onOk={() => { if (!cardDone) applyCard(cardSell, cardSpotsValue); setCardDone(d => !d) }}
               onTiers={() => setOpenRow('tiers')} onLink={() => pickMode('link')} />

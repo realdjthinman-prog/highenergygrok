@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import { getPayConfig } from '../lib/rsvpApi'
 import { newTierRow } from '../lib/myEvents'
-import { SELL_NEEDS_TIER, hasTier, isBlankNewTier, pruneBlankTiers } from '../lib/tiers'
+import { SELL_NEEDS_TIER, dropAutoFreeRsvp, hasFreeTier, hasTier, isBlankNewTier, pruneBlankTiers, withFreeRsvp } from '../lib/tiers'
 import { applyChoice, choiceOptions, ticketChoice } from '../lib/reviewTickets'
 import { TiersSheet } from './EditSheets'
 import { FlyerSays, TableReservations } from './TicketsNotes'
@@ -28,10 +28,14 @@ export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers
 
   const pick = (c) => {
     const next = applyChoice(c, { ticket_url: ticketUrl, tix, stash: stash.current }, { canSell })
+    const wasSell = tix.sell === true
     stash.current = next.stash
     if (next.ticket_url !== ticketUrl) setTicketUrl(next.ticket_url)
     setTix(next.tix)
     setPicked(c)
+    // Sell ON starts the tier list with a $0 Free RSVP tier (same as Edit); leaving Sell takes back only the one Sell added and the host never touched
+    if (next.tix.sell === true && !wasSell) setTiers(ts => withFreeRsvp(ts, { auto: true }))
+    else if (next.tix.sell !== true && wasSell) setTiers(dropAutoFreeRsvp)
     // Sell needs a tier: choosing it opens one blank row to fill in (an empty row is dropped again when this sheet is left)
     if (c === 'sell' && next.tix.sell === true && !hasTier(tiers)) setTiers(ts => (ts.some(isBlankNewTier) ? ts : [...ts, newTierRow()]))
   }
@@ -95,6 +99,9 @@ export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers
         ))}
         {errors.tiers && errors.tiers !== SELL_NEEDS_TIER && <p className="text-xs text-red-400" role="alert">{errors.tiers}</p>}
         {value === 'sell' && !hasTier(tiers) && <p className="flex items-center gap-1.5 text-[13.5px] font-medium text-red-300" role="alert" data-testid="tier-hint"><WarnIcon width="16" height="16" />{SELL_NEEDS_TIER}</p>}
+        {value === 'sell' && !hasFreeTier(tiers) && (
+          <button type="button" onClick={() => setTiers(ts => withFreeRsvp(ts))} data-testid="add-free-rsvp" className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[14px] font-semibold text-brand ring-1 ring-brand/35"><HandIcon width="18" height="18" />Add Free RSVP tier</button>
+        )}
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => setTiers(ts => [...ts, newTierRow()])} aria-label="Add tier" data-testid="add-tier"
             className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl border border-dashed border-brand/50 text-[16px] text-brand"><PlusIcon width="18" height="18" />Tier</button>

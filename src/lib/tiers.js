@@ -69,6 +69,22 @@ export function cleanTiers(tiers) {
   return out
 }
 
+// Free RSVP as a $0 tier (user, 2026-12-16): plain RSVP stays the default for regular hosts, but when a host turns Sell ON the tier list starts with a
+// $0 "Free RSVP" tier so nobody loses free entry by accident. It goes through the existing free path (tier price 0: no Stripe, free cap 2, counts toward
+// the event's spots). The host can remove it (their choice). Editing an event that already sells with no free tier never adds one on its own: the editor
+// offers "Add Free RSVP tier". _auto marks the row Sell added (and nothing the host touched), so turning Sell off again takes only that row back.
+export const FREE_RSVP_NAME = 'Free RSVP'
+export const hasFreeTier = (tiers) => cleanTiers(tiers).some(t => t.price === 0)
+export function withFreeRsvp(tiers, { auto = false, rand } = {}) {
+  const list = Array.isArray(tiers) ? tiers : []
+  if (hasFreeTier(list)) return list
+  const [row] = withTierIds([{ name: FREE_RSVP_NAME, price: 0, notes: '', quantity: '', ...(auto ? { _auto: true } : {}) }], rand)
+  return [row, ...list]
+}
+const blankQty = (t) => t?.quantity === '' || t?.quantity === null || t?.quantity === undefined
+export const isAutoFreeRsvp = (t) => t?._auto === true && String(t.name ?? '').trim() === FREE_RSVP_NAME && priceOf(t) === 0 && !String(t.notes ?? '').trim() && blankQty(t) && !t.max_per_person
+export const dropAutoFreeRsvp = (tiers) => (Array.isArray(tiers) ? tiers.filter(t => !isAutoFreeRsvp(t)) : [])
+
 // A row the owner added ("+ tier", or Sell opening one) and has not filled in: no label, no price, no fine print, no quantity.
 export const isBlankNewTier = (t) => !!t?._new && !String(t.name ?? '').trim() && priceOf(t) === null && !String(t.notes ?? '').trim() && (t.quantity === '' || t.quantity === null || t.quantity === undefined)
 // Closing the tier editor drops those empty rows (they would only block saving). Real tiers are never touched.

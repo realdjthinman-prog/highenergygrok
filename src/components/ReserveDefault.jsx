@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { CardIcon, CheckIcon, ChevronRightIcon, HandIcon, LinkIcon, LockIcon, MoreIcon, PencilIcon, PercentIcon, PlusIcon, TagIcon, TicketIcon, UsersIcon, WarnIcon } from './Icons'
 import { Chip, Row, Stepper } from './EditUi'
 import { doorLine, printedPrices } from '../lib/reserveDefault'
-import { SELL_NEEDS_TIER, cleanTiers, priceOf } from '../lib/tiers'
+import { SELL_NEEDS_TIER, cleanTiers, hasFreeTier, priceOf } from '../lib/tiers'
 
 // Create > Tickets when the flyer reading found NO outside ticket link: a prompt card asks the promoter to allow RSVP (the starting choice;
 // a reservation, pay at the door) or to sell tickets here. One tap on OK is the whole job; the spot count and ⋯ (tiers & prices, door deal,
@@ -68,12 +68,13 @@ function TierBlock({ tiers, needTier, onAdd, onOpen }) {
 // sell = Sell is chosen. canSell = this person can turn selling on (admin, payments set up); sellNote = why not, shown tiny under Sell.
 // onAddTier = add one blank tier and open the tier sheet; onTiers = open the sheet as it is.
 // softSell = the event was loaded with Sell already on: the red warning still shows, but OK is not locked (other edits save).
-export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, canSell, sellNote, onOk, onTiers, onAddTier, onLink, done, softSell = false }) {
+export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, canSell, sellNote, onOk, onTiers, onAddTier, onAddFree, onLink, done, softSell = false }) {
   const [edit, setEdit] = useState(false)
   const [more, setMore] = useState(false)
   const door = doorLine(tiers)
   const hasTiers = cleanTiers(tiers).length > 0
   const needTier = sell && !hasTiers
+  const offerFree = sell && !!onAddFree && !hasFreeTier(tiers)   // Sell on with no $0 tier: offer it (never added silently on an existing event)
   const pickSell = () => { setSell(true); if (!hasTiers) (onAddTier || onTiers)?.() }   // choosing Sell opens one blank tier
   const prices = printedPrices(tiers)
   const rsvpSub = door || 'Hold a spot, pay at the door'
@@ -103,6 +104,12 @@ export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, 
         <Tile icon={CardIcon} title="Sell" sub="Sell tickets here" note={canSell ? '' : sellNote} on={sell} onClick={pickSell} disabled={!canSell} testid="choice-sell" />
       </div>
       <TierBlock tiers={tiers} needTier={needTier} onAdd={onAddTier || onTiers} onOpen={onTiers} />
+      {offerFree && (
+        <div className="px-3.5 pt-2">
+          <button type="button" onClick={onAddFree} data-testid="add-free-rsvp" className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[14px] font-semibold text-brand ring-1 ring-brand/35"><HandIcon width="18" height="18" />Add Free RSVP tier</button>
+          <p className="mt-1.5 px-1 text-center text-[12px] leading-snug text-white/45">A $0 tier so guests can still RSVP free (up to 2 each).</p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2 px-3.5 pb-3 pt-3">
         {sell
           ? prices && <span className="inline-flex h-9 items-center rounded-full bg-brand/15 px-3.5 text-[15px] font-bold text-brand ring-1 ring-brand/30" data-testid="reserve-price">{prices}</span>
