@@ -5,7 +5,7 @@ import { eventTitle } from './text.js'
 import { formatDay } from './eventTime.js'
 import { flyerOgImage } from './flyer.js'
 import { genreBySlug, GENRES } from './genres.js'
-import { splitByTime, genreEvents, weekendEvents, weekendRange, genrePages, indexablePages } from './landing.js'
+import { splitByTime, genreEvents, weekendEvents, weekendRange, genrePages, indexablePages, categoryEvents } from './landing.js'
 
 const SUFFIX = ` · ${SITE_NAME}`
 const PAST_LIMIT = 40
@@ -82,6 +82,20 @@ export function genrePageHtml(slug, events, { now = new Date(), origin = SITE_OR
   const body = listsBody({ h1: `${g.name} in Detroit`, intro: g.intro, upcoming, past, now, extra })
   const collection = { '@context': 'https://schema.org', '@type': 'CollectionPage', name: `${g.name} events in Detroit`, url: canonicalUrl(`/genre/${g.slug}`), about: g.name }
   return pageHtml({ title: title + SUFFIX, description, path: `/genre/${g.slug}`, image: imageOf(upcoming[0] || past[0], origin), jsonLd: [collection, upcoming.length ? itemListLd(upcoming, origin, now) : null], body, redirect })
+}
+
+// /occasion/<slug> and /type/<slug> (categories SQL). item = { slug, label } from event_occasions / event_types.
+export function categoryPageHtml(kind, item, events, { now = new Date(), origin = SITE_ORIGIN, redirect = '' } = {}) {
+  const { upcoming, past } = splitByTime(categoryEvents(events, kind, item.slug), now)
+  const path = `/${kind}/${item.slug}`
+  const name = item.label
+  const intro = kind === 'occasion' ? `${name} parties and events in Detroit and nearby: every upcoming date in order, with past ones below.` : `${name} events in Detroit and nearby: every upcoming date in order, with past ones below.`
+  const extra = `<h2>More</h2>\n<ul>\n<li><a href="/this-weekend">This weekend in Detroit</a></li>\n${genrePages(events).map(o => `<li><a href="${o.path}">${esc(o.label)}</a></li>`).join('\n')}\n</ul>`
+  const title = kind === 'occasion' ? `${name} Parties & Events in Detroit` : `${name} Events in Detroit`
+  const description = [nextLine(upcoming, now), `${upcoming.length} upcoming ${name} events in Detroit and nearby, in date order, plus ${past.length} past ones.`].filter(Boolean).join(' ')
+  const body = listsBody({ h1: `${name} in Detroit`, intro, upcoming, past, now, extra })
+  const collection = { '@context': 'https://schema.org', '@type': 'CollectionPage', name: `${name} events in Detroit`, url: canonicalUrl(path), about: name }
+  return pageHtml({ title: title + SUFFIX, description, path, image: imageOf(upcoming[0] || past[0], origin), jsonLd: [collection, upcoming.length ? itemListLd(upcoming, origin, now) : null], body, redirect })
 }
 
 export function weekendPageHtml(events, { now = new Date(), origin = SITE_ORIGIN, redirect = '' } = {}) {

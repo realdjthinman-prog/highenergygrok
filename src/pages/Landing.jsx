@@ -2,9 +2,10 @@
 // Event-first and chronological: upcoming events as big tappable flyer tiles, then the past.
 // Crawlers get the server-rendered twin of these pages from middleware.js (src/lib/seoLanding.js).
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { getLandingData } from '../lib/landingClient.js'
-import { findEntity, splitByTime, genrePages, genreEvents, weekendEvents } from '../lib/landing.js'
+import { findEntity, splitByTime, genrePages, genreEvents, weekendEvents, categoryEvents } from '../lib/landing.js'
+import { categoryMeta } from '../lib/categories.js'
 import { GENRES, genreBySlug } from '../lib/genres.js'
 import { pageUrl, genrePath, THIS_WEEKEND_PATH, SITE_ORIGIN } from '../lib/pageUrls.js'
 import { flyerSrc } from '../lib/flyer.js'
@@ -290,6 +291,56 @@ export function GenrePage() {
   )
 }
 
+// The category lists (categories SQL): null while loading, { on: false } before the SQL is applied.
+function useMeta() {
+  const [meta, setMeta] = useState(null)
+  useEffect(() => { let live = true; categoryMeta(supabase).then(m => { if (live) setMeta(m) }, () => { if (live) setMeta({ on: false }) }); return () => { live = false } }, [])
+  return meta
+}
+
+// /occasion/:slug and /type/:slug. Before the categories SQL there are no such pages: back to the feed.
+export function CategoryPage({ kind }) {
+  const { slug } = useParams()
+  const meta = useMeta()
+  const { data, error } = useData()
+  const list = kind === 'occasion' ? meta?.occasions : meta?.types
+  const item = (list || []).find(x => x.slug === String(slug || '').toLowerCase()) || null
+  useTitle(item ? (kind === 'occasion' ? `${item.label} Parties & Events in Detroit · High Energy Events` : `${item.label} Events in Detroit · High Energy Events`) : '')
+  if (meta && !meta.on) return <Navigate to="/" replace />
+  if (!meta || (!data && !error)) return <Skeleton />
+  if (!item || !data) return <NotFound error={error} />
+  const { upcoming, past } = splitByTime(categoryEvents(data.events, kind, item.slug))
+  const path = `/${kind}/${item.slug}`
+  return (
+    <div className="page-content mx-auto animate-page-in px-4 pb-20 pt-6" data-testid={'landing-' + kind}>
+      <h1 className="font-display text-[28px] font-bold leading-tight">{item.label} in Detroit</h1>
+      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{kind === 'occasion' ? `${item.label} parties and events in Detroit and nearby, in date order.` : `${item.label} events in Detroit and nearby, in date order.`}</p>
+      <div className="mt-4 flex gap-2"><ShareButtons title={`${item.label} events in Detroit`} path={path} /></div>
+      <GenreChips events={data.events} active={path} />
+      <EventSections upcoming={upcoming} past={past.slice(0, 40)} emptyText={`No upcoming ${item.label} events yet. Check back soon.`} />
+    </div>
+  )
+}
+
+// /c/:slug: one short link for any category -> its page (genre / occasion / type) or the filtered feed (theme).
+export function CategoryRedirect() {
+  const { slug } = useParams()
+  const meta = useMeta()
+  const { data } = useData()
+  if (!meta) return <Skeleton />
+  const s = String(slug || '').toLowerCase()
+  const has = (l) => (l || []).some(x => x.slug === s)
+  if (!meta.on) return <Navigate to={genreBySlug(s) ? '/genre/' + s : '/'} replace />
+  if (has(meta.occasions)) return <Navigate to={'/occasion/' + s} replace />
+  if (has(meta.types)) return <Navigate to={'/type/' + s} replace />
+  if (has(meta.genres)) {
+    if (!data) return <Skeleton />
+    return <Navigate to={genrePages(data.events).some(g => g.slug === s) ? '/genre/' + s : '/?g=' + s} replace />
+  }
+  if (has(meta.themes)) return <Navigate to={'/?th=' + s} replace />
+  return <Navigate to="/" replace />
+}
+
 export function WeekendPage() {
   const { data, error } = useData()
   useTitle('This Weekend · Caribbean & African Events in Detroit · High Energy Events')
@@ -310,6 +361,9 @@ export function WeekendPage() {
 export default function Landing() {
   const { pathname } = useLocation()
   if (pathname.startsWith('/genre/')) return <GenrePage />
+  if (pathname.startsWith('/occasion/')) return <CategoryPage kind="occasion" />
+  if (pathname.startsWith('/type/')) return <CategoryPage kind="type" />
+  if (pathname.startsWith('/c/')) return <CategoryRedirect />
   if (pathname.startsWith('/this-weekend')) return <WeekendPage />
   return <EntityPage />
 }

@@ -11,6 +11,7 @@ import { normalizeName } from './entertainers.js'
 import { isPlaceholderName } from './lineup.js'
 import { slugify } from './pageUrls.js'
 import { GENRES, MIN_GENRE_EVENTS, genreBySlug, hasGenre } from './genres.js'
+import { normCategory } from './categories.js'
 import { isPastEvent } from './eventSeo.js'
 import { firstDay, lastDay } from './eventTime.js'
 import { matchesChip, chipRange } from './searchDates.js'
@@ -167,9 +168,28 @@ export function weekendEvents(events, now = new Date()) {
 }
 export const weekendRange = (now = new Date()) => chipRange('weekend', now)
 
+// /occasion/<slug> and /type/<slug> (categories SQL): meta = { occasions, types } from loadCategoryMeta (null before the SQL).
+export const CATEGORY_KINDS = ['occasion', 'type']
+const inKind = (kind, slug) => (kind === 'occasion' ? (ev) => Array.isArray(ev?.occasions) && ev.occasions.includes(slug) : (ev) => normCategory(ev?.category) === slug)
+export function categoryItem(meta, kind, slug) {
+  const list = kind === 'occasion' ? meta?.occasions : kind === 'type' ? meta?.types : null
+  return (list || []).find(x => x.slug === String(slug || '').toLowerCase()) || null
+}
+export function categoryEvents(events, kind, slug) {
+  return (events || []).filter(inKind(kind, slug))
+}
+// Pages worth indexing (sitemap): at least MIN_INDEX_EVENTS public events.
+export function categoryPages(events, meta, kind) {
+  const list = kind === 'occasion' ? meta?.occasions : meta?.types
+  return (list || []).map(x => ({ ...x, count: categoryEvents(events, kind, x.slug).length }))
+    .filter(x => x.count >= MIN_INDEX_EVENTS)
+    .map(x => ({ slug: x.slug, name: x.label, path: `/${kind}/${x.slug}`, label: `${x.label} in Detroit`, count: x.count }))
+}
+
 // Every landing path for the sitemap.
-export function landingPaths(events, peopleRows) {
+export function landingPaths(events, peopleRows, meta = null) {
   const ents = buildEntities(events, peopleRows)
   const p = indexablePages(ents)
-  return ['/this-weekend', ...genrePages(events).map(g => g.path), ...p.venues.map(x => x.path), ...p.djs.map(x => x.path), ...p.promoters.map(x => x.path)]
+  const cats = meta ? CATEGORY_KINDS.flatMap(k => categoryPages(events, meta, k).map(x => x.path)) : []
+  return ['/this-weekend', ...genrePages(events).map(g => g.path), ...cats, ...p.venues.map(x => x.path), ...p.djs.map(x => x.path), ...p.promoters.map(x => x.path)]
 }

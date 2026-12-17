@@ -61,8 +61,8 @@ export function buildRows({ events, now = new Date(), today, meta, occasions = [
     const pool = list.filter(ev => g.slugs.some(s => arr(ev.occasions).includes(s)))
     const evs = take(pool, MIN.occasion)
     const slug = g.slugs[0]
-    if (evs) push({ id: 'occ:' + g.slugs.join('+'), kind: 'occasion', label: g.label, slug, slugs: g.slugs, href: '/?o=' + slug, events: evs })
-    else if (pool.length === 1 && dayDiff(today, keyOf.get(pool[0].id)) <= 7) push({ id: 'spot:' + slug, kind: 'spotlight', label: g.label, slug, slugs: g.slugs, href: '/?o=' + slug, events: pool })
+    if (evs) push({ id: 'occ:' + g.slugs.join('+'), kind: 'occasion', label: g.label, slug, slugs: g.slugs, href: '/occasion/' + slug, events: evs })
+    else if (pool.length === 1 && dayDiff(today, keyOf.get(pool[0].id)) <= 7) push({ id: 'spot:' + slug, kind: 'spotlight', label: g.label, slug, slugs: g.slugs, href: '/occasion/' + slug, events: pool })
   }
   // 2. Trending (rank order from trending_events)
   const byId = new Map(list.map(ev => [ev.id, ev]))
@@ -95,7 +95,7 @@ export function buildRows({ events, now = new Date(), today, meta, occasions = [
   }
   for (const t of best('category', ['party'])) {
     const evs = take(list.filter(ev => normCategory(ev.category) === t), MIN.type)
-    if (evs) { push({ id: 't:' + t, kind: 'type', label: labelOf(meta.types, t), slug: t, href: '/?t=' + t, events: evs }); break }
+    if (evs) { push({ id: 't:' + t, kind: 'type', label: labelOf(meta.types, t), slug: t, href: '/type/' + t, events: evs }); break }
   }
   return rows
 }
