@@ -8,6 +8,7 @@ import { splitMemorial, currentMemorials, sortParts, memorialPath } from './memo
 import { applyPrimaryMedia } from './primaryMedia'
 import { EVENT_SELECT } from './eventColumns'
 import { refreshOwnedIds } from './ownedEvents'
+import { withCategoryColumns } from './categories'
 
 // People on each event, from event_people (confirmed), joined to people.name, best-billed first. ONE small query for the
 // whole feed covers both roles:
@@ -48,14 +49,15 @@ export async function loadEvents({ focusId: askedId } = {}) {
   const f = visibilityFilters()
   const orgs = peopleMap()
   refreshOwnedIds() // which of these are mine (owner_id is private); the cards re-render when it lands
-  const feedQuery = (withModeration) => {
-    let q = supabase.from('events').select(EVENT_SELECT).or(f.hidden).or(f.discontinued).or(f.status).or(f.mainPage)
+  // + genres / occasions / themes once the categories SQL is applied (lib/categories.js); before that exactly EVENT_SELECT
+  const feedQuery = (withModeration, select = EVENT_SELECT) => {
+    let q = supabase.from('events').select(select).or(f.hidden).or(f.discontinued).or(f.status).or(f.mainPage)
     if (withModeration) q = q.or(f.moderation)
     return q.order('event_date', { ascending: true }).limit(FEED_LIMIT)
   }
-  let { data, error } = await feedQuery(true)
+  let { data, error } = await withCategoryColumns(sel => feedQuery(true, sel), EVENT_SELECT)
   // Before the abuse-protection SQL is pasted the column doesn't exist (42703): the feed works as it always did.
-  if (error && (error.code === '42703' || /moderation_status/.test(error.message || ''))) ({ data, error } = await feedQuery(false))
+  if (error && (error.code === '42703' || /moderation_status/.test(error.message || ''))) ({ data, error } = await withCategoryColumns(sel => feedQuery(false, sel), EVENT_SELECT))
   if (error) return { events: [], memorials: [], error: error.message || 'Could not load events' }
   // Memorial events (funeral program, nine night, repass ...) leave the feed: the main screen shows their group's banner instead.
   const { feed, memorial } = splitMemorial(data || [])
@@ -82,7 +84,7 @@ export async function loadEvents({ focusId: askedId } = {}) {
 export async function loadEventById(askedId) {
   const id = await resolveEventId(askedId, (fn, args) => supabase.rpc(fn, args))
   refreshOwnedIds()
-  const { data: one, error } = await supabase.from('events').select(EVENT_SELECT).eq('id', id).maybeSingle()
+  const { data: one, error } = await withCategoryColumns(sel => supabase.from('events').select(sel).eq('id', id).maybeSingle(), EVENT_SELECT)
   if (error) return { ev: null, error: error.message || 'Could not load this event' }
   if (!one || one.status === 'removed' || one.removed_at) return { ev: null }
   if (one.memorial_group_id) return { ev: null, redirect: memorialPath(one.memorial_group_id) }

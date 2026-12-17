@@ -5,6 +5,7 @@ import { externalUrl } from './url.js'
 import { dateParts } from './eventTime.js'
 import { validateCapacity, validatePerk } from './rsvp.js'
 import { cleanTicketLinkCode, ticketLinkCodeProblem } from './ticketLinkCode.js'
+import { catsFromEvent, categoryPatch } from './categories.js'
 
 // Fields the owner can edit (event page and My events). Must stay a subset of he_editable_columns() (20261209000000_auth_ownership.sql;
 // end_date and event_dates are added by 20261216000000_multi_date_range.sql). The dates list (event_dates) is edited as rows, see below.
@@ -178,6 +179,7 @@ export function currentLineup(ev, people = {}) {
 // Everything the form shows, from the saved event. -> the same shape the form edits.
 export function fullFormFromEvent(ev, people = {}) {
   const f = formFromEvent(ev)
+  f.cats = catsFromEvent(ev)   // genres / occasions / themes (saved only when the categories SQL is applied: opts.categories)
   const l = currentLineup(ev, people)
   f.entertainers = textFromNames(l.entertainers)
   f.promoters = textFromNames(l.promoters)
@@ -253,6 +255,8 @@ export function editRequest(ev, form, people = {}, opts = {}) {
   const after = tiersForSave(form.tiers, tiersOf(ev)), before = tiersOf(ev)
   // a changed list: every tier gets an id (kept from then on), so a reservation keeps pointing at the same tier after a reorder
   if (JSON.stringify(after) !== JSON.stringify(before)) patch.ticket_pricing_tiers = withTierIds(after, opts.rand)
+  // opts.categories = the categories SQL is applied: only then may genres / occasions / themes go to edit_event
+  Object.assign(patch, categoryPatch(ev, form.cats, opts.categories === true))
   const was = currentLineup(ev, people)
   const lineup = {}
   const ent = namesFromText(form.entertainers), pro = namesFromText(form.promoters)

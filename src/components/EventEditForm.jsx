@@ -21,6 +21,7 @@ import { buildLineupMap } from '../lib/lineup'
 import { statusSummaryWithVisibility } from '../lib/eventVisibility'
 import { calmTitle, eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
+import { useCategoryMeta } from './CategoryPicker'
 import {
   STATUS_CHOICES, analysedValues, applySaved, editRequest, fullFormFromEvent, hasChanges, reasonMissing, validateEventForm,
 } from '../lib/myEvents'
@@ -108,6 +109,8 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
     })
   })
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  const catMeta = useCategoryMeta()   // genres / holidays / themes save only once the categories SQL is applied
+  const catOpts = { categories: catMeta.on }
   const setDate = (i, k, v) => setForm(f => ({ ...f, dates: f.dates.map((r, j) => (j === i ? { ...r, [k]: v } : r)) }))
   const setTier = (i, k, v) => setForm(f => ({ ...f, tiers: f.tiers.map((t, j) => (j === i ? { ...t, [k]: v } : t)) }))
   // Closing the tiers sheet drops tiers that were added and left empty (they would only block saving).
@@ -122,7 +125,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   const sellLoadedOn = ev.sell_tickets === true
   // Sell newly turned on in this edit with zero tiers: Save and OK are locked.
   const sellBlocked = sellNoTier && !sellLoadedOn
-  const dirty = useMemo(() => { if (sell.dirty || JSON.stringify(form) !== first.current) return true; try { return hasChanges(editRequest(ev, form, people)) } catch { return true } }, [ev, form, people, sell.dirty])
+  const dirty = useMemo(() => { if (sell.dirty || JSON.stringify(form) !== first.current) return true; try { return hasChanges(editRequest(ev, form, people, catOpts)) } catch { return true } }, [ev, form, people, sell.dirty, catMeta.on]) // eslint-disable-line react-hooks/exhaustive-deps
   const bad = useMemo(() => rowsWithProblems(errors, reasonErr ? { status_reason: 'Say why' } : {}), [errors, reasonErr])
   const marks = useMemo(() => Object.fromEntries(Object.entries(accuracy.marks).filter(([r]) => !reviewed.has(r))), [accuracy, reviewed])
   const mode = ticketMode({ sell: sell.on, ticket_url: form.ticket_url, picked, reserve: form.rsvp_enabled === true })
@@ -180,7 +183,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
       return
     }
     setReasonErr(false)
-    const req = editRequest(ev, form, people)
+    const req = editRequest(ev, form, people, catOpts)
     if (!hasChanges(req) && !sell.dirty) return onCancel()
     setBusy(true); setError('')
     let data = null
@@ -229,7 +232,7 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
     lineup: <LineupSheet {...{ form, set, analysed }} />,
     tiers: (close) => <TiersSheet {...{ form, setForm, setTier, errors }} onDone={close} eventDate={form.event_date} />,
     description: <DescriptionSheet {...{ form, set, analysed }} />,
-    details: <DetailsSheet {...{ form, set, errors, analysed }} />,
+    details: <DetailsSheet {...{ form, set, errors, analysed, ev }} />,
     status: <StatusSheet {...{ form, set, errors, reasonErr, clearReasonErr: () => setReasonErr(false), ev, onPatched }} />,
   }
   const extra = (id) => extras.find(x => x.id === id)
