@@ -182,7 +182,7 @@ export function useNotifications(userId) {
   const [items, setItems] = useState([])
   const load = useCallback(async () => {
     if (!userId) return setItems([])
-    const { data } = await supabase.from('notifications').select('id, kind, title, body, event_id, created_at, read_at').is('read_at', null).order('created_at', { ascending: false }).limit(50)
+    const { data } = await supabase.from('notifications').select('id, kind, title, body, event_id, created_at, read_at').is('read_at', null).neq('kind', 'role_request_reviewed').order('created_at', { ascending: false }).limit(50)
     setItems(data || [])
   }, [userId])
   useEffect(() => { load() }, [load])

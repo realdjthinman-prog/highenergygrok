@@ -14,6 +14,8 @@ import { useAuth } from '../lib/auth'
 import { accountContactLine } from '../lib/phoneAuth'
 import { userLabel } from '../lib/authCore'
 import BadgeRow from '../components/BadgeRow'
+import ApprovalCard from '../components/ApprovalCard'
+import { postingRow } from '../lib/creatorPolish'
 import { listRoleRequests } from '../lib/rolesApi'
 import { adminModerationCounts } from '../lib/moderationApi'
 import { blockedNotice } from '../lib/moderation'
@@ -181,6 +183,7 @@ export default function Profile() {
         {auth.user && <BadgeRow roles={auth.roles} />}
         {live && p.avatar_status === 'pending' && <p className="mt-2 text-[12px] text-gray-500">Your picture is being checked. Others see your initials for now.</p>}
       </section>
+      {auth.user && <ApprovalCard />}
       {editing && live && <ProfileEditSheet user={auth.user} profile={p} saveContact={auth.saveContact} onClose={() => setEditing(false)} />}
       {blocked && (
         <section className="card border border-amber-500/30 p-4 text-sm" role="status" data-testid="account-blocked">
@@ -254,12 +257,16 @@ export default function Profile() {
           <Link to="/profile/venue" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{venueState === 'pending' ? 'Pending' : venueState === 'denied' ? 'Try again' : 'Claim'}</Link>
         </Row>
         )}
-        {auth.user && auth.accessReady && !auth.canCreate && (!live || creator) && (
+        {auth.user && auth.accessReady && !auth.canCreate && (!live || creator) && (() => {
+          // a verified DJ cannot post yet: say so plainly instead of a bare "Posting access"
+          const pr = postingRow({ roles: auth.roles, canCreate: auth.canCreate, pending: !!pendingReq, denied: latest?.status === 'denied' })
+          return (
         <Row data-testid="request-access-row">
-          <p className="min-w-0 font-medium">Posting access</p>
-          <Link to="/create" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{pendingReq ? 'Pending' : latest?.status === 'denied' ? 'Request again' : 'Request'}</Link>
+          <div className="min-w-0"><p className="font-medium">{pr.title}</p>{pr.hint && <p className="text-xs text-gray-400" data-testid="request-access-hint">{pr.hint}</p>}</div>
+          <Link to="/create" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{pr.link}</Link>
         </Row>
-        )}
+          )
+        })()}
         {auth.isAdmin && (
         <Row>
           <p className="font-medium">Moderation</p>

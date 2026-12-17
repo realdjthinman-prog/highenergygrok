@@ -601,6 +601,39 @@ export function makeTicketActions(h) {
       return { ok: true, refund_status: status, seats: applied }
     },
 
+    // ── creator stats for /me/events: GET event-stats?ids=a,b,c (up to 25). One small row per event the caller manages (owner or admin);
+    // ids they do not manage are left out. Counts only: no names, no e-mails. Anything the database cannot answer yet is simply missing. ──
+    async 'event-stats'(req, ctx) {
+      get(req)
+      const me = await requireSignedIn(req, ctx)
+      const ids = [...new Set(String(q(req).get('ids') || '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => UUID.test(x)))].slice(0, 25)
+      if (!ids.length) throw new ApiError(400, 'validation', 'ids required')
+      const svc = needSvc(ctx)
+      const one = async (id) => {
+        if (!(await canManage(req, ctx, id))) return null
+        const [g, rep, door] = await Promise.all([
+          maybe(svc('rsvp_guests', { p_event_id: id })),
+          maybe(svc('tkt_pass_report', { p_event_id: id, p_user_id: me.id, p_manager: true })),
+          maybe(svc('door_links_state', { p_ctx_kind: 'event', p_ctx_id: id })),
+        ])
+        const t = g?.totals || {}
+        const passes = Array.isArray(rep?.passes) ? rep.passes : null
+        return {
+          reservations: Number(t.reservations) || 0, guests: Number(t.guests) || 0, checked_in: Number(t.checked_in) || 0, paid: Number(t.paid) || 0,
+          passes: passes ? passes.length : null,
+          pass_claims: passes ? passes.reduce((n, p) => n + (Number(p?.counts?.claimed) || 0), 0) : null,
+          door: door && !door.pending ? !!door.link : null,
+        }
+      }
+      const stats = {}
+      for (let i = 0; i < ids.length; i += 5) {
+        const part = ids.slice(i, i + 5)
+        const rows = await Promise.all(part.map((id) => one(id).catch(() => null)))
+        part.forEach((id, k) => { if (rows[k]) stats[id] = rows[k] })
+      }
+      return { stats }
+    },
+
     async 'guests-v2'(req, ctx) {
       get(req)
       const sp = q(req)

@@ -28,6 +28,9 @@ import MyPackages from '../components/tix/PackageParts'
 import ShareResults from '../components/ShareResults'
 import { packageTiers } from '../lib/partyPackage'
 import { usePassAccess } from '../components/tix/PassParts'
+import CreatorStarter from '../components/CreatorStarter'
+import { useEventStats } from '../lib/creatorStatsApi'
+import { statChips } from '../lib/creatorPolish'
 
 // Content flags: strikes / paused posting, as one small badge next to the title (tap = what it means).
 function StandingBadge() {
@@ -59,7 +62,7 @@ const rawTiers = (v) => { if (typeof v === 'string') { try { return JSON.parse(v
 const BADGE = { removed: 'bg-red-500/15 text-red-300', cancelled: 'bg-amber-500/15 text-amber-300', postponed: 'bg-amber-500/15 text-amber-300', live: 'bg-brand/15 text-brand' }
 const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Postponed', live: 'Live' }
 
-function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress = null }) {
+function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress = null, stat = null }) {
   const { user, isAdmin } = useAuth()
   const canPasses = usePassAccess()   // promoter passes: shown when the account may make them (admins, or owners once switched on)
   const press = useRef(0)
@@ -98,6 +101,11 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress
           {vBadges.map(b => <span key={b} className="ml-1 mt-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-xs text-gray-300">{b}</span>)}
           {approval && state !== 'removed' && (
             <p className="mt-1 text-xs text-gray-400">{ev.moderation_status === 'pending' ? 'Only you and the admins can see it until it’s approved.' : `Only you can see it.${ev.moderation_reason ? ` Reason: ${ev.moderation_reason}` : ''}`}</p>
+          )}
+          {state === 'live' && !approval && statChips(stat, ev).length > 0 && (
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-gray-300" data-testid="event-stats">
+              {statChips(stat, ev).map(c => <span key={c.id} data-stat={c.id}><span className="font-semibold text-foreground">{c.n}</span> {c.label}</span>)}
+            </p>
           )}
           {state !== 'live' && state !== 'removed' && ev.status_reason && <p className="mt-1 line-clamp-2 text-xs text-gray-400">{ev.status_reason}</p>}
         </div>
@@ -156,6 +164,7 @@ export default function MyEvents() {
     if (err) { setError(err.message); setRows([]) } else setRows(await applyPrimaryMedia(supabase, Array.isArray(data) ? data : []))
   }, [scope, user.id])
   useEffect(() => { load() }, [load])
+  const stats = useEventStats(rows, scope === 'mine')   // RSVPs / tickets, check-ins, pass claims (counts only; empty when unavailable)
   useEffect(() => { if (scope === 'pending' && unread.length) markRead() }, [scope, unread.length, markRead])
   const tabs = [['mine', 'Mine'], ['listed', 'Listed on'], ['pending', `Waiting for you${unread.length ? ` (${unread.length})` : ''}`], ...(isAdmin ? [['all', 'All events'], ['queue', 'All waiting']] : [])]
 
@@ -180,6 +189,7 @@ export default function MyEvents() {
       {!sel.selecting && shareStatus?.enabled && !canCreate && (
         <p className="rounded-control border border-primary/30 bg-primary/10 p-3 text-[13px] leading-snug text-gray-200" data-testid="share-needs-access"><span className="font-semibold text-primary">Sharing needs posting access.</span> You can still edit your events. Ask for access from your profile to share them to Instagram and Facebook. <Link to="/create" className="font-semibold text-primary underline">Request access</Link></p>
       )}
+      {scope === 'mine' && !sel.selecting && <CreatorStarter events={rows} stats={stats} canCreate={canCreate} isAdmin={isAdmin} />}
       <div className="flex flex-wrap gap-2 text-sm" role="tablist" aria-label="Which events">
         {tabs.map(([v, l]) => (
           <button key={v} type="button" role="tab" aria-selected={scope === v} onClick={() => setScope(v)}
@@ -193,7 +203,7 @@ export default function MyEvents() {
         : rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
         : rows.length === 0 ? <div className="card p-5 text-sm text-gray-400">Nothing posted yet. Events you post show up here so you can edit or remove them.</div>
         : sel.selecting ? <SelectGrid events={rows.filter(e => e.status !== 'removed' && !e.removed_at)} />
-        : <ul className="space-y-3">{rows.map(ev => <EventRow key={ev.id} ev={ev} onChange={load} rereadOpen={ev.id === reread} onLongPress={canShare && scope === 'mine' && !shareBlock(ev) ? (e) => shareSelection.start(toShareItem(e)) : null} />)}</ul>}
+        : <ul className="space-y-3">{rows.map(ev => <EventRow key={ev.id} ev={ev} stat={stats[ev.id] || null} onChange={load} rereadOpen={ev.id === reread} onLongPress={canShare && scope === 'mine' && !shareBlock(ev) ? (e) => shareSelection.start(toShareItem(e)) : null} />)}</ul>}
       <SelectBar />
     </div>
   )
