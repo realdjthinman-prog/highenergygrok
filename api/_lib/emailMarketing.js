@@ -7,7 +7,7 @@
 //   GET|POST email-unsub       public     ?t=<token>  POST = RFC 8058 one-click (List-Unsubscribe-Post); GET sends the browser to /email/unsubscribe
 //   GET  email-ics             public     ?event_id=  the event as an .ics file ("Add to calendar" in e-mails)
 //   POST email-webhook         Resend     (Svix signature, RESEND_WEBHOOK_SECRET) delivered / bounced / complained -> status + suppression
-//   GET  email-reminders       cron       Authorization: Bearer CRON_SECRET (vercel.json, daily). Sends the day-before reminders when an admin switched them on,
+//   GET  email-reminders       cron       Authorization: Bearer CRON_SECRET (not scheduled: the vercel.json cron was removed 2026-12-17 to save e-mail; add it back to run it daily). Sends the day-before reminders when an admin switched them on,
 //                                         and finishes any campaign an admin already pressed Send on.
 //   GET|POST email-settings    admin      reminders on / off, lead time, mailing address; what is configured
 //   GET  email-options         admin      past events / series with opted-in guests (the audience picker)

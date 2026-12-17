@@ -115,7 +115,7 @@ export default function AdminEmail() {
     try {
       const first = await emailSend({ event_id: eventId, subject: subject.trim(), message, filter, expected_count: count })
       const r = await drainAll(first.campaign_id, first, { drain: emailDrain, onProgress: setProgress })
-      setNotice(r.remaining ? `Sent ${r.sent}. ${r.remaining} are still queued; the daily run finishes them.` : `Done. ${r.sent} sent${r.failed ? `, ${r.failed} failed` : ''}.`)
+      setNotice(r.remaining ? `Sent ${r.sent}. ${r.remaining} are still queued; press Send again to finish them.` : `Done. ${r.sent} sent${r.failed ? `, ${r.failed} failed` : ''}.`)
       await loadAll()
     } catch (err) {
       if (err?.code === 'count_changed') { setError(err.message); setCount(null) } else setError(err?.message || 'Could not send')
@@ -149,7 +149,7 @@ export default function AdminEmail() {
           <h2 className="font-semibold">Setup</h2>
           <ul className="space-y-1 text-sm">
             <li className={resend ? 'text-gray-300' : 'text-amber-300'}>{resend ? '✓' : '•'} Resend {resend ? `connected (sending from ${st.env.from})` : 'not connected: add RESEND_API_KEY in Vercel'}</li>
-            <li className={st.env.cron ? 'text-gray-300' : 'text-amber-300'}>{st.env.cron ? '✓' : '•'} Daily reminder run {st.env.cron ? 'is secured' : 'needs CRON_SECRET in Vercel'}</li>
+            <li className={st.env.cron ? 'text-gray-300' : 'text-amber-300'}>{st.env.cron ? '✓' : '•'} Daily reminder run is off (cron removed). {st.env.cron ? 'CRON_SECRET is set' : 'Needs CRON_SECRET if it is added back'}</li>
             <li className={st.env.webhook ? 'text-gray-300' : 'text-amber-300'}>{st.env.webhook ? '✓' : '•'} Bounce and spam reports {st.env.webhook ? 'are recorded' : 'are not recorded yet: add RESEND_WEBHOOK_SECRET and the Resend webhook'}</li>
           </ul>
           <form onSubmit={saveAddr} className="space-y-2">
@@ -164,7 +164,7 @@ export default function AdminEmail() {
           <div className="flex items-start justify-between gap-3 border-t border-white/10 pt-3">
             <div className="min-w-0">
               <p className="font-medium">24-hour reminders {on ? <span className="text-primary">· ON</span> : <span className="text-gray-400">· off</span>}</p>
-              <p className="mt-0.5 text-[13px] text-gray-400">One automatic e-mail about {st.config.reminder_lead_hours} hours before an event, to people with a booking: time, address, flyer, ticket link, add to calendar. Runs once a day (3 PM Detroit time).</p>
+              <p className="mt-0.5 text-[13px] text-gray-400">One automatic e-mail about {st.config.reminder_lead_hours} hours before an event, to people with a booking: time, address, flyer, ticket link, add to calendar. The daily cron is off to save e-mail, so nothing is sent until it is added back to vercel.json.</p>
               <p className="mt-0.5 text-[13px] text-gray-500">Sent so far: {rs.sent || 0}{rs.failed ? `, failed: ${rs.failed}` : ''}</p>
             </div>
             <Switch on={on} onClick={() => setReminders(!on)} disabled={busy === 'rem'} label="24-hour reminders" />
