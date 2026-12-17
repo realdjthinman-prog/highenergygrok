@@ -81,7 +81,7 @@ export function MenuPanel({ onClosed, buttonRef }) {
   )
 }
 
-function SearchPanel({ onClosed }) {
+function SearchPanel({ onClosed, chips = null }) {
   const { query } = useEventSearch()
   const input = useRef(null)
   const [closing, close] = useExit(() => { closeSearch(); onClosed() }, 150)
@@ -103,11 +103,13 @@ function SearchPanel({ onClosed }) {
         </button>
       </form>
       <DateChips className="px-3 pb-3 pt-0.5" />
+      {chips}
     </div>
   )
 }
 
-export default function EventsTopControls() {
+// chips: the category chips row (Events.jsx), shown under the date chips; null before the categories SQL / nothing tagged.
+export default function EventsTopControls({ chips = null }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const { open: searching } = useEventSearch()
   const menuBtn = useRef(null)
@@ -121,7 +123,7 @@ export default function EventsTopControls() {
           className="glass-btn pointer-events-auto">
           <span className="glass-round"><SearchIcon width="18" height="18" /></span>
         </button>
-        {searching && <div className="pointer-events-auto"><SearchPanel onClosed={() => {}} /></div>}
+        {searching && <div className="pointer-events-auto"><SearchPanel onClosed={() => {}} chips={chips} /></div>}
       </div>
       <div className="relative">
         <button ref={menuBtn} type="button" onClick={toggleMenu} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'events-menu' : undefined} aria-label="Menu" data-testid="menu-open"

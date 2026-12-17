@@ -13,7 +13,10 @@ import PullToRefresh from '../components/PullToRefresh'
 import EventsTopControls from '../components/EventsTopControls'
 import { pullFocusId } from '../lib/pullRefresh'
 import { loadFeatured } from '../lib/featuredApi'
-import { insertPins } from '../lib/featured'
+import { insertPins, detroitToday } from '../lib/featured'
+import { useCategoryMeta } from '../components/CategoryPicker'
+import CategoryChips, { ActiveFilterPill } from '../components/CategoryChips'
+import { EMPTY_FILTER, chipOptions, clearFilter, filterKey, filterLabel, hasFilter, matchesFilter, readFilter, toggleFilter } from '../lib/categoryFilter'
 
 // lg+ shows a grid of flyer cards instead of the phone's swiper (EventGrid); phones and tablets never download it.
 const EventGrid = lazy(() => import('../components/EventGrid'))
@@ -29,7 +32,7 @@ export default function Events() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const desktop = useDesktop()
   const { query, chip, results } = useEventSearch()
   // Phones: typing no longer filters the carousel; submitting opens the results sheet (SearchResultsSheet). Desktop keeps the
@@ -49,9 +52,19 @@ export default function Events() {
   // Typed text and the quick date chip combine (both must match). `now` is read when the filter runs, so Tonight / This weekend
   // follow the real clock in America/Detroit.
   const fq = wide ? q : ''   // the text filter on the feed itself (desktop only)
-  const shown = useMemo(() => (fq || chip ? events.filter(e => (!fq || matches(e, fq)) && (!chip || matchesChip(e, chip))) : events), [events, fq, chip])
+  // Category chips (?g= ?t= ?o= ?th=): only once the categories SQL is live (catMeta.on); before that the params are ignored.
+  const catMeta = useCategoryMeta()
+  const catF = catMeta.on ? readFilter(params) : EMPTY_FILTER
+  const catOn = hasFilter(catF)
+  const catK = filterKey(catF)
+  const active = !!(fq || chip || catOn)
+  const shown = useMemo(() => (fq || chip || catOn ? events.filter(e => (!fq || matches(e, fq)) && (!chip || matchesChip(e, chip)) && matchesFilter(e, catF)) : events), [events, fq, chip, catK]) // eslint-disable-line react-hooks/exhaustive-deps
+  const catOptions = useMemo(() => chipOptions(events, catMeta, detroitToday(), catF), [events, catMeta, catK]) // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleCat = useCallback((k, slug) => setParams(p => toggleFilter(p, k, slug), { replace: true }), [setParams])
+  const clearCat = useCallback(() => setParams(p => clearFilter(p), { replace: true }), [setParams])
+  const catChips = catOptions.length ? <CategoryChips options={catOptions} onToggle={toggleCat} /> : null
   const rq = query.trim().toLowerCase()
-  const hits = useMemo(() => (results && rq ? sortSearchResults(events.filter(e => matches(e, rq) && (!chip || matchesChip(e, chip)))) : []), [events, rq, chip, results])
+  const hits = useMemo(() => (results && rq ? sortSearchResults(events.filter(e => matches(e, rq) && (!chip || matchesChip(e, chip)) && matchesFilter(e, catF))) : []), [events, rq, chip, results, catK]) // eslint-disable-line react-hooks/exhaustive-deps
   const pickResult = useCallback((id) => { closeSearch(); setJump({ id, n: Date.now() }) }, [])
   // Why a result matched when the card does not show it (lineup / description): "Matched: Mixology Sound".
   const matchNotes = useMemo(() => {
@@ -65,7 +78,7 @@ export default function Events() {
   const [featured, setFeatured] = useState(() => new Set())
   const [pinSeed, setPinSeed] = useState(() => Math.random())   // which 2 when more are featured: a new pick each time the app opens / refreshes
   const pinned = useMemo(() => insertPins(events, featured, { seed: pinSeed }).list, [events, featured, pinSeed])
-  const filtered = fq || chip ? shown : pinned
+  const filtered = active ? shown : pinned
   const gridNow = useMemo(() => new Date(), [events]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A shared link (?focus=<id>) only applies to the first load; Refresh goes back to "now".
@@ -174,22 +187,23 @@ export default function Events() {
     <div className={SHELL}>
       <PullToRefresh onRefresh={pullRefresh} />
       <h1 className="sr-only">Events</h1>
-      {!fq && !chip && memorials.length > 0 && (
+      {!active && memorials.length > 0 && (
         <div className="px-4 pt-2">{memorials.map(g => <MemorialBanner key={g.id} group={g} />)}</div>
       )}
       {/* Phones: the floating search + menu buttons live here, NOT inside EventSwiper. The swiper is remounted whenever the
           search query changes (key) and is not rendered at all when nothing matches, so controls inside it were destroyed
           mid-typing (keyboard drops) and vanished completely on "No events match", leaving no way to edit or clear the search. */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <EventsTopControls />
+        <EventsTopControls chips={catChips ? <div className="px-3 pb-3">{catChips}</div> : null} />
+        <ActiveFilterPill label={filterLabel(catF, catMeta)} onClear={clearCat} />
         {shown.length === 0 ? (
           <p className="px-4 py-10 pt-48 text-center text-sm text-muted-foreground md:pt-10" data-testid="no-match">
-            {fq && chip ? <>No events match “{query.trim()}” for {chipLabel(chip).toLowerCase()}.</> : chip ? <>No events {chipLabel(chip).toLowerCase()}.</> : <>No events match “{query.trim()}”.</>}
+            {catOn ? <>No events match {filterLabel(catF, catMeta)}{chip ? <> {chipLabel(chip).toLowerCase()}</> : null}{fq ? <> and “{query.trim()}”</> : null}.</> : fq && chip ? <>No events match “{query.trim()}” for {chipLabel(chip).toLowerCase()}.</> : chip ? <>No events {chipLabel(chip).toLowerCase()}.</> : <>No events match “{query.trim()}”.</>}
           </p>
         ) : desktop ? (
-          <Suspense fallback={null}><EventGrid events={shown} now={gridNow} matchNotes={matchNotes} filtered={!!(fq || chip)} /></Suspense>
+          <Suspense fallback={null}><EventGrid events={shown} now={gridNow} matchNotes={matchNotes} filtered={active} top={catChips ? <div className="mt-3">{catChips}</div> : null} /></Suspense>
         ) : (
-          <EventSwiper key={`${epoch}:${fq}:${chip || ''}`} events={filtered} matchNotes={matchNotes} focusId={fq || chip ? null : (jump?.id || focusId)} jumpTo={jump} onEventChanged={onEventChanged} />
+          <EventSwiper key={`${epoch}:${fq}:${chip || ''}:${catK}`} events={filtered} matchNotes={matchNotes} focusId={active ? null : (jump?.id || focusId)} jumpTo={jump} onEventChanged={onEventChanged} />
         )}
       </div>
       {results && !wide && <SearchResultsSheet query={query.trim()} hits={hits} onPick={pickResult} onEdit={openSearch} onClose={closeSearch} />}
