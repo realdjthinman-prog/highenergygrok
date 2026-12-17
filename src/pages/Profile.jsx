@@ -4,7 +4,9 @@ import { useInstallState, promptInstall } from '../lib/install'
 import { shareLink } from '../lib/share'
 import { trackAction } from '../lib/trackAction'
 import { UserIcon, ShareIcon, StarIcon } from '../components/Icons'
-import { useFollows, nextEventFor } from '../lib/follow'
+import { useFollows, nextEventFor, followStore } from '../lib/follow'
+import { catSlugOf, catHref, CAT_KIND_LABEL } from '../lib/categoryFollow'
+import { useCategoryMeta } from '../components/CategoryPicker'
 import { loadEvents } from '../lib/events'
 import { eventStatus, formatDateRange } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
@@ -83,6 +85,34 @@ function Entertainers() {
           })}
         </ul>
       )}
+    </section>
+  )
+}
+
+// "Sounds & holidays": the genres, holidays, event types and themes you follow (they lead your "For you" rows).
+function CategoryFollows() {
+  const { catItems } = useFollows()
+  const meta = useCategoryMeta()
+  if (!catItems.length) return null
+  const list = [...catItems].sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
+  return (
+    <section aria-label="Sounds and holidays you follow" data-testid="your-categories">
+      <h2 className="px-1 text-lg font-semibold">Sounds & holidays</h2>
+      <p className="mb-2 px-1 text-sm text-gray-400">They lead your “For you” rows on the events page. No emails or alerts.</p>
+      <ul className="card overflow-hidden">
+        {list.map(f => {
+          const slug = catSlugOf(meta, f.kind, f.key)
+          return (
+            <li key={f.kind + ':' + f.key} className="flex items-center gap-3 border-t border-white/10 px-4 py-3 first:border-t-0">
+              <Link to={catHref(slug)} className="min-h-[44px] min-w-0 flex-1 py-0.5">
+                <p className="truncate font-medium">{f.name}</p>
+                <p className="text-sm text-gray-400">{CAT_KIND_LABEL[f.kind] || ''}</p>
+              </Link>
+              <button type="button" onClick={() => followStore.unfollow(f.key, f.kind)} className="touch shrink-0 rounded-full bg-brand/15 px-4 text-sm font-medium text-brand ring-1 ring-brand/40" aria-label={`Unfollow ${f.name}`}>Following</button>
+            </li>
+          )
+        })}
+      </ul>
     </section>
   )
 }
@@ -178,6 +208,7 @@ export default function Profile() {
       )}
 
       <Entertainers />
+      <CategoryFollows />
 
       {live && <h2 className="px-1 pt-1 text-lg font-semibold">Settings</h2>}
       {auth.user && <NotificationSettings />}

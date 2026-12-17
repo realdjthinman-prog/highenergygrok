@@ -6,6 +6,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-route
 import { getLandingData } from '../lib/landingClient.js'
 import { findEntity, splitByTime, genrePages, genreEvents, weekendEvents, categoryEvents } from '../lib/landing.js'
 import { categoryMeta } from '../lib/categories.js'
+import FollowCategoryButton from '../components/FollowCategoryButton.jsx'
 import { GENRES, genreBySlug } from '../lib/genres.js'
 import { pageUrl, genrePath, THIS_WEEKEND_PATH, SITE_ORIGIN } from '../lib/pageUrls.js'
 import { flyerSrc } from '../lib/flyer.js'
@@ -284,7 +285,7 @@ export function GenrePage() {
     <div className="page-content mx-auto animate-page-in px-4 pb-20 pt-6" data-testid="landing-genre">
       <h1 className="font-display text-[28px] font-bold leading-tight">{g.name} in Detroit</h1>
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{g.intro}</p>
-      <div className="mt-4 flex gap-2"><ShareButtons title={`${g.name} events in Detroit`} path={genrePath(g.slug)} /></div>
+      <div className="mt-4 flex gap-2"><FollowCategoryButton kind="genre" slug={g.slug} label={g.name} /><ShareButtons title={`${g.name} events in Detroit`} path={genrePath(g.slug)} /></div>
       <GenreChips events={data.events} active={genrePath(g.slug)} />
       <EventSections upcoming={upcoming} past={past.slice(0, 40)} emptyText={`No upcoming ${g.name} events yet. Check back soon.`} />
     </div>
@@ -315,7 +316,7 @@ export function CategoryPage({ kind }) {
     <div className="page-content mx-auto animate-page-in px-4 pb-20 pt-6" data-testid={'landing-' + kind}>
       <h1 className="font-display text-[28px] font-bold leading-tight">{item.label} in Detroit</h1>
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{kind === 'occasion' ? `${item.label} parties and events in Detroit and nearby, in date order.` : `${item.label} events in Detroit and nearby, in date order.`}</p>
-      <div className="mt-4 flex gap-2"><ShareButtons title={`${item.label} events in Detroit`} path={path} /></div>
+      <div className="mt-4 flex gap-2"><FollowCategoryButton kind={kind === 'type' ? 'event_type' : kind} slug={item.slug} label={item.label} /><ShareButtons title={`${item.label} events in Detroit`} path={path} /></div>
       <GenreChips events={data.events} active={path} />
       <EventSections upcoming={upcoming} past={past.slice(0, 40)} emptyText={`No upcoming ${item.label} events yet. Check back soon.`} />
     </div>

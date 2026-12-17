@@ -10,6 +10,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { normalizeName, entertainersOf } from './entertainers.js'
 import { kindOf, itemKey, toPush, loadFollows, upsertFollows, deleteFollow, missingFollowsTable } from './followRemote.js'
+import { CAT_FOLLOW_KINDS } from './categoryFollow.js'
 
 export { normalizeName, entertainersOf }
 
@@ -146,12 +147,17 @@ export function useFollows() {
     const keys = new Set(entertainers.map(i => i.key))
     const venues = new Set(list.filter(i => kindOf(i) === 'venue').map(i => i.key))
     const promoters = new Set(list.filter(i => kindOf(i) === 'promoter').map(i => i.key))
+    // category follows: { genre: Set(keys), occasion, event_type, theme } and the items themselves (profile list)
+    const cats = Object.fromEntries(CAT_FOLLOW_KINDS.map(k => [k, new Set(list.filter(i => kindOf(i) === k).map(i => i.key))]))
+    const catItems = list.filter(i => CAT_FOLLOW_KINDS.includes(kindOf(i)))
     return {
       items: entertainers,
       keys,
       venues,
       promoters,
-      has: (key, kind = 'entertainer') => (kind === 'venue' ? venues : kind === 'promoter' ? promoters : keys).has(key),
+      cats,
+      catItems,
+      has: (key, kind = 'entertainer') => (cats[kind] || (kind === 'venue' ? venues : kind === 'promoter' ? promoters : keys)).has(key),
       follow: followStore.follow,
       unfollow: followStore.unfollow,
       followMany: followStore.followMany,

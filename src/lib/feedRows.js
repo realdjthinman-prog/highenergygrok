@@ -33,7 +33,8 @@ export function occasionGroups(occasions, countOf) {
   return groups.map(g => ({ ...g, label: mergedLabel(g.labels) }))
 }
 
-export function buildRows({ events, now = new Date(), today, meta, occasions = [], trending = [], prefs = [], signedIn = false }) {
+// prefs: genre slugs (followed genres first, then the genres of saved events); themePrefs / typePrefs / occasionPrefs: followed ones.
+export function buildRows({ events, now = new Date(), today, meta, occasions = [], trending = [], prefs = [], themePrefs = [], typePrefs = [], occasionPrefs = [], signedIn = false }) {
   if (!meta?.on) return []
   const up = []
   for (const ev of arr(events)) {
@@ -57,7 +58,10 @@ export function buildRows({ events, now = new Date(), today, meta, occasions = [
 
   // 1. Holidays
   const countOf = (slug) => list.filter(has('occasions', slug)).length
-  for (const g of occasionGroups(occasions, countOf)) {
+  const groups = occasionGroups(occasions, countOf)
+  // followed holidays first
+  if (arr(occasionPrefs).length) groups.sort((a, b) => (b.slugs.some(s => occasionPrefs.includes(s)) ? 1 : 0) - (a.slugs.some(s => occasionPrefs.includes(s)) ? 1 : 0))
+  for (const g of groups) {
     const pool = list.filter(ev => g.slugs.some(s => arr(ev.occasions).includes(s)))
     const evs = take(pool, MIN.occasion)
     const slug = g.slugs[0]
@@ -89,13 +93,14 @@ export function buildRows({ events, now = new Date(), today, meta, occasions = [
     for (const ev of list) for (const s of (field === 'category' ? [normCategory(ev.category)] : arr(ev[field]))) if (s && !skip.includes(s)) c[s] = (c[s] || 0) + 1
     return Object.keys(c).sort((a, b) => c[b] - c[a] || a.localeCompare(b))
   }
-  for (const th of best('themes')) {
+  const first = (prefsList, all) => [...arr(prefsList).filter(s => all.includes(s)), ...all.filter(s => !arr(prefsList).includes(s))]
+  for (const th of first(themePrefs, best('themes'))) {
     const evs = take(list.filter(has('themes', th)), MIN.theme)
-    if (evs) { push({ id: 'th:' + th, kind: 'theme', label: labelOf(meta.themes, th), slug: th, href: '/?th=' + th, events: evs }); break }
+    if (evs) { push({ id: 'th:' + th, kind: 'theme', label: (arr(themePrefs).includes(th) ? 'For you · ' : '') + labelOf(meta.themes, th), slug: th, href: '/?th=' + th, events: evs }); break }
   }
-  for (const t of best('category', ['party'])) {
+  for (const t of first(typePrefs, best('category', arr(typePrefs).includes('party') ? [] : ['party']))) {
     const evs = take(list.filter(ev => normCategory(ev.category) === t), MIN.type)
-    if (evs) { push({ id: 't:' + t, kind: 'type', label: labelOf(meta.types, t), slug: t, href: '/type/' + t, events: evs }); break }
+    if (evs) { push({ id: 't:' + t, kind: 'type', label: (arr(typePrefs).includes(t) ? 'For you · ' : '') + labelOf(meta.types, t), slug: t, href: '/type/' + t, events: evs }); break }
   }
   return rows
 }

@@ -18,7 +18,9 @@ import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
 import MarketingOptIn from '../MarketingOptIn'
 import { NameField, EmailField, AgeTick, PictureField, IntentPicker, GenreChips, CityField } from './ProfileFields'
 import DjApply from './DjApply'
-import { useFollows, entertainersOf } from '../../lib/follow'
+import { useFollows, entertainersOf, followStore } from '../../lib/follow'
+import { catFollowItem } from '../../lib/categoryFollow'
+import { BASE_GENRES, labelOf } from '../../lib/categories'
 import { loadEvents } from '../../lib/events'
 import { eventStatus } from '../../lib/eventTime'
 import { genresOf } from '../../lib/genres'
@@ -90,6 +92,8 @@ export function WelcomeFlow({ mode = 'welcome', user, profile, saveContact, onCl
         await opt.record(contactEmailOf(user), 'welcome')
       } else if (step !== 'role' && step !== 'follow') {
         await save()
+        // the sound they picked = genre follows (feeds the "For you" rows; in-app only, no alerts)
+        if (step === 'sound' && form.genres?.length) followStore.followMany(form.genres.map(g => catFollowItem('genre', g, labelOf(BASE_GENRES, g))), 'genre')
       }
       if (mode === 'booking') { onClose('done'); return }
       if (last) { await save({ onboarded: true }); onClose('done'); return }
@@ -120,6 +124,7 @@ export function WelcomeFlow({ mode = 'welcome', user, profile, saveContact, onCl
           ? 'Tickets carry your name, and your confirmation is emailed to you. You only do this once.'
           : phoneOnly ? 'Signed in as ' + displayPhone(userPhone(user)) + '. Your name and email go on your tickets and receipts.' : 'Your name and picture show next to your tickets. Never on a public page.'}</p>}
         {step === 'intent' && <p className="mt-1 text-sm text-gray-400">One tap. You can change it any time.</p>}
+        {step === 'sound' && <p className="mt-1 text-sm text-gray-400">We’ll follow these sounds for you, so your feed leads with them.</p>}
         {step === 'follow' && <p className="mt-1 text-sm text-gray-400">On upcoming events in your sound. We’ll show their next dates on your profile.</p>}
       </div>
 

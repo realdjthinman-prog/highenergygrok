@@ -17,6 +17,8 @@ import { insertPins, detroitToday } from '../lib/featured'
 import { useCategoryMeta } from '../components/CategoryPicker'
 import CategoryChips, { ActiveFilterPill } from '../components/CategoryChips'
 import FeedCarousels, { useFeedRows } from '../components/FeedCarousels'
+import FollowCategoryButton from '../components/FollowCategoryButton'
+import { singleFilter } from '../lib/categoryFollow'
 import { EMPTY_FILTER, chipOptions, clearFilter, filterKey, filterLabel, hasFilter, matchesFilter, readFilter, toggleFilter } from '../lib/categoryFilter'
 
 // lg+ shows a grid of flyer cards instead of the phone's swiper (EventGrid); phones and tablets never download it.
@@ -35,7 +37,7 @@ export default function Events() {
   const [error, setError] = useState('')
   const [params, setParams] = useSearchParams()
   const desktop = useDesktop()
-  const { query, chip, results } = useEventSearch()
+  const { query, chip, results, open: searchOpen } = useEventSearch()
   // Phones: typing no longer filters the carousel; submitting opens the results sheet (SearchResultsSheet). Desktop keeps the
   // header search filtering the feed as you type.
   const [wide, setWide] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 768px)').matches)
@@ -64,7 +66,11 @@ export default function Events() {
   const toggleCat = useCallback((k, slug) => setParams(p => toggleFilter(p, k, slug), { replace: true }), [setParams])
   const clearCat = useCallback(() => setParams(p => clearFilter(p), { replace: true }), [setParams])
   const feedRows = useFeedRows(events, catMeta)
-  const catChips = catOptions.length ? <CategoryChips options={catOptions} onToggle={toggleCat} /> : null
+  // One category picked: a Follow button for it in front of the chips (signed out -> sign-in sheet).
+  const oneCat = singleFilter(catF)
+  const catChips = catOptions.length
+    ? <div className="flex items-center gap-2">{oneCat && <FollowCategoryButton small kind={oneCat.kind} slug={oneCat.slug} label={filterLabel(catF, catMeta)} />}<div className="min-w-0 flex-1"><CategoryChips options={catOptions} onToggle={toggleCat} /></div></div>
+    : null
   const rq = query.trim().toLowerCase()
   const hits = useMemo(() => (results && rq ? sortSearchResults(events.filter(e => matches(e, rq) && (!chip || matchesChip(e, chip)) && matchesFilter(e, catF))) : []), [events, rq, chip, results, catK]) // eslint-disable-line react-hooks/exhaustive-deps
   const pickResult = useCallback((id) => { closeSearch(); setJump({ id, n: Date.now() }) }, [])
@@ -199,7 +205,7 @@ export default function Events() {
           mid-typing (keyboard drops) and vanished completely on "No events match", leaving no way to edit or clear the search. */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <EventsTopControls chips={catChips || feedRows.length ? <div className="max-h-[58vh] overflow-y-auto overscroll-contain px-3 pb-3">{catChips}{feedRows.length > 0 && <FeedCarousels rows={feedRows} onPick={pickRow} className="mt-3 border-t border-white/10 pt-3" />}</div> : null} />
-        <ActiveFilterPill label={filterLabel(catF, catMeta)} onClear={clearCat} />
+        {!searchOpen && <ActiveFilterPill label={filterLabel(catF, catMeta)} onClear={clearCat} />}
         {shown.length === 0 ? (
           <p className="px-4 py-10 pt-48 text-center text-sm text-muted-foreground md:pt-10" data-testid="no-match">
             {catOn ? <>No events match {filterLabel(catF, catMeta)}{chip ? <> {chipLabel(chip).toLowerCase()}</> : null}{fq ? <> and “{query.trim()}”</> : null}.</> : fq && chip ? <>No events match “{query.trim()}” for {chipLabel(chip).toLowerCase()}.</> : chip ? <>No events {chipLabel(chip).toLowerCase()}.</> : <>No events match “{query.trim()}”.</>}
