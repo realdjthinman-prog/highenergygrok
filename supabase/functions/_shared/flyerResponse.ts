@@ -126,5 +126,8 @@ export function buildAnalyseResponse(flyer: Flyer, dates: ProcessedDateInfo, peo
     entity_details: people?.entity_details ?? [],
     suggestions: people?.suggestions ?? { promoters: [], entertainers: [], hosts: [], sponsors: [] },
     unresolved_marks: people?.unresolved_marks ?? [],
+
+    // ---- AI artwork (additive): true only for clearly AI-generated imagery; absent when the reading has no answer (an older cached read)
+    ...(typeof flyer.is_ai_flyer === "boolean" ? { is_ai_flyer: flyer.is_ai_flyer } : {}),
   };
 }

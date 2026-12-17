@@ -21,6 +21,7 @@ const sample = {
   confidence: Object.fromEntries(["title","date_info","venue","address","ticket_url","ticket_pricing_tiers","ig_tags","age_restriction","dress_code","category","table_reservation_info"].map((k) => [k, 0.9])),
   moderation: Object.fromEntries(["nudity_sexual", "violence_gore", "hate_symbols", "drugs_weapons_promo", "not_an_event_flyer", "minors_sexual_context"]
     .map((c) => [c, { severity: "none", reason: "" }])),
+  is_ai_flyer: false,
 };
 
 Deno.test("schema validates a sample, rejects bad ones", () => {

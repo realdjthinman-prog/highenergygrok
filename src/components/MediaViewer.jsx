@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import AiFlyerBadge from './AiFlyerBadge'
 import { createPortal } from 'react-dom'
 import { viewerWidth } from '../lib/flyer'
 import { eventTitle } from '../lib/text'
@@ -279,6 +280,7 @@ export default function MediaViewer({ ev, placeholder, onClose }) {
             {index + 1} / {count}{cur && cur.key !== 'flyer' ? ` · ${cur.label}` : ''}
           </p>
         ) : <span />}
+        {(!cur || cur.key === 'flyer') && <AiFlyerBadge ev={ev} className="mr-auto ml-2 mt-1.5" />}
         <button type="button" onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70" aria-label="Close flyer" data-testid="flyer-close">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
         </button>

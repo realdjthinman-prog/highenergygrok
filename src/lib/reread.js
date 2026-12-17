@@ -1,12 +1,13 @@
 // "Re-read this flyer": turn a fresh analysis of the event's current main flyer into what reread_flyer() compares.
 import { flyerPeople } from './matching.js'
 import { cleanTiers } from './tiers.js'
+import { withAiFlyer, rereadMark } from './aiFlyer.js'
 
 const str = (v) => (v == null ? null : String(v).trim() || null)
 const names = (list) => (Array.isArray(list) ? list.map(e => String((e && typeof e === 'object' ? e.name : e) ?? '').trim()).filter(Boolean) : [])
 
-// analysis json (analyse-flyer) -> { p_event, p_people, p_extracted }
-export function rereadPayload(data) {
+// analysis json (analyse-flyer) -> { p_event, p_people, p_extracted }. prevAi: the flyer's current AI tag (src/lib/aiFlyer.js), kept or updated.
+export function rereadPayload(data, prevAi = null) {
   const d = data || {}
   const promoters = Array.isArray(d.promoters) ? d.promoters : d.promoter ? [d.promoter] : []
   const p_event = {
@@ -21,5 +22,5 @@ export function rereadPayload(data) {
   for (const k of Object.keys(p_event)) if (p_event[k] == null) delete p_event[k]
   if (!p_event.ticket_pricing_tiers?.length) delete p_event.ticket_pricing_tiers
   const p_people = flyerPeople({ entertainers: d.entertainers || [], hosts: d.hosts || [], promoters })
-  return { p_event, p_people, p_extracted: { event: p_event, people: p_people, ai: d } }
+  return { p_event, p_people, p_extracted: withAiFlyer({ event: p_event, people: p_people, ai: d }, rereadMark(prevAi, d)) }
 }

@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from 'react'
+import AiFlyerBadge from './AiFlyerBadge'
 import { Link } from 'react-router-dom'
 import { groupFeed } from '../lib/feedGroups'
 import { eventStatus, cardDateLine, minPriceLabel } from '../lib/eventTime'
@@ -29,6 +30,7 @@ const Card = memo(function Card({ ev, now, eager, note }) {
           ) : <div className="flex h-full items-center justify-center text-xs text-zinc-600">No flyer</div>}
           {status === 'live' && <span className="absolute left-2.5 top-2.5 rounded-full bg-brand px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-brand-fg">Live now</span>}
           {cancelled && <span className="absolute left-2.5 top-2.5 rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">{ev.status === 'postponed' ? 'Postponed' : 'Cancelled'}</span>}
+          <AiFlyerBadge ev={ev} className="absolute bottom-2.5 left-2.5" />
           {price && <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/75 px-2.5 py-0.5 text-xs font-semibold text-white ring-1 ring-white/15 backdrop-blur">{price}</span>}
         </div>
         <div className="space-y-1 px-3.5 pb-3.5 pt-3">
