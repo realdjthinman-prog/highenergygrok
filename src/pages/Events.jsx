@@ -16,6 +16,7 @@ import { loadFeatured } from '../lib/featuredApi'
 import { insertPins, detroitToday } from '../lib/featured'
 import { useCategoryMeta } from '../components/CategoryPicker'
 import CategoryChips, { ActiveFilterPill } from '../components/CategoryChips'
+import FeedCarousels, { useFeedRows } from '../components/FeedCarousels'
 import { EMPTY_FILTER, chipOptions, clearFilter, filterKey, filterLabel, hasFilter, matchesFilter, readFilter, toggleFilter } from '../lib/categoryFilter'
 
 // lg+ shows a grid of flyer cards instead of the phone's swiper (EventGrid); phones and tablets never download it.
@@ -62,10 +63,13 @@ export default function Events() {
   const catOptions = useMemo(() => chipOptions(events, catMeta, detroitToday(), catF), [events, catMeta, catK]) // eslint-disable-line react-hooks/exhaustive-deps
   const toggleCat = useCallback((k, slug) => setParams(p => toggleFilter(p, k, slug), { replace: true }), [setParams])
   const clearCat = useCallback(() => setParams(p => clearFilter(p), { replace: true }), [setParams])
+  const feedRows = useFeedRows(events, catMeta)
   const catChips = catOptions.length ? <CategoryChips options={catOptions} onToggle={toggleCat} /> : null
   const rq = query.trim().toLowerCase()
   const hits = useMemo(() => (results && rq ? sortSearchResults(events.filter(e => matches(e, rq) && (!chip || matchesChip(e, chip)) && matchesFilter(e, catF))) : []), [events, rq, chip, results, catK]) // eslint-disable-line react-hooks/exhaustive-deps
   const pickResult = useCallback((id) => { closeSearch(); setJump({ id, n: Date.now() }) }, [])
+  // A carousel card on a phone: leave any category filter (the event may not be in it) and jump the swiper to it.
+  const pickRow = useCallback((id) => { closeSearch(); setParams(p => clearFilter(p), { replace: true }); setJump({ id, n: Date.now() }) }, [setParams])
   // Why a result matched when the card does not show it (lineup / description): "Matched: Mixology Sound".
   const matchNotes = useMemo(() => {
     const m = {}
@@ -194,14 +198,14 @@ export default function Events() {
           search query changes (key) and is not rendered at all when nothing matches, so controls inside it were destroyed
           mid-typing (keyboard drops) and vanished completely on "No events match", leaving no way to edit or clear the search. */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <EventsTopControls chips={catChips ? <div className="px-3 pb-3">{catChips}</div> : null} />
+        <EventsTopControls chips={catChips || feedRows.length ? <div className="max-h-[58vh] overflow-y-auto overscroll-contain px-3 pb-3">{catChips}{feedRows.length > 0 && <FeedCarousels rows={feedRows} onPick={pickRow} className="mt-3 border-t border-white/10 pt-3" />}</div> : null} />
         <ActiveFilterPill label={filterLabel(catF, catMeta)} onClear={clearCat} />
         {shown.length === 0 ? (
           <p className="px-4 py-10 pt-48 text-center text-sm text-muted-foreground md:pt-10" data-testid="no-match">
             {catOn ? <>No events match {filterLabel(catF, catMeta)}{chip ? <> {chipLabel(chip).toLowerCase()}</> : null}{fq ? <> and “{query.trim()}”</> : null}.</> : fq && chip ? <>No events match “{query.trim()}” for {chipLabel(chip).toLowerCase()}.</> : chip ? <>No events {chipLabel(chip).toLowerCase()}.</> : <>No events match “{query.trim()}”.</>}
           </p>
         ) : desktop ? (
-          <Suspense fallback={null}><EventGrid events={shown} now={gridNow} matchNotes={matchNotes} filtered={active} top={catChips ? <div className="mt-3">{catChips}</div> : null} /></Suspense>
+          <Suspense fallback={null}><EventGrid events={shown} now={gridNow} matchNotes={matchNotes} filtered={active} top={catChips ? <div className="mt-3">{catChips}</div> : null} after={!active && feedRows.length ? <FeedCarousels rows={feedRows} className="mt-10 border-t border-border pt-8" /> : null} /></Suspense>
         ) : (
           <EventSwiper key={`${epoch}:${fq}:${chip || ''}:${catK}`} events={filtered} matchNotes={matchNotes} focusId={active ? null : (jump?.id || focusId)} jumpTo={jump} onEventChanged={onEventChanged} />
         )}

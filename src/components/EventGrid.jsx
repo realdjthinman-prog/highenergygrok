@@ -44,8 +44,8 @@ const Card = memo(function Card({ ev, now, eager, note }) {
 
 const GRID = 'grid grid-cols-3 gap-5 xl:grid-cols-4 2xl:grid-cols-5'
 
-// top: an optional row under the heading (the category chips).
-export default function EventGrid({ events, now, filtered = false, matchNotes = null, title = '', top = null }) {
+// top: an optional row under the heading (the category chips); after: under the upcoming sections, above past (carousels).
+export default function EventGrid({ events, now, filtered = false, matchNotes = null, title = '', top = null, after = null }) {
   const [showPast, setShowPast] = useState(false)
   const { sections, past } = useMemo(() => groupFeed(events, now), [events, now])
   const notes = matchNotes || {}
@@ -67,6 +67,7 @@ export default function EventGrid({ events, now, filtered = false, matchNotes = 
           </section>
         ))}
         {sections.length === 0 && past.length > 0 && <p className="mt-10 text-center text-sm text-muted-foreground">Nothing coming up{filtered ? ' for that search' : ''}. Past events are below.</p>}
+        {after}
         {past.length > 0 && (
           <section className="mt-10" aria-label="Past events">
             {!showPast ? (
