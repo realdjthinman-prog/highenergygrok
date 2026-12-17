@@ -44,7 +44,8 @@ const Card = memo(function Card({ ev, now, eager, note }) {
 
 const GRID = 'grid grid-cols-3 gap-5 xl:grid-cols-4 2xl:grid-cols-5'
 
-export default function EventGrid({ events, now, filtered = false, matchNotes = null, title = '' }) {
+// top: an optional row under the heading (the category chips).
+export default function EventGrid({ events, now, filtered = false, matchNotes = null, title = '', top = null }) {
   const [showPast, setShowPast] = useState(false)
   const { sections, past } = useMemo(() => groupFeed(events, now), [events, now])
   const notes = matchNotes || {}
@@ -56,6 +57,7 @@ export default function EventGrid({ events, now, filtered = false, matchNotes = 
           <h2 className="text-2xl font-bold tracking-tight text-foreground">{title || (filtered ? 'Results' : 'Events')}</h2>
           <p className="text-sm text-muted-foreground">{sections.reduce((n, s) => n + s.events.length, 0)} upcoming{past.length ? ' · ' + past.length + ' past' : ''}</p>
         </div>
+        {top}
         {sections.map(s => (
           <section key={s.id} aria-label={s.label} className="mt-7">
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">{s.label}</h3>
