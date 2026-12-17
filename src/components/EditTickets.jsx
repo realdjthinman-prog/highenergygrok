@@ -189,6 +189,11 @@ function SellBody({ form, set, errors, sell, readFromFlyer }) {
         </p>
       )}
       <ReserveRow form={form} set={set} errors={errors} />
+      {!sell.isAdmin && (
+        <p className="border-t border-white/10 px-4 py-3 text-[12.5px] leading-snug text-white/50" data-testid="sell-request-note">
+          Want to sell paid tickets or birthday packages through High Energy? Reach out to the High Energy team and we’ll get selling turned on for your account. Free RSVP, pay-at-the-door reservations and your own ticket link work today.
+        </p>
+      )}
     </div>
   )
 }

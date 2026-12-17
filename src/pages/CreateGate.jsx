@@ -8,6 +8,7 @@ import CreateEvent from './CreateEvent'
 import { ZapIcon, CheckIcon } from '../components/Icons'
 import { blockedNotice, approvalNote } from '../lib/moderation'
 import ContentFlagSheet from '../components/ContentFlagSheet'
+import ApprovalCard from '../components/ApprovalCard'
 import { PauseCircleIcon, RulesCheckbox } from '../components/FlagSheet'
 import { acceptRules, myStanding, isMissing } from '../lib/contentFlagsApi'
 import { sheetCopy } from '../lib/contentFlags'
@@ -52,6 +53,7 @@ function GateView({ view, auth, loc }) {
     const note = approvalNote(auth.account, auth.isAdmin)   // abuse protection: a new account's first events wait for approval
     return (
       <>
+        <ApprovalCard className="mx-auto mb-3 max-w-xl" />
         {note && <p className="mx-auto mb-3 max-w-xl rounded-control bg-brand/10 p-3 text-sm text-brand" role="note" data-testid="approval-note">{note}</p>}
         {/* "Add another" on the success screen navigates here with state.fresh: a new key = a brand-new, empty Create. */}
         <CreateEvent key={`${new URLSearchParams(loc.search).get('import') || 'upload'}:${loc.state?.fresh || ''}`} />
@@ -61,7 +63,7 @@ function GateView({ view, auth, loc }) {
       </>
     )
   }
-  return <AccessScreen view={view} access={auth.access} refresh={auth.refreshAccess} />
+  return <AccessScreen view={view} access={auth.access} refresh={auth.refreshAccess} check={auth.checkAccess} />
 }
 
 function BlockedScreen({ notice }) {
@@ -104,7 +106,7 @@ export function Hero({ title, children }) {
   )
 }
 
-function AccessScreen({ view, access, refresh }) {
+function AccessScreen({ view, access, refresh, check }) {
   const pending = access?.pending_request || access?.pending_requests?.[0] || null
   const denied = view === 'denied' ? access?.latest_request : null
   return (
@@ -112,7 +114,7 @@ function AccessScreen({ view, access, refresh }) {
       {view === 'pending' ? (
         <>
           <Hero title="Request sent">We’re reviewing it. Once you’re approved, posting unlocks right here.</Hero>
-          <PendingCard req={pending} refresh={refresh} />
+          <PendingCard req={pending} refresh={refresh} check={check} />
         </>
       ) : (
         <>
@@ -205,9 +207,25 @@ function RequestForm({ initialRole, initialIg, again, refresh }) {
   )
 }
 
-function PendingCard({ req, refresh }) {
+const POLL_MS = 60000   // while the "Request sent" screen is open: look for the decision once a minute
+
+function PendingCard({ req, refresh, check }) {
   const [busy, setBusy] = useState(false)
+  const [looking, setLooking] = useState(false)
+  const [still, setStill] = useState(false)
   const [error, setError] = useState('')
+  // A gentle poll (quiet: never shows an error). When approved, auth.access flips and /create becomes the create flow by itself.
+  useEffect(() => {
+    if (!req || !check) return undefined
+    const t = setInterval(() => { if (typeof document === 'undefined' || document.visibilityState !== 'hidden') check() }, POLL_MS)
+    return () => clearInterval(t)
+  }, [req?.id, check]) // eslint-disable-line react-hooks/exhaustive-deps
+  async function lookNow() {
+    setLooking(true); setStill(false)
+    const a = await (check || refresh)()
+    setLooking(false)
+    if (!a || !a.can_create) setStill(true)
+  }
   if (!req) return null
   async function cancel() {
     setBusy(true); setError('')
@@ -231,6 +249,10 @@ function PendingCard({ req, refresh }) {
         </dl>
       </div>
       {error && <p className="rounded-control bg-red-500/10 px-3.5 py-2.5 text-sm text-red-300" role="alert">{error}</p>}
+      <div>
+        <button type="button" onClick={lookNow} disabled={looking} data-testid="check-status" className="min-h-[48px] w-full rounded-control bg-raised font-semibold ring-1 ring-primary/40 disabled:opacity-60">{looking ? 'Checking…' : 'Check status'}</button>
+        {still && <p className="mt-2 text-center text-xs text-gray-400" role="status" data-testid="check-still">Still being reviewed. We look again every minute, and when you’re approved this page turns into the create screen.</p>}
+      </div>
       <div className="flex gap-2">
         <Link to="/" className="flex min-h-[48px] flex-1 items-center justify-center rounded-control bg-brand font-bold text-brand-fg">Back to events</Link>
         <button type="button" onClick={cancel} disabled={busy} className="min-h-[48px] rounded-control bg-raised px-4 text-sm disabled:opacity-50">{busy ? 'Cancelling…' : 'Cancel request'}</button>

@@ -17,6 +17,7 @@ import { myAccountStatus } from './moderationApi'
 import { refreshOwnedIds } from './ownedEvents'
 
 const AuthContext = createContext(null)
+const ACCESS_LOOK_GAP_MS = 30000   // my_access() is re-read when the window regains focus, at most this often
 
 // Supabase Auth session for the whole app. Email + password (and optional OAuth / email link).
 // supabase-js reads tokens from the redirect URL (detectSessionInUrl) and keeps the session in localStorage.
@@ -77,6 +78,33 @@ export function AuthProvider({ children }) {
   }, [uid])
   useEffect(() => { setAccessReady(false); refreshAccess() }, [refreshAccess])
 
+  // Approved while the app is open: look again when the tab / window comes back to the front (at most once every 30 seconds), and on demand
+  // (checkAccess, used by the "Check status" button and its poll). Quiet: a failed look never replaces access we already have, and an answer
+  // that did not change does not re-render the app.
+  const lastLook = useRef(0)
+  const checkAccess = useCallback(async () => {
+    if (!uid || mock) return null
+    lastLook.current = Date.now()
+    try {
+      const a = await myAccess()
+      setAccess((old) => (JSON.stringify(old) === JSON.stringify(a) ? old : a))
+      setAccessError('')
+      return a
+    } catch { return null }
+  }, [uid, mock])
+  useEffect(() => {
+    if (!uid || mock) return undefined
+    lastLook.current = Date.now()
+    const onBack = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (Date.now() - lastLook.current < ACCESS_LOOK_GAP_MS) return
+      checkAccess()
+    }
+    window.addEventListener('focus', onBack)
+    document.addEventListener('visibilitychange', onBack)
+    return () => { window.removeEventListener('focus', onBack); document.removeEventListener('visibilitychange', onBack) }
+  }, [uid, mock, checkAccess])
+
   // my_account_status(): active / restricted / banned and whether new events still need approval. null before the migration is live
   // (everyone counts as active, as before) and while signed out. A blocked account sees a message instead of the post flows.
   const [account, setAccount] = useState(null)
@@ -100,6 +128,7 @@ export function AuthProvider({ children }) {
     canCreate,
     roles: access?.roles || [],
     refreshAccess,
+    checkAccess,
     account,
     refreshAccount,
     accessToken: session?.access_token || null,
@@ -138,7 +167,7 @@ export function AuthProvider({ children }) {
     // Phone-only accounts: the name and the email for tickets and receipts, kept in user_metadata (full_name, contact_email).
     async saveContact(details) { await saveContactCall(supabase, details) },
     async signOut() { await supabase.auth.signOut() },
-  }), [ready, session, user, admin, access, accessReady, accessError, canCreate, refreshAccess, account, refreshAccount, mock])
+  }), [ready, session, user, admin, access, accessReady, accessError, canCreate, refreshAccess, checkAccess, account, refreshAccount, mock])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
