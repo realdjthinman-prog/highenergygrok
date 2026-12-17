@@ -26,7 +26,8 @@ export function useExit(onClosed, ms = EXIT_MS) {
 // A bottom sheet that FLOATS over the screen: inset from the edges, rounded on all corners, a dim behind it, floats UP into place
 // (and back down on close). It never moves or resizes anything behind it; the flyer stays exactly where it is.
 // Mounted in a portal on <body>, so nothing in the carousel re-renders or restyles when it opens.
-export default function FloatSheet({ label, onClose, children, testid = 'float-sheet', dimTestid, returnFocusRef, scroll = true }) {
+// tall: a full-height sheet (the Birthday Package form: scrolling body + pinned footer); hideClose: the view draws its own close button in its header.
+export default function FloatSheet({ label, onClose, children, testid = 'float-sheet', dimTestid, returnFocusRef, scroll = true, tall = false, hideClose = false }) {
   const panelRef = useRef(null)
   useFocusTrap(panelRef)
   const [closing, close] = useExit(onClose)
@@ -42,10 +43,10 @@ export default function FloatSheet({ label, onClose, children, testid = 'float-s
     <>
       <div className={`float-sheet-dim ${closing ? 'is-closing' : ''}`} onClick={close} aria-hidden="true" data-testid={dimTestid || `${testid}-dim`} />
       <div ref={panelRef} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} data-testid={testid}
-        className={`float-sheet ${closing ? 'is-closing' : ''} ${scroll ? 'float-sheet-scroll' : ''}`}>
+        className={`float-sheet ${closing ? 'is-closing' : ''} ${scroll ? 'float-sheet-scroll' : ''} ${tall ? 'float-sheet-tall' : ''}`}>
         <div className="relative mb-1.5 flex h-6 items-center justify-center">
           <div className="h-1 w-10 rounded-full bg-white/25" aria-hidden="true" />
-          <button type="button" onClick={close} className="touch absolute -right-2 top-1/2 -translate-y-1/2 rounded-full text-white/60" aria-label="Close"><CloseIcon width="20" height="20" /></button>
+          {!hideClose && <button type="button" onClick={close} className="touch absolute -right-2 top-1/2 -translate-y-1/2 rounded-full text-white/60" aria-label="Close"><CloseIcon width="20" height="20" /></button>}
         </div>
         {typeof children === 'function' ? children(close) : children}
       </div>

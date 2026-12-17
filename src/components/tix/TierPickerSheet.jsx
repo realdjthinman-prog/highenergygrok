@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import FloatSheet from '../FloatSheet'
 import { Stepper, GoldButton, GhostButton, evWhen } from './TixUi'
-import { BackIcon, CloseIcon, TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon, CalendarCheckIcon } from '../Icons'
+import { BackIcon, CloseIcon, TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon, CalendarCheckIcon, ChevronRightIcon } from '../Icons'
 import { supabase } from '../../lib/supabase'
 import { saveOnReserve } from '../../lib/reserveCalendar'
 import { useSaved } from '../../lib/savedStore'
@@ -34,6 +34,20 @@ function HeldBadge({ n, className = '' }) {
       aria-label={n === 1 ? 'You already have 1' : `You already have ${n}`} data-testid="picker-held"><CheckIcon width="13" height="13" />{n}</span>
   )
 }
+
+// The picker's own header (the sheet's built-in close button is hidden for these views): optional back, title, a one-line subtitle, close.
+function SheetHead({ title, sub, onBack = null, onClose, className = '' }) {
+  return (
+    <div className={`flex items-center gap-3 ${className}`}>
+      {onBack && <button type="button" onClick={onBack} aria-label="Back to tickets" data-testid="picker-back" className="chrome flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85"><BackIcon width="20" height="20" /></button>}
+      <span className="min-w-0 flex-1"><span className="block font-display text-[19px] font-semibold uppercase leading-tight tracking-wide text-white" data-testid="picker-title">{title}</span>{sub && <span className="block text-[13px] leading-snug text-white/55">{[].concat(sub).map((s, i, a) => <span key={i} className="mr-1 inline-block">{s}{i < a.length - 1 ? ' ·' : ''}</span>)}</span>}</span>
+      <button type="button" onClick={onClose} aria-label="Close" className="chrome flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/85"><CloseIcon width="20" height="20" /></button>
+    </div>
+  )
+}
+
+// "Includes: Custom Flyer, Booth, 6 Passes" -> "Custom Flyer · Booth · 6 Passes" (only what the host typed).
+const includesLine = (notes) => String(notes || '').replace(/^\s*includes?\s*:?\s*/i, '').split(/[,;·•\n]/).map((s) => s.trim()).filter(Boolean).join(' · ')
 
 // After a successful Reserve: the confirmation, in the reserve sheet's earlier confirmed look (gold check, event name in display type, chips).
 // OK, a tap outside or waiting a few seconds closes the sheet and leaves the guest on the event they came from.
@@ -98,6 +112,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const [error, setError] = useState('')
   const [qty, setQty] = useState({})
   const [busy, setBusy] = useState('')
+  const [sel, setSel] = useState(null)   // step 2: the tier (its key) the guest tapped in the list; its confirm screen replaces the list inside the same sheet
   const [pkgOpen, setPkgOpen] = useState(null)   // the Birthday Package form (a package tier's id) replaces the picker inside the same sheet
   const [party, setParty] = useState(false)   // the party request (5+ guests) replaces the picker inside the same sheet
   // What the account already holds, from the event screen's /api/rsvp/mine (myTicketsStore) at once; refreshed below.
@@ -184,6 +199,17 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
     if (hit) setPkgOpen(hit.id)
   }, [initialPackage, pkgCards])
   const setOne = (k, n) => setQty(x => ({ ...x, [k]: n }))
+  // The same cap the stepper always used: the tier's per-person cap, the account limit, the spots left; 0 when sold out.
+  const tierMax = (t, n) => tierSoldOut(t.stock) ? 0 : tierStepperMax({ base: Math.max(n, Math.min(n + max - count, capLeft(t))), tier: t.stock })
+  const pickable = (t) => tierStepperMax({ base: Math.min(max, capLeft(t)), tier: t.stock }) > 0
+  const zeroQty = () => Object.fromEntries(tiers.map(x => [x.key, 0]))
+  // Step 1 -> 2: one tier at a time (starts at 1). One lone tier with no package goes straight to its confirm screen (nothing to pick).
+  const pickTier = (t) => { if (!pickable(t)) return; setError(''); setQty({ ...zeroQty(), [t.key]: 1 }); setSel(t.key) }
+  const backToList = () => { setError(''); setQty(zeroQty()); setSel(null) }
+  const soloTier = tiers.length === 1 && !pkgCards.length && !tierSoldOut(tiers[0].stock) ? tiers[0] : null
+  const selFound = sel ? tiers.find(x => x.key === sel) || null : null
+  const selTier = selFound ? (tierSoldOut(selFound.stock) ? null : selFound) : soloTier
+  const confirmView = started && !nothingOffered && !soldOutAll && (plain || !!selTier)
   const go = async (mode) => {
     if (!requireContact(user)) return   // phone-only account with no email yet: the details sheet opens
     setBusy(mode); setError('')
@@ -217,8 +243,12 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
     }
     setBusy('')
   }
+  // which view is on screen (the sheet's built-in close button and height depend on it): held ticket / confirmation / package form / party request / picker
+  const heldView = showHeld && !confirmed && !party
+  const pkgView = !heldView && !confirmed && !!pkgOpenCard
+  const pickerView = !heldView && !confirmed && !pkgOpenCard && !party
   return (
-    <FloatSheet label={confirmed || showHeld ? (cancelling ? 'Cancel ticket' : 'Reserved') : pkgOpenCard ? (PACKAGE_TYPES[pkgOpenCard.package.type]?.label || 'Package') : party ? 'Party request' : 'Tickets'} onClose={onClose} testid={confirmed ? 'reserve-confirmed' : showHeld ? 'reserve-held' : 'tier-picker'}>
+    <FloatSheet label={confirmed || showHeld ? (cancelling ? 'Cancel ticket' : 'Reserved') : pkgOpenCard ? (PACKAGE_TYPES[pkgOpenCard.package.type]?.label || 'Package') : party ? 'Party request' : 'Tickets'} onClose={onClose} testid={confirmed ? 'reserve-confirmed' : showHeld ? 'reserve-held' : 'tier-picker'} hideClose={pickerView || pkgView} tall={pkgView} scroll={!pkgView}>
       {(close) => (showHeld && !confirmed && !party && cancelling ? (
         <div className="pb-1" data-testid="reserve-cancel-confirm">
           <p className="font-display text-[19px] font-semibold">{cancelable.length > 1 ? `Cancel ${cancelable.length} tickets?` : 'Cancel your ticket?'}</p>
@@ -230,96 +260,111 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
         </div>
       ) : showHeld && !confirmed && !party ? <ReservedConfirmation ev={ev} guests={heldSeats.length} doorNote={heldOwes > 0 ? `${usd(heldOwes)} at the door` : ''} seat={heldSeats[0]} auto={false}
         onMore={more.can ? () => setBrowsing(true) : null} moreNote={moreNote} onCancel={cancelable.length ? () => setCancelling(true) : null} cancelNote={cancelNote}
-        onTickets={() => { close(); setTimeout(() => nav('/tickets'), 0) }} onOk={close} /> : confirmed ? <ReservedConfirmation ev={ev} guests={confirmed.guests} doorNote={confirmed.doorNote} seat={confirmed.seat} path={confirmed.path} onOk={close} /> : pkgOpenCard ? <BirthdayPackage ev={ev} tier={pkgOpenCard} onBack={() => setPkgOpen(null)} /> : party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
-        <div className="mb-3 flex items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><TicketIcon width="22" height="22" /></span>
-          <span className="min-w-0 flex-1"><span className="block truncate font-display text-[18px] font-semibold uppercase leading-tight">{ev.title}</span><span className="block text-[12.5px] text-white/50">{evWhen(ev)}</span></span>
-          {q && user && <button type="button" onClick={() => setParty(true)} aria-label="Party of 5 or more" data-testid="picker-party" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-brand"><UsersIcon width="22" height="22" /></button>}
-        </div>
-        {browsing && heldSeats.length > 0 && <button type="button" onClick={() => setBrowsing(false)} data-testid="picker-back-held" className="-mt-1 mb-2 flex h-9 items-center gap-1 pr-2 text-[14px] font-semibold text-white/65"><BackIcon width="18" height="18" />Your ticket</button>}
-        {(!q || !started) && !error && <div className="space-y-2" aria-busy="true"><div className="skeleton h-16" /><div className="skeleton h-16" /></div>}
-        {started && plain && !nothingOffered && !soldOutAll && (
-          <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
-            <span className="flex flex-1 items-center gap-2 text-[17px] font-semibold">Guests<HeldBadge n={heldTotal} /></span>
-            <span className="flex flex-col items-end">
-              <Stepper value={qty.plain || 0} onChange={n => setOne('plain', n)} max={Math.min(max, plainLeft)} label="guests" />
-              {(qty.plain || 0) >= Math.min(max, plainLeft) && plainLeft <= max && <span className="mt-0.5 pr-1 text-[11.5px] text-white/45" data-testid="picker-max">Max {plainCap}</span>}
-            </span>
-          </div>
-        )}
-        <div className="space-y-2">
-          {started && !nothingOffered && tiers.map(t => {
-            const n = qty[t.key] || 0
-            const has = t.price !== null && Number.isFinite(t.price)
-            const soldOut = tierSoldOut(t.stock)
-            const limit = soldOut ? 0 : tierStepperMax({ base: Math.max(n, Math.min(n + max - count, capLeft(t))), tier: t.stock })   // the + stops at the tier's per-person cap, the account limit or the spots left (hosts: also a remaining count, if sent)
-            return (
-              <div key={t.key} aria-disabled={soldOut || undefined} className={`flex items-center gap-2 rounded-2xl px-4 py-3 ring-1 ${soldOut ? 'bg-white/[0.03] ring-white/10 opacity-60' : n ? 'bg-brand/[0.07] ring-brand/45' : 'bg-white/[0.05] ring-white/10'}`} data-testid="picker-tier" data-sold-out={soldOut || undefined}>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5"><span className="truncate text-[17px] font-semibold leading-tight">{t.name || t.notes || usd(t.price * 100)}</span><HeldBadge n={held?.byTier?.[t.key] || 0} />
-                    </span>
-                  {t.name && t.notes && <span className="block truncate text-[12.5px] text-white/45">{t.notes}</span>}
-                  {soldOut && <SoldOutChip className="mt-1 inline-block" />}
-                </span>
-                {has && (
-                  <span className="text-right leading-tight">
-                    <span className="block font-display text-[19px] font-bold text-brand">{t.price - t.discount <= 0 ? 'Free' : usd((t.price - t.discount) * 100)}</span>
-                    {t.discount > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(t.price * 100)}</s> · {usd(t.discount * 100)} off</span>}
+        onTickets={() => { close(); setTimeout(() => nav('/tickets'), 0) }} onOk={close} /> : confirmed ? <ReservedConfirmation ev={ev} guests={confirmed.guests} doorNote={confirmed.doorNote} seat={confirmed.seat} path={confirmed.path} onOk={close} /> : pkgOpenCard ? <BirthdayPackage ev={ev} tier={pkgOpenCard} onBack={() => setPkgOpen(null)} onClose={close} /> : party ? <PartyRequest ev={ev} onBack={() => setParty(false)} onDone={onClose} /> : <div className="pb-1">
+        {confirmView ? (
+          <div data-testid="picker-confirm">
+            <SheetHead onBack={sel && selTier ? backToList : null} onClose={close} title={plain ? ev.title : (selTier.name || selTier.notes || usd(selTier.price * 100))}
+              sub={plain ? evWhen(ev) : [ev.title, evWhen(ev)].filter(Boolean)} className="mb-3.5" />
+            {plain ? (
+              <div className="box rounded-[18px] bg-white/[0.05] ring-1 ring-white/10">
+                <div className="flex min-h-[64px] items-center justify-between gap-3 px-4 py-3">
+                  <span className="flex items-center gap-2 text-[17px] font-semibold"><UsersIcon width="20" height="20" className="text-[#F2C744]" />Guests<HeldBadge n={heldTotal} /></span>
+                  <span className="flex flex-col items-end">
+                    <Stepper value={qty.plain || 0} onChange={n => setOne('plain', n)} max={Math.min(max, plainLeft)} label="guests" />
+                    {(qty.plain || 0) >= Math.min(max, plainLeft) && plainLeft <= max && <span className="mt-0.5 pr-1 text-[11.5px] text-white/45" data-testid="picker-max">Max {plainCap}</span>}
                   </span>
-                )}
-                <span className="flex flex-col items-end">
-                  <Stepper value={soldOut ? 0 : n} onChange={v => setOne(t.key, Math.min(v, limit))} max={limit} label={t.name || 'tickets'} />
-                  {n >= limit && capLeft(t) <= n + max - count && <span className="mt-0.5 pr-1 text-[11.5px] text-white/45" data-testid="picker-max">Max {t.cap}</span>}
-                </span>
+                </div>
               </div>
-            )
-          })}
-        </div>
-        {started && pkgCards.length > 0 && (
-          <div className={`space-y-2 ${tiers.length || plain ? 'mt-2' : ''}`} data-testid="picker-packages">
-            {pkgCards.map(c => {
-              const closed = bookingsClosed(ev.event_date)
-              const off = c.soldOut || closed
+            ) : (() => {
+              const t = selTier
+              const n = qty[t.key] || 0
+              const limit = tierMax(t, n)
               return (
-                <div key={c.id} className={`rounded-2xl p-3 ring-1 ${off ? 'bg-white/[0.03] ring-white/10 opacity-70' : 'bg-brand/[0.07] ring-brand/45'}`} data-testid="picker-package" data-slug={c.package.slug}>
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand text-brand-fg"><GiftIcon width="22" height="22" /></span>
-                    <span className="min-w-0 flex-1"><span className="flex items-center gap-1.5"><span className="truncate text-[17px] font-semibold leading-tight">{c.name || PACKAGE_TYPES[c.package.type]?.label}</span><span className="rounded bg-brand/20 px-1.5 text-[10px] font-bold uppercase text-brand">Package</span></span>
-                      <span className="block truncate text-[12.5px] text-white/50">{c.notes || `Entry for ${c.package.seats}`}</span></span>
-                    <span className="font-display text-[22px] font-bold text-brand">{usd(c.price * 100)}</span>
+                <div className="rounded-[18px] bg-white/[0.05] ring-1 ring-white/10" data-testid="picker-tier" data-tier={t.key}>
+                  {t.notes && t.name && <p className="px-4 pt-3 text-[13.5px] leading-snug text-white/55">{t.notes}</p>}
+                  <div className="flex min-h-[64px] items-center justify-between gap-3 px-4 py-3">
+                    <span className="flex items-center gap-2 text-[17px] font-semibold"><UsersIcon width="20" height="20" className="text-[#F2C744]" />Guests<HeldBadge n={held?.byTier?.[t.key] || 0} /></span>
+                    <span className="flex flex-col items-end">
+                      <Stepper value={n} onChange={v => setOne(t.key, Math.min(v, limit))} max={limit} label={t.name || 'tickets'} />
+                      {n >= limit && capLeft(t) <= n + max - count && <span className="mt-0.5 pr-1 text-[11.5px] text-white/45" data-testid="picker-max">Max {t.cap}</span>}
+                    </span>
                   </div>
-                  {c.soldOut ? <SoldOutChip className="mt-2 inline-block" /> : closed ? <p className="mt-2 text-[12.5px] text-white/55" data-testid="picker-package-closed">Closed {dayLabel(packageCutoff(ev.event_date))}</p> : (
-                    <>
-                      <GoldButton icon={GiftIcon} onClick={() => setPkgOpen(c.id)} className="mt-2.5 !h-12 !text-[16px]" data-testid="picker-package-open">Book {(PACKAGE_TYPES[c.package.type]?.short || 'package').toLowerCase()} package</GoldButton>
-                      <p className="mt-1.5 text-center text-[11.5px] text-white/45">Bookings close {dayLabel(packageCutoff(ev.event_date))} · 2 business days to process</p>
-                    </>
-                  )}
+                  <div className="flex min-h-[64px] items-center justify-between gap-3 border-t border-white/[0.08] px-4 py-3">
+                    <span className="flex items-center gap-2 text-[17px] font-semibold"><TicketIcon width="20" height="20" className="text-[#F2C744]" />Total</span>
+                    <span className="text-right leading-tight">
+                      <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{cart.net <= 0 ? 'Free' : usd(cart.net)}</span>
+                      {cart.off > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(cart.full)}</s> · {usd(cart.off)} off</span>}
+                    </span>
+                  </div>
                 </div>
               )
-            })}
+            })()}
+            {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
+            <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />
+            <div className="mt-3 flex gap-2.5">
+              {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
+              {canReserve && (door || !canPay
+                ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
+                : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
+            </div>
+            {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />{usd(cart.net)} at the door</p>}
+            {door && canReserve && <p className="mt-3 text-center text-[11px] leading-snug text-white/35" data-testid="picker-fine">No obligation to buy.</p>}
+            {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
           </div>
+        ) : (
+          <>
+            <SheetHead onClose={close} title={ev.title} sub={evWhen(ev)} className="mb-3.5" />
+            {browsing && heldSeats.length > 0 && <button type="button" onClick={() => setBrowsing(false)} data-testid="picker-back-held" className="-mt-1 mb-2 flex h-9 items-center gap-1 pr-2 text-[14px] font-semibold text-white/65"><BackIcon width="18" height="18" />Your ticket</button>}
+            {(!q || !started) && !error && <div className="space-y-2.5" aria-busy="true"><div className="skeleton h-[76px]" /><div className="skeleton h-[76px]" /></div>}
+            <div className="space-y-2.5" data-testid="picker-tiers">
+              {started && !nothingOffered && tiers.map(t => {
+                const soldOut = tierSoldOut(t.stock)
+                const off = !pickable(t)
+                const has = t.price !== null && Number.isFinite(t.price)
+                const held1 = held?.byTier?.[t.key] || 0
+                return (
+                  <button key={t.key} type="button" disabled={off} onClick={() => pickTier(t)} aria-disabled={soldOut || undefined} data-testid="picker-tier" data-sold-out={soldOut || undefined}
+                    className={`chrome flex min-h-[76px] w-full items-center gap-3 rounded-[18px] p-3 text-left transition active:scale-[0.98] ${off ? 'opacity-60' : ''}`}>
+                    <span className="chrome chrome-on flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px]"><TicketIcon width="24" height="24" /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5"><span className="text-[17.5px] font-semibold leading-tight text-white">{t.name || t.notes || usd(t.price * 100)}</span><HeldBadge n={held1} /></span>
+                      {t.name && t.notes && <span className="mt-0.5 block text-[13px] leading-snug text-white/55 line-clamp-2 [text-wrap:balance]">{t.notes}</span>}
+                      {soldOut && <SoldOutChip className="mt-1 inline-block" />}
+                    </span>
+                    {has && (
+                      <span className="text-right leading-tight">
+                        <span className="block font-display text-[21px] font-bold text-[#F2C744]">{t.price - t.discount <= 0 ? 'Free' : usd((t.price - t.discount) * 100)}</span>
+                        {t.discount > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(t.price * 100)}</s></span>}
+                      </span>
+                    )}
+                    <ChevronRightIcon width="22" height="22" className="-ml-1 shrink-0 text-white/45" />
+                  </button>
+                )
+              })}
+              {started && pkgCards.map(c => {
+                const closed = bookingsClosed(ev.event_date)
+                const off = c.soldOut || closed
+                const inc = includesLine(c.notes) || `Entry for ${c.package.seats}`
+                return (
+                  <button key={c.id} type="button" disabled={off} onClick={() => setPkgOpen(c.id)} data-testid="picker-package" data-slug={c.package.slug}
+                    className={`chrome chrome-gold flex min-h-[76px] w-full items-center gap-3 rounded-[18px] p-3 text-left transition active:scale-[0.98] ${off ? 'opacity-60' : ''}`}>
+                    <span className="gold flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px]"><GiftIcon width="24" height="24" /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[17.5px] font-semibold leading-tight text-white">{c.name || PACKAGE_TYPES[c.package.type]?.label}</span>
+                      {c.soldOut ? <SoldOutChip className="mt-1 inline-block" /> : closed ? <span className="mt-0.5 block text-[13px] leading-snug text-white/55" data-testid="picker-package-closed">Closed {dayLabel(packageCutoff(ev.event_date))}</span> : <span className="mt-0.5 block text-[13px] leading-snug text-white/55 line-clamp-2 [text-wrap:balance]">{inc}</span>}
+                    </span>
+                    <span className="font-display text-[21px] font-bold text-[#F2C744]">{usd(c.price * 100)}</span>
+                    <ChevronRightIcon width="22" height="22" className="-ml-1 shrink-0 text-white/45" />
+                  </button>
+                )
+              })}
+            </div>
+            {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
+            {nothingOffered && !error && <p className="mt-3 text-center text-[14px] text-white/55" data-testid="picker-closed">{ticketErrorText({ code: 'reserve_off' })}</p>}
+            {soldOutAll && !nothingOffered && !error && <p className="mt-3 flex items-center justify-center gap-2 text-center text-[14px] font-semibold text-white/70" data-testid="picker-sold-out"><SoldOutChip />This event is sold out.</p>}
+            {q && user && <button type="button" onClick={() => setParty(true)} aria-label="Party of 5 or more" data-testid="picker-party" className="chrome mx-auto mt-3.5 flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] font-semibold text-white/65"><UsersIcon width="18" height="18" />Party of 5+</button>}
+          </>
         )}
-        {cart.count > 0 && !nothingOffered && (
-          <div className="mt-3 flex items-center justify-between px-1">
-            <span className="flex items-center gap-2 text-[13px] text-white/55"><TicketIcon width="15" height="15" className="text-brand" />{cartLine(cart)}{cart.off > 0 && <s className="text-white/35">{usd(cart.full)}</s>}</span>
-            <span className="font-display text-[24px] font-bold" data-testid="picker-total">{cart.net <= 0 ? 'Free' : usd(cart.net)}</span>
-          </div>
-        )}
-        {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
-        {soldOutAll && !nothingOffered && !error && <p className="mt-3 flex items-center justify-center gap-2 text-center text-[14px] font-semibold text-white/70" data-testid="picker-sold-out"><SoldOutChip />This event is sold out.</p>}
-        {nothingOffered && !error && <p className="mt-3 text-center text-[14px] text-white/55" data-testid="picker-closed">{ticketErrorText({ code: 'reserve_off' })}</p>}
-        {q && (tiers.length > 0 || plain) && !nothingOffered && !soldOutAll && <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />}
-        {q && (tiers.length > 0 || plain) && !soldOutAll && (
-          <div className="mt-3 flex gap-2.5">
-            {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
-            {canReserve && (door || !canPay
-              ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
-              : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
-          </div>
-        )}
-        {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />{usd(cart.net)} at the door</p>}
-        {door && canReserve && <p className="mt-3 text-center text-[11px] leading-snug text-white/35" data-testid="picker-fine">No obligation to buy.</p>}
-        {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
       </div>)}
     </FloatSheet>
   )
