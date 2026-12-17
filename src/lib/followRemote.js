@@ -1,7 +1,9 @@
 // user_follows helpers. Shaped to docs/roles-badges/CONTRACT.md (feat/role-gated-create @ 2875d18).
 // Never send user_id: it defaults to auth.uid(), and RLS refuses any other value. No follower counts.
 export const FOLLOWS_TABLE = 'user_follows'
-export const FOLLOW_KINDS = ['entertainer', 'venue', 'promoter']
+// genre / occasion / event_type / theme: category follows (categories SQL; lib/categoryFollow.js). In-app only: the follow
+// alerts pipeline matches entertainer / venue / promoter targets and never these.
+export const FOLLOW_KINDS = ['entertainer', 'venue', 'promoter', 'genre', 'occasion', 'event_type', 'theme']
 
 export const missingFollowsTable = (error) => !!error && (
   error.code === 'PGRST205' || error.code === '42P01'

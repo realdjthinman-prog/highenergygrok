@@ -2,6 +2,8 @@ import { memo, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
+import { useFollows } from '../lib/follow'
+import { followedSlugs } from '../lib/categoryFollow'
 import { useSaved } from '../lib/savedStore'
 import { buildRows, prefGenres } from '../lib/feedRows'
 import { cardDateLine } from '../lib/eventTime'
@@ -14,6 +16,7 @@ import { flyerSrc } from '../lib/flyer'
 export function useFeedRows(events, meta) {
   const { user } = useAuth()
   const { ids: savedIds } = useSaved()
+  const { cats } = useFollows()
   const [data, setData] = useState({ occasions: [], trending: [] })
   useEffect(() => {
     if (!meta?.on) return undefined
@@ -25,8 +28,8 @@ export function useFeedRows(events, meta) {
     ]).then(([occasions, trending]) => { if (live) setData({ occasions, trending }) })
     return () => { live = false }
   }, [meta?.on])
-  return useMemo(() => buildRows({ events, today: detroitToday(), meta, occasions: data.occasions, trending: data.trending, prefs: prefGenres(events, savedIds), signedIn: !!user }),
-    [events, meta, data, savedIds, user])
+  return useMemo(() => buildRows({ events, today: detroitToday(), meta, occasions: data.occasions, trending: data.trending, prefs: [...followedSlugs(meta, 'genre', cats.genre), ...prefGenres(events, savedIds)].filter((g, i, a) => a.indexOf(g) === i), themePrefs: followedSlugs(meta, 'theme', cats.theme), typePrefs: followedSlugs(meta, 'event_type', cats.event_type), occasionPrefs: followedSlugs(meta, 'occasion', cats.occasion), signedIn: !!user }),
+    [events, meta, data, savedIds, user, cats])
 }
 
 const Card = memo(function Card({ ev, onPick, wide = false }) {
