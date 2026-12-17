@@ -76,6 +76,9 @@ console.log('pickerQty caps ok')
   assert.equal(moreTicketsState({ ...base, tiers: [pay], tierIsSoldOut: () => true, held: { total: 0, byTier: {} } }).reason, 'soldout')
   assert.deepEqual(moreTicketsState({ ...base, salesOpen: false, tiers: [pay], held: { total: 0, byTier: {} } }), { can: false, reason: 'closed' })
   // the birthday package: reachable while not held / not sold out / not closed (1 per person)
+  // a $0 Free RSVP tier next to the package (AFRO): free cap 2 counts like any tier
+  assert.equal(moreTicketsState({ ...base, tiers: [free], pkgs: [{ id: 'bp', soldOut: false, closed: false }], held: { total: 1, byTier: { f: 1 } } }).can, true, 'free tier with room')
+  assert.equal(moreTicketsState({ ...base, tiers: [free], pkgs: [{ id: 'bp', soldOut: true, closed: false }], held: { total: 2, byTier: { f: 2 } } }).reason, 'limit', 'free at cap, package sold out')
   const pk = [{ id: 'bp', soldOut: false, closed: false }]
   assert.equal(moreTicketsState({ ...base, tiers: [], pkgs: pk, held: { total: 1, byTier: {} } }).can, true, 'package only (AFRO Jan 7)')
   assert.equal(moreTicketsState({ ...base, tiers: [free], pkgs: pk, held: { total: 2, byTier: { f: 2 } } }).can, true, 'free tier full but package open')

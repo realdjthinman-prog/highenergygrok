@@ -7,7 +7,7 @@ import { getPayConfig } from '../lib/rsvpApi'
 import { ticketMode } from '../lib/editRows'
 import ReserveDefault from './ReserveDefault'
 import { DEFAULT_SPOTS } from '../lib/reserveDefault'
-import { hasTier, isBlankNewTier, pruneBlankTiers } from '../lib/tiers'
+import { dropAutoFreeRsvp, hasTier, isBlankNewTier, pruneBlankTiers, withFreeRsvp } from '../lib/tiers'
 import { newTierRow } from '../lib/myEvents'
 
 // The Tickets section of Create: the same editor the Edit event screen uses (EditTickets), so Add Link / RSVP/Sell / Price Only, the
@@ -25,7 +25,14 @@ export default function CreateTickets({ ticketUrl, setTicketUrl, tiers, setTiers
   useEffect(() => { if (isAdmin) getPayConfig().then(setCfg, () => setCfg({ payments: false })) }, [isAdmin])
 
   const url = String(ticketUrl ?? '').trim()
-  const sell = { isAdmin, cfg, on: tix.sell === true && !url, busy: false, error: '', ready: isAdmin && !!cfg, flip: (v) => setTix(t => ({ ...t, sell: v === true })) }
+  // Sell ON starts the tier list with a $0 Free RSVP tier (same as Edit); Sell OFF takes back only the one Sell added and the host never touched.
+  const flip = (v) => {
+    const was = tix.sell === true && !url
+    setTix(t => ({ ...t, sell: v === true }))
+    if (v === true && !was) setTiers(ts => withFreeRsvp(ts, { auto: true }))
+    else if (v !== true && was) setTiers(dropAutoFreeRsvp)
+  }
+  const sell = { isAdmin, cfg, on: tix.sell === true && !url, busy: false, error: '', ready: isAdmin && !!cfg, flip }
   const form = { ticket_url: ticketUrl, tiers, ticket_link_code: tix.ticket_link_code, rsvp_enabled: tix.rsvp_enabled, reserve_pay_later: tix.reserve_pay_later, rsvp_capacity: tix.rsvp_capacity }
   const set = (k, v) => {
     if (k === 'tiers') setTiers(v)
@@ -70,7 +77,7 @@ export default function CreateTickets({ ticketUrl, setTicketUrl, tiers, setTiers
 
   return (
     <div className="overflow-hidden rounded-[1.4rem] bg-white/[0.045] ring-1 ring-white/10" data-testid="create-tickets">
-      {noLink ? <ReserveDefault tiers={tiers} spots={tix.rsvp_capacity ?? ''} setSpots={v => set('rsvp_capacity', v)} sell={sell.on} setSell={v => sell.flip(v)} onAddTier={openNewTier} canSell={sell.ready && sell.cfg?.payments === true} sellNote={sellNote}
+      {noLink ? <ReserveDefault tiers={tiers} spots={tix.rsvp_capacity ?? ''} setSpots={v => set('rsvp_capacity', v)} sell={sell.on} setSell={v => sell.flip(v)} onAddTier={openNewTier} onAddFree={() => setTiers(ts => withFreeRsvp(ts))} canSell={sell.ready && sell.cfg?.payments === true} sellNote={sellNote}
         done={done} onOk={() => setDone(d => !d)} onTiers={() => setSheet(true)} onLink={() => pickMode('link')} /> : <TicketsBody form={form} set={set} errors={errors} mode={mode} onMode={pickMode} sell={sell} marks={marks} openTiers={() => setSheet(true)} readLink={readLink} readTiers={readTiers} />}
       {sheet && (
         <FloatSheet label="Ticket tiers" onClose={closeTiers} testid="create-sheet-tiers">

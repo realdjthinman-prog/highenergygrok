@@ -263,7 +263,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
                 </span>
                 {has && (
                   <span className="text-right leading-tight">
-                    <span className="block font-display text-[19px] font-bold text-brand">{usd((t.price - t.discount) * 100)}</span>
+                    <span className="block font-display text-[19px] font-bold text-brand">{t.price - t.discount <= 0 ? 'Free' : usd((t.price - t.discount) * 100)}</span>
                     {t.discount > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(t.price * 100)}</s> · {usd(t.discount * 100)} off</span>}
                   </span>
                 )}
@@ -302,7 +302,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
         {cart.count > 0 && !nothingOffered && (
           <div className="mt-3 flex items-center justify-between px-1">
             <span className="flex items-center gap-2 text-[13px] text-white/55"><TicketIcon width="15" height="15" className="text-brand" />{cartLine(cart)}{cart.off > 0 && <s className="text-white/35">{usd(cart.full)}</s>}</span>
-            <span className="font-display text-[24px] font-bold" data-testid="picker-total">{usd(cart.net)}</span>
+            <span className="font-display text-[24px] font-bold" data-testid="picker-total">{cart.net <= 0 ? 'Free' : usd(cart.net)}</span>
           </div>
         )}
         {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
@@ -312,7 +312,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
         {q && (tiers.length > 0 || plain) && !soldOutAll && (
           <div className="mt-3 flex gap-2.5">
             {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
-            {canReserve && (door
+            {canReserve && (door || !canPay
               ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
               : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
           </div>

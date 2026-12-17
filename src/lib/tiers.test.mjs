@@ -34,4 +34,39 @@ assert.deepEqual(cleanTiers([{ name: 'GA', price: 20, discount: '5' }]), [{ name
 assert.equal(cleanTiers([{ name: 'GA', price: 20, discount: 0 }])[0].discount, undefined, '0 is no discount')
 assert.equal(cleanTiers([{ name: 'GA', price: 20, discount: 25 }])[0].discount, undefined, 'more than the price is dropped')
 assert.equal(cleanTiers([{ name: 'GA', price: null, discount: 5 }])[0].discount, undefined, 'no price, no discount')
+// Free RSVP as a $0 tier: Sell ON starts the list with it; nothing adds it silently to an event that already sells
+{
+  const T = await import('./tiers.js'); const M = await import('./myEvents.js'); const E = await import('./ticketEngine.js'); const K = await import('../../api/_lib/ticketMath.js')
+  const paid = [{ id: 'trgwxs7', name: 'Birthday Package', price: 120, quantity: 30, package: { seats: 6 } }]
+  assert.equal(T.hasFreeTier(paid), false); assert.equal(T.hasFreeTier([{ name: 'Free', price: 0 }]), true); assert.equal(T.hasFreeTier([{ name: 'GA', price: null }]), false, 'no price is not free')
+  const on = T.withFreeRsvp(paid, { auto: true, rand: () => 'abc123' })
+  assert.equal(on.length, 2); assert.deepEqual(on[0], { id: 'tabc123', name: 'Free RSVP', price: 0, notes: '', quantity: '', _auto: true }, 'Free RSVP first, ticked')
+  assert.deepEqual(on[1], paid[0], 'the paid tier is untouched')
+  assert.deepEqual(T.cleanTiers(on)[0], { id: 'tabc123', name: 'Free RSVP', price: 0 }, 'saved as a plain $0 tier (no _auto, no quantity)')
+  assert.deepEqual(T.withFreeRsvp(on), on, 'already there: no second one')
+  assert.deepEqual(T.withFreeRsvp([{ name: 'Free entry', price: 0 }, ...paid]).length, 2, 'any $0 tier counts: none is added')
+  assert.equal(T.withFreeRsvp([]).length, 1, 'an empty list starts with it')
+  // Sell off takes back only the untouched one Sell added; a host-edited or quick-action row stays
+  assert.deepEqual(T.dropAutoFreeRsvp(on), paid)
+  assert.equal(T.dropAutoFreeRsvp([{ ...on[0], quantity: 20 }, ...paid]).length, 2, 'a quantity makes it the host\'s')
+  assert.equal(T.dropAutoFreeRsvp([{ ...on[0], name: 'Free list' }, ...paid]).length, 2, 'renamed: the host\'s')
+  assert.equal(T.dropAutoFreeRsvp(T.withFreeRsvp(paid)).length, 2, 'added by the quick action (no _auto): stays')
+  assert.equal(T.hasFreeTier(T.dropAutoFreeRsvp(on)), false)
+  // Edit of an event that already sells with no free tier: opening it and saving adds nothing
+  const ev = { id: 'e1', title: 'AFRO', event_date: '2027-01-07T00:00:00+00:00', sell_tickets: true, rsvp_enabled: true, ticket_pricing_tiers: paid.map(({ quantity, ...t }) => t), ticket_tier_quantities: { trgwxs7: 30 } }
+  const f = M.fullFormFromEvent(ev)
+  assert.equal(T.hasFreeTier(f.tiers), false, 'Edit opens without a free tier')
+  const sent = M.editRequest(ev, { ...f, title: 'AFRO 2' }).patch.ticket_pricing_tiers
+  assert.ok(!sent || !T.hasFreeTier(sent), 'saving another change adds no free tier')
+  // the quick action adds it, and Edit sends the same $0 tier Create would
+  const quick = T.withFreeRsvp(f.tiers, { rand: () => 'q1' })
+  const saved = M.editRequest(ev, { ...f, tiers: quick }).patch.ticket_pricing_tiers
+  assert.deepEqual(saved.map(t => [t.name, t.price]), [['Free RSVP', 0], ['Birthday Package', 120]])
+  assert.equal(saved[1].package.seats, 6, 'the package stays a package')
+  assert.deepEqual(T.tiersForSave(on, []).map(t => [t.name, t.price]), [['Free RSVP', 0], ['Birthday Package', 120]], 'Create sends the same')
+  // a $0 tier is the free path: shown Free, cap 2, no card
+  assert.equal(T.tierPriceText({ price: 0 }), 'Free')
+  assert.equal(K.perPersonCap({ tier: { price: 0 }, dueCents: 0, sellTickets: true, reservePayLater: false }), 2, 'free: 2 per person')
+  assert.equal(K.perPersonCap({ tier: { price: 120 }, dueCents: 12000, sellTickets: true, reservePayLater: false }), 10)
+}
 console.log('tiers tests passed')
