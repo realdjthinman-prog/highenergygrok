@@ -4,6 +4,7 @@
 import { EVENT_PUBLIC_COLUMNS, VENUE_EMBED, indexableEventsQuery } from './eventSeo.js'
 import { buildLineupMap, withLineup } from './lineup.js'
 import { calmTitle } from './text.js'
+import { CATEGORY_COLUMNS } from './categories.js'
 
 export const SUPABASE_URL = (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) || 'https://amcigukirevotwxzjlxq.supabase.co'
 // Public anon key (same value as src/lib/supabase.js; it is meant to be public and is protected by RLS).
@@ -25,6 +26,9 @@ export async function restGet(pathAndQuery, { fetchImpl = fetch, timeout = 3000,
 
 // Public event columns + the venue row.
 export const EVENT_SELECT = `${EVENT_PUBLIC_COLUMNS},${VENUE_EMBED}`
+// + the category columns (genres / occasions / themes) once the categories SQL is applied; tried first, then today's select.
+const CAT_SELECT = `${EVENT_SELECT},${CATEGORY_COLUMNS.join(',')}`
+let catOffUntil = 0
 const BARE_SELECT = EVENT_PUBLIC_COLUMNS.split(',').filter(c => c !== 'moderation_status').join(',')
 
 // Confirmed promoters / entertainers for some events, best-billed first -> { map: Map(event_id -> lineup), rows }.
@@ -49,7 +53,9 @@ export const attachLineups = (events, map) => withLineup(events || [], map || ne
 // Every public (indexable) event with its venue, oldest first. `extra` adds PostgREST filters (e.g. a date range).
 // Retries without moderation_status / the venue embed if the database refuses them.
 export async function loadPublicEvents({ fetchImpl = fetch, extra = '', limit = 5000 } = {}) {
-  for (const [withModeration, select] of [[true, EVENT_SELECT], [false, EVENT_SELECT], [false, BARE_SELECT]]) {
+  const tries = [[true, EVENT_SELECT], [false, EVENT_SELECT], [false, BARE_SELECT]]
+  if (Date.now() >= catOffUntil) tries.unshift([true, CAT_SELECT])
+  for (const [withModeration, select] of tries) {
     const filters = indexableEventsQuery({ withModeration }).replace(/^select=[^&]*&/, '')
     const out = []
     let failed = false
@@ -60,8 +66,23 @@ export async function loadPublicEvents({ fetchImpl = fetch, extra = '', limit = 
       if (page.length < 1000) break
     }
     if (!failed) return out
+    if (select === CAT_SELECT) catOffUntil = Date.now() + 10 * 60 * 1000 // columns not there yet: skip them for a while
   }
   return []
+}
+
+// The category lists (event_types / event_occasions) for the /type and /occasion pages and the sitemap. null before the
+// categories SQL is applied, or on any failure (those pages then do not exist).
+let metaCache = null
+export function loadCategoryMeta({ fetchImpl = fetch, maxAgeMs = 10 * 60 * 1000 } = {}) {
+  if (metaCache && Date.now() - metaCache.at < maxAgeMs) return metaCache.promise
+  const promise = Promise.all([
+    restGet('event_types?select=slug,label&active=is.true&order=sort.asc', { fetchImpl, timeout: 2500 }),
+    restGet('event_occasions?select=slug,label&active=is.true&order=sort.asc', { fetchImpl, timeout: 2500 }),
+  ]).then(([types, occasions]) => (Array.isArray(types) && Array.isArray(occasions) ? { types, occasions } : null), () => null)
+  metaCache = { at: Date.now(), promise }
+  promise.then(m => { if (!m) metaCache = null })
+  return promise
 }
 
 // Everything the landing pages need: every public event (with venue) and their lineups / promoters. Cached for a few minutes

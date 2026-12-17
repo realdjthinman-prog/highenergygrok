@@ -17,13 +17,13 @@ import { withPrimaryMedia } from './src/lib/primaryMedia.js'
 import { SITE_ORIGIN, absoluteHttps, eventJsonLd, isIndexableEvent, isPastEvent, safeJsonLd, seoDescription, seoTitle, EVENT_PUBLIC_COLUMNS } from './src/lib/eventSeo.js'
 import { EVENT_SELECT, SUPABASE_URL, SUPABASE_ANON_KEY, anonHeaders, restGet, loadLineups, attachLineups, loadPublicEvents } from './src/lib/seoData.js'
 import { canonicalUrl, homeHtml, notFoundHtml, isAppRoute, isStaticPage, legacyRoute } from './src/lib/seoHtml.js'
-import { loadLandingData } from './src/lib/seoData.js'
-import { buildEntities, findEntity, genrePages, personKey, venueKey } from './src/lib/landing.js'
+import { loadCategoryMeta, loadLandingData } from './src/lib/seoData.js'
+import { buildEntities, categoryEvents, categoryItem, findEntity, genrePages, personKey, venueKey } from './src/lib/landing.js'
 import { genreBySlug, genresOf } from './src/lib/genres.js'
 import { packagePreview, invitePreview } from './src/lib/packagePreview.js'
 import { passPreview } from './src/lib/passPreview.js'
 import { rootSlugOf } from './src/lib/passSlug.js'
-import { entityPageHtml, genrePageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
+import { entityPageHtml, genrePageHtml, categoryPageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
 
 // Every page path except API routes, built assets and files (anything with a dot: /sitemap.xml, /robots.txt, images).
 // People are passed straight through to the app (next()) except on old-site addresses, which redirect for everyone.
@@ -325,6 +325,18 @@ async function landingPage(path, { origin, searchEngine }) {
     if (!genreBySlug(slug) || !genrePages(data.events).some(g => g.slug === slug)) return html(notFoundHtml(), 404, { ...PAGE_CACHE, 'x-robots-tag': 'noindex' })
     if (slug !== m[1]) return redirect(`${origin}/genre/${slug}`)
     return html(genrePageHtml(slug, data.events, { origin, redirect: appHop(`/genre/${slug}`) }), 200, PAGE_CACHE)
+  }
+  // /occasion/<slug>, /type/<slug>: only once the categories SQL is applied (loadCategoryMeta null = the app handles it).
+  m = path.match(/^\/(occasion|type)\/([^/]+)\/?$/)
+  if (m) {
+    const meta = await loadCategoryMeta()
+    if (!meta) return null
+    const item = categoryItem(meta, m[1], m[2])
+    if (!item) return html(notFoundHtml(), 404, { ...PAGE_CACHE, 'x-robots-tag': 'noindex' })
+    if (item.slug !== m[2]) return redirect(`${origin}/${m[1]}/${item.slug}`)
+    const data = await loadLandingData()
+    const thin = categoryEvents(data.events, m[1], item.slug).length < 3
+    return html(categoryPageHtml(m[1], item, data.events, { origin, redirect: appHop(`/${m[1]}/${item.slug}`) }), 200, { ...PAGE_CACHE, ...(thin ? { 'x-robots-tag': 'noindex' } : {}) })
   }
   m = path.match(/^\/(dj|venue|promoter|p)\/([^/]+)\/?$/)
   if (m) {

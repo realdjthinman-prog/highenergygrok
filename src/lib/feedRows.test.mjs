@@ -20,7 +20,7 @@ let rows = buildRows({ events: small, now: NOW, today: TODAY, meta: META, occasi
 assert.deepEqual(rows.map(r => r.label), ["Christmas & New Year's", 'Trending'])
 assert.deepEqual(rows[0].events.map(e => e.id), ['e1', 'e2', 'e3', 'e4'], 'past events excluded, date order')
 assert.deepEqual(rows[1].events.map(e => e.id), ['e5', 'e2', 'e4'], 'rank order, past dropped')
-assert.equal(rows[0].href, '/?o=christmas')
+assert.equal(rows[0].href, '/occasion/christmas')
 // off / errors
 assert.deepEqual(buildRows({ events: small, now: NOW, today: TODAY, meta: OFF_META, occasions: OCC, trending: TR }), [])
 assert.deepEqual(buildRows({ events: small, now: NOW, today: TODAY, meta: META }).map(r => r.kind), [], 'no rpc data = no rows')

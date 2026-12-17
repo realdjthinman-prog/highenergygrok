@@ -1,7 +1,8 @@
 // Music genres an event is about, from the words on the event itself. ONE shared module: the event pages' titles, the
 // /genre/<slug> landing pages (crawler HTML in middleware.js and the app pages) and the sitemap all use it.
 //
-// Keyword detection only (there is no genre column yet). It reads the title, the description, the category and the special
+// Once the categories SQL is applied events carry a genres column (keyword backfill + host / AI picks); when the row has it
+// (an array, even empty) that is the answer. Without it (before the SQL): keyword detection. It reads the title, the description, the category and the special
 // details, NOT the lineup: DJ names like "Dancehall Diamond" or "Roots Rock Intl." would otherwise tag every event they play.
 // Pure: no React, no Supabase, so the middleware can import it.
 
@@ -16,6 +17,10 @@ export const GENRES = [
     intro: 'Reggae nights, lovers rock and roots & culture sessions in Detroit and nearby: every upcoming date in order.' },
   { slug: 'amapiano', name: 'Amapiano', match: /\bama[\s-]*piano\b/i,
     intro: 'Amapiano parties in Detroit and nearby: every upcoming date in order.' },
+  // Column-only genres: never guessed from keywords (too loose), only from events.genres once the categories SQL is live.
+  { slug: 'hip-hop', name: 'Hip-Hop', columnOnly: true, intro: 'Hip-hop parties and nights in Detroit and nearby: every upcoming date in order.' },
+  { slug: 'rnb', name: 'R&B', columnOnly: true, intro: 'R&B nights and parties in Detroit and nearby: every upcoming date in order.' },
+  { slug: 'old-school', name: 'Old School', columnOnly: true, intro: 'Old-school, throwback and classics parties in Detroit and nearby: every upcoming date in order.' },
 ]
 
 // A genre landing page needs at least this many public events (past + upcoming) to exist; thinner genres would be thin pages.
@@ -30,9 +35,11 @@ function textOf(ev) {
 
 // Genres on an event, primary first (the one mentioned earliest, title before description). [] when none.
 export function genresOf(ev) {
+  if (Array.isArray(ev?.genres)) return ev.genres.map(genreBySlug).filter(Boolean)
   const text = textOf(ev)
   const hits = []
   for (const g of GENRES) {
+    if (g.columnOnly) continue
     const m = g.match.exec(text)
     if (m) hits.push({ g, at: m.index })
   }

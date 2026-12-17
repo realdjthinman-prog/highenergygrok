@@ -106,7 +106,8 @@ function LandingKind() {
   const { kindSeg } = useParams()
   // /p/<name> is a promoter's landing page AND a pass link's address: PassLink asks the API first and shows the promoter page when the name is not a pass
   if (kindSeg === 'p') return <PassLink fallback={<PromoterMoved />} />
-  return ['dj', 'venue', 'promoter'].includes(kindSeg) ? <Landing /> : <Navigate to="/" replace />
+  // occasion / type / c: the category pages (Landing.jsx); they send you back to the feed before the categories SQL.
+  return ['dj', 'venue', 'promoter', 'occasion', 'type', 'c'].includes(kindSeg) ? <Landing /> : <Navigate to="/" replace />
 }
 
 function LegacyEventRedirect() {
