@@ -119,6 +119,8 @@ OTHER FIELDS:
 
 ${MODERATION_RULES}
 
+AI ARTWORK (is_ai_flyer): true ONLY when the flyer's main imagery is clearly AI-generated (text-to-image look): warped or garbled background lettering, melted or extra fingers, fused or uncanny faces, nonsensical objects, over-smooth plastic skin, physically impossible lighting, the glossy "AI render" look. false for real photographs (including cut-out photos of DJs and hosts), layouts made in Canva / Photoshop / Illustrator (stock photos, gradients, shapes, 3D or glitter text effects), hand-made illustrations, and whenever you are not sure. Typography effects alone never make a flyer AI. This never changes any other field.
+
 CONFIDENCE:
 - confidence: for each key in the schema give a number from 0 to 1 for how certain you are that the extracted value is exactly what is printed (1 = crisp and unambiguous, 0.5 = partly obscured or ambiguous, 0 = not found / null). For date_info, lower the score for ambiguous numeric formats, obscured text, or conflicting dates. Never use confidence to justify guessing: low confidence with a transcribed value is fine, a guessed value is not.
 
@@ -240,7 +242,7 @@ export const ANALYSE_FLYER_JSON_SCHEMA = {
   required: [
     "title", "date_info", "venue", "address", "city", "state", "country", "description", "ticket_url",
     "ticket_pricing_tiers", "ticket_price_raw", "entities", "unresolved_marks", "ig_tags", "age_restriction",
-    "dress_code", "category", "genre_tags", "table_reservation_info", "confidence", "moderation",
+    "dress_code", "category", "genre_tags", "table_reservation_info", "confidence", "moderation", "is_ai_flyer",
   ],
   properties: {
     title: nstr,
@@ -316,6 +318,7 @@ export const ANALYSE_FLYER_JSON_SCHEMA = {
       properties: Object.fromEntries(CONFIDENCE_KEYS.map((k) => [k, conf])),
     },
     moderation: MODERATION_SCHEMA,
+    is_ai_flyer: { type: "boolean" },
   },
 } as const;
 

@@ -46,6 +46,9 @@ import { genresOf } from '../lib/genres'
 import ReviewPeople, { personName } from '../components/ReviewPeople'
 import RecurrenceChip from '../components/RecurrenceChip'
 import MediaViewer from '../components/MediaViewer'
+import FlyerDesigner from '../components/FlyerDesigner'
+import { designContext } from '../lib/flyerDesignContext'
+import { aiMarkFromAnalysis, generatedMark, withAiFlyer } from '../lib/aiFlyer'
 import { recurrenceFromText } from '../lib/recurrence'
 import { seededTix, ticketsRowValue } from '../lib/reviewTickets'
 import { PROMO_MAX, attachPromoMedia, promoSummary } from '../lib/promoQueue'
@@ -238,6 +241,10 @@ export default function CreateEvent() {
   const importId = params.get('import')
   const importSlide = Number.parseInt(params.get('slide') || '', 10)
   const [importCtx, setImportCtx] = useState(null) // { itemId, flyer, source }
+  // "Create from details": no flyer first; the creator fills the details and designs a flyer with AI (or uploads their own later)
+  const [detailsMode, setDetailsMode] = useState(false)
+  const [aiFlyer, setAiFlyer] = useState(null) // { url, key, width, height, preset } from /api/social/design-flyer
+  const aiDetectRef = useRef(null) // the read's "this artwork is AI-made" answer (src/lib/aiFlyer.js), saved with the post
   const [importErr, setImportErr] = useState('')
   const [fpState, setFpState] = useState('idle') // imported flyer duplicate check: idle | checking | ok | unchecked
   const [step, setStep] = useState(importId ? 2 : 1)
@@ -340,6 +347,7 @@ export default function CreateEvent() {
     }
     setError('')
     setReadErr(null)
+    setAiFlyer(null); setDetailsMode(false) // your own file replaces an AI design (and is read as usual)
     preparedRef.current = null
     if (previewRef.current) URL.revokeObjectURL(previewRef.current)
     const url = URL.createObjectURL(f)
@@ -440,6 +448,7 @@ export default function CreateEvent() {
       dates: datesFromEvent({ event_dates: data.event_dates }).length >= 2 ? datesFromEvent({ event_dates: data.event_dates }) : []
     }
     aiMetaRef.current = aiMetaFromAnalysis(data) // only what the analysis returned; null when it gave none
+    aiDetectRef.current = aiMarkFromAnalysis(data) // analyse-flyer's is_ai_flyer (absent before its update -> no tag)
     setForm(nextForm)
     setOriginal(nextForm)
 
@@ -497,6 +506,7 @@ export default function CreateEvent() {
     setNoEventInfo(false)
     setDateMeta(null)
     aiMetaRef.current = null
+    aiDetectRef.current = null
     setSelections({ venue: null, people: [] })
     setMatchStatus('idle')
     setOriginal(null)
@@ -725,8 +735,22 @@ export default function CreateEvent() {
     return results
   }
 
+  // "Create from details": straight to the review with an empty form; the flyer comes from the AI designer (or an upload).
+  function startDetails() {
+    setError(''); setReadErr(null)
+    readRunRef.current++ // any read still running is stale now
+    const blank = { ...form, title: '', event_date: '', start_time: '', end_time: '', venue: '', venue_address: '', city: '', state: '', description: '', ticket_url: '', age_restriction: '', dress_code: '', category: '', end_date: '', dates: [] }
+    setForm(blank); setOriginal(null)
+    aiMetaRef.current = null; aiDetectRef.current = null; modRef.current = null
+    setTiers([]); setTix(seededTix('', BLANK_TIX)); setDateMeta(null); setSelections({ venue: null, people: [] }); setMatchStatus('idle')
+    setEntertainers([]); setHosts([]); setSponsors([]); setPromoters([]); setIgTags([]); setGenreTags([])
+    setFile(null); setPreview(null); setAiFlyer(null); setDetailsMode(true)
+    setStep(4)
+    editSnap.current = blank; setEditing('title') // the title row opens first (cancel goes back to the empty form)
+  }
+
   async function publish() {
-    if (!file && !importCtx) return setError('Add a flyer first.')
+    if (!file && !importCtx && !aiFlyer) return setError(detailsMode ? 'Design a flyer with AI, or use your own, before posting.' : 'Add a flyer first.')
     // Client-side check: title, date and venue must be filled. Opens the form with the empty ones highlighted.
     const miss = missingRequired(eff)
     setCheckedRequired(true)
@@ -749,7 +773,12 @@ export default function CreateEvent() {
     try {
       if (!auth.user) throw new Error('Sign in to post')
       let media, serverFp, browserSha
-      if (importCtx) {
+      if (aiFlyer && !file && !importCtx) {
+        // AI-designed flyer: already stored in this user's own upload folder (u/<uid>/...-ai-flyer-*.jpg), used as flyer_url as it is.
+        media = { flyer_url: aiFlyer.url, flyer_media_type: 'image', flyer_media_url: null, storage_paths: aiFlyer.key ? [aiFlyer.key] : [] }
+        serverFp = await serverFingerprint({ url: media.flyer_url, token: auth.accessToken }).catch(() => null)
+        browserSha = null
+      } else if (importCtx) {
         // Imported post: the flyer is already stored in this user's own upload folder, so it is used as flyer_url as it is.
         // storage_paths carries our copy's key so cleanup can find it when the flyer is later replaced or removed.
         media = { flyer_url: importCtx.flyer.url, flyer_media_type: 'image', flyer_media_url: null, storage_paths: importCtx.flyer.key ? [importCtx.flyer.key] : [] }
@@ -826,6 +855,8 @@ export default function CreateEvent() {
       // Imported post: track our stored copy on the event through p_event.storage_paths, even when p_fp is null (the
       // submit_flyer wrapper merges it into p_fp.storage_paths). Landing in p_extracted too is harmless.
       if (importCtx?.flyer?.key) args.p_event = { ...args.p_event, storage_paths: [importCtx.flyer.key] }
+      const usingAi = !!(aiFlyer && !file && !importCtx)
+      if (usingAi && aiFlyer.key) args.p_event = { ...args.p_event, storage_paths: [aiFlyer.key] }
       args.p_event = withModeration(args.p_event, modRef.current) // content flags: the server checks this read
       // submit_flyer (signed-in only) decides: new event, already posted, promo flyer for an existing event, or a
       // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
@@ -837,7 +868,8 @@ export default function CreateEvent() {
         cats: createCategoryPatch(cats, { on: catMeta.on, genresTouched: genresTouched.current }),
         series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
         args: { ...args, p_fp: importCtx && !serverFp ? null : fpForSubmit(media, serverFp, browserSha),
-                p_extracted: withAiMeta({ event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null }, aiMetaRef.current) },
+                // ai_flyer: the AI tag travels with the flyer's own record (events.primary_extracted); a non-AI flyer carries none, which clears an old tag on replace
+                p_extracted: withAiFlyer(withAiMeta({ event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null }, aiMetaRef.current), usingAi ? generatedMark(aiFlyer.preset) : aiDetectRef.current) },
       }
       await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {
@@ -1120,6 +1152,18 @@ export default function CreateEvent() {
               Choose photo or video
             </button>
           </div>
+          {!importId && !target && (
+            <button type="button" onClick={startDetails} data-testid="create-from-details"
+              className="card flex w-full items-center gap-3 p-4 text-left transition hover:ring-1 hover:ring-brand/50">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9zM19 15l.9 2.6 2.6.9-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z" /></svg>
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[15px] font-semibold text-white">No flyer yet? Create from details</span>
+                <span className="block text-xs text-gray-400">Type the event details, then use AI to help design a flyer.</span>
+              </span>
+            </button>
+          )}
           {error && <p className="text-red-400 text-sm">{error}</p>}
           {!importId && !target && <ImportEntry />}
         </div>
@@ -1298,6 +1342,14 @@ export default function CreateEvent() {
           <div className={FORM_GRID}>
             <div className={FORM_MEDIA}>
             {/* the flyer: about 42% of the screen height, never cropped; tap = full screen; the round button picks another flyer */}
+            {detailsMode && !file && (
+              <div className="mb-3">
+                <FlyerDesigner design={aiFlyer} onDesigned={(d) => { if (aiFlyer?.key && aiFlyer.key !== d.key) supabase.rpc('discard_uploads', { p_paths: [aiFlyer.key] }).then(() => {}, () => {}); setAiFlyer(d); setError('') }}
+                  context={designContext({ form: eff, cats, catMeta, lineup: entertainers, genreTags })}
+                  onUploadOwn={() => libraryRef.current?.click()} uploadLabel="Upload my own flyer" testid="create-designer" />
+                {aiFlyer && <p className="mt-2 text-xs text-gray-400" data-testid="own-flyer-note">Uploading your own flyer reads it and fills in the details from it.</p>}
+              </div>
+            )}
             {preview && (
               <div className="relative mb-3 flex h-[42dvh] lg:h-[min(72dvh,46rem)] items-center justify-center overflow-hidden rounded-[1.4rem] bg-white/[0.035] ring-1 ring-white/10" data-testid="flyer-box">
                 <button type="button" onClick={() => setViewer(true)} aria-label="Flyer: view full screen" className="flex h-full w-full items-center justify-center" data-testid="flyer-open">

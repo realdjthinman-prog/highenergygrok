@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react'
+import AiFlyerBadge from './AiFlyerBadge'
 import { pt } from '../lib/pointerCopy'
 import { Link } from 'react-router-dom'
 import { eventStatus, minPriceLabel, cardDateLine, proximityTone, dateLines } from '../lib/eventTime'
@@ -192,6 +193,7 @@ function EventSlide({
             {withImage && <FlyerMotion ev={ev} active={!!selected} />}
           </>
         )}
+        {src && !broken && <AiFlyerBadge ev={ev} className="absolute bottom-2 left-2 z-[1]" />}
         {approval && (
           <span className={`absolute left-2 right-2 ${cancelled ? 'top-14' : 'top-2'} rounded-md bg-black/80 px-3 py-2 text-center text-xs font-bold uppercase tracking-wide ${ev.moderation_status === 'rejected' ? 'text-red-300' : 'text-amber-300'}`} data-testid="approval-banner">
             {approval.label}<span className="mt-0.5 block text-[11px] font-normal normal-case tracking-normal text-gray-300">Only you and the admins can see this event.</span>

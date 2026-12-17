@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { loadEventById } from '../lib/events'
+import AiFlyerBadge from '../components/AiFlyerBadge'
 import { eventStatus, cardDateLine, dateLines, formatPrice, minPriceLabel } from '../lib/eventTime'
 import { directionsUrl } from '../lib/maps'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
@@ -211,7 +212,8 @@ function Loaded({ ev, pkg, onChanged }) {
         <div className="lg:sticky lg:top-24">
           {src ? (
             <button type="button" onClick={() => setViewer(true)} aria-label={'View the flyer for ' + title + ' full screen'} data-testid="page-flyer"
-              className="block w-full overflow-hidden rounded-2xl border border-border bg-zinc-900 shadow-[0_18px_48px_rgb(0_0_0/0.55)] transition hover:border-brand/40">
+              className="relative block w-full overflow-hidden rounded-2xl border border-border bg-zinc-900 shadow-[0_18px_48px_rgb(0_0_0/0.55)] transition hover:border-brand/40">
+              <AiFlyerBadge ev={ev} className="absolute bottom-3 left-3" />
               <img src={src} srcSet={flyerSrcSet(ev.flyer_url)} sizes="(min-width: 1280px) 480px, 416px" alt={'Flyer for ' + title} className={'h-auto w-full ' + (upcoming ? '' : 'opacity-80')} />
             </button>
           ) : <div className="flex aspect-[4/5] items-center justify-center rounded-2xl border border-border bg-zinc-900 text-sm text-zinc-600">No flyer</div>}

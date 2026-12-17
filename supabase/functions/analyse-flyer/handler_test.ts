@@ -499,7 +499,7 @@ import { MODERATION_CATEGORIES } from "../_shared/moderation.ts";
 import { promptVersion, requestFingerprint, sha256Hex } from "../_shared/flyerCache.ts";
 
 const modNone = Object.fromEntries(MODERATION_CATEGORIES.map((c) => [c, { severity: "none", reason: "" }]));
-const fullFlyer = { ...flyer, moderation: modNone };
+const fullFlyer = { ...flyer, moderation: modNone, is_ai_flyer: false };
 const modHigh = { ...modNone, [MODERATION_CATEGORIES[0]]: { severity: "high", reason: "test" } };
 const b64 = (s: string) => btoa(s);
 

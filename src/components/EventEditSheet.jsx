@@ -6,6 +6,7 @@ import EventEditForm from './EventEditForm'
 import { FORM_WIDE } from '../lib/formLayout'
 import RsvpGuests from './RsvpGuests'
 import { PromoFlyersEditor } from './OwnerMedia'
+import EditFlyerDesigner from './EditFlyerDesigner'
 import { ImageIcon, UsersIcon, GiftIcon, LinkIcon, ListIcon as StatsIcon } from './Icons'
 import { showToast } from '../lib/toast'
 import { useAuth } from '../lib/auth'
@@ -27,6 +28,8 @@ export default function EventEditSheet({ ev, onClose, onChanged }) {
   const extras = [
     { id: 'flyers', icon: ImageIcon, label: 'Flyers', value: ev.media_count > 1 ? `${ev.media_count} flyers` : 'Cover and extra flyers',
       render: () => <PromoFlyersEditor ev={ev} onCoverChange={(row) => onChanged?.({ ...withPrimaryMedia(ev, row), primary_media_id: row ? row.id : null })} onAdded={() => onChanged?.({ ...ev, media_count: (ev.media_count || 0) + 1 })} /> },
+    // the same AI designer as Create from details (Edit must match Create)
+    { id: 'ai-flyer', icon: ImageIcon, label: 'Design a flyer with AI', value: 'A new main flyer from the event details', render: () => <EditFlyerDesigner ev={ev} onChanged={onChanged} /> },
     ...(isAdmin ? [{ id: 'listings', icon: ListIcon, label: 'Listing kit', value: 'Copy for outside event calendars', render: () => (
       <div className="space-y-3 p-4" data-testid="listing-kit-panel">
         <p className="text-sm text-gray-300">Ready-to-paste copy, flyer sizes and a Posted checklist for Facebook Events, AllEvents, Metro Times, 313.events and more. Admins only.</p>

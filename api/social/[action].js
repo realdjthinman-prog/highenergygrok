@@ -25,6 +25,10 @@ import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from
 import { importEnv, openToken } from '../_lib/socialImport.js'
 import { resolveTargets, tokenFor, summarize } from '../_lib/socialTargets.js'
 import { drainSocialNotify } from '../_lib/socialNotify.js'
+import { validateDesignInput, checkDesignLimit, designFlyer, designErrorStatus, DesignError } from '../_lib/flyerDesigner.js'
+import { makeImageGen, imageModel } from '../_lib/ideaFlyer.js'
+import { renderDetails } from '../_lib/flyerDetails.js'
+import { grokKey, grokModel, makeGrok } from '../_lib/grok.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PLATFORMS = ['facebook', 'instagram']
@@ -81,6 +85,7 @@ function ctxFor(deps) {
   const origin = String(env.PUBLIC_SITE_ORIGIN || DEFAULT_SITE_ORIGIN).replace(/\/+$/, '')
   const now = deps.now || (() => Date.now())
   return { env, fetch: fetchImpl, log, r2, meta, origin, now, sleep: deps.sleep, graphFactory: deps.graph || createGraph, tokenKey: importEnv(env).tokenKey,
+           designImage: deps.designImage, designGrok: deps.designGrok, designDetails: deps.designDetails,
            svc: env.SUPABASE_SERVICE_ROLE_KEY ? makeRpc(env.SUPABASE_SERVICE_ROLE_KEY, fetchImpl) : null }
 }
 
@@ -241,6 +246,40 @@ async function publishToTargets({ post, events, caption, plan, fromTick, deadlin
 }
 
 const actions = {
+  // Creators: "Use AI to help design a flyer" (Create from details, Edit -> Flyers). POST { title, event_date, start_time, venue, city,
+  // lineup[], genres[], occasions[], themes[], dress_code, preset, note, event_id? } -> { url, key, width, height, preset, title_ok }.
+  // Signed in + allowed to create (he_can_create); with event_id also allowed to manage that event. Limited per creator.
+  async 'design-flyer'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const token = bearer(req)
+    const user = await userFromToken(token, ctx.fetch)
+    if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+    const body = await readJson(req)
+    let input
+    try { input = validateDesignInput(body) } catch (e) { if (e instanceof DesignError) throw new ApiError(e.status, e.code, e.message); throw e }
+    const rpc = makeRpc(token, ctx.fetch, true)
+    if ((await rpc('he_can_create').catch(() => false)) !== true) throw new ApiError(403, 'forbidden', 'Creator access is needed to design flyers')
+    if (input.eventId && (await rpc('he_can_manage', { p_event_id: input.eventId }).catch(() => false)) !== true) throw new ApiError(403, 'forbidden', 'Only the event\'s owner can change its flyer')
+    const key = ctx.designImage ? 'injected' : grokKey(ctx.env)
+    if (!key) throw new ApiError(503, 'not_configured', 'AI flyer design is not available right now.')
+    if (!ctx.r2) throw new ApiError(503, 'not_configured', 'Flyer storage is not configured (R2_* env)')
+    const lim = checkDesignLimit(user.id, ctx.now())
+    if (!lim.ok) throw new ApiError(429, 'rate_limited', lim.message)
+    try {
+      const out = await designFlyer({ ...input, userId: user.id }, {
+        image: ctx.designImage || makeImageGen({ key, fetchImpl: ctx.fetch }), imageModel: imageModel(ctx.env),
+        grok: ctx.designGrok !== undefined ? ctx.designGrok : makeGrok({ key, fetchImpl: ctx.fetch }), model: grokModel(ctx.env),
+        r2: ctx.r2, renderDetails: ctx.designDetails !== undefined ? ctx.designDetails : renderDetails, now: ctx.now, log: ctx.log, budgetMs: BUDGET_MS,
+      })
+      ctx.log({ action: 'design-flyer', user: user.id, preset: out.preset, title_ok: out.title_ok })
+      return out
+    } catch (e) {
+      const m = designErrorStatus(e)
+      if (m) { ctx.log({ action: 'design-flyer', user: user.id, error: m.code }); throw new ApiError(m.status, m.code, m.message) }
+      throw e
+    }
+  },
+
   async 'meta-status'(req, ctx) {
     if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
     const { rpc } = await requireAdmin(req, ctx)

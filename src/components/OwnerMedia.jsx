@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { flyerSrc } from '../lib/flyer'
 import { moveItem } from '../lib/rollout'
 import { rereadPayload } from '../lib/reread'
+import { aiFlyerOf } from '../lib/aiFlyer'
 import { buildAnalyseRequest } from '../lib/flyerMedia'
 import { prepareFlyerMedia } from '../lib/flyerMediaBrowser'
 import { DiffTable } from './SubmitResult'
@@ -104,7 +105,7 @@ export function RereadPanel({ ev, onApplied, onClose }) {
         const { data, error } = await supabase.functions.invoke('analyse-flyer', { body: { ...buildAnalyseRequest(prepared.frames, { kind: prepared.analyseKind }), event_id: ev.id } }) // event_id: owners without a promoter / venue role may still re-read their own flyer
         if (error || data?.error) throw new Error(data?.error || error.message)
         if (data?.blocked) throw new Error('This flyer breaks the content rules.') // content flags: a high read returns no details
-        const payload = rereadPayload(data)
+        const payload = rereadPayload(data, aiFlyerOf(ev)) // the same file: a designed flyer keeps its AI tag
         const { data: r, error: err } = await supabase.rpc('reread_flyer', { p_event_id: ev.id, p_event: payload.p_event, p_people: payload.p_people, p_extracted: payload.p_extracted, p_apply: false })
         if (err) throw err
         if (live) setState({ step: 'preview', payload, diff: r?.diff })

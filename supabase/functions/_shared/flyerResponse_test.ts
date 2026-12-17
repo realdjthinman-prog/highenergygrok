@@ -70,3 +70,10 @@ Deno.test("withRecurrenceNote: only when the date came from the text; never twic
   assertEquals(withRecurrenceNote("", mk({ dateFromText: true })), "and every Sunday");
   assertEquals(withRecurrenceNote("Join us AND EVERY SUNDAY!", mk({ dateFromText: true })), "Join us AND EVERY SUNDAY!");
 });
+
+Deno.test("is_ai_flyer: passed through only when the reading answered it (an older cached read has no key)", async () => {
+  const dates = await processDateInfo({ date_info: { raw_date_text: null, dates: [], is_range: false, year_explicit: false, recurring: null, start_time: null, end_time: null }, city: "Detroit", state: "MI" }, { refDate: new Date("2027-01-01T12:00:00Z") });
+  assertEquals(buildAnalyseResponse({ title: "X", is_ai_flyer: true }, dates).is_ai_flyer, true);
+  assertEquals(buildAnalyseResponse({ title: "X", is_ai_flyer: false }, dates).is_ai_flyer, false);
+  assertEquals("is_ai_flyer" in buildAnalyseResponse({ title: "X" }, dates), false);
+});
