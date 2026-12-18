@@ -75,3 +75,11 @@ assert.deepEqual(await applyPrimaryMedia(client([]), [ev]), [ev]); assert.equal(
 assert.equal((await applyPrimaryMedia(client(null, { message: 'function does not exist' }), feed))[1], feed[1], 'rpc error (migration not applied) -> main flyers')
 assert.equal((await applyPrimaryMedia({ rpc: async () => { throw new Error('offline') } }, feed))[1], feed[1], 'network error -> main flyers')
 console.log('primaryMedia tests passed')
+
+// video cover without stored dimensions preserves the event's known flyer_width / flyer_height (avoids mobile layout shift)
+const vidNoDims = { id: 'm6', media_type: 'video', url: SB + 'v2.mp4', poster_url: SB + 'v2-poster.jpg', width: null, height: null }
+const vKeepDims = withPrimaryMedia(ev, vidNoDims)
+assert.equal(vKeepDims.flyer_width, 1000)
+assert.equal(vKeepDims.flyer_height, 1250)
+assert.equal(vKeepDims.flyer_media_type, 'video')
+assert.equal(vKeepDims.flyer_media_url, SB + 'v2.mp4')

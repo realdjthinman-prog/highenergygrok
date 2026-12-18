@@ -190,7 +190,14 @@ function EventSlide({
                 className={`h-full w-full rounded-xl object-contain object-top transition-opacity sm:object-center duration-300 ${loaded ? 'opacity-100' : 'opacity-0'} ${status === 'past' ? 'brightness-90' : ''}`}
               />
             )}
-            {withImage && <FlyerMotion ev={ev} active={!!selected} />}
+            {withImage && (
+              <FlyerMotion
+                ev={ev}
+                active={!!selected}
+                near={!!eager}
+                className={`absolute inset-0 h-full w-full rounded-xl object-contain object-top sm:object-center ${status === 'past' ? 'brightness-90' : ''}`}
+              />
+            )}
           </>
         )}
         {src && !broken && <AiFlyerBadge ev={ev} className="absolute bottom-2 left-2 z-[1]" />}

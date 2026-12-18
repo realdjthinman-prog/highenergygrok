@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { eventMedia } from '../lib/flyerMedia'
-import { flyerSrc } from '../lib/flyer'
 
 // True while `ref` is on screen (always true where IntersectionObserver is missing).
 function useInView(ref, rootMargin = '0px') {
@@ -18,27 +17,30 @@ function useInView(ref, rootMargin = '0px') {
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // Moving flyer laid over the static poster (the poster <img> stays underneath, so a failed / unsupported video just
-// keeps showing the poster). Video: <video muted loop playsinline poster>, downloaded and played only while the card is
-// the one on screen (`active`) and in view; paused otherwise. GIF / animated WebP: the animated file replaces the poster
-// only while active and in view, so a swipe through 100 cards never decodes 100 GIFs.
+// keeps showing the poster). Video: <video muted loop playsInline>, pre-warmed with metadata on adjacent (`near`)
+// slides and played while the card is active and in view; paused otherwise. GIF / animated WebP: the animated file
+// overlays the poster only while active and in view, so a swipe through 100 cards never decodes 100 GIFs.
+// Defaults to object-contain so the video occupies the exact same pixels as the static poster underneath (no size jump).
 // Renders nothing for a plain image flyer.
-export default function FlyerMotion({ ev, active = true, className = 'absolute inset-0 h-full w-full rounded-xl object-cover', posterW = 960 }) {
+export default function FlyerMotion({ ev, active = true, near = false, className = 'absolute inset-0 h-full w-full rounded-xl object-contain' }) {
   const media = eventMedia(ev)
   const boxRef = useRef(null)
   const videoRef = useRef(null)
   const inView = useInView(boxRef)
   const [failed, setFailed] = useState(false)
-  const [armed, setArmed] = useState(false) // has been wanted at least once: start downloading
+  const reduce = reducedMotion()
+  const want = active && inView && !reduce
+  const shouldArm = want || ((active || near) && !reduce)
+  const [armed, setArmed] = useState(() => !reduce && (active || near))
   const [playing, setPlaying] = useState(false)
-  const want = active && inView && !reducedMotion()
 
-  // Start loading when wanted; a few seconds after it is not wanted any more (swiped away), drop the <video> so a long
-  // swipe through the timeline never keeps dozens of buffered videos in memory. The poster underneath stays.
+  // Start loading immediately when active or near; a few seconds after it is no longer near/wanted (swiped away),
+  // drop the <video> so a long swipe through the timeline never keeps dozens of buffered videos in memory.
   useEffect(() => {
-    if (want) { setArmed(true); return undefined }
+    if (shouldArm) { setArmed(true); return undefined }
     const t = setTimeout(() => { setArmed(false); setPlaying(false) }, 4000)
     return () => clearTimeout(t)
-  }, [want])
+  }, [shouldArm])
 
   useEffect(() => {
     const v = videoRef.current
@@ -58,20 +60,28 @@ export default function FlyerMotion({ ev, active = true, className = 'absolute i
         <video
           ref={videoRef}
           src={media.mediaUrl}
-          poster={flyerSrc(media.posterUrl, { w: posterW })}
+          autoPlay={want}
           muted
           loop
           playsInline
-          preload={want ? "auto" : "metadata"}
+          preload={want ? 'auto' : 'metadata'}
           disablePictureInPicture
           draggable="false"
           onPlaying={() => setPlaying(true)}
           onError={() => setFailed(true)}
-          className={`${className} transition-opacity duration-300 ${playing ? 'opacity-100' : 'opacity-0'}`}
+          className={`${className} transition-opacity duration-200 ${playing ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
       {media.type === 'gif' && armed && want && (
-        <img src={media.mediaUrl} alt="" decoding="async" draggable="false" onLoad={() => setPlaying(true)} onError={() => setFailed(true)} className={`${className} transition-opacity duration-300 ${playing ? 'opacity-100' : 'opacity-0'}`} />
+        <img
+          src={media.mediaUrl}
+          alt=""
+          decoding="async"
+          draggable="false"
+          onLoad={() => setPlaying(true)}
+          onError={() => setFailed(true)}
+          className={`${className} transition-opacity duration-200 ${playing ? 'opacity-100' : 'opacity-0'}`}
+        />
       )}
     </span>
   )
