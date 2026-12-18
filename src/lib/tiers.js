@@ -94,6 +94,19 @@ export function flyerSaysFree(text) {
   for (const re of RESERVATION_FREE) s = s.replace(re, ' ')
   return NO_COST.test(s)
 }
+// Free entry stated by the event's own text (its description, written from the flyer), e.g. "Free entry with RSVP." Only an
+// explicit "free entry / free admission / free cover / entry is free" counts, and a free reservation alone never does.
+const FREE_ENTRY = /\bfree\s+(?:entry|admission|cover)\b|\b(?:entry|admission|cover)\s+(?:is\s+)?free\b/i
+export function textSaysFreeEntry(text) {
+  const s = String(text ?? '')
+  if (!FREE_ENTRY.test(s)) return false
+  return flyerSaysFree(s)
+}
+// The app's own RSVP tier at $0 on an event whose text says entry is free: that tier IS the free entry, so it counts as Free.
+export function rsvpTierIsFreeEntry(t, ev) {
+  return priceOf(t) === 0 && isAppRsvpTierName(t?.name ?? t?.label) && (textSaysFreeEntry(ev?.description) || flyerSaysFree(ev?.ticket_price_raw))
+}
+
 // Does a $0 tier count as Free to show? Not the app's own RSVP tier (Sell adds it as a $0 "RSVP" tier; it says nothing about the
 // price of entry). Otherwise yes, unless the tier's own wording only says the reservation is free.
 export function tierZeroIsFree(t) {

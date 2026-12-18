@@ -4,7 +4,7 @@ import { Chip, ErrorText, PickTile, SheetHead, bad, fieldCls } from './EditUi'
 import { formatDay, formatTime } from '../lib/eventTime'
 import AdminVisibility from './AdminVisibility'
 import { STATUS_CHOICES, addDateRow, moveTier, namesFromText, newTierRow, removeDateRow, textFromNames } from '../lib/myEvents'
-import { SELL_NEEDS_TIER, TIER_MAX, TIER_NOTES_MAX } from '../lib/tiers'
+import { SELL_NEEDS_TIER, TIER_MAX, TIER_NOTES_MAX, tierDisplayName } from '../lib/tiers'
 import { useAuth } from '../lib/auth'
 import PackagePanel from './PackagePanel'
 import CategoryPicker from './CategoryPicker'
@@ -197,7 +197,7 @@ function TierSheetRow({ t, i, n, setTier, setForm, autoFocus, onEnter, canPackag
   return (
     <div className="mb-3 rounded-3xl bg-white/[0.06] p-3 ring-1 ring-white/10" data-testid="tier-row">
       <div className="flex items-center gap-2">
-        <input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={e => setTier(i, 'name', e.target.value)} maxLength={200} placeholder="Label" ref={nameRef} enterKeyHint="next" className="h-12 min-w-0 flex-1 rounded-2xl bg-transparent px-1 text-lg font-semibold text-white outline-none placeholder:text-white/30 focus:bg-white/[0.06] focus:px-3 focus:ring-1 focus:ring-brand/60" data-testid="tier-name" />
+        <input aria-label={`Tier ${i + 1} name`} value={tierDisplayName(t.name) ?? ''} onChange={e => setTier(i, 'name', e.target.value)} maxLength={200} placeholder="Label" ref={nameRef} enterKeyHint="next" className="h-12 min-w-0 flex-1 rounded-2xl bg-transparent px-1 text-lg font-semibold text-white outline-none placeholder:text-white/30 focus:bg-white/[0.06] focus:px-3 focus:ring-1 focus:ring-brand/60" data-testid="tier-name" />
         <span className="relative w-28 shrink-0">
           <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-brand" aria-hidden="true">$</span>
           <input aria-label={`Tier ${i + 1} price`} type="number" inputMode="decimal" min="0" step="any" value={t.price ?? ''} onChange={e => setTier(i, 'price', e.target.value)} onKeyDown={enter} enterKeyHint="done" placeholder="—" className="h-12 w-full rounded-full bg-brand/15 pl-8 pr-3 text-lg font-bold text-brand outline-none ring-1 ring-brand/30 placeholder:text-brand/40 focus:ring-brand" data-testid="tier-price" />

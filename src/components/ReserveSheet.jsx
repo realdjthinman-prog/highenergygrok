@@ -23,7 +23,7 @@ const mine = (id) => `he-rsvp:${id}`
 
 // "VIP · $25" (the price left out when there is none, or when the name already says it)
 export function TierLabel({ t, className = '' }) {
-  const { name, price } = tierChip(t)
+  const { name, price } = tierChip(t, ev)
   return <span className={className}>{name}{name && price ? <span className="text-white/50"> · </span> : null}{price}</span>
 }
 
@@ -159,7 +159,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
                 <ul className="flex flex-col gap-2" role="radiogroup" aria-label="Ticket" data-testid="reserve-tiers">
                   {tiers.map(t => {
                     const on = t.key === tierKey
-                    const { name, price } = tierChip(t)
+                    const { name, price } = tierChip(t, ev)
                     return (
                       <li key={t.key}>
                         <button type="button" role="radio" aria-checked={on} disabled={!!t.sold_out} onClick={() => { setTierKey(t.key); setError('') }} data-testid="reserve-tier"

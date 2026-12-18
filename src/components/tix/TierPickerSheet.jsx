@@ -23,7 +23,7 @@ import QrCode from '../QrCode'
 import BirthdayPackage from './BirthdayPackage'
 import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
 import MarketingOptIn from '../MarketingOptIn'
-import { tierDisplayName, tierZeroIsFree } from '../../lib/tiers'
+import { tierDisplayName, tierZeroIsFree, rsvpTierIsFreeEntry } from '../../lib/tiers'
 import { packageOf, PACKAGE_TYPES, bookingsClosed, packageCutoff, dayLabel } from '../../lib/partyPackage'
 import { GiftIcon } from '../Icons'
 
@@ -334,7 +334,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
                     </span>
                     {has && (
                       <span className="text-right leading-tight">
-                        <span className="block font-display text-[21px] font-bold text-[#F2C744]">{t.price - t.discount <= 0 ? (tierZeroIsFree(t) ? 'Free' : '') : usd((t.price - t.discount) * 100)}</span>
+                        <span className="block font-display text-[21px] font-bold text-[#F2C744]">{t.price - t.discount <= 0 ? (tierZeroIsFree(t) || rsvpTierIsFreeEntry(t, ev) ? 'Free' : '') : usd((t.price - t.discount) * 100)}</span>
                         {t.discount > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(t.price * 100)}</s></span>}
                       </span>
                     )}

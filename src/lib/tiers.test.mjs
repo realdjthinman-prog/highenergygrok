@@ -115,3 +115,19 @@ console.log('tiers tests passed')
   assert.equal(E.tierLine({ name: 'Free RSVP', price: 0 }), 'RSVP')
   console.log('RSVP tier shows its name alone: passed')
 }
+
+// AFRO Plus Dancehall: flyer says "FREE ENTRY WITH RSVP", description "Free entry with RSVP." (user, 2026-12-18: show Free)
+{
+  const ET = await import('./eventTime.js'); const R = await import('./rsvp.js'); const T = await import('./tiers.js')
+  const afro = { description: 'Afro Plus Dancehall with DJ Benga. Free entry with RSVP.', ticket_price: null, ticket_price_raw: null, rsvp_enabled: true, sell_tickets: true,
+    ticket_pricing_tiers: [{ id: 'tfree7k', name: 'Free RSVP', notes: '', price: 0 }, { id: 'trgwxs7', name: 'Birthday Package', notes: '', price: 120, package: { slug: 'birthday', type: 'birthday', seats: 6 } }] }
+  assert.equal(ET.minPriceLabel(afro), 'Free')
+  assert.equal(ET.ticketPillLabel(afro), 'Free')
+  assert.equal(ET.minPriceLabel({ ...afro, description: 'A fun night' }), '', 'no free-entry text: the package price is not the entry price')
+  assert.equal(ET.minPriceLabel({ ...afro, description: 'Reserve your spot for free and pay at the door' }), '', 'a free reservation is not free entry')
+  assert.equal(R.tierChip({ name: 'Free RSVP', price: 0 }, afro).price, 'Free')
+  assert.equal(R.tierChip({ name: 'Free RSVP', price: 0 }, { description: 'A fun night' }).price, '')
+  assert.equal(T.textSaysFreeEntry('Free entry with RSVP.'), true)
+  assert.equal(T.textSaysFreeEntry('Reserve your spot for free'), false)
+  console.log('AFRO free entry tests passed')
+}

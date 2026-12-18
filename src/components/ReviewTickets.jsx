@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../lib/auth'
 import { getPayConfig } from '../lib/rsvpApi'
 import { newTierRow } from '../lib/myEvents'
-import { SELL_NEEDS_TIER, dropAutoFreeRsvp, hasFreeTier, hasTier, isBlankNewTier, pruneBlankTiers, withFreeRsvp } from '../lib/tiers'
+import { SELL_NEEDS_TIER, dropAutoFreeRsvp, hasFreeTier, hasTier, isBlankNewTier, pruneBlankTiers, withFreeRsvp, tierDisplayName } from '../lib/tiers'
 import { applyChoice, choiceOptions, ticketChoice } from '../lib/reviewTickets'
 import { TiersSheet } from './EditSheets'
 import { FlyerSays, TableReservations } from './TicketsNotes'
@@ -88,7 +88,7 @@ export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers
       <div className="space-y-2" data-testid="tiers-list">
         {tiers.map((t, i) => (
           <div key={t.id || i} className="flex min-h-[48px] items-center gap-2 rounded-2xl bg-white/[0.06] pl-3.5 pr-2 ring-1 ring-white/10" data-testid="tier-row">
-            <input value={t.name ?? t.label ?? ''} onChange={e => setTier(i, 'name', e.target.value)} aria-label="Tier name" placeholder="Name" className="min-w-0 flex-1 bg-transparent text-[16px] text-white outline-none placeholder:text-white/30" />
+            <input value={tierDisplayName(t.name ?? t.label) ?? ''} onChange={e => setTier(i, 'name', e.target.value)} aria-label="Tier name" placeholder="Name" className="min-w-0 flex-1 bg-transparent text-[16px] text-white outline-none placeholder:text-white/30" />
             <label className="flex h-9 w-[5rem] shrink-0 items-center rounded-full bg-brand/15 pl-3 text-[16px] font-bold text-brand ring-1 ring-brand/30">
               <span aria-hidden="true">$</span>
               <input value={priceText(t.price)} onChange={e => setTier(i, 'price', e.target.value.replace(/^\s*\$/, ''))} aria-label="Tier price" placeholder="–" inputMode="decimal"
