@@ -32,6 +32,7 @@ import { eventApprovalBadge } from '../lib/moderation'
 import { visibilityBadgesFor } from '../lib/eventVisibility'
 import { cleanTiers } from '../lib/tiers'
 import EventDetails from '../components/EventDetails'
+import EventTitleRow from '../components/EventTitleRow'
 import EventEditSheet from '../components/EventEditSheet'
 import ReportButton from '../components/ReportButton'
 import ShareSheet from '../components/ShareSheet'
@@ -252,22 +253,30 @@ function Loaded({ ev, pkg, onChanged }) {
               {badges.map(b => <span key={b.key} title={b.note} className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white/80">{b.label}</span>)}
               {approval && <span className={'rounded-full px-3 py-1 text-xs font-semibold ' + approval.tone}>{approval.label}</span>}
             </div>
-            <h1 className="text-4xl font-bold leading-tight tracking-tight text-foreground xl:text-5xl" data-testid="page-title">{title}</h1>
-            {byline.length > 0 && (
-              <p className="mt-3 flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground" data-testid="page-byline">
-                <span>Presented by</span>
-                {byline.map((b, i) => {
-                  const to = promoterPath(b.name)
-                  return (
-                    <span key={b.name} className="inline-flex items-center gap-1">
-                      {i > 0 && <span aria-hidden="true">·</span>}
-                      {to ? <Link to={to} className="underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground">{b.name}</Link> : <span>{b.name}</span>}
-                      {b.verified && <VerifiedMark size={12} />}
-                    </span>
-                  )
-                })}
-              </p>
-            )}
+            <EventTitleRow
+              as="h1"
+              title={title}
+              titleTestId="page-title"
+              bylineTestId="page-byline"
+              hasByline={byline.length > 0}
+              titleClassName="text-4xl font-bold leading-tight tracking-tight text-foreground xl:text-5xl"
+              inlineBylineClassName="gap-x-1.5 text-sm text-muted-foreground"
+              stackedBylineClassName="mt-2 flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground"
+              gap={16}
+              minInlineWidth={110}
+              byline={byline.map((b, i) => {
+                const to = promoterPath(b.name)
+                return (
+                  <span key={b.name} className="inline-flex min-w-0 items-center gap-1">
+                    {i > 0 && <span className="shrink-0" aria-hidden="true">·</span>}
+                    {to
+                      ? <Link to={to} className="min-w-0 truncate underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground">{b.name}</Link>
+                      : <span className="min-w-0 truncate">{b.name}</span>}
+                    {b.verified && <VerifiedMark size={12} className="shrink-0" />}
+                  </span>
+                )
+              })}
+            />
           </header>
 
           <section aria-label="When and where" className="space-y-4 rounded-2xl border border-border bg-white/[0.03] p-5">
