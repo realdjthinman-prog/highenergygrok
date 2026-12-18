@@ -17,6 +17,7 @@ import { formatDateRange, formatTime } from './eventTime.js'
 import { SHARE_SOURCES } from './shareSource.js'
 import { attributedEventUrl, isAttribution } from './shareAttribution.js'
 import { noteOutbound } from './updateGuard.js'
+import { eventNameUrl } from './eventSlug.js'
 
 // Links always use the public site (never a *.vercel.app address), the same origin the backend's share captions use.
 export const WA_SITE_ORIGIN = 'https://highenergy.app'
@@ -29,6 +30,8 @@ const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
 export const whatsappUrl = (text) => `${WA_BASE}${encodeURIComponent(text)}`
 // src: optional ?src= channel tag (see shareSource.js); '' (the default, and the admin multi-event share) leaves the link bare.
 export const eventLink = (ev, origin = WA_SITE_ORIGIN, src = '') => (ev?.id && isAttribution(src) ? attributedEventUrl(ev.id, src, String(origin || WA_SITE_ORIGIN)) : ev?.id ? `${String(origin || WA_SITE_ORIGIN).replace(/\/+$/, '')}/e/${encodeURIComponent(ev.id)}${SHARE_SOURCES.includes(src) ? `?src=${encodeURIComponent(src)}` : ''}` : '')
+// Single-event WhatsApp link: uses the event's name (https://highenergy.app/afroxmas-party) with no tracking tags.
+export const singleEventWhatsAppLink = (ev, origin = WA_SITE_ORIGIN, slug = '') => eventNameUrl(ev, origin, { slug })
 const waTitle = (t) => { const s = oneLine(t).replace(/\*/g, ''); return s ? `*${s}*` : '' }
 
 function venueOf(ev) {
@@ -56,9 +59,16 @@ export function eventBlock(ev, { origin = WA_SITE_ORIGIN, now = new Date(), deta
   ].filter(Boolean).join('\n')
 }
 
-/** -> { text, url, trimmed, tooLong } for the picked events (full rows), in picked order. Rows without an id are skipped. */
-export function buildWhatsAppShare(events, { origin = WA_SITE_ORIGIN, now = new Date(), maxUrl = WA_URL_MAX, src = '' } = {}) {
+/** -> { text, url, trimmed, tooLong } for the picked events (full rows), in picked order. Rows without an id are skipped.
+ *  One event: link only (https://highenergy.app/<event-name>, no title/date/venue lines, no tracking tags).
+ *  Multiple events: existing multi-event blocks unchanged. */
+export function buildWhatsAppShare(events, { origin = WA_SITE_ORIGIN, now = new Date(), maxUrl = WA_URL_MAX, src = '', slug = '' } = {}) {
   const evs = (events || []).filter(e => e && e.id)
+  if (evs.length === 1) {
+    const text = singleEventWhatsAppLink(evs[0], origin, slug)
+    const url = whatsappUrl(text)
+    return { text, url, trimmed: false, tooLong: url.length > maxUrl }
+  }
   let text = ''; let level = 0
   for (level = 0; level < STEPS.length; level++) {
     text = evs.map(e => eventBlock(e, { origin, now, detail: STEPS[level], src })).join('\n\n')
@@ -116,8 +126,8 @@ export function openWhatsAppText(text, { win = null, nav = typeof navigator !== 
 /** Build and open. events = full event rows. Phones (and no reserved tab): straight to the app. Desktop: the web page,
  *  falling back to copying the message when the browser blocks the new tab.
  *  -> 'opened' | 'copied' | 'blocked' | 'empty' */
-export async function shareOnWhatsApp(events, { win = null, now = new Date(), src = '', nav = typeof navigator !== 'undefined' ? navigator : null, go = null, openImpl } = {}) {
-  const r = buildWhatsAppShare(events, { now, src })
+export async function shareOnWhatsApp(events, { win = null, now = new Date(), src = '', slug = '', nav = typeof navigator !== 'undefined' ? navigator : null, go = null, openImpl } = {}) {
+  const r = buildWhatsAppShare(events, { now, src, slug })
   if (!r.text) { try { win?.close() } catch { /* ignore */ } return 'empty' }
   if (openWhatsAppText(r.text, { win, nav, go, openImpl }) === 'opened') return 'opened'
   const ok = await nav?.clipboard?.writeText(r.text).then(() => true, () => false)

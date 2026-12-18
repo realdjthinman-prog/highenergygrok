@@ -2,7 +2,9 @@ import { useCallback, useMemo } from 'react'
 import { buildEventShare } from './eventShare'
 import { shareLink } from './share'
 import { copyText } from './clipboard'
-import { shareOnWhatsApp } from './whatsappShare'
+import { shareOnWhatsApp, phoneKind, reserveWhatsAppTab } from './whatsappShare'
+import { resolveShareSlugForEvent } from './eventSlug'
+import { supabase } from './supabase'
 import { trackAction } from './trackAction'
 import { makeAttribution } from './shareAttribution'
 import { canOpenSms, facebookShareUrl, openTab, shareLine, smsHref, xIntentUrl } from './shareIntents'
@@ -39,7 +41,9 @@ export function useShareActions({ say = () => {}, markCueSeen = () => {} } = {})
     },
     async whatsapp(ev) {
       markCueSeen()
-      const r = await shareOnWhatsApp([ev], { src: att(ev, 'whatsapp') })
+      const win = phoneKind() ? null : reserveWhatsAppTab()
+      const slug = await resolveShareSlugForEvent(ev, supabase)
+      const r = await shareOnWhatsApp([ev], { win, slug })
       if (r === 'opened' || r === 'copied') count(ev, 'whatsapp')
       if (r === 'copied') say('WhatsApp didn’t open. The message is copied; paste it in WhatsApp')
       else if (r === 'blocked' || r === 'empty') say('Couldn’t open WhatsApp. Allow pop-ups and try again')

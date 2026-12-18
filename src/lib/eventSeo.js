@@ -3,7 +3,7 @@
 //
 // Only what the event row itself says goes into the structured data: no invented venue, city, price, organizer or midnight
 // start. A date with no printed start time stays a plain date ("2026-12-12").
-import { addDays, dateParts, firstDay, formatDateRange, formatTimeRange, hm, lastDay, todayKey } from './eventTime.js'
+import { addDays, dateParts, firstDay, formatDateRange, formatShortDateRange, formatTimeRange, hm, lastDay, ticketPillLabel, todayKey } from './eventTime.js'
 import { entertainersOf } from './entertainers.js'
 import { primaryGenre, genresOf } from './genres.js'
 import { priceOf } from './tiers.js'
@@ -242,6 +242,18 @@ export function seoDescription(ev, now = new Date()) {
   const who = names.length ? `With ${names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ')}` : ''
   const status = ev?.status === 'cancelled' ? 'Cancelled' : ev?.status === 'postponed' ? 'Postponed' : isPastEvent(ev, now) ? 'Past event' : ''
   return [status, when, where, genres.length ? genres.join(' & ') : '', who].filter(Boolean).join(' · ')
+}
+
+// Short link-preview description for og:description / twitter:description (search-engine <meta name="description"> keeps seoDescription):
+//   "Dec 18 · CLUB CARIBBEAN"   or   "Dec 19 · $10 · The Village"
+// Date only (no weekday/time), cheapest stored ticket price when printed (never invents Free), and venue name (or venue address if no name).
+export function sharePreviewDescription(ev, now = new Date()) {
+  const when = formatShortDateRange(ev, now)
+  const price = ticketPillLabel(ev)
+  const venueName = String(ev?.venue || venueOf(ev)?.name || '').trim()
+  const venueAddr = String(ev?.venue_address || venueOf(ev)?.address || '').trim()
+  const where = venueName || venueAddr
+  return [when, price, where].filter(Boolean).join(' · ')
 }
 
 export function eventJsonLd(ev, { pageUrl, image, images = [], title, now = new Date(), venueUrl = '', performerUrl = null }) {
