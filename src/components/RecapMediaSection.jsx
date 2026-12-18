@@ -5,6 +5,7 @@ import { addRecapMedia, deleteRecapMedia } from '../lib/recapApi'
 import { uploadRecapFile } from '../lib/recapUpload'
 import { showToast } from '../lib/toast'
 import RecapLightbox from './RecapLightbox'
+import RecapMediaReportSheet from './RecapMediaReportSheet'
 
 export default function RecapMediaSection({
   eventId,
@@ -26,10 +27,15 @@ export default function RecapMediaSection({
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
   const [lightboxIdx, setLightboxIdx] = useState(null)
+  const [reportItem, setReportItem] = useState(null)
   const inputRef = useRef(null)
 
   const uid = user?.id || null
   const canDeleteItem = (item) => !!uid && (item.uploaded_by === uid || isEventOwner || isAdmin)
+  function handleRequestReport(item) {
+    if (!uid) { onRequireSignIn?.(); return }
+    setReportItem(item)
+  }
 
   function clearDraft() {
     if (previewUrl) URL.revokeObjectURL(previewUrl)
@@ -230,6 +236,16 @@ export default function RecapMediaSection({
               >
                 <button
                   type="button"
+                  onClick={(e) => { e.stopPropagation(); handleRequestReport(item) }}
+                  aria-label="Report this recap item"
+                  title="Report"
+                  data-testid="recap-tile-report"
+                  className="absolute left-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-xs text-white/80 backdrop-blur-sm transition hover:bg-black/80 hover:text-brand"
+                >
+                  ⚑
+                </button>
+                <button
+                  type="button"
                   onClick={() => setLightboxIdx(idx)}
                   className="block aspect-[4/5] w-full overflow-hidden bg-black/50 text-left focus:outline-none focus:ring-2 focus:ring-brand"
                 >
@@ -282,7 +298,15 @@ export default function RecapMediaSection({
           initialIndex={lightboxIdx}
           canDeleteItem={canDeleteItem}
           onDelete={handleDelete}
+          onReport={handleRequestReport}
           onClose={() => setLightboxIdx(null)}
+        />
+      )}
+
+      {reportItem && (
+        <RecapMediaReportSheet
+          item={reportItem}
+          onClose={() => setReportItem(null)}
         />
       )}
     </section>

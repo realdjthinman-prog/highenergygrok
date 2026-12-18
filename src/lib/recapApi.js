@@ -117,3 +117,69 @@ export async function listEventRecapStats(eventIds) {
   }
   return map
 }
+
+export async function getEventReviewHighlight(eventId) {
+  if (!eventId) return { highlight: null, highlightReady: true }
+  const { data, error } = await supabase.rpc('get_event_review_highlight', { p_event_id: eventId })
+  if (error) {
+    if (isRecapSchemaMissing(error)) return { highlight: null, highlightReady: false }
+    throw error
+  }
+  return { highlight: data || null, highlightReady: true }
+}
+
+export async function setEventReviewHighlight({
+  eventId,
+  mode,
+  reviewId = null,
+  rating = null,
+  body = null,
+  vibeTags = [],
+  authorLabel = 'High Energy',
+}) {
+  const { data, error } = await supabase.rpc('set_event_review_highlight', {
+    p_event_id: eventId,
+    p_mode: mode,
+    p_review_id: reviewId,
+    p_rating: rating,
+    p_body: body,
+    p_vibe_tags: vibeTags,
+    p_author_label: authorLabel || 'High Energy',
+  })
+  if (error) throw error
+  return data
+}
+
+export async function clearEventReviewHighlight(eventId) {
+  const { data, error } = await supabase.rpc('clear_event_review_highlight', { p_event_id: eventId })
+  if (error) throw error
+  return data === true
+}
+
+export async function reportRecapMedia({ mediaId, reason, details = null }) {
+  const { data, error } = await supabase.rpc('report_recap_media', {
+    p_media_id: mediaId,
+    p_reason: reason,
+    p_details: details || null,
+  })
+  if (error) throw error
+  return data
+}
+
+export async function listRecapMediaReports(status = 'open') {
+  const { data, error } = await supabase.rpc('list_recap_media_reports', { p_status: status })
+  if (error) {
+    if (isRecapSchemaMissing(error)) return { reports: [], reportsReady: false }
+    throw error
+  }
+  return { reports: Array.isArray(data) ? data : [], reportsReady: true }
+}
+
+export async function resolveRecapMediaReport({ reportId, action }) {
+  const { data, error } = await supabase.rpc('resolve_recap_media_report', {
+    p_report_id: reportId,
+    p_action: action,
+  })
+  if (error) throw error
+  return data === true
+}

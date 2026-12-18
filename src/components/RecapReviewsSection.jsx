@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { REVIEW_MAX_CHARS, VIBE_TAGS, normalizeVibeTags, validateReviewInput } from '../lib/recap'
-import { deleteEventReview, upsertEventReview } from '../lib/recapApi'
+import { deleteEventReview, setEventReviewHighlight, upsertEventReview } from '../lib/recapApi'
+import RecapHighlightCard from './RecapHighlightCard'
 import { showToast } from '../lib/toast'
 
 function StarRow({ value, size = 'sm' }) {
@@ -33,6 +34,9 @@ export default function RecapReviewsSection({
   isAdmin,
   isEventOwner = false,
   schemaReady,
+  highlight = null,
+  highlightReady = true,
+  onHighlightChanged,
   onChanged,
   onRequireSignIn,
 }) {
@@ -40,6 +44,8 @@ export default function RecapReviewsSection({
   const { avg_rating: avgRating, review_count: reviewCount, vibe_counts: vibeCounts, can_review: canReview, my_review: myReview, reviews } = reviewData
 
   const [editing, setEditing] = useState(false)
+  const [editingHighlight, setEditingHighlight] = useState(false)
+  const [pinningId, setPinningId] = useState(null)
   const [rating, setRating] = useState(myReview?.rating || 0)
   const [body, setBody] = useState(myReview?.body || '')
   const [vibeTags, setVibeTags] = useState(normalizeVibeTags(myReview?.vibe_tags || []))
@@ -104,6 +110,28 @@ export default function RecapReviewsSection({
     }
   }
 
+  async function handlePinReview(rev) {
+    if (pinningId) return
+    setPinningId(rev.id)
+    try {
+      const next = await setEventReviewHighlight({
+        eventId,
+        mode: 'user_review',
+        reviewId: rev.id,
+      })
+      showToast({ text: 'Pinned as High Energy Highlight' })
+      onHighlightChanged?.(next)
+    } catch (err) {
+      showToast({ text: String(err?.message || 'Could not highlight review').replace(/^[a-z_]+:\s*/i, '') })
+    } finally {
+      setPinningId(null)
+    }
+  }
+
+  const visibleReviews = highlight?.mode === 'user_review' && highlight?.review_id
+    ? reviews.filter(r => r.id !== highlight.review_id)
+    : reviews
+
   const showComposer = schemaReady && isPast && canReview && (!myReview || editing)
 
   return (
@@ -117,7 +145,30 @@ export default function RecapReviewsSection({
             Every review is from a verified ticket or reservation holder.
           </p>
         </div>
+        {isAdmin && highlightReady && !highlight && !editingHighlight && (
+          <button
+            type="button"
+            onClick={() => setEditingHighlight(true)}
+            data-testid="recap-add-highlight-btn"
+            className="inline-flex min-h-[38px] items-center gap-1 rounded-control border border-brand/40 bg-brand/10 px-3.5 text-xs font-semibold text-brand hover:bg-brand/20"
+          >
+            ★ Add High Energy review
+          </button>
+        )}
       </div>
+
+      {/* High Energy Highlighted / Approved Review spotlight (1 per event) */}
+      {(highlight || editingHighlight) && (
+        <RecapHighlightCard
+          eventId={eventId}
+          highlight={highlight}
+          isAdmin={isAdmin}
+          editing={editingHighlight}
+          onStartEdit={() => setEditingHighlight(true)}
+          onCancelEdit={() => setEditingHighlight(false)}
+          onChanged={(next) => onHighlightChanged?.(next)}
+        />
+      )}
 
       {/* Aggregate score summary card */}
       {reviewCount > 0 && avgRating != null && (
@@ -306,7 +357,7 @@ export default function RecapReviewsSection({
       )}
 
       {/* Review list */}
-      {reviews.length === 0 ? (
+      {reviews.length === 0 && !highlight ? (
         <div className="rounded-2xl border border-dashed border-border bg-white/[0.02] px-5 py-7 text-center">
           <p className="text-sm font-medium text-foreground/85">No reviews yet</p>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -315,9 +366,9 @@ export default function RecapReviewsSection({
               : 'Verified attendee reviews open after the event wraps.'}
           </p>
         </div>
-      ) : (
+      ) : visibleReviews.length > 0 ? (
         <ul className="space-y-3" data-testid="recap-reviews-list">
-          {reviews.map(rev => {
+          {visibleReviews.map(rev => {
             const canDelete = !!uid && (rev.user_id === uid || isEventOwner || isAdmin)
             return (
               <li
@@ -355,16 +406,29 @@ export default function RecapReviewsSection({
                     </div>
                   </div>
 
-                  {canDelete && (
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(rev.id)}
-                      disabled={deletingId === rev.id}
-                      className="shrink-0 rounded-control px-2.5 py-1 text-xs text-muted-foreground hover:bg-red-500/15 hover:text-red-200 disabled:opacity-50"
-                    >
-                      {deletingId === rev.id ? '…' : 'Delete'}
-                    </button>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1">
+                    {isAdmin && highlightReady && (
+                      <button
+                        type="button"
+                        onClick={() => handlePinReview(rev)}
+                        disabled={pinningId === rev.id}
+                        data-testid="recap-pin-review"
+                        className="rounded-control border border-brand/30 bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand hover:bg-brand/20 disabled:opacity-50"
+                      >
+                        {pinningId === rev.id ? '…' : '★ Highlight'}
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(rev.id)}
+                        disabled={deletingId === rev.id}
+                        className="rounded-control px-2.5 py-1 text-xs text-muted-foreground hover:bg-red-500/15 hover:text-red-200 disabled:opacity-50"
+                      >
+                        {deletingId === rev.id ? '…' : 'Delete'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {Array.isArray(rev.vibe_tags) && rev.vibe_tags.length > 0 && (
@@ -387,7 +451,7 @@ export default function RecapReviewsSection({
             )
           })}
         </ul>
-      )}
+      ) : null}
     </section>
   )
 }

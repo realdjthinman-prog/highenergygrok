@@ -7,7 +7,7 @@ import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
 import { formatDay } from '../lib/eventTime'
 import { isPastEvent } from '../lib/recap'
-import { listEventRecapMedia, listEventReviews } from '../lib/recapApi'
+import { getEventReviewHighlight, listEventRecapMedia, listEventReviews } from '../lib/recapApi'
 import { CalendarIcon, ClapperboardIcon, MapPinIcon } from '../components/Icons'
 import RecapMediaSection from '../components/RecapMediaSection'
 import RecapReviewsSection from '../components/RecapReviewsSection'
@@ -35,18 +35,23 @@ export default function EventRecap() {
   const [media, setMedia] = useState([])
   const [reviewData, setReviewData] = useState(EMPTY_REVIEWS)
   const [schemaReady, setSchemaReady] = useState(true)
+  const [highlight, setHighlight] = useState(null)
+  const [highlightReady, setHighlightReady] = useState(true)
   const [signInOpen, setSignInOpen] = useState(false)
 
   const loadRecapData = useCallback(async () => {
     if (!id) return
     try {
-      const [medRes, revRes] = await Promise.all([
+      const [medRes, revRes, hlRes] = await Promise.all([
         listEventRecapMedia(id),
         listEventReviews(id),
+        getEventReviewHighlight(id),
       ])
       setMedia(medRes.items)
       setReviewData(revRes)
       setSchemaReady(medRes.schemaReady && revRes.schemaReady)
+      setHighlight(hlRes.highlight)
+      setHighlightReady(hlRes.highlightReady)
     } catch {
       // Keep current state on transient network errors
     }
@@ -208,6 +213,9 @@ export default function EventRecap() {
         isAdmin={isAdmin}
         isEventOwner={isEventOwner}
         schemaReady={schemaReady}
+        highlight={highlight}
+        highlightReady={highlightReady}
+        onHighlightChanged={(next) => setHighlight(next)}
         onChanged={loadRecapData}
         onRequireSignIn={() => setSignInOpen(true)}
       />

@@ -11,6 +11,9 @@ import {
   formatDuration,
   formatRecapBadge,
   isRecapSchemaMissing,
+  RECAP_REPORT_REASONS,
+  validateManualHighlightInput,
+  validateRecapReportInput,
 } from './recap.js'
 import { eventMediaKey, isOwnRecapKey } from './mediaKeys.js'
 
@@ -85,5 +88,24 @@ assert.match(pageSrc, /import\s*\{[^}]*listEventRecapStats[^}]*\}\s*from\s*'\.\.
 const recapPageSrc = readFileSync(new URL('../pages/EventRecap.jsx', import.meta.url), 'utf8')
 assert.doesNotMatch(recapPageSrc, /\.select\([^)]*owner_id/, 'EventRecap must never select private events.owner_id column')
 assert.match(recapPageSrc, /useOwnedIds/, 'EventRecap must check event ownership via useOwnedIds()')
+
+// Highlight validation
+assert.equal(validateManualHighlightInput({ body: '' }).ok, false)
+assert.equal(validateManualHighlightInput({ body: 'Great night', rating: 6 }).ok, false)
+const validHl = validateManualHighlightInput({ body: '  Best crowd of the season.  ', rating: 5, vibeTags: ['energy', 'Music'], authorLabel: '' })
+assert.equal(validHl.ok, true)
+assert.deepEqual(validHl.value, { rating: 5, body: 'Best crowd of the season.', vibeTags: ['Music', 'Energy'], authorLabel: 'High Energy' })
+const unratedHl = validateManualHighlightInput({ body: 'Editorial pick', rating: 0 })
+assert.equal(unratedHl.ok, true)
+assert.equal(unratedHl.value.rating, null)
+
+// Recap media report validation
+assert.equal(RECAP_REPORT_REASONS.length, 5)
+assert.equal(validateRecapReportInput({ reason: '' }).ok, false)
+assert.equal(validateRecapReportInput({ reason: 'unknown_reason' }).ok, false)
+assert.equal(validateRecapReportInput({ reason: 'different_event', details: 'x'.repeat(301) }).ok, false)
+const validRep = validateRecapReportInput({ reason: 'different_event', details: '  This is from last month  ' })
+assert.equal(validRep.ok, true)
+assert.deepEqual(validRep.value, { reason: 'different_event', details: 'This is from last month' })
 
 console.log('recap tests passed')
