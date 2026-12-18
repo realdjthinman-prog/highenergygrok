@@ -4,6 +4,7 @@ import { useAuth } from '../../lib/auth'
 import { getMyPackages, transferSeat, revokeSeat, partyLabel, ticketErrorText } from '../../lib/ticketApi'
 import { sharePayload } from '../../lib/ticketEngine'
 import { shareLink } from '../../lib/share'
+import { linkOnlyUrl } from '../../lib/passes'
 import { showToast } from '../../lib/toast'
 import { Chip, GoldButton, GhostButton, RoundBtn, Empty, evWhen, timeIn } from '../../components/tix/TixUi'
 import LiveQr from '../../components/tix/LiveQr'
@@ -27,7 +28,7 @@ function SeatRow({ pkg, seat, onChange, card = null }) {
     try {
       const out = await transferSeat(seat.seat_id)
       const p = sharePayload(out, { seat_label: seat.seat_no + ' of ' + pkg.seats.length, event: pkg.event })
-      const how = await shareLink(p)
+      const how = await shareLink({ url: linkOnlyUrl(p.url) })   // link only: just the invite's claim link
       if (how === 'copied') showToast({ text: 'Invite link copied', ms: 3000 })
       await onChange()
     } catch (e) { showToast({ text: ticketErrorText(e) }) }

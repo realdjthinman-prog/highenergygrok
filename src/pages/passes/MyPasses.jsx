@@ -10,7 +10,7 @@ import FlyerImage from '../../components/FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
 import { shareLink } from '../../lib/share'
 import { showToast } from '../../lib/toast'
-import { headline, countUnits, UNIT_LABEL, passShare } from '../../lib/passes'
+import { headline, countUnits, UNIT_LABEL, passShare, linkOnlyUrl } from '../../lib/passes'
 
 // /me/passes: the batches someone handed you to give out. Each pass goes to ONE guest: Send makes a link for that guest (they sign in and claim it, and it can't be
 // forwarded again), Take back cancels an unclaimed send, Keep one for me puts it in My Tickets. The price was locked by whoever made the batch.
@@ -25,12 +25,12 @@ function Unit({ u, batch, onChange }) {
     try {
       const r = await passSend(u.seat_id)
       onChange()
-      const how = await shareLink({ ...r.share, text: r.share?.text || 'Your pass' })
+      const how = await shareLink({ url: linkOnlyUrl(r.share?.url || r.url) })   // link only: just the guest's pass link
       if (how === 'copied') showToast({ text: 'Link copied. Paste it to your guest.', ms: 3000 })
     } catch (e) { showToast({ text: ticketErrorText(e) }) }
     setBusy('')
   }
-  const again = async () => { const how = await shareLink(passShare(batch, u.url, '')); if (how === 'copied') showToast({ text: 'Link copied', ms: 2000 }) }
+  const again = async () => { const how = await shareLink(passShare(batch, u.url)); if (how === 'copied') showToast({ text: 'Link copied', ms: 2000 }) }
   const back = async () => { setBusy('back'); try { await passTakeback(u.seat_id); onChange() } catch (e) { showToast({ text: ticketErrorText(e) }) } setBusy('') }
   const keep = async () => {
     if (!requireContact(user)) return

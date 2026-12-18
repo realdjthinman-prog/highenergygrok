@@ -5,6 +5,9 @@ import { saveFlyer, supportsFileShare, flyerSaveSrc, flyerFilename } from './sha
 import { shareLink } from './share.js'
 import { firstName, possessive } from './partyPackage.js'
 import { formatShortDate } from './eventTime.js'
+import { cachedShareSlugForEvent, eventNameUrl, loadEventSlugIndex } from './eventSlug.js'
+import { supabase } from './supabase.js'
+import { SITE_ORIGIN } from './eventSeo.js'
 
 export const flyerLive = (pkg) => pkg?.stage === 'live' && !!pkg?.flyer?.url
 // the pieces saveFlyer / flyerSaveSrc read from an event row, named after the birthday
@@ -17,13 +20,22 @@ export function birthdayShareText(pkg) {
   const when = formatShortDate(ev.event_date)
   return (first ? 'Come celebrate ' + possessive(first) + ' birthday' : 'Come celebrate a birthday') + (ev.title ? ' at ' + ev.title : '') + (when ? ', ' + when.replace(',', '') : '')
 }
-export const birthdayShareUrl = (pkg, origin = '') => origin + '/e/' + (pkg?.event?.id || '') + '?src=share'
+// Link only: the short event-name link on the public site, no tracking tags (user, 2026-12-18: "link only, short link").
+// Worked out from the event list already loaded; before it loads, from the event's own title.
+export const birthdayShareUrl = (pkg) => {
+  const ev = pkg?.event
+  if (!ev?.id) return SITE_ORIGIN
+  return eventNameUrl(ev, SITE_ORIGIN, { slug: cachedShareSlugForEvent(ev) || '' })
+}
+// Load the event list ahead of the tap, so Share can build the link without waiting.
+export const prepareBirthdayShare = () => { try { return loadEventSlugIndex(supabase) } catch { return Promise.resolve([]) } }
 
 // -> 'shared' | 'copied' | 'cancelled' | 'failed' (the same words shareLink uses)
 export async function shareBirthdayFlyer(pkg, { origin = '', fetchImpl = typeof fetch === 'function' ? fetch : null, FileImpl = typeof File !== 'undefined' ? File : null, share = null, canShareFiles = supportsFileShare, link = shareLink } = {}) {
   if (!flyerLive(pkg)) return 'failed'
   const ev = birthdayFlyerEv(pkg)
-  const text = birthdayShareText(pkg); const url = birthdayShareUrl(pkg, origin); const title = 'Birthday · ' + (pkg.honoree_name || 'flyer')
+  await prepareBirthdayShare()
+  const url = birthdayShareUrl(pkg)   // the message is only this link
   const nav = share || (typeof navigator !== 'undefined' && navigator.share ? navigator.share.bind(navigator) : null)
   if (nav && fetchImpl && FileImpl) {
     try {
@@ -33,10 +45,10 @@ export async function shareBirthdayFlyer(pkg, { origin = '', fetchImpl = typeof 
         const type = blob.type || 'image/jpeg'
         const file = new FileImpl([blob], flyerFilename(ev, type), { type })
         if (blob.size && canShareFiles(file)) {
-          try { await nav({ files: [file], title, text, url }); return 'shared' } catch (e) { if (e?.name === 'AbortError') return 'cancelled' }
+          try { await nav({ files: [file], url }); return 'shared' } catch (e) { if (e?.name === 'AbortError') return 'cancelled' }
         }
       }
     } catch { /* fall back to the link */ }
   }
-  return link({ title, text, url })
+  return link({ url })
 }

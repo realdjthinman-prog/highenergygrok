@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { WhatsAppIcon } from '../Icons'
 import { whatsappEventsByIds } from '../../lib/socialShareApi'
 import { shareOnWhatsApp, reserveWhatsAppTab } from '../../lib/whatsappShare'
-import { resolveShareSlugForEvent } from '../../lib/eventSlug'
+import { resolveShareSlugForEvent, resolveShareSlugsForEvents } from '../../lib/eventSlug'
 import { supabase } from '../../lib/supabase'
 import { showToast } from '../../lib/toast'
 
@@ -18,7 +18,8 @@ export async function shareItemsOnWhatsApp(items) {
     const events = ids.map(id => rows[id]).filter(Boolean)
     if (!events.length) throw new Error('no events')
     const slug = events.length === 1 ? await resolveShareSlugForEvent(events[0], supabase) : ''
-    const r = await shareOnWhatsApp(events, { win, slug })
+    const slugs = events.length > 1 ? await resolveShareSlugsForEvents(events, supabase) : null
+    const r = await shareOnWhatsApp(events, { win, slug, slugs })
     if (r === 'copied') showToast({ text: 'WhatsApp didn’t open. The message is copied; paste it in WhatsApp.', ms: 5000 })
     else if (r === 'blocked' || r === 'empty') showToast({ text: 'WhatsApp didn’t open. Allow pop-ups and try again.', ms: 5000 })
   } catch {
@@ -38,7 +39,7 @@ export default function WhatsAppRow({ items }) {
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-raised text-[#25D366]"><WhatsAppIcon width="22" height="22" /></span>
         <span className="min-w-0 flex-1">
           <span className="block font-medium">WhatsApp</span>
-          <span className="block text-xs text-gray-400">{n === 1 ? 'Opens WhatsApp with this event’s link. The flyer shows as the preview.' : `Opens WhatsApp with all ${n} events’ names, dates, venues and links. The first flyer shows as the preview.`}</span>
+          <span className="block text-xs text-gray-400">{n === 1 ? 'Opens WhatsApp with this event’s link. The flyer shows as the preview.' : `Opens WhatsApp with all ${n} events’ links. The first flyer shows as the preview.`}</span>
         </span>
         <span className="shrink-0 text-sm font-medium text-primary">{busy ? 'Opening…' : 'Open'}</span>
       </button>

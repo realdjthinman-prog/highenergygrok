@@ -18,7 +18,7 @@ const card = 'rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10'
 
 function Ready({ made, ev, nav }) {
   const { pass, links } = made
-  const share = async (l) => { const how = await shareLink(passShare({ pass, event: ev }, l.url, '')); if (how === 'copied') showToast({ text: 'Link copied', ms: 2500 }) }
+  const share = async (l) => { const how = await shareLink(passShare({ pass, event: ev }, l.url)); if (how === 'copied') showToast({ text: 'Link copied', ms: 2500 }) }
   const copy = async (l) => { try { await navigator.clipboard.writeText(l.url); showToast({ text: 'Link copied', ms: 2500 }) } catch { showToast({ text: l.url }) } }
   return (
     <div className="page-compact mx-auto pb-8" data-testid="pass-ready">

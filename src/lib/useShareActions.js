@@ -1,9 +1,9 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { buildEventShare } from './eventShare'
 import { shareLink } from './share'
 import { copyText } from './clipboard'
 import { shareOnWhatsApp, phoneKind, reserveWhatsAppTab } from './whatsappShare'
-import { resolveShareSlugForEvent } from './eventSlug'
+import { cachedShareSlugForEvent, eventNameUrl, loadEventSlugIndex, resolveShareSlugForEvent } from './eventSlug'
 import { supabase } from './supabase'
 import { trackAction } from './trackAction'
 import { makeAttribution } from './shareAttribution'
@@ -22,14 +22,21 @@ export function useShareActions({ say = () => {}, markCueSeen = () => {} } = {})
   const count = useCallback((ev, channel) => trackAction('share', { eventId: ev.id, channel, ref }), [ref])
   // always the public site: the other app fetches the link preview from it
   const urlOf = useCallback((ev, channel) => buildEventShare(ev, new Date(), SITE_ORIGIN, att(ev, channel)), [att])
+  // Text and the phone's share sheet send only the short event-name link (user, 2026-12-18: "link only, short link"), no tracking tags.
+  // Built without waiting, so the tap still counts as a user gesture; the event list is loaded ahead of the tap.
+  useEffect(() => { loadEventSlugIndex(supabase) }, [])
+  const linkOnly = useCallback((ev) => {
+    const cached = cachedShareSlugForEvent(ev)
+    if (cached == null) loadEventSlugIndex(supabase)
+    return eventNameUrl(ev, SITE_ORIGIN, { slug: cached || '' })
+  }, [])
 
   return useMemo(() => ({
     ref,
     // the phone's own share sheet (or a copy where there is none)
     async send(ev) {
       markCueSeen()
-      const s = urlOf(ev, 'native')
-      const r = await shareLink({ ...s, copyText: urlOf(ev, 'copy').copyText })
+      const r = await shareLink({ url: linkOnly(ev), copyText: urlOf(ev, 'copy').copyText })
       if (r === 'shared') count(ev, 'native'); else if (r === 'copied') count(ev, 'copy')
       if (r === 'copied') say('Link copied. Paste it anywhere'); else if (r === 'failed') say('Couldn’t share this event')
       return r
@@ -60,11 +67,10 @@ export function useShareActions({ say = () => {}, markCueSeen = () => {} } = {})
     },
     async sms(ev) {
       markCueSeen()
-      const s = urlOf(ev, 'sms')
-      const body = s.copyText
+      const body = linkOnly(ev)
       if (canOpenSms()) { count(ev, 'sms'); noteOutbound(); window.location.href = smsHref(body); return }
       const ok = await copyText(body)
       if (ok) { count(ev, 'sms'); say('Message copied. Paste it into a text') } else say('Couldn’t copy the message')
     },
-  }), [ref, att, count, urlOf, say, markCueSeen])
+  }), [ref, att, count, urlOf, linkOnly, say, markCueSeen])
 }

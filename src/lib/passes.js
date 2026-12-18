@@ -55,7 +55,12 @@ export function defaultEnd(ev) {
   return ev?.ends_at || null
 }
 export const passPath = (key) => '/p/' + encodeURIComponent(key)
-export const passShare = (p, url, who) => ({ title: p.event?.title ? 'Pass · ' + p.event.title : 'A pass', text: [who ? who + ': ' : '', headline(p.pass || p), p.event?.title ? ' · ' + p.event.title : ''].join(''), url })
+// Sharing a pass (a new pass, or "Share again" on a sent one) sends only the pass link, with no tracking tags
+// (user, 2026-12-18: "link only, short link"). The pass link itself stays: guests use it to claim the pass.
+export const linkOnlyUrl = (url) => {
+  try { const u = new URL(String(url || '')); for (const k of [...u.searchParams.keys()]) if (/^utm_/i.test(k) || k === 'ref' || k === 'src') u.searchParams.delete(k); return u.toString().replace(/\?$/, '') } catch { return String(url || '') }
+}
+export const passShare = (p, url) => ({ url: linkOnlyUrl(url) })
 // A pass seat's "3 of 10" is its place in the promoter's batch, which a guest must not see: no seat number for a pass ticket.
 export const seatNumberLabel = (seat) => (seat?.pass || seat?.pass_id ? '' : seat?.seat_label || '')
 // A named link that can't be claimed any more (full, closed, expired, paused) sends a guest to the event's own page, where they can still RSVP or buy
