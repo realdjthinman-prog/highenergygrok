@@ -20,7 +20,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { r2Config, makeR2 } from '../_lib/r2.js'
 import { createGraph, metaEnv, metaStatus, redact } from '../_lib/meta.js'
-import { ensureSlide, SIZES } from '../_lib/socialImage.js'
+import { ensureSlide, SIZES, loadFlyerMedia, reelPlan, ensureReelVideo } from '../_lib/socialImage.js'
 import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from '../../src/lib/socialCaption.js'
 import { importEnv, openToken } from '../_lib/socialImport.js'
 import { resolveTargets, tokenFor, summarize } from '../_lib/socialTargets.js'
@@ -114,6 +114,24 @@ async function slidesFor(cards, ctx, size = 'feed') {
   return out
 }
 
+// Instagram Reel for a single event whose flyer is an animated video. Returns null when the post is a picture / carousel as
+// before. Throws (recorded on the post) when the event HAS an animated video that cannot be posted as a Reel: the picture is
+// never posted in its place. Facebook is unchanged (photos).
+async function reelFor(platform, events, imageUrls, ctx) {
+  if (platform !== 'instagram') return null
+  const cards = await loadFlyerMedia(events, { fetch: ctx.fetch, supabaseUrl: SUPABASE_URL, serviceKey: ctx.env.SUPABASE_SERVICE_ROLE_KEY })
+  const plan = reelPlan(cards)
+  if (plan.problem) throw new ApiError(422, 'video_not_postable', `${plan.problem}; nothing was posted (the picture was not posted instead)`)
+  if (!plan.reel) return null
+  let video
+  try { video = await ensureReelVideo(cards[0], plan.url, { r2: ctx.r2, fetch: ctx.fetch, env: ctx.env }) }
+  catch (e) {
+    if (ctx.meta.dryRun && !ctx.r2) return { videoUrl: plan.url, coverUrl: imageUrls[0] }
+    throw new ApiError(422, e?.code || 'video_unavailable', `${String(e?.message || e).replace(/^[a-z_]+:\s*/, '')}; the Reel was not posted and the picture was not posted instead`)
+  }
+  return { videoUrl: video.url, coverUrl: imageUrls[0] }
+}
+
 // Publish one claimed social_posts row and ALWAYS record the outcome with social_post_finish. If finish itself fails the
 // row stays "posting" and social_posts_mark_stuck later fails it: a claimed row is never re-posted automatically.
 // Where it goes (api/_lib/socialTargets.js resolveTargets): the posting targets an admin picked at /admin/social (Pages / IG
@@ -145,9 +163,12 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
       log: (l) => { calls.push(l); if (ctx.meta.dryRun) ctx.log({ dry_run_call: l, post_id: post.id }) } })
     const left = deadline - ctx.now()
     if (left < 8000) { await finish(false, { error: 'deferred: out of time in this run', requeue: fromTick }); return { id: post.id, platform: post.platform, status: fromTick ? 'scheduled' : 'failed', error: 'deferred' } }
+    const reel = await reelFor(post.platform, events, imageUrls, ctx)
     const r = post.platform === 'facebook'
       ? await graph.postFacebook({ pageId: target.account_id, imageUrls, caption })
-      : await graph.postInstagram({ igId: target.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+      : reel
+        ? await graph.postInstagramReel({ igId: target.account_id, videoUrl: reel.videoUrl, coverUrl: reel.coverUrl, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+        : await graph.postInstagram({ igId: target.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
     if (ctx.meta.dryRun) {
       const fin = await finish(false, { error: 'dry_run: META_DRY_RUN=1, nothing was posted' })
       return { id: post.id, platform: post.platform, status: 'failed', error: 'dry_run', dry_run: true, calls, set_status: fin?.set_status }
@@ -186,10 +207,20 @@ async function publishToTargets({ post, events, caption, plan, fromTick, deadlin
   const svc = needSvc(ctx)
   const dry = ctx.meta.dryRun
   const imageUrls = await slidesFor(events, ctx, 'feed')
+  let reel = null
+  let reelError = null
+  if (post.platform === 'instagram') {
+    try { reel = await reelFor(post.platform, events, imageUrls, ctx) } catch (e) { reelError = e }
+  }
   const results = []
   for (const t of plan.targets) {
     const base = { label: t.label, connection_id: t.connection_id, account_id: t.account_id }
     if (t.problem) { results.push({ ...base, status: 'failed', code: t.problem.code, error: t.problem.message }); continue }
+    if (reelError) {
+      const code = reelError?.code || 'error'
+      results.push({ ...base, status: 'failed', code, error: redact(String(reelError?.message || reelError), ctx.meta.token).replace(/^[a-z_]+:\s*/, '').slice(0, 300) })
+      continue
+    }
     const left = deadline - ctx.now()
     if (left < 8000) { results.push({ ...base, status: 'failed', code: 'deferred', error: 'out of time in this run; post again to finish this account' }); continue }
     let delivery = null
@@ -214,7 +245,9 @@ async function publishToTargets({ post, events, caption, plan, fromTick, deadlin
         log: (l) => { calls.push({ target: t.label, ...l }); if (dry) ctx.log({ dry_run_call: l, post_id: post.id, target: t.label }) } })
       const r = post.platform === 'facebook'
         ? await graph.postFacebook({ pageId: t.account_id, imageUrls, caption })
-        : await graph.postInstagram({ igId: t.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+        : reel
+          ? await graph.postInstagramReel({ igId: t.account_id, videoUrl: reel.videoUrl, coverUrl: reel.coverUrl, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+          : await graph.postInstagram({ igId: t.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
       if (dry) { results.push({ ...base, status: 'dry_run' }); continue }
       await done(true, r)
       results.push({ ...base, status: 'posted', external_id: r.external_id, permalink: r.permalink })

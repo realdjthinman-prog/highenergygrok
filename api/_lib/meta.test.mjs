@@ -209,3 +209,45 @@ assert.throws(() => createGraph({ token: '' }), (e) => e.code === 'meta_not_conf
   assert.equal(s3.configured, false); assert.equal(s3.token.present, false); assert.equal(s3.missing.length, 5)
 }
 console.log('meta graph client: ok')
+
+// ── Instagram Reel: REELS container with video_url + cover, poll, publish ──
+{
+  const seen = []
+  let polls = 0
+  const g = mockGraph([
+    ['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 0, config: { quota_total: 50 } }] })],
+    ['POST IG/media$', (p) => { seen.push(p); return { id: 'reel1' } }],
+    ['GET reel1$', () => ({ status_code: ++polls < 3 ? 'IN_PROGRESS' : 'FINISHED' })],
+    ['POST IG/media_publish$', (p) => { assert.equal(p.creation_id, 'reel1'); return { id: 'rm1' } }],
+    ['GET rm1$', () => ({ permalink: 'https://www.instagram.com/reel/abc/' })],
+  ])
+  const r = await createGraph(opts(g.fetch)).postInstagramReel({ igId: 'IG', videoUrl: 'https://pub-x.r2.dev/social/reels/e/v.mp4', coverUrl: urls(1)[0], caption: '✨ cap' })
+  assert.deepEqual(r, { external_id: 'rm1', permalink: 'https://www.instagram.com/reel/abc/', kind: 'reel' })
+  assert.equal(seen[0].media_type, 'REELS'); assert.equal(seen[0].video_url, 'https://pub-x.r2.dev/social/reels/e/v.mp4')
+  assert.equal(seen[0].cover_url, urls(1)[0]); assert.equal(seen[0].caption, '✨ cap'); assert.equal(seen[0].share_to_feed, true)
+  assert.equal(seen[0].image_url, undefined)
+  assert.deepEqual(g.calls.map(c => `${c.method} ${c.path}`), ['GET IG/content_publishing_limit', 'POST IG/media', 'GET reel1', 'GET reel1', 'GET reel1', 'POST IG/media_publish', 'GET rm1'])
+}
+// ── Instagram Reel: processing ERROR fails, nothing is published ──
+{
+  const g = mockGraph([
+    ['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 0, config: { quota_total: 50 } }] })],
+    ['POST IG/media$', () => ({ id: 'reel2' })],
+    ['GET reel2$', () => ({ status_code: 'ERROR', status: 'ERROR: 2207026' })],
+    ['POST IG/media_publish$', () => { throw new Error('must not publish') }],
+  ])
+  await assert.rejects(createGraph(opts(g.fetch)).postInstagramReel({ igId: 'IG', videoUrl: 'https://pub-x.r2.dev/v.mp4', caption: 'c' }), /could not process the video \(ERROR/)
+  assert.equal(g.calls.filter(c => c.path === 'IG/media_publish').length, 0)
+}
+// ── Instagram Reel: still processing past the deadline -> timeout, nothing published ──
+{
+  let t = 0
+  const g = mockGraph([
+    ['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 0, config: { quota_total: 50 } }] })],
+    ['POST IG/media$', () => ({ id: 'reel3' })],
+    ['GET reel3$', () => ({ status_code: 'IN_PROGRESS' })],
+  ])
+  await assert.rejects(createGraph(opts(g.fetch, { now: () => (t += 5000) })).postInstagramReel({ igId: 'IG', videoUrl: 'https://pub-x.r2.dev/v.mp4', caption: 'c', maxWaitMs: 20000 }), /still processing the video/)
+  assert.equal(g.calls.filter(c => c.path === 'IG/media_publish').length, 0)
+  await assert.rejects(createGraph(opts(g.fetch)).postInstagramReel({ igId: 'IG', videoUrl: 'http://insecure/v.mp4' }), /public https URL/)
+}
