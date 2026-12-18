@@ -107,10 +107,17 @@ async function readVideo(file, onStep) {
     if (!dur.ok) throw Object.assign(new Error(dur.message), { code: dur.code })
     const { video, duration, width, height } = opened
 
-    // poster (frame at ~1s, larger JPEG for the feed / share previews)
+    // poster: frame 0 so the still matches playback start seamlessly; fall back only if frame 0 is near-black
     onStep?.('poster')
-    await seek(video, posterTimestamp(duration))
-    const posterBlob = await canvasToBlob(drawScaled(video, width, height, POSTER_MAX_DIM), 0.85)
+    const posterCandidates = [0, Math.min(0.5, duration * 0.25), posterTimestamp(duration)]
+    let posterCanvas = null
+    for (const t of posterCandidates) {
+      await seek(video, t)
+      const c = drawScaled(video, width, height, POSTER_MAX_DIM)
+      posterCanvas = c
+      if (!grayThumb(c).every((v) => v < 12)) break
+    }
+    const posterBlob = await canvasToBlob(posterCanvas, 0.85)
 
     // frames for reading
     const times = frameTimestamps(duration)

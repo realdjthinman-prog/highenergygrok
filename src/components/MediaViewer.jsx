@@ -67,7 +67,10 @@ function ImageSlide({ item, placeholder, active, zoom, onReady }) {
 function VideoSlide({ item, placeholder, active, near, muted, onToggleSound, onReady, videoRef }) {
   const ref = useRef(null)
   const [state, setState] = useState('loading') // loading | playing | paused | failed
+  const [hasFrame, setHasFrame] = useState(false)
+  const [posterOk, setPosterOk] = useState(true)
   const [progress, setProgress] = useState(0)
+  const [ratio, setRatio] = useState(() => (item.width > 0 && item.height > 0 ? item.width / item.height : null))
   const poster = placeholder || mediaUrl(item, { w: 960 }) || undefined
   useEffect(() => { if (active) videoRef.current = ref.current }, [active, videoRef])
   useEffect(() => {
@@ -83,24 +86,46 @@ function VideoSlide({ item, placeholder, active, near, muted, onToggleSound, onR
     }
   }, [active, item.key, onReady])
   useEffect(() => { if (ref.current) ref.current.muted = muted }, [muted])
+  const boxStyle = { maxHeight: 'var(--stage-h, 70dvh)', ...(ratio ? { aspectRatio: String(ratio) } : {}) }
   return (
     <div className="relative flex h-full w-full items-center justify-center">
       <div className="relative inline-flex max-h-full max-w-full overflow-hidden rounded-2xl shadow-[0_18px_50px_rgba(0,0,0,0.55)]">
+      {poster && posterOk && (
+        <img
+          src={poster}
+          alt=""
+          aria-hidden="true"
+          draggable="false"
+          onLoad={(e) => {
+            const w = e.currentTarget.naturalWidth, h = e.currentTarget.naturalHeight
+            if (w > 0 && h > 0) setRatio((r) => r || w / h)
+          }}
+          onError={() => setPosterOk(false)}
+          className="block max-w-full object-contain"
+          style={boxStyle}
+        />
+      )}
       <video
         ref={ref}
         src={mediaUrl(item, { file: true })}
-        poster={poster}
+        poster={poster ? undefined : poster}
         muted={muted}
         loop
         playsInline
         preload={active ? 'auto' : near ? 'metadata' : 'none'}
         disablePictureInPicture
-        onPlaying={() => setState('playing')}
+        onLoadedMetadata={(e) => {
+          const v = e.currentTarget
+          if (v.videoWidth > 0 && v.videoHeight > 0) setRatio((r) => r || v.videoWidth / v.videoHeight)
+        }}
+        onPlaying={() => { setHasFrame(true); setState('playing') }}
         onPause={() => setState(s => (s === 'failed' ? s : 'paused'))}
         onError={() => setState('failed')}
         onTimeUpdate={(e) => { const v = e.currentTarget; if (v.duration) setProgress(v.currentTime / v.duration) }}
-        className="block max-w-full object-contain"
-        style={{ maxHeight: 'var(--stage-h, 70dvh)' }}
+        className={poster && posterOk
+          ? `absolute inset-0 h-full w-full object-contain transition-opacity duration-200 ${hasFrame ? 'opacity-100' : 'opacity-0'}`
+          : 'block max-w-full object-contain'}
+        style={poster && posterOk ? undefined : boxStyle}
         aria-label={item.title || 'Video'}
         data-testid="media-video"
         data-state={state}

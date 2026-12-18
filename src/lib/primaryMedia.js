@@ -46,7 +46,14 @@ export function withPrimaryMedia(ev, row) {
   }
   const original = {}
   for (const k of FIELDS) original[k] = base[k] ?? null
-  return { ...base, ...f, flyer_original: original, primary_media_applied: row.media_id || row.id || true }
+  return {
+    ...base,
+    ...f,
+    flyer_width: f.flyer_width || base.flyer_width || null,
+    flyer_height: f.flyer_height || base.flyer_height || null,
+    flyer_original: original,
+    primary_media_applied: row.media_id || row.id || true,
+  }
 }
 
 // Is `row` the cover the event row says it has?

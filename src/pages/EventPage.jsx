@@ -38,6 +38,7 @@ import TierPickerSheet from '../components/tix/TierPickerSheet'
 import { prefetchQuote } from '../lib/ticketApi'
 import SignInSheet from '../components/SignInSheet'
 import MediaViewer from '../components/MediaViewer'
+import FlyerMotion from '../components/FlyerMotion'
 import TicketCodeChip from '../components/TicketCodeChip'
 import VerifiedMark from '../components/VerifiedMark'
 import { MapPinIcon, CalendarIcon, ShareIcon, TicketIcon, CheckIcon, ScanIcon } from '../components/Icons'
@@ -213,8 +214,9 @@ function Loaded({ ev, pkg, onChanged }) {
           {src ? (
             <button type="button" onClick={() => setViewer(true)} aria-label={'View the flyer for ' + title + ' full screen'} data-testid="page-flyer"
               className="relative block w-full overflow-hidden rounded-2xl border border-border bg-zinc-900 shadow-[0_18px_48px_rgb(0_0_0/0.55)] transition hover:border-brand/40">
-              <AiFlyerBadge ev={ev} className="absolute bottom-3 left-3" />
-              <img src={src} srcSet={flyerSrcSet(ev.flyer_url)} sizes="(min-width: 1280px) 480px, 416px" alt={'Flyer for ' + title} className={'h-auto w-full ' + (upcoming ? '' : 'opacity-80')} />
+              <img src={src} srcSet={flyerSrcSet(ev.flyer_url)} sizes="(min-width: 1280px) 480px, 416px" alt={'Flyer for ' + title} className={'block h-auto w-full ' + (upcoming ? '' : 'opacity-80')} />
+              <FlyerMotion ev={ev} active near className={'absolute inset-0 h-full w-full object-contain ' + (upcoming ? '' : 'opacity-80')} />
+              <AiFlyerBadge ev={ev} className="absolute bottom-3 left-3 z-[1]" />
             </button>
           ) : <div className="flex aspect-[4/5] items-center justify-center rounded-2xl border border-border bg-zinc-900 text-sm text-zinc-600">No flyer</div>}
         </div>
