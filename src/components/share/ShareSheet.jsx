@@ -4,7 +4,7 @@ import { importErrorText } from '../../lib/socialImport'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
-import { shareSelection, useShareSelection, useShareStatus, useShareConnections } from '../../lib/shareStore'
+import { shareSelection, useShareSelection, useShareStatus, useShareConnections, SHARE_OUT_UI_ENABLED } from '../../lib/shareStore'
 import { sharePreview, shareNow, mockFinishReconnect, SHARE_MOCK, shareImg } from '../../lib/socialShareApi'
 import { startConnect } from '../../lib/socialImportApi'
 import { accountLabel } from '../../lib/socialImport'
@@ -286,6 +286,11 @@ function ResultStep({ posts, dry, accounts, count, retrying, blocked = {}, onRet
 
 // ---- the sheet -------------------------------------------------------------------------------------------------
 export default function ShareSheet() {
+  if (!SHARE_OUT_UI_ENABLED) return null // share-out hidden until Meta App Review
+  return <ShareSheetInner />
+}
+
+function ShareSheetInner() {
   const sel = useShareSelection()
   const auth = useAuth()
   const nav = useNavigate()

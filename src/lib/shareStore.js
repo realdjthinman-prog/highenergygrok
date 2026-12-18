@@ -4,6 +4,14 @@ import { eventTitle } from './text.js'
 import { formatDateRange } from './eventTime.js'
 import { shareStatus, myShareConnections } from './socialShareApi.js'
 
+// Share-out (users posting events to their OWN Instagram / Facebook) is hidden for everyone, admins included, until Meta App Review.
+// Off: every entry point that keys off useShareStatus().enabled hides, ?share=1 doesn't reopen the sheet, and the sheet never renders.
+// Flyer-import connections (connect_enabled) are untouched. Turn back on after App Review: set true here (or build with VITE_SHARE_OUT=1).
+export const SHARE_OUT_UI_ENABLED = (() => {
+  try { if (String(import.meta.env?.VITE_SHARE_OUT || '') === '1') return true } catch { /* no env */ }
+  return false
+})()
+
 // One tiny app-wide store for "what am I sharing": the picked items (in pick order = carousel order), whether the
 // selection mode is on, and whether the Share sheet is open. Kept in sessionStorage so the trip to Meta's dialog (Reconnect)
 // and back doesn't lose the picks. Items carry just what the UI shows: { event_id, title, when, venue, flyer_url }.
@@ -38,13 +46,14 @@ export const shareSelection = {
 
 // GET /status → { enabled } once per page. null while loading; off (or no backend yet) → hide every entry point.
 let statusCache = null
+const gate = (r) => (!r || SHARE_OUT_UI_ENABLED ? r : { ...r, enabled: false, dry_run: false })
 export function useShareStatus(enabled = true) {
-  const [s, setS] = useState(statusCache)
+  const [s, setS] = useState(gate(statusCache))
   useEffect(() => {
     if (!enabled) return
-    if (statusCache) { setS(statusCache); return }
+    if (statusCache) { setS(gate(statusCache)); return }
     let live = true
-    shareStatus().then(r => { if (!r?.unavailable) statusCache = r; if (live) setS(r) }, () => { if (live) setS({ enabled: false }) })
+    shareStatus().then(r => { if (!r?.unavailable) statusCache = r; if (live) setS(gate(r)) }, () => { if (live) setS({ enabled: false }) })
     return () => { live = false }
   }, [enabled])
   return s
