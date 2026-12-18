@@ -224,6 +224,26 @@ export function formatDateRange(ev, now = new Date()) {
   return l > f ? `${formatDay(f, now)} – ${formatDay(l, now)}` : formatDay(f, now)
 }
 
+const COMPACT_MONTH_DAY = { month: 'short', day: 'numeric', timeZone: 'UTC' }
+
+// 'Dec 18' (+ ', 2027' when not the current year). Short date without weekday or time, for link preview cards.
+export function formatShortDay(eventDate, now = new Date()) {
+  const key = dateKey(eventDate)
+  if (!key) return ''
+  const { y, m, d } = parts(key)
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  let s = new Intl.DateTimeFormat('en-US', COMPACT_MONTH_DAY).format(dt)
+  if (y !== now.getFullYear()) s += `, ${y}`
+  return s
+}
+
+// 'Dec 18 – Dec 20' (or just 'Dec 18' on one day).
+export function formatShortDateRange(ev, now = new Date()) {
+  const f = firstDay(ev), l = lastDay(ev)
+  if (!f) return ''
+  return l > f ? `${formatShortDay(f, now)} – ${formatShortDay(l, now)}` : formatShortDay(f, now)
+}
+
 // One line per printed part: "Sun, Dec 6 · Viewing · 4 PM – 7 PM". [] unless the flyer printed two or more dated parts.
 export function dateLines(ev, now = new Date()) {
   const ps = dateParts(ev)

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { flyerSrc, flyerAbsolute } from './flyer.js'
 const mod = await import('../../middleware.js')
-const { default: middleware, isCrawler, describeEvent, renderPreviewHtml, fetchEvent, resolveMergedId, config } = mod
+const { default: middleware, isCrawler, describeEvent, describeSharePreview, renderPreviewHtml, fetchEvent, resolveMergedId, config } = mod
 
 // flyer URLs: legacy highenergy.app paths go through our same-origin proxy, full URLs are untouched
 assert.equal(flyerSrc('/storage/flyers/a.jpeg'), '/api/flyer?u=%2Fstorage%2Fflyers%2Fa.jpeg')
@@ -36,7 +36,9 @@ assert.equal(describeEvent({ event_date: '2026-12-12', venue: 'V' }, now), 'Sat,
 const html = renderPreviewHtml({ ev, id: 'abc-1', origin: 'https://hes.example', now })
 for (const needle of [
   '<meta property="og:title" content="Afro Plus Dancehall &quot;Bash&quot; &lt;3">',
-  '<meta property="og:description" content="Sat, Dec 12 at 9 PM – 2 AM · The Office Ultra Lounge, Detroit · Dancehall · With DJ A, B Sound, C, D and 1 more">',
+  '<meta name="description" content="Sat, Dec 12 at 9 PM – 2 AM · The Office Ultra Lounge, Detroit · Dancehall · With DJ A, B Sound, C, D and 1 more">',
+  '<meta property="og:description" content="Dec 12 · The Office Ultra Lounge">',
+  '<meta name="twitter:description" content="Dec 12 · The Office Ultra Lounge">',
   '<title>Afro Plus Dancehall &quot;Bash&quot; &lt;3 · Dancehall · The Office Ultra Lounge, Detroit · High Energy Events</title>',
   '<meta property="og:image" content="https://hes.example/api/flyer?u=%2Fstorage%2Fflyers%2Fimg_2838.jpeg&amp;og=1">',
   '<meta property="og:image:secure_url" content="https://hes.example/api/flyer?u=%2Fstorage%2Fflyers%2Fimg_2838.jpeg&amp;og=1">',
@@ -146,6 +148,55 @@ assert.equal(config.matcher.length, 1)
   const rx = new RegExp('^' + config.matcher[0] + '$')
   for (const p of ['/', '/e/abc', '/events/x', '/about', '/genre/dancehall', '/nope']) assert.ok(rx.test(p), 'matches ' + p)
   for (const p of ['/api/sitemap', '/assets/index.js', '/sitemap.xml', '/robots.txt', '/og-default.png']) assert.ok(!rx.test(p), 'skips ' + p)
+}
+
+// short link-preview description (og:description / twitter:description) vs full search-engine meta description
+{
+  const afro = { id: '9fc049cf-ee22-43af-9c8a-c61ebc38e6f3', title: 'AFROXMAS PARTY', slug: null, event_date: '2026-12-18T00:00:00+00:00', venue: 'CLUB CARIBBEAN', venue_address: '15331 FENKELL AVE', flyer_url: '/storage/flyers/afro.jpg' }
+  assert.equal(describeSharePreview(afro, now), 'Dec 18 · CLUB CARIBBEAN')
+  assert.equal(describeSharePreview({ event_date: '2026-12-19', ticket_price: 10, venue: 'The Village' }, now), 'Dec 19 · $10 · The Village')
+  assert.equal(describeSharePreview({ event_date: '2026-12-19', ticket_pricing_tiers: [{ price: 25 }, { price: 10 }], venue: 'The Village' }, now), 'Dec 19 · $10 · The Village')
+  assert.equal(describeSharePreview({ event_date: '2026-12-19', ticket_price: 0, venue: 'The Village' }, now), 'Dec 19 · The Village', 'bare 0 without FREE text never invents Free')
+  assert.equal(describeSharePreview({ event_date: '2026-12-19', ticket_price: 0, ticket_price_raw: 'FREE before 11', venue: 'The Village' }, now), 'Dec 19 · Free · The Village')
+  assert.equal(describeSharePreview({ event_date: '2026-12-18', venue: '', venue_address: '15331 FENKELL AVE' }, now), 'Dec 18 · 15331 FENKELL AVE', 'venue address fallback when no venue name')
+  const h = renderPreviewHtml({ ev: afro, id: afro.id, origin: 'https://hes.example', now, pagePath: '/afroxmas-party' })
+  assert.ok(h.includes('<meta property="og:title" content="Afroxmas Party">'))
+  assert.ok(h.includes('<meta property="og:description" content="Dec 18 · CLUB CARIBBEAN">'))
+  assert.ok(h.includes('<meta name="twitter:description" content="Dec 18 · CLUB CARIBBEAN">'))
+  assert.ok(h.includes('<meta property="og:url" content="https://highenergy.app/afroxmas-party">'))
+  assert.ok(h.includes('<link rel="canonical" href="https://highenergy.app/e/' + afro.id + '">'))
+  assert.ok(h.includes('<meta name="description" content="Fri, Dec 18 · CLUB CARIBBEAN">'), 'search description unchanged')
+
+  // root event-name URL /afroxmas-party resolves for WhatsApp crawler when not a pass link; pass links still win first
+  const realFetch = globalThis.fetch
+  const AFRO_ID = afro.id
+  globalThis.fetch = async (url, init) => {
+    const u = new URL(String(url))
+    if (u.pathname.endsWith('/api/rsvp/pass-where')) return new Response('not found', { status: 404 })
+    if (u.pathname.endsWith('/rest/v1/rpc/pass_link_preview')) {
+      const slug = JSON.parse(init?.body || '{}').p_slug
+      if (slug === 'benga') return Response.json({ event_id: AFRO_ID, from_short: 'Benga', due_cents: 0, tier_name: 'VIP' })
+      return Response.json(null)
+    }
+    if (u.pathname.endsWith('/rest/v1/rpc/resolve_event_id')) return Response.json(AFRO_ID)
+    if (u.pathname.endsWith('/rest/v1/events')) {
+      if (u.searchParams.get('slug') === 'eq.afroxmas-party') return Response.json([])
+      return Response.json([afro])
+    }
+    return Response.json([])
+  }
+  try {
+    const rEv = await middleware(new Request('https://hes.example/afroxmas-party', { headers: { 'user-agent': 'WhatsApp/2.23.20.0' } }))
+    assert.equal(rEv.status, 200)
+    const body = await rEv.text()
+    assert.ok(body.includes('<meta property="og:title" content="Afroxmas Party">'))
+    assert.ok(body.includes('<meta property="og:description" content="Dec 18 · CLUB CARIBBEAN">'))
+    assert.ok(body.includes('https://highenergy.app/afroxmas-party'))
+    // pass link at /benga still wins over event lookup
+    const rPass = await middleware(new Request('https://hes.example/benga', { headers: { 'user-agent': 'WhatsApp/2.23.20.0' } }))
+    assert.equal(rPass.status, 200)
+    assert.ok((await rPass.text()).includes('https://highenergy.app/benga'))
+  } finally { globalThis.fetch = realFetch }
 }
 console.log('og tests OK')
 

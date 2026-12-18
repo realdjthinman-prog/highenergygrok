@@ -20,7 +20,7 @@ assert.equal(buildEventShare(ev, now, O, 'share').url, O + '/e/abc-123?src=share
 assert.ok(buildEventShare(ev, now, O, 'copy').copyText.endsWith('/e/abc-123?src=copy'))
 assert.equal(buildEventShare(ev, now, O, 'bogus').url, O + '/e/abc-123', 'unknown tags are ignored')
 assert.equal(eventLink(ev, O, 'wa'), O + '/e/abc-123?src=wa')
-assert.ok(buildWhatsAppShare([ev], { now, src: 'wa' }).text.includes('/e/abc-123?src=wa'))
+assert.equal(buildWhatsAppShare([ev], { now, src: 'wa' }).text, O + '/best-night', 'single-event WhatsApp omits tracking tags')
 assert.equal(sourceLink('abc-123', 'wa'), O + '/e/abc-123?src=wa')
 // the tag rides through the redirect into the swiper, and the id stays first
 assert.equal(focusTarget('abc-123', '?src=wa'), '/?focus=abc-123&src=wa')

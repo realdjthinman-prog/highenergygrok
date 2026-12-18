@@ -14,7 +14,8 @@ import { entertainersOf } from './src/lib/entertainers.js'
 import { flyerAbsolute, flyerOgImage, ogImageSize } from './src/lib/flyer.js'
 import { ogVideoUrl } from './src/lib/flyerMedia.js'
 import { withPrimaryMedia } from './src/lib/primaryMedia.js'
-import { SITE_ORIGIN, absoluteHttps, eventJsonLd, isIndexableEvent, isPastEvent, safeJsonLd, seoDescription, seoTitle, EVENT_PUBLIC_COLUMNS } from './src/lib/eventSeo.js'
+import { SITE_ORIGIN, absoluteHttps, eventJsonLd, isIndexableEvent, isPastEvent, safeJsonLd, seoDescription, sharePreviewDescription, seoTitle, EVENT_PUBLIC_COLUMNS } from './src/lib/eventSeo.js'
+import { eventSlugOf, isActiveShareableEvent, matchEventByRootSlug } from './src/lib/eventSlug.js'
 import { EVENT_SELECT, SUPABASE_URL, SUPABASE_ANON_KEY, anonHeaders, restGet, loadLineups, attachLineups, loadPublicEvents } from './src/lib/seoData.js'
 import { canonicalUrl, homeHtml, notFoundHtml, isAppRoute, isStaticPage, legacyRoute } from './src/lib/seoHtml.js'
 import { loadCategoryMeta, loadLandingData } from './src/lib/seoData.js'
@@ -108,8 +109,10 @@ export async function applyCover(ev, fetchImpl = fetch) {
   } catch { return ev } finally { clearTimeout(timer) }
 }
 
-// meta / og:description -> "Sat, Dec 12 at 9 PM – 2 AM · Club Caribbean, Detroit · Dancehall · With DJ A, DJ B" (src/lib/eventSeo.js)
+// meta description (search engines) -> "Sat, Dec 12 at 9 PM – 2 AM · Club Caribbean, Detroit · Dancehall · With DJ A, DJ B" (src/lib/eventSeo.js)
 export const describeEvent = (ev, now = new Date()) => seoDescription(ev, now)
+// og:description / twitter:description (link previews) -> "Dec 18 · CLUB CARIBBEAN" or "Dec 19 · $10 · The Village"
+export const describeSharePreview = (ev, now = new Date()) => sharePreviewDescription(ev, now)
 
 // Search-engine crawlers (not link-preview fetchers). Applebot is left out on purpose: iMessage previews use it.
 const SEARCH_ENGINE = /googlebot|google-inspectiontool|storebot-google|googleother|bingbot|bingpreview|duckduckbot|yandex|baiduspider|slurp/i
@@ -117,10 +120,11 @@ export const isSearchEngine = (ua) => SEARCH_ENGINE.test(ua || '')
 
 // override (a Birthday Package page or an invite): { title, description, path, open } replaces the event's own title / description / address;
 // such a page is never indexed and carries no structured data.
-export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect = true, links = null, override = null }) {
+export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect = true, links = null, override = null, pagePath = '' }) {
   const found = !!ev
   const title = found ? override?.title || eventTitle(ev) || SITE : SITE
   const description = found ? override?.description || describeEvent(ev, now) || TAGLINE : TAGLINE
+  const previewDescription = found ? override?.description || describeSharePreview(ev, now) || TAGLINE : TAGLINE
   // <title> for search results: "Event · Genre · Venue, City" (og:title stays the plain event name for link previews)
   const docTitle = found ? (override ? title : seoTitle(ev, title) || title) : SITE
   // Legacy rows hold a site-relative path that lives on highenergy.app; flyerAbsolute makes it absolute.
@@ -137,6 +141,7 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect =
   const video = found ? ogVideoUrl(ev) : ''
   // canonical / og:url always name the production site, whichever host (www, *.vercel.app) answered
   const url = found ? (override?.path ? canonicalUrl(override.path) : canonicalUrl(`/e/${encodeURIComponent(id)}`)) : SITE_ORIGIN + '/'
+  const ogUrl = found ? (override?.path ? canonicalUrl(override.path) : pagePath ? canonicalUrl(pagePath) : url) : SITE_ORIGIN + '/'
   const imageAlt = flyer ? `Flyer for ${title}` : SITE
   const open = found ? override?.open || `/?focus=${encodeURIComponent(id)}&app=1` : '/?app=1'
   const t = esc(found ? `${docTitle} · ${SITE}` : SITE)
@@ -154,8 +159,8 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect =
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${SITE}">
 <meta property="og:title" content="${esc(title)}">
-<meta property="og:description" content="${esc(description)}">
-<meta property="og:url" content="${esc(url)}">
+<meta property="og:description" content="${esc(previewDescription)}">
+<meta property="og:url" content="${esc(ogUrl)}">
 <meta property="og:image" content="${esc(image)}">
 <meta property="og:image:secure_url" content="${esc(image)}">${imgType ? `
 <meta property="og:image:type" content="${imgType}">` : ''}${imgSize ? `
@@ -168,7 +173,7 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect =
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${esc(title)}">
-<meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:description" content="${esc(previewDescription)}">
 <meta name="twitter:image" content="${esc(image)}">
 <meta name="twitter:image:alt" content="${esc(imageAlt)}">
 ${seo.head}</head>
@@ -244,6 +249,17 @@ async function resolveLegacyId(legacy, fetchImpl = fetch) {
     const id = await res.json()
     return typeof id === 'string' && UUID.test(id) ? id : null
   } catch { return null } finally { clearTimeout(timer) }
+}
+
+// Root event-name address /<event-name> -> the event's id (exact stored slug first, then derived title/disambiguated slug). Fails soft (null).
+export async function findEventByRootSlug(slug, fetchImpl = fetch, now = new Date()) {
+  const s = eventSlugOf('/' + String(slug || ''))
+  if (!s) return null
+  const bySlug = await restGet(`events?slug=eq.${encodeURIComponent(s)}&removed_at=is.null&select=id,slug,status,removed_at,is_hidden&limit=1`, { fetchImpl, timeout: 2500 })
+  if (Array.isArray(bySlug) && bySlug[0] && isActiveShareableEvent(bySlug[0]) && String(bySlug[0].slug || '').trim().toLowerCase() === s) return bySlug[0].id
+  const rows = await restGet('events?removed_at=is.null&select=id,title,slug,event_date,status,removed_at,is_hidden&limit=1000', { fetchImpl, timeout: 3000 })
+  const hit = Array.isArray(rows) ? matchEventByRootSlug(s, rows, now) : null
+  return hit ? hit.id : null
 }
 
 // Old-site /events/<slug> -> the event's id: by slug, then (uuid-shaped) by id. Fails soft (null).
@@ -489,6 +505,23 @@ export default async function middleware(request) {
 
   const landing = await landingPage(path, { origin, searchEngine })
   if (landing) return landing
+
+  // Root event-name address (highenergy.app/afroxmas-party): pass links were checked first above; if not a pass, resolve to an event.
+  const es = eventSlugOf(path)
+  if (es) {
+    const eid = await findEventByRootSlug(es)
+    if (eid && ID.test(eid)) {
+      const to = await resolveMergedId(eid)
+      const ev = ID.test(to) ? await applyLineup(await applyCover(await fetchEvent(to))) : null
+      if (ev) {
+        const page = renderPreviewHtml({ ev, id: to, origin, redirect: !searchEngine, links: await eventLinks(ev), pagePath: '/' + es })
+        return html(page, 200, {
+          'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600',
+          ...(robotsTag(ev) ? { 'x-robots-tag': robotsTag(ev) } : {}),
+        })
+      }
+    }
+  }
 
   // Anything else is not a page: a real 404 for crawlers (people still get the app, which shows its own screens).
   return html(notFoundHtml(), 404, { 'cache-control': 'public, max-age=0, s-maxage=600', 'x-robots-tag': 'noindex' })
