@@ -115,7 +115,8 @@ export default function QuickPublishReview({
         </div>
       </div>
 
-      {/* Optional Animate flyer toggle card */}
+      {/* Optional Animate flyer toggle card (static image flyers only; video flyers already animate) */}
+      {!isVideo && (
       <div className="flex items-center justify-between gap-3 rounded-[20px] border border-white/15 bg-white/[0.04] px-3.5 py-3" data-testid="animate-flyer-card">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/[0.07] text-brand ring-1 ring-white/15">
@@ -147,7 +148,8 @@ export default function QuickPublishReview({
           <span className={`inline-block h-6 w-6 rounded-full transition-transform ${animateOn ? 'translate-x-7 gold' : 'translate-x-1 bg-white/60'}`} />
         </button>
       </div>
-      {motionError && <p className="px-1 text-xs text-amber-300/90" role="status">{motionError}</p>}
+      )}
+      {!isVideo && motionError && <p className="px-1 text-xs text-amber-300/90" role="status">{motionError}</p>}
 
       {error && <p className="px-1 text-sm text-red-400" role="alert">{error}</p>}
 
