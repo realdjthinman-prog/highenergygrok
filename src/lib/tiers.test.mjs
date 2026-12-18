@@ -40,9 +40,9 @@ assert.equal(cleanTiers([{ name: 'GA', price: null, discount: 5 }])[0].discount,
   const paid = [{ id: 'trgwxs7', name: 'Birthday Package', price: 120, quantity: 30, package: { seats: 6 } }]
   assert.equal(T.hasFreeTier(paid), false); assert.equal(T.hasFreeTier([{ name: 'Free', price: 0 }]), true); assert.equal(T.hasFreeTier([{ name: 'GA', price: null }]), false, 'no price is not free')
   const on = T.withFreeRsvp(paid, { auto: true, rand: () => 'abc123' })
-  assert.equal(on.length, 2); assert.deepEqual(on[0], { id: 'tabc123', name: 'Free RSVP', price: 0, notes: '', quantity: '', _auto: true }, 'Free RSVP first, ticked')
+  assert.equal(on.length, 2); assert.deepEqual(on[0], { id: 'tabc123', name: 'RSVP', price: 0, notes: '', quantity: '', _auto: true }, 'RSVP first, ticked')
   assert.deepEqual(on[1], paid[0], 'the paid tier is untouched')
-  assert.deepEqual(T.cleanTiers(on)[0], { id: 'tabc123', name: 'Free RSVP', price: 0 }, 'saved as a plain $0 tier (no _auto, no quantity)')
+  assert.deepEqual(T.cleanTiers(on)[0], { id: 'tabc123', name: 'RSVP', price: 0 }, 'saved as a plain $0 tier (no _auto, no quantity)')
   assert.deepEqual(T.withFreeRsvp(on), on, 'already there: no second one')
   assert.deepEqual(T.withFreeRsvp([{ name: 'Free entry', price: 0 }, ...paid]).length, 2, 'any $0 tier counts: none is added')
   assert.equal(T.withFreeRsvp([]).length, 1, 'an empty list starts with it')
@@ -61,12 +61,57 @@ assert.equal(cleanTiers([{ name: 'GA', price: null, discount: 5 }])[0].discount,
   // the quick action adds it, and Edit sends the same $0 tier Create would
   const quick = T.withFreeRsvp(f.tiers, { rand: () => 'q1' })
   const saved = M.editRequest(ev, { ...f, tiers: quick }).patch.ticket_pricing_tiers
-  assert.deepEqual(saved.map(t => [t.name, t.price]), [['Free RSVP', 0], ['Birthday Package', 120]])
+  assert.deepEqual(saved.map(t => [t.name, t.price]), [['RSVP', 0], ['Birthday Package', 120]])
   assert.equal(saved[1].package.seats, 6, 'the package stays a package')
-  assert.deepEqual(T.tiersForSave(on, []).map(t => [t.name, t.price]), [['Free RSVP', 0], ['Birthday Package', 120]], 'Create sends the same')
+  assert.deepEqual(T.tiersForSave(on, []).map(t => [t.name, t.price]), [['RSVP', 0], ['Birthday Package', 120]], 'Create sends the same')
   // a $0 tier is the free path: shown Free, cap 2, no card
   assert.equal(T.tierPriceText({ price: 0 }), 'Free')
   assert.equal(K.perPersonCap({ tier: { price: 0 }, dueCents: 0, sellTickets: true, reservePayLater: false }), 2, 'free: 2 per person')
   assert.equal(K.perPersonCap({ tier: { price: 120 }, dueCents: 12000, sellTickets: true, reservePayLater: false }), 10)
 }
 console.log('tiers tests passed')
+
+// RSVP rename + Free rule (user, 2026-12-18)
+{
+  const T = await import('./tiers.js'); const ET = await import('./eventTime.js'); const K = await import('./listingKit.js'); const R = await import('./rsvp.js')
+  assert.equal(T.FREE_RSVP_NAME, 'RSVP')
+  assert.equal(T.tierDisplayName('Free RSVP'), 'RSVP', 'the app\'s old label shows as RSVP')
+  assert.equal(T.tierDisplayName('FREE RSVP'), 'FREE RSVP', 'a flyer\'s printed FREE RSVP stays verbatim')
+  assert.equal(T.cleanTiers([{ name: 'Free RSVP', price: 0 }])[0].name, 'Free RSVP', 'saving keeps the stored name (no silent data rewrite)')
+  assert.deepEqual(T.dropAutoFreeRsvp([{ name: 'Free RSVP', price: 0, notes: '', quantity: '', _auto: true }]), [], 'an auto row from before the rename is still taken back')
+  for (const s of ['FREE', 'FREE B4 11', 'FREE BEFORE 10PM • $10 AFTER', 'NO COVER', 'No cost', 'LADIES FREE Until Midnight', 'FREE RSVP']) assert.equal(T.flyerSaysFree(s), true, s)
+  for (const s of ['', null, 'Reserve your spot for free and pay at the door', 'RESERVE YOUR SPOT FOR FREE', 'RSVP for free', 'RSVP free, pay at the door', '$20']) assert.equal(T.flyerSaysFree(s), false, String(s))
+  assert.equal(ET.minPriceLabel({ ticket_price: 0, ticket_price_raw: 'Reserve your spot for free and pay at the door' }), '', 'free reservation is not Free')
+  assert.equal(ET.minPriceLabel({ ticket_price: 0, ticket_price_raw: 'FREE B4 11' }), 'Free')
+  assert.equal(ET.minPriceLabel({ ticket_price: 0, ticket_price_raw: 'NO COVER' }), 'Free', 'no cost = Free')
+  const afro = { ticket_pricing_tiers: [{ id: 'tfree7k', name: 'Free RSVP', notes: '', price: 0 }, { id: 'b', name: 'Birthday Package', price: 120 }] }
+  assert.equal(ET.minPriceLabel(afro), '$120', 'the app\'s $0 RSVP tier does not make the event Free')
+  assert.equal(ET.ticketPillLabel(afro), '$120')
+  assert.equal(ET.minPriceLabel({ ticket_pricing_tiers: [{ name: 'RSVP', price: 0 }] }), '', 'a $0 RSVP tier alone shows no price')
+  assert.equal(ET.minPriceLabel({ ticket_pricing_tiers: [{ name: 'FREE RSVP', price: 0 }] }), 'Free', 'printed FREE RSVP stays Free')
+  assert.equal(ET.minPriceLabel({ ticket_pricing_tiers: [{ name: 'ADMISSION', price: 0 }] }), 'Free')
+  assert.equal(T.tierPriceText({ name: 'Free RSVP', price: 0 }), '', 'RSVP tier: name alone, no $0')
+  assert.equal(T.tierPriceText({ name: 'GA', price: 0 }), 'Free')
+  assert.equal(T.formatTier({ name: 'Free RSVP', price: 0 }), 'RSVP', 'RSVP tier: name alone')
+  assert.equal(R.tierChip({ name: 'Free RSVP', price: 0 }).name, 'RSVP')
+  assert.equal(R.rsvpTiers({ ticket_pricing_tiers: [{ name: 'Free RSVP', price: 0 }] })[0].name, 'RSVP')
+  assert.equal(K.priceInfo({ rsvp_enabled: true, ticket_price: 0, ticket_price_raw: 'Reserve your spot for free, pay at the door' }).line, 'RSVP')
+  assert.equal(K.priceInfo({ rsvp_enabled: true, ticket_price: 0, ticket_price_raw: 'FREE' }).line, 'Free')
+  console.log('RSVP rename + Free rule tests passed')
+}
+{
+  const S = await import('./eventSeo.js')
+  const o = (p) => S.eventJsonLd({ id: 'x', title: 'T', status: 'active', event_date: '2027-01-07T00:00:00+00:00', ...p }, { pageUrl: 'https://highenergy.app/e/x', image: '', now: new Date('2026-12-18T12:00:00Z') }).offers
+  const afro = o({ sell_tickets: true, rsvp_enabled: true, ticket_pricing_tiers: [{ name: 'Free RSVP', price: 0 }, { name: 'Birthday Package', price: 120 }] })
+  assert.ok(!JSON.stringify(afro).includes('"price":0'), 'SEO: the app RSVP tier is not a price 0 offer')
+  assert.ok(!JSON.stringify(afro).includes('Free'), 'SEO: no Free')
+  console.log('SEO RSVP offer tests passed')
+}
+{
+  const R = await import('./rsvp.js'); const E = await import('./editRows.js')
+  assert.equal(R.tierChip({ name: 'Free RSVP', price: 0 }).price, '', 'chip: no Free beside the RSVP tier')
+  assert.equal(R.tierChip({ tier_name: 'Free RSVP', tier_price: 0 }).price, '')
+  assert.equal(R.tierChip({ name: 'GA', price: 0 }).price, 'Free')
+  assert.equal(E.tierLine({ name: 'Free RSVP', price: 0 }), 'RSVP')
+  console.log('RSVP tier shows its name alone: passed')
+}

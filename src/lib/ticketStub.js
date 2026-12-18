@@ -86,7 +86,7 @@ function applyAfro() {
   TIERS.length = 0
   TIERS.push({ id: 'trgwxs7', name: 'Birthday Package', notes: 'Includes: Custom Flyer, Booth, 6 Passes', price_cents: 12000, discount_cents: 0, due_cents: 12000 })
   // ?tixFree=1 : the $0 Free RSVP tier next to the package (what AFRO has once the free tier is added)
-  if (q().get('tixFree')) TIERS.unshift({ id: 'tfree01', name: 'Free RSVP', notes: null, price_cents: 0, discount_cents: 0, due_cents: 0 })
+  if (q().get('tixFree')) TIERS.unshift({ id: 'tfree01', name: 'RSVP', notes: null, price_cents: 0, discount_cents: 0, due_cents: 0 })
 }
 
 export function createStub() {

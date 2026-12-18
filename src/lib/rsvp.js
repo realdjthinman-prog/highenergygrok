@@ -1,7 +1,7 @@
 import { contactEmailOf, phoneGuestName } from './phoneAuth.js'
 import { fullErrorText } from './tierStock.js'
 import { classifyTicketHref } from './ticketLink.js'
-import { priceOf, TIER_NOTES_MAX } from './tiers.js'
+import { priceOf, TIER_NOTES_MAX, tierDisplayName, tierZeroIsFree, isAppRsvpTierName } from './tiers.js'
 
 // Free RSVP, the pure parts (the API is api/rsvp/[action].js, the tables are supabase/deploy/rsvp).
 
@@ -100,7 +100,7 @@ export function rsvpTiers(ev) {
   const out = []
   ;(Array.isArray(raw) ? raw : []).forEach((t, i) => {
     if (!t || typeof t !== 'object') return
-    const name = String(t.name ?? t.label ?? '').trim().slice(0, 200)
+    const name = String(tierDisplayName(t.name ?? t.label) ?? '').trim().slice(0, 200)
     const price = sqlPrice(t.price)
     if (!name && price === null) return
     const id = typeof t.id === 'string' && t.id.trim() ? t.id.trim() : ''
@@ -125,8 +125,10 @@ export function tierPrice(p) {
 // Works for an event tier ({name, price}) and for a reservation snapshot ({tier_name, tier_price}; there `name` is the guest's).
 export function tierChip(t) {
   const snap = !!t && typeof t === 'object' && ('tier_name' in t || 'tier_id' in t || 'tier_price' in t)
-  const name = String((snap ? t.tier_name : t?.name) ?? '').trim()
+  const name = String(tierDisplayName((snap ? t.tier_name : t?.name)) ?? '').trim()
   let price = tierPrice(snap ? t.tier_price : t?.price)
+  // the app's own RSVP tier ($0) shows its name alone: no "Free" and no "$0"
+  if (price === 'Free' && (snap ? isAppRsvpTierName(t.tier_name) : !tierZeroIsFree({ ...t, name: t.name ?? t.label }))) price = ''
   const squash = (s) => s.toLowerCase().replace(/\s+/g, '')
   if (name && price && (squash(name).includes(squash(price)) || (price === 'Free' && /\bfree\b/i.test(name)))) price = ''
   return { name, price }

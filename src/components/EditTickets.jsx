@@ -7,7 +7,7 @@ import { getPayConfig, setSellTickets } from '../lib/rsvpApi'
 import { tierLine } from '../lib/editRows'
 import { newTierRow } from '../lib/myEvents'
 import { fromPrice, tierDeal, toCents, usd, validateDiscount } from '../lib/ticketEngine'
-import { SELL_NEEDS_TIER, cleanTiers, hasTier, isBlankNewTier, priceOf } from '../lib/tiers'
+import { SELL_NEEDS_TIER, cleanTiers, hasTier, isBlankNewTier, priceOf, tierDisplayName, tierZeroIsFree } from '../lib/tiers'
 import { TICKET_LINK_CODE_MAX } from '../lib/ticketLinkCode'
 import { tierOverride } from '../../api/_lib/ticketMath.js'
 
@@ -44,10 +44,10 @@ function TierCards({ tiers, onOpen }) {
         return (
           <button key={t.id || i} type="button" onClick={onOpen} aria-label={`Edit ${tierLine(t)}`} className="flex w-full items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 text-left ring-1 ring-white/10">
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-base font-semibold text-white">{t.name || (p !== null ? `$${p}` : '')}</span>
+              <span className="block truncate text-base font-semibold text-white">{tierDisplayName(t.name) || (p !== null ? `$${p}` : '')}</span>
               {t.notes ? <span className="block truncate text-xs text-white/45">{t.notes}</span> : null}
             </span>
-            {t.name && p !== null ? <span className="shrink-0 rounded-full bg-brand/15 px-3 py-1 text-base font-bold text-brand ring-1 ring-brand/30">{p === 0 ? 'Free' : `$${Number.isInteger(p) ? p : p.toFixed(2)}`}</span> : null}
+            {t.name && p !== null && !(p === 0 && !tierZeroIsFree(t)) ? <span className="shrink-0 rounded-full bg-brand/15 px-3 py-1 text-base font-bold text-brand ring-1 ring-brand/30">{p === 0 ? (tierZeroIsFree(t) ? 'Free' : '') : `$${Number.isInteger(p) ? p : p.toFixed(2)}`}</span> : null}
           </button>
         )
       })}
@@ -191,7 +191,7 @@ function SellBody({ form, set, errors, sell, readFromFlyer }) {
       <ReserveRow form={form} set={set} errors={errors} />
       {!sell.isAdmin && (
         <p className="border-t border-white/10 px-4 py-3 text-[12.5px] leading-snug text-white/50" data-testid="sell-request-note">
-          Want to sell paid tickets or birthday packages through High Energy? Reach out to the High Energy team and we’ll get selling turned on for your account. Free RSVP, pay-at-the-door reservations and your own ticket link work today.
+          Want to sell paid tickets or birthday packages through High Energy? Reach out to the High Energy team and we’ll get selling turned on for your account. RSVP, pay-at-the-door reservations and your own ticket link work today.
         </p>
       )}
     </div>

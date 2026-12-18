@@ -1,7 +1,7 @@
 // The app-like Edit screen: one row per thing you can edit (icon, short label, a one-line value), each opening a focused sheet.
 // Pure (node-tested in editRows.test.mjs); the screen is components/EventEditForm.jsx. Nothing here guesses or fills in a value:
 // an empty value is "Not set" / "None listed" / "Off", a tier without a printed price shows no price (never "Free" unless 0 was printed).
-import { cleanTiers, priceOf } from './tiers.js'
+import { cleanTiers, priceOf, tierDisplayName, tierZeroIsFree } from './tiers.js'
 import { namesFromText } from './myEvents.js'
 import { whenSummary, venueSummary, rsvpSummary, statusSummary, titleSummary, namesSummary, NOT_SET } from './formSections.js'
 
@@ -32,9 +32,9 @@ const t = (v) => String(v ?? '').trim()
 
 // 'VIP Table $40 · Door' — the printed label and the printed price; no price printed = no price shown.
 export function tierLine(tier) {
-  const name = t(tier?.name ?? tier?.label)
+  const name = t(tierDisplayName(tier?.name ?? tier?.label))
   const p = priceOf(tier)
-  const price = p === null ? '' : p === 0 ? 'Free' : `$${Number.isInteger(p) ? p : p.toFixed(2)}`
+  const price = p === null ? '' : p === 0 ? (tierZeroIsFree(tier) ? 'Free' : '') : `$${Number.isInteger(p) ? p : p.toFixed(2)}`
   return [name, price].filter(Boolean).join(' ')
 }
 export function tiersSummary(form) {

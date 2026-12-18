@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { CardIcon, CheckIcon, ChevronRightIcon, HandIcon, LinkIcon, LockIcon, MoreIcon, PencilIcon, PercentIcon, PlusIcon, TagIcon, TicketIcon, UsersIcon, WarnIcon } from './Icons'
 import { Chip, Row, Stepper } from './EditUi'
 import { doorLine, printedPrices } from '../lib/reserveDefault'
-import { SELL_NEEDS_TIER, cleanTiers, hasFreeTier, priceOf } from '../lib/tiers'
+import { SELL_NEEDS_TIER, cleanTiers, hasFreeTier, priceOf, tierDisplayName, tierZeroIsFree } from '../lib/tiers'
 
 // Create > Tickets when the flyer reading found NO outside ticket link: a prompt card asks the promoter to allow RSVP (the starting choice;
 // a reservation, pay at the door) or to sell tickets here. One tap on OK is the whole job; the spot count and ⋯ (tiers & prices, door deal,
@@ -52,10 +52,10 @@ function TierBlock({ tiers, needTier, onAdd, onOpen }) {
       {list.map((t, i) => {
         const p = priceOf(t)
         return (
-          <button key={t.id || i} type="button" onClick={onOpen} aria-label={`Edit ${t.name || (p !== null ? `$${p}` : 'tier')}`} data-testid="tier-card"
+          <button key={t.id || i} type="button" onClick={onOpen} aria-label={`Edit ${tierDisplayName(t.name) || (p !== null ? `$${p}` : 'tier')}`} data-testid="tier-card"
             className="flex w-full items-center gap-3 rounded-2xl bg-white/[0.06] px-4 py-3 text-left ring-1 ring-white/10">
-            <span className="min-w-0 flex-1 truncate text-base font-semibold text-white">{t.name || `$${Number.isInteger(p) ? p : p.toFixed(2)}`}</span>
-            {t.name && p !== null ? <span className="shrink-0 rounded-full bg-brand/15 px-3 py-1 text-base font-bold text-brand ring-1 ring-brand/30">{p === 0 ? 'Free' : `$${Number.isInteger(p) ? p : p.toFixed(2)}`}</span> : null}
+            <span className="min-w-0 flex-1 truncate text-base font-semibold text-white">{tierDisplayName(t.name) || `$${Number.isInteger(p) ? p : p.toFixed(2)}`}</span>
+            {t.name && p !== null && !(p === 0 && !tierZeroIsFree(t)) ? <span className="shrink-0 rounded-full bg-brand/15 px-3 py-1 text-base font-bold text-brand ring-1 ring-brand/30">{p === 0 ? (tierZeroIsFree(t) ? 'Free' : '') : `$${Number.isInteger(p) ? p : p.toFixed(2)}`}</span> : null}
             <PencilIcon width="16" height="16" className="shrink-0 text-white/35" />
           </button>
         )
@@ -106,8 +106,8 @@ export default function ReserveDefault({ tiers, spots, setSpots, sell, setSell, 
       <TierBlock tiers={tiers} needTier={needTier} onAdd={onAddTier || onTiers} onOpen={onTiers} />
       {offerFree && (
         <div className="px-3.5 pt-2">
-          <button type="button" onClick={onAddFree} data-testid="add-free-rsvp" className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[14px] font-semibold text-brand ring-1 ring-brand/35"><HandIcon width="18" height="18" />Add Free RSVP tier</button>
-          <p className="mt-1.5 px-1 text-center text-[12px] leading-snug text-white/45">A $0 tier so guests can still RSVP free (up to 2 each).</p>
+          <button type="button" onClick={onAddFree} data-testid="add-free-rsvp" className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[14px] font-semibold text-brand ring-1 ring-brand/35"><HandIcon width="18" height="18" />Add RSVP tier</button>
+          <p className="mt-1.5 px-1 text-center text-[12px] leading-snug text-white/45">A $0 RSVP tier so guests can still reserve a spot (up to 2 each).</p>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2 px-3.5 pb-3 pt-3">

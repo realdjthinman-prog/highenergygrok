@@ -32,7 +32,7 @@ import { showToast } from '../lib/toast'
 import { setCurrentEvent } from '../lib/currentEvent'
 import { eventApprovalBadge } from '../lib/moderation'
 import { visibilityBadgesFor } from '../lib/eventVisibility'
-import { cleanTiers } from '../lib/tiers'
+import { cleanTiers, tierDisplayName, tierZeroIsFree } from '../lib/tiers'
 import EventDetails from '../components/EventDetails'
 import EventTitleRow from '../components/EventTitleRow'
 import EventEditSheet from '../components/EventEditSheet'
@@ -311,8 +311,8 @@ function Loaded({ ev, pkg, onChanged }) {
                   <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border" data-testid="page-tiers">
                     {tiers.map((t, i) => (
                       <li key={t.id || i} className="flex items-center justify-between gap-4 px-5 py-3.5">
-                        <span className="min-w-0 truncate text-base text-foreground">{t.name || 'General'}</span>
-                        <span className="shrink-0 text-base font-semibold text-foreground">{t.price === null || t.price === undefined ? '' : (Number(t.price) === 0 ? 'Free' : formatPrice(t.price))}</span>
+                        <span className="min-w-0 truncate text-base text-foreground">{tierDisplayName(t.name) || 'General'}</span>
+                        <span className="shrink-0 text-base font-semibold text-foreground">{t.price === null || t.price === undefined ? '' : (Number(t.price) === 0 ? (tierZeroIsFree(t) ? 'Free' : '') : formatPrice(t.price))}</span>
                       </li>
                     ))}
                   </ul>

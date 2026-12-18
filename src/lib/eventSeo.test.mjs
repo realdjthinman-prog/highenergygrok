@@ -136,10 +136,10 @@ assert.ok(indexableEventsQuery().includes('memorial_group_id=is.null') && indexa
   const up = { ...base, event_date: '2026-12-19T00:00:00+00:00', ticket_url: null, ticket_pricing_tiers: null }
   const offersOf = (patch, n = now) => eventJsonLd({ ...up, ...patch }, { pageUrl: 'https://highenergy.app/e/x', image: '', now: n }).offers
   assert.equal(offersOf({}), undefined, 'nothing printed, no RSVP -> no offer')
-  assert.deepEqual(offersOf({ rsvp_enabled: true }), { '@type': 'Offer', url: 'https://highenergy.app/e/x', name: 'Free RSVP', price: 0, priceCurrency: 'USD', availability: 'https://schema.org/InStock' }, 'free RSVP = price 0')
+  assert.deepEqual(offersOf({ rsvp_enabled: true }), { '@type': 'Offer', url: 'https://highenergy.app/e/x', name: 'RSVP', availability: 'https://schema.org/InStock' }, 'RSVP with no printed price = offer named RSVP, no price (not free)')
   assert.equal(offersOf({ rsvp_enabled: false }), undefined)
   assert.equal(offersOf({ rsvp_enabled: true, ticket_url: 'https://tix.example/e' }).price, undefined, 'an outside ticket link wins over RSVP (as the Reserve button does)')
-  assert.equal(offersOf({ rsvp_enabled: true, ticket_pricing_tiers: [{ name: '', price: 5, notes: 'AT THE DOOR' }] }).price, 5, 'printed price beats the free RSVP')
+  assert.equal(offersOf({ rsvp_enabled: true, ticket_pricing_tiers: [{ name: '', price: 5, notes: 'AT THE DOOR' }] }).price, 5, 'printed price beats the RSVP-only offer')
   assert.equal(offersOf({ ticket_pricing_tiers: [{ name: 'GA', price: 20 }] }).availability, 'https://schema.org/InStock')
   assert.ok(!('availability' in offersOf({ rsvp_enabled: true }, new Date('2027-02-01T12:00:00Z'))), 'past -> no availability')
   assert.equal(offersOf({ rsvp_enabled: true, status: 'cancelled' }).availability, 'https://schema.org/Discontinued')

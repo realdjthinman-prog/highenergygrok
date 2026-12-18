@@ -100,7 +100,7 @@ export default function ReviewTickets({ ticketUrl, setTicketUrl, tiers, setTiers
         {errors.tiers && errors.tiers !== SELL_NEEDS_TIER && <p className="text-xs text-red-400" role="alert">{errors.tiers}</p>}
         {value === 'sell' && !hasTier(tiers) && <p className="flex items-center gap-1.5 text-[13.5px] font-medium text-red-300" role="alert" data-testid="tier-hint"><WarnIcon width="16" height="16" />{SELL_NEEDS_TIER}</p>}
         {value === 'sell' && !hasFreeTier(tiers) && (
-          <button type="button" onClick={() => setTiers(ts => withFreeRsvp(ts))} data-testid="add-free-rsvp" className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[14px] font-semibold text-brand ring-1 ring-brand/35"><HandIcon width="18" height="18" />Add Free RSVP tier</button>
+          <button type="button" onClick={() => setTiers(ts => withFreeRsvp(ts))} data-testid="add-free-rsvp" className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[14px] font-semibold text-brand ring-1 ring-brand/35"><HandIcon width="18" height="18" />Add RSVP tier</button>
         )}
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => setTiers(ts => [...ts, newTierRow()])} aria-label="Add tier" data-testid="add-tier"

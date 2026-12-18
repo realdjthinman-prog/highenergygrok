@@ -6,7 +6,7 @@
 import { addDays, dateParts, firstDay, formatDateRange, formatTimeRange, hm, lastDay, todayKey } from './eventTime.js'
 import { entertainersOf } from './entertainers.js'
 import { primaryGenre, genresOf } from './genres.js'
-import { priceOf } from './tiers.js'
+import { priceOf, flyerSaysFree, tierZeroIsFree, tierDisplayName } from './tiers.js'
 import { classifyTicketHref } from './ticketLink.js'
 
 export const SITE_ORIGIN = 'https://highenergy.app'
@@ -173,11 +173,11 @@ function ticketHref(ev) {
 
 // Printed prices only (same rules as the card: a bare 0 in ticket_price is the old default, not "Free").
 function printedPrices(ev) {
-  const tiers = Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers.map(priceOf).filter(n => n !== null) : []
-  if (tiers.length) return tiers
+  const rows = Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers.filter(t => t && typeof t === 'object' && priceOf(t) !== null) : []
+  if (rows.length) return rows.filter(t => priceOf(t) !== 0 || tierZeroIsFree(t)).map(priceOf)
   const raw = ev?.ticket_price
   if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean' || !Number.isFinite(Number(raw)) || Number(raw) < 0) return []
-  if (Number(raw) === 0) return /\bfree\b/i.test(String(ev?.ticket_price_raw || '')) ? [0] : []
+  if (Number(raw) === 0) return flyerSaysFree(ev?.ticket_price_raw) ? [0] : []
   return [Number(raw)]
 }
 
@@ -269,15 +269,16 @@ export function eventJsonLd(ev, { pageUrl, image, images = [], title, now = new 
   return ld
 }
 
-// schema.org offers. Only what the event says: printed tier prices, or a free reservation (RSVP on and no outside ticket link:
-// the same rule as the app's Reserve button, src/lib/rsvp.js rsvpOffered) with nothing printed = a free RSVP, price 0.
+// schema.org offers. Only what the event says: printed tier prices, or a reservation (RSVP on and no outside ticket link:
+// the same rule as the app's Reserve button, src/lib/rsvp.js rsvpOffered) with nothing printed = an offer named "RSVP" with NO price
+// (reserving a spot is not free entry; price 0 would tell search engines the event is free).
 // Availability: InStock while the event is upcoming, Discontinued once cancelled, left out for past events (Google ignores those).
 function offersLd(ev, { pageUrl, past }) {
   const ticket = ticketHref(ev)
-  const tiers = (Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers : []).map(t => ({ n: String(t?.name ?? t?.label ?? '').trim(), p: priceOf(t) })).filter(t => t.p !== null)
+  const tiers = (Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers : []).map(t => ({ n: String(tierDisplayName(t?.name ?? t?.label) ?? '').trim(), p: priceOf(t), free: tierZeroIsFree(t) })).filter(t => t.p !== null && !(t.p === 0 && !t.free))
   const prices = printedPrices(ev)
-  const freeRsvp = !prices.length && !ticket && ev?.rsvp_enabled === true
-  if (!ticket && !prices.length && !freeRsvp) return null
+  const rsvpOnly = !prices.length && !ticket && ev?.rsvp_enabled === true
+  if (!ticket && !prices.length && !rsvpOnly) return null
   const availability = ev?.status === 'cancelled' ? 'https://schema.org/Discontinued' : !past ? 'https://schema.org/InStock' : ''
   const make = (price, offerName = '') => {
     const o = { '@type': 'Offer', url: ticket || pageUrl }
@@ -286,7 +287,7 @@ function offersLd(ev, { pageUrl, past }) {
     if (availability) o.availability = availability
     return o
   }
-  if (freeRsvp) return make(0, 'Free RSVP')
+  if (rsvpOnly) return make(undefined, 'RSVP')
   // Several different priced tiers -> one offer each (labelled); otherwise one offer at the lowest printed price.
   const seen = new Set(), distinct = []
   for (const t of tiers) { const k = t.n.toLowerCase() + '|' + t.p; if (!seen.has(k)) { seen.add(k); distinct.push(t) } }
