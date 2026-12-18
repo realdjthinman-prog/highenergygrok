@@ -1,4 +1,6 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
+import { recapSocialOn } from '../lib/recapSocial'
+import { listEventGoingCounts } from '../lib/recapSocialApi'
 import AiFlyerBadge from './AiFlyerBadge'
 import { Link } from 'react-router-dom'
 import { groupFeed } from '../lib/feedGroups'
@@ -6,12 +8,13 @@ import { eventStatus, cardDateLine, minPriceLabel } from '../lib/eventTime'
 import { eventTitle, calmTitle } from '../lib/text'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { MapPinIcon } from './Icons'
+import GoingCount from './GoingCount'
 
 // The events feed on desktop (lg+): a grid of flyer cards, grouped Today / This week / ... , instead of the phone's one-card swiper.
 // A card opens the event page (/e/:id). Past events sit behind a button so the upcoming ones come first.
 const SIZES = '(min-width: 1536px) 280px, (min-width: 1280px) 25vw, 33vw'
 
-const Card = memo(function Card({ ev, now, eager, note }) {
+const Card = memo(function Card({ ev, now, eager, note, going = null }) {
   const status = eventStatus(ev, now)
   const title = eventTitle(ev)
   const date = cardDateLine(ev, now)
@@ -38,6 +41,7 @@ const Card = memo(function Card({ ev, now, eager, note }) {
           {date && <p className="truncate text-[13px] font-medium text-brand">{date}</p>}
           {venue && <p className="flex items-center gap-1 truncate text-xs text-muted-foreground"><MapPinIcon width="12" height="12" className="shrink-0" /><span className="truncate">{venue}</span></p>}
           {note && <p className="truncate text-[11px] text-muted-foreground/80">{note}</p>}
+          {status !== 'past' && Number(going) > 0 && <div><GoingCount eventId={ev.id} count={going} testid="grid-going-count" /></div>}
         </div>
       </Link>
     </li>
@@ -51,6 +55,18 @@ export default function EventGrid({ events, now, filtered = false, matchNotes = 
   const [showPast, setShowPast] = useState(false)
   const { sections, past } = useMemo(() => groupFeed(events, now), [events, now])
   const notes = matchNotes || {}
+  const socialOn = recapSocialOn()
+  const [goingCounts, setGoingCounts] = useState({})
+  const upcomingIdsKey = useMemo(
+    () => (socialOn ? sections.flatMap(s => s.events).filter(e => e?.id).map(e => e.id).slice(0, 200).join(',') : ''),
+    [sections, socialOn],
+  )
+  useEffect(() => {
+    let live = true
+    if (!upcomingIdsKey) { setGoingCounts({}); return }
+    listEventGoingCounts(upcomingIdsKey.split(',')).then(map => { if (live) setGoingCounts(map) }, () => {})
+    return () => { live = false }
+  }, [upcomingIdsKey])
   let seen = 0
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="event-grid">
@@ -64,7 +80,7 @@ export default function EventGrid({ events, now, filtered = false, matchNotes = 
           <section key={s.id} aria-label={s.label} className="mt-7">
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">{s.label}</h3>
             <ul className={GRID}>
-              {s.events.map(ev => <Card key={ev.id + ':' + s.id} ev={ev} now={now} eager={seen++ < 8} note={notes[ev.id]} />)}
+              {s.events.map(ev => <Card key={ev.id + ':' + s.id} ev={ev} now={now} eager={seen++ < 8} note={notes[ev.id]} going={socialOn ? (goingCounts[ev.id] || 0) : null} />)}
             </ul>
           </section>
         ))}

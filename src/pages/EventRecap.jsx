@@ -13,6 +13,8 @@ import { showToast } from '../lib/toast'
 import { ClapperboardIcon, ImageIcon, ShareIcon, StarIcon } from '../components/Icons'
 import RecapMediaSection from '../components/RecapMediaSection'
 import RecapReviewsSection from '../components/RecapReviewsSection'
+import RecapCommentsSection from '../components/RecapCommentsSection'
+import { recapSocialOn } from '../lib/recapSocial'
 import SignInSheet from '../components/SignInSheet'
 
 const EMPTY_REVIEWS = {
@@ -258,6 +260,18 @@ export default function EventRecap() {
           />
         )}
       </div>
+
+      {/* Hidden feature: recap comments (flag off by default, see lib/recapSocial.js) */}
+      {recapSocialOn() && (
+        <RecapCommentsSection
+          eventId={ev.id}
+          isPast={isPast}
+          user={user}
+          isAdmin={isAdmin}
+          isEventOwner={isEventOwner}
+          onRequireSignIn={() => setSignInOpen(true)}
+        />
+      )}
 
       {/* Floating bottom action bar */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-[#080808] via-[#080808]/90 to-transparent pt-10" data-testid="recap-bottom-bar">

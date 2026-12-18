@@ -9,6 +9,8 @@ import { directionsUrl } from '../lib/maps'
 import { rememberFlyerSize } from '../lib/flyerRatio'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
 import { formatRecapBadge } from '../lib/recap'
+import GoingCount from './GoingCount'
+import { recapSocialOn } from '../lib/recapSocial'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { entertainersOf, useFollows } from '../lib/follow'
 import { promoterPath } from '../lib/pageUrls'
@@ -55,7 +57,7 @@ const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 const DATE_LIST_MAX = 2   // a long multi-date list shows 2 dates and "+N"; tapping it opens the rest (the flyer shrinks, down to 40% of the card)
 function EventSlide({
   ev: baseEv, matchNote = null, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, actions = null,
-  staticBooked = 0, staticPaid = false, staticDoor = false, onEdit = null, recapStat = null,
+  staticBooked = 0, staticPaid = false, staticDoor = false, onEdit = null, recapStat = null, goingCount = null,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -281,6 +283,9 @@ function EventSlide({
           {/* "Every Sunday": only when the event really repeats (stored cadence or the flyer's own words) and it is not a linked
               series, whose SeriesNav above already says "Every Friday · N dates". */}
           {!series.isSeries && <RecurrenceChip label={recurrenceLabel(ev)} className="mt-0.5" testid="slide-recurrence" />}
+          {upcoming && ev.id && recapSocialOn() && Number(goingCount) > 0 && (
+            <div className="mt-1"><GoingCount eventId={ev.id} count={goingCount} testid="slide-going-count" /></div>
+          )}
           {!upcoming && ev.id && formatRecapBadge(recapStat) && (
             <Link
               to={`/events/${encodeURIComponent(ev.id)}/recap`}
