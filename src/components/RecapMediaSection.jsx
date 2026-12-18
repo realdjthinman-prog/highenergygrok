@@ -7,6 +7,55 @@ import { showToast } from '../lib/toast'
 import RecapLightbox from './RecapLightbox'
 import RecapMediaReportSheet from './RecapMediaReportSheet'
 
+
+function mediaThumb(item) {
+  return item.media_type === 'video' ? (item.poster_url || item.thumbnail_url) : (item.thumbnail_url || item.url)
+}
+
+function MediaThumb({ item, thumb }) {
+  if (thumb) {
+    return (
+      <img
+        src={thumb}
+        alt={item.caption || 'Recap media'}
+        loading="lazy"
+        className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+      />
+    )
+  }
+  return <video src={item.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+}
+
+function ReportDot({ item, onReport }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); onReport(item) }}
+      aria-label="Report this recap item"
+      title="Report"
+      data-testid="recap-tile-report"
+      className="absolute left-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-xs text-white/80 backdrop-blur-sm transition hover:bg-black/80 hover:text-brand"
+    >
+      ⚑
+    </button>
+  )
+}
+
+function Uploader({ item }) {
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      {item.uploader_avatar ? (
+        <img src={item.uploader_avatar} alt="" className="h-4 w-4 rounded-full object-cover" />
+      ) : (
+        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white/15 text-[9px] font-bold uppercase text-brand">
+          {String(item.uploader_name || 'A').slice(0, 1)}
+        </span>
+      )}
+      <span className="truncate text-[11px] font-semibold text-white/90">{item.uploader_name || 'Attendee'}</span>
+    </div>
+  )
+}
+
 export default function RecapMediaSection({
   eventId,
   isPast,
@@ -18,8 +67,18 @@ export default function RecapMediaSection({
   onUploaded,
   onDeleted,
   onRequireSignIn,
+  // Controlled composer (the page's bottom "Add media" bar). Falls back to internal state when not provided.
+  composerOpen: composerOpenProp,
+  onComposerOpenChange,
+  hideAddButton = false,
 }) {
-  const [composerOpen, setComposerOpen] = useState(false)
+  const [composerOpenState, setComposerOpen] = useState(false)
+  const composerOpen = composerOpenProp ?? composerOpenState
+  const setComposer = (next) => {
+    const value = typeof next === 'function' ? next(composerOpen) : next
+    setComposerOpen(value)
+    if (onComposerOpenChange) onComposerOpenChange(value)
+  }
   const [file, setFile] = useState(null)
   const [previewUrl, setPreviewUrl] = useState('')
   const [previewType, setPreviewType] = useState('image')
@@ -80,7 +139,7 @@ export default function RecapMediaSection({
         duration: uploaded.duration,
       })
       clearDraft()
-      setComposerOpen(false)
+      setComposer(false)
       showToast({ text: 'Recap media published!' })
       onUploaded?.(row)
     } catch (err) {
@@ -103,7 +162,7 @@ export default function RecapMediaSection({
 
   return (
     <section aria-label="Recap photos and videos" className="space-y-4" data-testid="recap-media-section">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className={hideAddButton ? 'sr-only' : 'flex flex-wrap items-center justify-between gap-3'}>
         <div>
           <h2 className="font-display text-lg font-bold uppercase tracking-wide text-foreground">
             Recap Photos &amp; Videos
@@ -119,8 +178,8 @@ export default function RecapMediaSection({
           uid ? (
             <button
               type="button"
-              onClick={() => setComposerOpen(o => !o)}
-              data-testid="recap-add-media-btn"
+              onClick={() => setComposer(o => !o)}
+              data-testid={hideAddButton ? undefined : 'recap-add-media-btn'}
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-control bg-brand px-4 text-sm font-semibold text-brand-fg transition hover:brightness-105 active:scale-[0.98]"
             >
               {composerOpen ? 'Cancel' : '+ Add photo / video'}
@@ -129,7 +188,7 @@ export default function RecapMediaSection({
             <button
               type="button"
               onClick={onRequireSignIn}
-              data-testid="recap-signin-media-btn"
+              data-testid={hideAddButton ? undefined : 'recap-signin-media-btn'}
               className="inline-flex min-h-[42px] items-center rounded-control border border-brand/40 bg-brand/10 px-4 text-sm font-semibold text-brand hover:bg-brand/20"
             >
               Sign in to upload
@@ -143,7 +202,7 @@ export default function RecapMediaSection({
         <form
           onSubmit={handleUpload}
           data-testid="recap-upload-form"
-          className="space-y-3 rounded-2xl border border-brand/30 bg-white/[0.04] p-4"
+          className="space-y-3 rounded-2xl border border-brand/30 bg-[#121216] p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-semibold uppercase tracking-wider text-brand">
@@ -196,7 +255,7 @@ export default function RecapMediaSection({
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => { clearDraft(); setComposerOpen(false) }}
+              onClick={() => { clearDraft(); setComposer(false) }}
               disabled={uploading}
               className="min-h-[40px] rounded-control px-3.5 text-sm text-muted-foreground hover:text-foreground"
             >
@@ -206,7 +265,7 @@ export default function RecapMediaSection({
               type="submit"
               disabled={!file || uploading}
               data-testid="recap-upload-submit"
-              className="inline-flex min-h-[40px] items-center rounded-control bg-brand px-5 text-sm font-semibold text-brand-fg disabled:opacity-50"
+              className="gold inline-flex min-h-[44px] items-center rounded-full px-5 text-sm font-bold disabled:opacity-50"
             >
               {uploading ? 'Publishing…' : 'Publish to recap'}
             </button>
@@ -214,7 +273,7 @@ export default function RecapMediaSection({
         </form>
       )}
 
-      {/* Gallery Grid */}
+      {/* Gallery: featured (newest) moment on top, then a tight 2-column grid. Tap opens the lightbox. */}
       {items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border bg-white/[0.02] px-5 py-8 text-center">
           <p className="text-sm font-medium text-foreground/85">No recap photos or videos yet</p>
@@ -225,70 +284,81 @@ export default function RecapMediaSection({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3" data-testid="recap-media-grid">
-          {items.map((item, idx) => {
-            const thumb = item.media_type === 'video' ? (item.poster_url || item.thumbnail_url) : (item.thumbnail_url || item.url)
+        <div className="space-y-2" data-testid="recap-media-grid">
+          {(() => {
+            const featured = items[0]
+            const thumb = mediaThumb(featured)
             return (
               <div
-                key={item.id}
-                data-testid="recap-media-tile"
-                className="group relative overflow-hidden rounded-xl border border-border bg-white/[0.03]"
+                data-testid="recap-media-featured"
+                className="group relative overflow-hidden rounded-[18px] border border-white/10 bg-black/50"
               >
+                <ReportDot item={featured} onReport={handleRequestReport} />
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); handleRequestReport(item) }}
-                  aria-label="Report this recap item"
-                  title="Report"
-                  data-testid="recap-tile-report"
-                  className="absolute left-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-xs text-white/80 backdrop-blur-sm transition hover:bg-black/80 hover:text-brand"
+                  onClick={() => setLightboxIdx(0)}
+                  aria-label="Open featured recap moment"
+                  className="relative block aspect-[16/9] w-full overflow-hidden text-left focus:outline-none focus:ring-2 focus:ring-brand"
                 >
-                  ⚑
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLightboxIdx(idx)}
-                  className="block aspect-[4/5] w-full overflow-hidden bg-black/50 text-left focus:outline-none focus:ring-2 focus:ring-brand"
-                >
-                  {thumb ? (
-                    <img
-                      src={thumb}
-                      alt={item.caption || 'Recap media'}
-                      loading="lazy"
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                    />
-                  ) : (
-                    <video
-                      src={item.url}
-                      muted
-                      playsInline
-                      preload="metadata"
-                      className="h-full w-full object-cover"
-                    />
+                  <MediaThumb item={featured} thumb={thumb} />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/5 to-black/25" />
+                  {featured.media_type === 'video' && (
+                    <>
+                      <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
+                        {featured.duration ? formatDuration(featured.duration) : 'Video'}
+                      </span>
+                      <span className="absolute left-1/2 top-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-[1.5px] border-white/50 bg-black/60 backdrop-blur-sm">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff" aria-hidden="true" style={{ marginLeft: 2 }}><polygon points="6 4 20 12 6 20 6 4" /></svg>
+                      </span>
+                    </>
                   )}
-                  {item.media_type === 'video' && (
-                    <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm">
-                      ▶ {item.duration ? formatDuration(item.duration) : 'Video'}
-                    </span>
-                  )}
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-2.5 pt-8">
-                    {item.caption && (
-                      <p className="line-clamp-2 text-xs font-medium text-white">{item.caption}</p>
+                  <div className="absolute inset-x-0 bottom-0 p-3">
+                    {featured.caption && (
+                      <p className="mb-1 line-clamp-2 text-sm font-medium text-white">{featured.caption}</p>
                     )}
-                    <div className="mt-1 flex items-center gap-1.5">
-                      {item.uploader_avatar ? (
-                        <img src={item.uploader_avatar} alt="" className="h-4 w-4 rounded-full object-cover" />
-                      ) : (
-                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white/15 text-[9px] font-bold uppercase text-brand">
-                          {String(item.uploader_name || 'A').slice(0, 1)}
-                        </span>
-                      )}
-                      <span className="truncate text-[11px] text-white/75">{item.uploader_name || 'Attendee'}</span>
-                    </div>
+                    <Uploader item={featured} />
                   </div>
                 </button>
               </div>
             )
-          })}
+          })()}
+
+          {items.length > 1 && (
+            <div className="grid grid-cols-2 gap-2">
+              {items.slice(1).map((item, i) => {
+                const idx = i + 1
+                const thumb = mediaThumb(item)
+                const tall = i % 4 === 0 || i % 4 === 3
+                return (
+                  <div
+                    key={item.id}
+                    data-testid="recap-media-tile"
+                    className="group relative overflow-hidden rounded-[14px] border border-white/10 bg-white/[0.03]"
+                  >
+                    <ReportDot item={item} onReport={handleRequestReport} />
+                    <button
+                      type="button"
+                      onClick={() => setLightboxIdx(idx)}
+                      className={'block w-full overflow-hidden bg-black/50 text-left focus:outline-none focus:ring-2 focus:ring-brand ' + (tall ? 'aspect-[4/5]' : 'aspect-square')}
+                    >
+                      <MediaThumb item={item} thumb={thumb} />
+                      {item.media_type === 'video' && (
+                        <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
+                          ▶ {item.duration ? formatDuration(item.duration) : 'Video'}
+                        </span>
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-2 pt-7">
+                        {item.caption && (
+                          <p className="mb-0.5 line-clamp-2 text-xs font-medium text-white">{item.caption}</p>
+                        )}
+                        <Uploader item={item} />
+                      </div>
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 
