@@ -238,6 +238,7 @@ export default function EventRecap() {
             hideAddButton
             onUploaded={(row) => setMedia(prev => [row, ...prev])}
             onDeleted={(mediaId) => setMedia(prev => prev.filter(m => m.id !== mediaId))}
+            onRefresh={loadRecapData}
             onRequireSignIn={() => setSignInOpen(true)}
           />
         ) : (

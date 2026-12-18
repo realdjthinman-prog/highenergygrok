@@ -109,3 +109,24 @@ assert.equal(validRep.ok, true)
 assert.deepEqual(validRep.value, { reason: 'different_event', details: 'This is from last month' })
 
 console.log('recap tests passed')
+
+// Multi-file recap selection: up to 10 at a time, bad files reported without dropping good ones.
+{
+  const { selectRecapBatch, RECAP_BATCH_MAX } = await import('./recap.js')
+  assert.equal(RECAP_BATCH_MAX, 10)
+  const img = (n) => ({ name: `p${n}.jpg`, type: 'image/jpeg', size: 1000 })
+  const twelve = Array.from({ length: 12 }, (_, i) => img(i))
+  const a = selectRecapBatch(twelve)
+  assert.equal(a.accepted.length, 10)
+  assert.equal(a.overLimit, 2)
+  const mixed = selectRecapBatch([img(1), { name: 'x.pdf', type: 'application/pdf', size: 10 }, { name: 'big.mp4', type: 'video/mp4', size: 60 * 1024 * 1024 }, { name: 'clip.mov', type: 'video/quicktime', size: 5000 }])
+  assert.equal(mixed.accepted.length, 2)
+  assert.equal(mixed.rejected.length, 2)
+  assert.equal(mixed.rejected[0].name, 'x.pdf')
+  assert.equal(mixed.overLimit, 0)
+  const more = selectRecapBatch([img(1), img(2), img(3)], 8)
+  assert.equal(more.accepted.length, 2)
+  assert.equal(more.overLimit, 1)
+  assert.equal(selectRecapBatch(null).accepted.length, 0)
+  console.log('recap batch selection ok')
+}

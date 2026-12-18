@@ -206,3 +206,27 @@ export function validateRecapReportInput({ reason = '', details = '' } = {}) {
     },
   }
 }
+
+// Recap upload batch: a signed-in user can pick up to this many photos/videos at once.
+export const RECAP_BATCH_MAX = 10
+
+/**
+ * Takes the files chosen in the picker plus how many are already selected.
+ * Only the first RECAP_BATCH_MAX files of the whole selection are considered; extras are counted in `overLimit`.
+ * Each considered file is validated on its own, so one bad file does not drop the good ones.
+ * Returns { accepted: [{ file, mediaType }], rejected: [{ name, error }], overLimit }.
+ */
+export function selectRecapBatch(files, alreadySelected = 0) {
+  const list = Array.from(files || [])
+  const room = Math.max(0, RECAP_BATCH_MAX - Math.max(0, alreadySelected))
+  const considered = list.slice(0, room)
+  const accepted = []
+  const rejected = []
+  for (const file of considered) {
+    const check = validateRecapFile(file)
+    if (check.ok) accepted.push({ file, mediaType: check.mediaType })
+    else rejected.push({ name: String(file?.name || 'File'), error: check.error })
+  }
+  return { accepted, rejected, overLimit: Math.max(0, list.length - room) }
+}
+
