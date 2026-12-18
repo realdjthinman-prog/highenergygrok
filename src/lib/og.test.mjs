@@ -59,6 +59,28 @@ assert.ok(generic.includes('og:image" content="https://hes.example/og-default.pn
 const noFlyer = renderPreviewHtml({ ev: { ...ev, flyer_url: null }, id: 'abc-1', origin: 'https://hes.example', now })
 assert.ok(noFlyer.includes('og:image" content="https://hes.example/og-default.png"'), 'no flyer -> branded fallback')
 
+// the flyer on the preview page is a link to the same place as "Open in High Energy Events"
+{
+  const flyerLink = (page) => { const m = page.match(/<a href="([^"]*)"><img src="[^"]*" alt="Flyer for [^"]*" style="max-width:100%;height:auto"><\/a>/); return m ? m[1] : null }
+  const captionOpen = (page) => (page.match(/<a href="([^"]*)" style="color:#e6a817">Open in High Energy Events<\/a>/) || [])[1]
+  assert.ok(html.includes('<img '), 'event preview shows the flyer')
+  assert.equal(flyerLink(html), '/?focus=abc-1&amp;app=1', 'flyer links to the event on the site')
+  assert.equal(flyerLink(html), captionOpen(html), 'flyer link matches the caption link')
+  assert.ok(!noFlyer.includes('<img '), 'no flyer -> no flyer image')
+  const { packagePreview, invitePreview } = await import('./packagePreview.js')
+  const { passPreview } = await import('./passPreview.js')
+  const pk = { ...ev, id: 'abc-1', ticket_pricing_tiers: [{ id: 'birthday', name: 'Birthday Package', price: 150, package: { type: 'birthday', slug: 'birthday', seats: 4 } }] }
+  const pp = packagePreview(pk, 'birthday')
+  assert.ok(pp, 'package fixture'); if (pp) { const h = renderPreviewHtml({ ev: pk, id: 'abc-1', origin: 'https://hes.example', now, override: pp }); assert.equal(flyerLink(h), '/?focus=abc-1&amp;package=birthday&amp;app=1'); assert.equal(flyerLink(h), captionOpen(h)) }
+  const ip = invitePreview({ honoree_first: 'Keisha', event_id: 'abc-1' }, ev, 'tokentokentoken1234')
+  assert.ok(ip, 'invite fixture'); if (ip) { const h = renderPreviewHtml({ ev: ip.ev, id: 'abc-1', origin: 'https://hes.example', now, override: ip.override }); assert.equal(flyerLink(h), '/claim/tokentokentoken1234?app=1'); assert.equal(flyerLink(h), captionOpen(h)) }
+  const ps = passPreview({ label: 'Thinman', event_id: 'abc-1' }, ev, 'benga')
+  assert.ok(ps, 'pass fixture'); if (ps) { const h = renderPreviewHtml({ ev: ps.ev, id: 'abc-1', origin: 'https://hes.example', now, override: ps.override }); assert.equal(flyerLink(h), '/p/benga?app=1'); assert.equal(flyerLink(h), captionOpen(h)) }
+  const custom = renderPreviewHtml({ ev, id: 'abc-1', origin: 'https://hes.example', now, override: { title: 'X', open: '/custom?app=1' } })
+  assert.equal(flyerLink(custom), '/custom?app=1', 'override open destination is used')
+  console.log('preview flyer link OK')
+}
+
 // middleware end to end with a stubbed Supabase
 const real = globalThis.fetch
 let calls = []

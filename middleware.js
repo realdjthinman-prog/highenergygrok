@@ -141,7 +141,7 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect =
   const open = found ? override?.open || `/?focus=${encodeURIComponent(id)}&app=1` : '/?app=1'
   const t = esc(found ? `${docTitle} Â· ${SITE}` : SITE)
   // structured data only names a picture when the event has a flyer (never the branded fallback card)
-  const seo = { ...seoParts({ ev: override ? { ...ev, __noLd: true } : ev, title, url, image: proxied ? image : '', now, links }), script: redirect ? `\n<script>location.replace(${JSON.stringify(open)})</script>` : '' }
+  const seo = { ...seoParts({ ev: override ? { ...ev, __noLd: true } : ev, title, url, image: proxied ? image : '', now, links, open }), script: redirect ? `\n<script>location.replace(${JSON.stringify(open)})</script>` : '' }
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -186,7 +186,7 @@ ${seo.body}<p><a href="${esc(open)}" style="color:#e6a817">Open in ${SITE}</a> Â
 // out for search engines: Google renders JavaScript and would follow the redirect to /?focus=<id>, away from /e/<id>.
 // Events that aren't public (hidden, discontinued, not approved, memorial parts) get no structured data.
 // `links` (optional): { venue: {path,label}, genres: [{path,label}], people: [{path,label}], performerUrl(name), venueUrl }
-function seoParts({ ev, title, url, image, now, links }) {
+function seoParts({ ev, title, url, image, now, links, open }) {
   if (!ev) return { head: '', body: `<h1>${esc(title)}</h1>\n<p>${esc(TAGLINE)}</p>\n` }
   const indexable = isIndexableEvent(ev) && !ev.__noLd
   const full = ev.flyer_url && image ? flyerAbsolute(ev.flyer_url) : ''
@@ -205,7 +205,8 @@ function seoParts({ ev, title, url, image, now, links }) {
   const body = [
     `<h1>${esc(status ? `[${status.toUpperCase()}] ${title}` : title)}</h1>`,
     past ? `<p><strong>Past event.</strong> This event has already happened.</p>` : '',
-    flyer ? `<img src="${esc(flyer)}" alt="${esc(`Flyer for ${title}`)}" style="max-width:100%;height:auto">` : '',
+    // The flyer opens the same place as "Open in High Energy Events" (the event on the site, or the override's own destination).
+    flyer ? `${open ? `<a href="${esc(open)}">` : ''}<img src="${esc(flyer)}" alt="${esc(`Flyer for ${title}`)}" style="max-width:100%;height:auto">${open ? '</a>' : ''}` : '',
     when ? `<p>${esc(when)}</p>` : '',
     where ? `<p>${links?.venue ? `<a href="${esc(links.venue.path)}" style="color:#e6a817">${esc(ev.venue || links.venue.label)}</a>${esc(where.slice(String(ev.venue || '').trim().length))}` : esc(where)}</p>` : '',
     names.length ? `<p>With ${links?.people?.length ? linkList(links.people) : esc(names.join(', '))}</p>` : '',
