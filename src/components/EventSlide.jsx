@@ -8,6 +8,7 @@ import { eventStatus, minPriceLabel, cardDateLine, proximityTone, dateLines } fr
 import { directionsUrl } from '../lib/maps'
 import { rememberFlyerSize } from '../lib/flyerRatio'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
+import { formatRecapBadge } from '../lib/recap'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { entertainersOf, useFollows } from '../lib/follow'
 import { promoterPath } from '../lib/pageUrls'

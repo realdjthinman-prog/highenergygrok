@@ -75,4 +75,15 @@ assert.equal(isRecapSchemaMissing({ code: 'PGRST202' }), true)
 assert.equal(isRecapSchemaMissing({ message: 'function public.list_event_reviews(uuid) does not exist' }), true)
 assert.equal(isRecapSchemaMissing({ code: '42501', message: 'permission denied' }), false)
 
+// Regression checks: imports and private-column safety across recap UI files
+import { readFileSync } from 'node:fs'
+const slideSrc = readFileSync(new URL('../components/EventSlide.jsx', import.meta.url), 'utf8')
+assert.match(slideSrc, /import\s*\{[^}]*formatRecapBadge[^}]*\}\s*from\s*'\.\.\/lib\/recap'/, 'EventSlide must import formatRecapBadge')
+const pageSrc = readFileSync(new URL('../pages/EventPage.jsx', import.meta.url), 'utf8')
+assert.match(pageSrc, /import\s*\{[^}]*formatRecapBadge[^}]*\}\s*from\s*'\.\.\/lib\/recap'/, 'EventPage must import formatRecapBadge')
+assert.match(pageSrc, /import\s*\{[^}]*listEventRecapStats[^}]*\}\s*from\s*'\.\.\/lib\/recapApi'/, 'EventPage must import listEventRecapStats')
+const recapPageSrc = readFileSync(new URL('../pages/EventRecap.jsx', import.meta.url), 'utf8')
+assert.doesNotMatch(recapPageSrc, /\.select\([^)]*owner_id/, 'EventRecap must never select private events.owner_id column')
+assert.match(recapPageSrc, /useOwnedIds/, 'EventRecap must check event ownership via useOwnedIds()')
+
 console.log('recap tests passed')

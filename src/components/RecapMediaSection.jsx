@@ -12,7 +12,7 @@ export default function RecapMediaSection({
   items,
   user,
   isAdmin,
-  eventOwnerId,
+  isEventOwner = false,
   schemaReady,
   onUploaded,
   onDeleted,
@@ -29,7 +29,7 @@ export default function RecapMediaSection({
   const inputRef = useRef(null)
 
   const uid = user?.id || null
-  const canDeleteItem = (item) => !!uid && (item.uploaded_by === uid || eventOwnerId === uid || isAdmin)
+  const canDeleteItem = (item) => !!uid && (item.uploaded_by === uid || isEventOwner || isAdmin)
 
   function clearDraft() {
     if (previewUrl) URL.revokeObjectURL(previewUrl)

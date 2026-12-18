@@ -31,7 +31,7 @@ export default function RecapReviewsSection({
   reviewData,
   user,
   isAdmin,
-  eventOwnerId,
+  isEventOwner = false,
   schemaReady,
   onChanged,
   onRequireSignIn,
@@ -318,7 +318,7 @@ export default function RecapReviewsSection({
       ) : (
         <ul className="space-y-3" data-testid="recap-reviews-list">
           {reviews.map(rev => {
-            const canDelete = !!uid && (rev.user_id === uid || eventOwnerId === uid || isAdmin)
+            const canDelete = !!uid && (rev.user_id === uid || isEventOwner || isAdmin)
             return (
               <li
                 key={rev.id}
