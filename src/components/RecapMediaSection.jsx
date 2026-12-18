@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { CAPTION_MAX_CHARS, formatDuration, validateRecapFile } from '../lib/recap'
+import { RECAP_BATCH_MAX, formatDuration, selectRecapBatch } from '../lib/recap'
 import { addRecapMedia, deleteRecapMedia } from '../lib/recapApi'
 import { uploadRecapFile } from '../lib/recapUpload'
 import { showToast } from '../lib/toast'
@@ -69,6 +69,7 @@ export default function RecapMediaSection({
   schemaReady,
   onUploaded,
   onDeleted,
+  onRefresh,
   onRequireSignIn,
   // Controlled composer (the page's bottom "Add media" bar). Falls back to internal state when not provided.
   composerOpen: composerOpenProp,
@@ -82,12 +83,14 @@ export default function RecapMediaSection({
     setComposerOpen(value)
     if (onComposerOpenChange) onComposerOpenChange(value)
   }
-  const [file, setFile] = useState(null)
-  const [previewUrl, setPreviewUrl] = useState('')
-  const [previewType, setPreviewType] = useState('image')
-  const [caption, setCaption] = useState('')
+  // Selected-but-not-yet-published files: [{ id, file, previewUrl, mediaType, status: 'ready' | 'uploading' | 'failed', error }]
+  const [drafts, setDrafts] = useState([])
+  const draftsRef = useRef(drafts)
+  draftsRef.current = drafts
+  const nextDraftId = useRef(0)
   const [uploading, setUploading] = useState(false)
-  const [error, setError] = useState('')
+  const [progress, setProgress] = useState(null) // { done, total }
+  const [notices, setNotices] = useState([]) // short messages: over-limit, rejected files, failed uploads
   const [lightboxIdx, setLightboxIdx] = useState(null)
   const [reportItem, setReportItem] = useState(null)
   const inputRef = useRef(null)
@@ -99,57 +102,102 @@ export default function RecapMediaSection({
     setReportItem(item)
   }
 
-  function clearDraft() {
-    if (previewUrl) URL.revokeObjectURL(previewUrl)
-    setFile(null)
-    setPreviewUrl('')
-    setCaption('')
-    setError('')
+  // Free preview object URLs when the section unmounts.
+  useEffect(() => () => {
+    draftsRef.current.forEach((d) => { if (d.previewUrl) URL.revokeObjectURL(d.previewUrl) })
+  }, [])
+
+  function clearDrafts() {
+    draftsRef.current.forEach((d) => { if (d.previewUrl) URL.revokeObjectURL(d.previewUrl) })
+    setDrafts([])
+    setNotices([])
+    setProgress(null)
     if (inputRef.current) inputRef.current.value = ''
   }
 
   function handleFileChange(e) {
-    const f = e.target.files?.[0]
-    if (!f) return
-    const check = validateRecapFile(f)
-    if (!check.ok) {
-      setError(check.error)
-      return
-    }
-    if (previewUrl) URL.revokeObjectURL(previewUrl)
-    setFile(f)
-    setPreviewType(check.mediaType)
-    setPreviewUrl(URL.createObjectURL(f))
-    setError('')
+    const picked = Array.from(e.target.files || [])
+    // Allow picking the same file again later.
+    if (inputRef.current) inputRef.current.value = ''
+    if (!picked.length || uploading) return
+    const current = draftsRef.current
+    const { accepted, rejected, overLimit } = selectRecapBatch(picked, current.length)
+    const added = accepted.map(({ file, mediaType }) => ({
+      id: 'd' + (nextDraftId.current++),
+      file,
+      mediaType,
+      previewUrl: URL.createObjectURL(file),
+      status: 'ready',
+      error: '',
+    }))
+    const msgs = []
+    if (overLimit > 0) msgs.push('Up to ' + RECAP_BATCH_MAX + ' at a time. ' + overLimit + ' not added.')
+    rejected.forEach((r) => msgs.push(r.name + ': ' + r.error))
+    setDrafts([...current, ...added])
+    setNotices(msgs)
+  }
+
+  function removeDraft(id) {
+    if (uploading) return
+    setDrafts((prev) => {
+      const gone = prev.find((d) => d.id === id)
+      if (gone?.previewUrl) URL.revokeObjectURL(gone.previewUrl)
+      return prev.filter((d) => d.id !== id)
+    })
   }
 
   async function handleUpload(e) {
     e.preventDefault()
-    if (!file || !uid || uploading) return
+    const queue = draftsRef.current
+    if (!queue.length || !uid || uploading) return
     setUploading(true)
-    setError('')
-    try {
-      const uploaded = await uploadRecapFile(supabase, file, { eventId, userId: uid })
-      const row = await addRecapMedia({
-        eventId,
-        url: uploaded.url,
-        mediaType: uploaded.mediaType,
-        thumbnailUrl: uploaded.thumbnailUrl,
-        posterUrl: uploaded.posterUrl,
-        caption: caption.trim() || null,
-        width: uploaded.width,
-        height: uploaded.height,
-        duration: uploaded.duration,
-      })
-      clearDraft()
+    setNotices([])
+    setProgress({ done: 0, total: queue.length })
+    const published = []
+    const failed = []
+    for (let i = 0; i < queue.length; i++) {
+      const d = queue[i]
+      setDrafts((prev) => prev.map((x) => (x.id === d.id ? { ...x, status: 'uploading', error: '' } : x)))
+      try {
+        const uploaded = await uploadRecapFile(supabase, d.file, { eventId, userId: uid })
+        const row = await addRecapMedia({
+          eventId,
+          url: uploaded.url,
+          mediaType: uploaded.mediaType,
+          thumbnailUrl: uploaded.thumbnailUrl,
+          posterUrl: uploaded.posterUrl,
+          caption: null,
+          width: uploaded.width,
+          height: uploaded.height,
+          duration: uploaded.duration,
+        })
+        published.push({ draft: d, row })
+        if (d.previewUrl) URL.revokeObjectURL(d.previewUrl)
+        setDrafts((prev) => prev.filter((x) => x.id !== d.id))
+        if (row) onUploaded?.(row)
+      } catch (err) {
+        const msg = String(err?.message || 'Could not upload.').replace(/^[a-z_]+:\s*/i, '')
+        failed.push({ draft: d, msg })
+        setDrafts((prev) => prev.map((x) => (x.id === d.id ? { ...x, status: 'failed', error: msg } : x)))
+      }
+      setProgress({ done: i + 1, total: queue.length })
+    }
+    setUploading(false)
+    setProgress(null)
+    if (published.length) {
+      // Refresh the gallery from the server so it matches what was saved.
+      try { await onRefresh?.() } catch { /* published rows were already added locally */ }
+    }
+    if (failed.length) {
+      setNotices([
+        failed.length + ' of ' + queue.length + " didn't upload:",
+        ...failed.map((f) => f.draft.file.name + ': ' + f.msg),
+      ])
+      if (published.length) showToast({ text: published.length + ' published, ' + failed.length + ' failed' })
+    } else {
       setComposer(false)
-      showToast({ text: 'Recap media published!' })
-      onUploaded?.(row)
-    } catch (err) {
-      const msg = String(err?.message || 'Could not upload recap media.')
-      setError(msg.replace(/^[a-z_]+:s*/i, ''))
-    } finally {
-      setUploading(false)
+      if (inputRef.current) inputRef.current.value = ''
+      showToast({ text: published.length === 1 ? 'Recap media published!' : published.length + ' added to the recap!' })
     }
   }
 
@@ -200,77 +248,109 @@ export default function RecapMediaSection({
         )}
       </div>
 
-      {/* Direct upload composer (skips flyer AI analysis) */}
+      {/* Direct upload composer (skips flyer AI analysis). Up to 10 photos/videos at once, no captions. */}
       {composerOpen && isPast && uid && (
         <form
           onSubmit={handleUpload}
           data-testid="recap-upload-form"
-          className="space-y-3 rounded-2xl border border-brand/30 bg-[#121216] p-4"
+          className="chrome space-y-3 rounded-2xl p-3 sm:p-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-xs font-semibold uppercase tracking-wider text-brand">
-              Pick a photo or short video (up to 50 MB)
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="recap-file-input" className="text-xs font-semibold uppercase tracking-wider text-brand">
+              Up to {RECAP_BATCH_MAX} photos or videos · 50 MB each
             </label>
-            <input
-              ref={inputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,video/x-m4v"
-              onChange={handleFileChange}
-              disabled={uploading}
-              data-testid="recap-file-input"
-              className="block w-full text-xs text-muted-foreground file:mr-3 file:rounded-control file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-foreground hover:file:bg-white/15"
-            />
+            {drafts.length > 0 && (
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground" data-testid="recap-selected-count">
+                {drafts.length}/{RECAP_BATCH_MAX}
+              </span>
+            )}
           </div>
+          <input
+            id="recap-file-input"
+            ref={inputRef}
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,video/x-m4v"
+            onChange={handleFileChange}
+            disabled={uploading || drafts.length >= RECAP_BATCH_MAX}
+            data-testid="recap-file-input"
+            className="block w-full text-base text-muted-foreground file:mr-3 file:min-h-[40px] file:rounded-control file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-foreground hover:file:bg-white/15 disabled:opacity-50"
+          />
 
-          {previewUrl && (
-            <div className="overflow-hidden rounded-xl border border-border bg-black/40">
-              {previewType === 'video' ? (
-                <video src={previewUrl} controls muted playsInline className="mx-auto max-h-64 w-full object-contain" />
-              ) : (
-                <img src={previewUrl} alt="Upload preview" className="mx-auto max-h-64 w-full object-contain" />
-              )}
+          {drafts.length > 0 && (
+            <ul className="grid grid-cols-3 gap-2 sm:grid-cols-5" data-testid="recap-selected-grid" aria-label="Selected photos and videos">
+              {drafts.map((d, idx) => (
+                <li
+                  key={d.id}
+                  data-testid="recap-selected-item"
+                  className={'relative aspect-square overflow-hidden rounded-xl border bg-black/50 ' + (d.status === 'failed' ? 'border-red-400/70' : 'border-white/10')}
+                >
+                  {d.mediaType === 'video' ? (
+                    <>
+                      <video src={d.previewUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+                      <span aria-hidden="true" className="absolute bottom-1 left-1 rounded-full bg-black/70 px-1.5 text-[10px] font-bold text-white">▶</span>
+                    </>
+                  ) : (
+                    <img src={d.previewUrl} alt={'Selected ' + (idx + 1)} className="h-full w-full object-cover" />
+                  )}
+                  {d.status === 'uploading' && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/55" aria-label="Uploading">
+                      <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-brand" />
+                    </span>
+                  )}
+                  {d.status === 'failed' && (
+                    <span aria-hidden="true" className="absolute bottom-1 left-1 rounded-full bg-red-600/90 px-1.5 text-[10px] font-bold text-white">!</span>
+                  )}
+                  {!uploading && (
+                    <button
+                      type="button"
+                      onClick={() => removeDraft(d.id)}
+                      aria-label={'Remove ' + (d.file.name || 'selected file')}
+                      title="Remove"
+                      data-testid="recap-selected-remove"
+                      className="absolute right-0 top-0 inline-flex h-11 w-11 items-start justify-end p-1"
+                    >
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/20 bg-black/70 text-sm leading-none text-white backdrop-blur-sm">×</span>
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {notices.length > 0 && (
+            <div className="space-y-0.5 text-xs text-red-300" role="alert" data-testid="recap-upload-error">
+              {notices.map((n, i) => (
+                <p key={i} className="break-words">{n}</p>
+              ))}
             </div>
           )}
 
-          <div>
-            <label htmlFor="recap-caption" className="mb-1 block text-xs text-muted-foreground">
-              Caption (optional)
-            </label>
-            <input
-              id="recap-caption"
-              type="text"
-              value={caption}
-              onChange={(e) => setCaption(e.target.value.slice(0, CAPTION_MAX_CHARS))}
-              placeholder="Shout out the DJ, moment, or vibe…"
-              disabled={uploading}
-              maxLength={CAPTION_MAX_CHARS}
-              data-testid="recap-caption-input"
-              className="w-full rounded-control border border-border bg-black/30 px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-brand focus:outline-none"
-            />
-          </div>
-
-          {error && (
-            <p className="text-xs text-red-300" role="alert" data-testid="recap-upload-error">
-              {error}
-            </p>
+          {uploading && progress && (
+            <div className="space-y-1" data-testid="recap-upload-progress" aria-live="polite">
+              <p className="text-xs text-muted-foreground">Uploading {Math.min(progress.done + 1, progress.total)} of {progress.total}</p>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div className="h-full bg-brand transition-all" style={{ width: (progress.done / progress.total) * 100 + '%' }} />
+              </div>
+            </div>
           )}
 
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => { clearDraft(); setComposer(false) }}
+              onClick={() => { clearDrafts(); setComposer(false) }}
               disabled={uploading}
-              className="min-h-[40px] rounded-control px-3.5 text-sm text-muted-foreground hover:text-foreground"
+              className="min-h-[44px] rounded-control px-3.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={!file || uploading}
+              disabled={!drafts.length || uploading}
               data-testid="recap-upload-submit"
               className="gold inline-flex min-h-[44px] items-center rounded-full px-5 text-sm font-bold disabled:opacity-50"
             >
-              {uploading ? 'Publishing…' : 'Publish to recap'}
+              {uploading ? 'Publishing…' : drafts.length > 1 ? 'Publish ' + drafts.length : 'Publish'}
             </button>
           </div>
         </form>
