@@ -7,6 +7,8 @@ import { FORM_WIDE } from '../lib/formLayout'
 import RsvpGuests from './RsvpGuests'
 import { PromoFlyersEditor } from './OwnerMedia'
 import EditFlyerDesigner from './EditFlyerDesigner'
+import EditAnimateFlyer from './EditAnimateFlyer'
+import { isMotionEnabled } from '../lib/motionPlan'
 import { ImageIcon, UsersIcon, GiftIcon, LinkIcon, ListIcon as StatsIcon } from './Icons'
 import { showToast } from '../lib/toast'
 import { useAuth } from '../lib/auth'
@@ -17,7 +19,7 @@ import { ListIcon } from './Icons'
 // row per thing to edit (EventEditForm); "Flyers" (add another flyer, and which picture the card leads with) and "Guests" are two more
 // rows that open their own sheet. Only opened for someone who may edit; the database re-checks every save. onChanged(nextEvent) keeps the
 // card behind the screen up to date without reloading the feed (so the swiper stays on this event).
-export default function EventEditSheet({ ev, onClose, onChanged }) {
+export default function EventEditSheet({ ev, initialRow = '', onClose, onChanged }) {
   const { isAdmin } = useAuth()
   // the screen covers the card: lock the page behind it
   useEffect(() => {
@@ -28,6 +30,8 @@ export default function EventEditSheet({ ev, onClose, onChanged }) {
   const extras = [
     { id: 'flyers', icon: ImageIcon, label: 'Flyers', value: ev.media_count > 1 ? `${ev.media_count} flyers` : 'Cover and extra flyers',
       render: () => <PromoFlyersEditor ev={ev} onCoverChange={(row) => onChanged?.({ ...withPrimaryMedia(ev, row), primary_media_id: row ? row.id : null })} onAdded={() => onChanged?.({ ...ev, media_count: (ev.media_count || 0) + 1 })} /> },
+    // Animate flyer (Edit must match Create)
+    { id: 'animate-flyer', icon: ImageIcon, label: 'Animate flyer', value: isMotionEnabled(ev) ? 'On · Custom motion active' : 'Custom motion for this flyer', render: () => <EditAnimateFlyer ev={ev} onChanged={onChanged} /> },
     // the same AI designer as Create from details (Edit must match Create)
     { id: 'ai-flyer', icon: ImageIcon, label: 'Design a flyer with AI', value: 'A new main flyer from the event details', render: () => <EditFlyerDesigner ev={ev} onChanged={onChanged} /> },
     ...(isAdmin ? [{ id: 'listings', icon: ListIcon, label: 'Listing kit', value: 'Copy for outside event calendars', render: () => (
@@ -49,7 +53,7 @@ export default function EventEditSheet({ ev, onClose, onChanged }) {
     <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-ink animate-page-in" role="dialog" aria-modal="true" aria-label={`Edit ${eventTitle(ev)}`} data-testid="event-edit-sheet">
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 h-64 bg-[radial-gradient(60%_100%_at_50%_0%,hsl(var(--brand)/0.16),transparent)]" />
       <div className={`relative mx-auto min-h-full w-full max-w-md ${FORM_WIDE} pt-[env(safe-area-inset-top)]`}>
-        <EventEditForm ev={ev} extras={extras} onCancel={onClose} onPatched={(next) => onChanged?.(next)} onSaved={(next) => { onChanged?.(next); showToast({ text: 'Event updated' }); onClose() }} />
+        <EventEditForm ev={ev} extras={extras} initialRow={initialRow} onCancel={onClose} onPatched={(next) => onChanged?.(next)} onSaved={(next) => { onChanged?.(next); showToast({ text: 'Event updated' }); onClose() }} />
       </div>
     </div>,
     document.body,

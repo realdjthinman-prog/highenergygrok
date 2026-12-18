@@ -58,7 +58,7 @@ const Inline = ({ children, hint }) => (
 )
 
 // extras: more rows the screen that hosts the editor adds ([{ id, icon, label, value, render() }]): Flyers and Guests on the event page.
-export default function EventEditForm({ ev, onSaved, onCancel, onPatched, extras }) {
+export default function EventEditForm({ ev, onSaved, onCancel, onPatched, extras, initialRow = '' }) {
   const [people, setPeople] = useState(null)
   // The per-tier quantities, loaded the same way from every entry point (the feed / ☰ row is public and has none after step 12).
   const [qtyEv, setQtyEv] = useState(() => (hasTierQuantities(ev) ? ev : null))
@@ -70,10 +70,10 @@ export default function EventEditForm({ ev, onSaved, onCancel, onPatched, extras
     return () => { live = false }
   }, [ev])
   if (people === null || qtyEv === null || qtyEv.id !== ev.id) return <p className="p-4 text-sm text-gray-400" role="status">Loading…</p>
-  return <Form ev={qtyEv} people={people} onSaved={onSaved} onCancel={onCancel} onPatched={onPatched} extras={extras} />
+  return <Form ev={qtyEv} people={people} onSaved={onSaved} onCancel={onCancel} onPatched={onPatched} extras={extras} initialRow={initialRow} />
 }
 
-export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) {
+export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [], initialRow = '' }) {
   const analysed = useMemo(() => analysedValues(ev), [ev])
   const accuracy = useMemo(() => accuracyOf(ev), [ev])
   // Edit matches Create: quiet app updates wait while an edit form is open, and apply once it is saved or closed.
@@ -84,11 +84,11 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [] }) 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reasonErr, setReasonErr] = useState(false) // cancelled / postponed without saying why
-  const [openRow, setOpenRow] = useState(null)
+  const [openRow, setOpenRow] = useState(() => (initialRow && !INLINE.has(initialRow) && initialRow !== 'where' ? initialRow : null))
   const [confirmClose, setConfirmClose] = useState(false)
   const [reviewed, setReviewed] = useState(() => new Set())   // rows the person has opened since: their amber mark goes away
   // The same sections start open as on Create (Lineup and Tickets); any other one opens when a field in it is marked.
-  const [open, setOpen] = useState(() => { const o = openSections({ marks: accuracy.marks }); return { ...o, lineup: o.lineup || sectionStartsOpen('lineup'), tickets: o.tickets || sectionStartsOpen('tickets') } })
+  const [open, setOpen] = useState(() => { const o = openSections({ marks: accuracy.marks }); return { ...o, title: o.title || initialRow === 'title', when: o.when || initialRow === 'when', where: o.where || initialRow === 'where' || initialRow === 'venue', lineup: o.lineup || sectionStartsOpen('lineup'), tickets: o.tickets || sectionStartsOpen('tickets') || initialRow === 'tickets' } })
   const [picked, setPicked] = useState(null)
   // Sell is only CHOSEN here; the call goes out on Save (sell.commit), after the tiers are saved, and never with zero tiers.
   const sell = useSellTickets(ev, (v) => {

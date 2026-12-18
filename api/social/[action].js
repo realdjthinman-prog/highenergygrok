@@ -29,6 +29,8 @@ import { validateDesignInput, checkDesignLimit, designFlyer, designErrorStatus, 
 import { makeImageGen, imageModel } from '../_lib/ideaFlyer.js'
 import { renderDetails } from '../_lib/flyerDetails.js'
 import { grokKey, grokModel, makeGrok } from '../_lib/grok.js'
+import { validateMotionInput, checkMotionLimit, planMotion } from '../_lib/motionPlanner.js'
+import { withMotionPlan } from '../../src/lib/motionPlan.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PLATFORMS = ['facebook', 'instagram']
@@ -280,7 +282,62 @@ const actions = {
     }
   },
 
-  async 'meta-status'(req, ctx) {
+  // Per-flyer custom vision-directed motion plan (POST /api/social/plan-motion).
+  async 'plan-motion'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const token = bearer(req)
+    const user = await userFromToken(token, ctx.fetch)
+    if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+    const body = await readJson(req)
+    const v = validateMotionInput(body)
+    if (!v.ok) throw new ApiError(400, 'validation', v.error)
+    const rpc = makeRpc(token, ctx.fetch, true)
+    if ((await rpc('he_can_create').catch(() => false)) !== true) throw new ApiError(403, 'forbidden', 'Creator access is needed to animate flyers')
+    const key = ctx.motionPlanner ? 'injected' : grokKey(ctx.env)
+    if (!key) throw new ApiError(503, 'not_configured', 'Flyer animation is not available right now.')
+    const lim = checkMotionLimit(user.id, ctx.now())
+    if (!lim.ok) throw new ApiError(429, 'rate_limited', lim.message)
+    const out = ctx.motionPlanner
+      ? await ctx.motionPlanner(v)
+      : await planMotion({ image: v.image, event: v.event }, { key, model: ctx.env.GROK_MOTION_MODEL || 'grok-4.3', fetchImpl: ctx.fetch })
+    ctx.log({ action: 'plan-motion', user: user.id, effects: out.motion_plan?.effects?.length || 0 })
+    return out
+  },
+
+  // Toggle or update an existing event's custom motion plan (POST /api/social/set-motion-plan).
+  // Stores inside events.primary_extracted.motion_plan so Edit parity works before or after the SQL migration.
+  async 'set-motion-plan'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const token = bearer(req)
+    const user = await userFromToken(token, ctx.fetch)
+    if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+    const body = await readJson(req)
+    const eventId = String(body?.event_id || '').trim()
+    if (!UUID.test(eventId)) throw new ApiError(400, 'validation', 'event_id must be a UUID')
+    const rpc = makeRpc(token, ctx.fetch, true)
+    if ((await rpc('he_can_manage', { p_event_id: eventId }).catch(() => false)) !== true) {
+      throw new ApiError(403, 'forbidden', 'Only the event owner or an admin can update animation')
+    }
+    const svcKey = ctx.env.SUPABASE_SERVICE_ROLE_KEY
+    if (!svcKey) throw new ApiError(503, 'not_configured', 'Service key not configured')
+    const headers = { apikey: svcKey, Authorization: `Bearer ${svcKey}`, 'content-type': 'application/json' }
+    const getRes = await ctx.fetch(`${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(eventId)}&select=id,primary_extracted`, { headers })
+    if (!getRes.ok) throw new ApiError(502, 'db_error', 'Could not load event')
+    const rows = await getRes.json()
+    const row = Array.isArray(rows) ? rows[0] : null
+    if (!row) throw new ApiError(404, 'not_found', 'Event not found')
+    const nextExtracted = withMotionPlan(row.primary_extracted, body?.motion_plan || null)
+    const patchRes = await ctx.fetch(`${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(eventId)}`, {
+      method: 'PATCH',
+      headers: { ...headers, Prefer: 'return=minimal' },
+      body: JSON.stringify({ primary_extracted: nextExtracted }),
+    })
+    if (!patchRes.ok) throw new ApiError(502, 'db_error', 'Could not save animation')
+    ctx.log({ action: 'set-motion-plan', user: user.id, event_id: eventId, enabled: !!nextExtracted.motion_plan })
+    return { ok: true, primary_extracted: nextExtracted, motion_plan: nextExtracted.motion_plan || null }
+  },
+
+    async 'meta-status'(req, ctx) {
     if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
     const { rpc } = await requireAdmin(req, ctx)
     const s = await metaStatus(ctx.env, { fetch: ctx.fetch })

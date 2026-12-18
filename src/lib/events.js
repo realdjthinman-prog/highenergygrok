@@ -9,6 +9,7 @@ import { applyPrimaryMedia } from './primaryMedia'
 import { EVENT_SELECT } from './eventColumns'
 import { refreshOwnedIds } from './ownedEvents'
 import { withCategoryColumns } from './categories'
+import { isPubliclyListable } from './publicGate'
 
 // People on each event, from event_people (confirmed), joined to people.name, best-billed first. ONE small query for the
 // whole feed covers both roles:
@@ -65,7 +66,9 @@ export async function loadEvents({ focusId: askedId } = {}) {
   // A shared link to a memorial part opens its memorial view.
   const inMemorial = focusId && (data || []).find(e => e.id === focusId && e.memorial_group_id)
   // an owner-chosen cover replaces the flyer shown on the card (no cover -> the row is untouched)
-  const covered = await applyPrimaryMedia(supabase, feed)
+  // Public visibility gate: only events with title, date, AND venue appear in public listings.
+  const publicFeed = feed.filter(isPubliclyListable)
+  const covered = await applyPrimaryMedia(supabase, publicFeed)
   const { upcoming, past } = collapseSeries(withPeople(covered, await orgs), todayKey('America/Detroit'))
   let rows = [...past, ...upcoming]
   if (inMemorial) return { events: sortChronological(rows, new Date()), memorials, error: '', redirect: memorialPath(inMemorial.memorial_group_id) }
@@ -143,7 +146,7 @@ export function loadCalendarEvents({ fresh = false } = {}) {
       .limit(FEED_LIMIT)
     if (error) { calendarCache = null; return { events: [], error: error.message || 'Could not load events' } }
     const { feed } = splitMemorial(data || [])
-    const covered = await applyPrimaryMedia(supabase, feed)
+    const covered = await applyPrimaryMedia(supabase, feed.filter(isPubliclyListable))
     return { events: sortChronological(withPeople(covered, await orgs), new Date()), error: '' }
   })()
   return calendarCache

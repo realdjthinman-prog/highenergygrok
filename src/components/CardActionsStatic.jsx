@@ -28,7 +28,7 @@ export default function CardActionsStatic({ ev, now, booked = 0, paid = false, d
         </span>
       ) : t?.show ? (
         <span className={`order-3 sm:order-none ${pill} ${solid} px-1.5`}>
-          {t.pillText ? <span className="min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight">{t.pillText}</span> : <TicketIcon width={26} height={26} />}
+          {t.pillText ? <span className="min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight">{t.pillText}</span> : t.mode === 'rsvp' ? <><TicketIcon width={18} height={18} className="mr-1.5 shrink-0" /><span className="min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight">Reserve</span></> : <TicketIcon width={26} height={26} />}
         </span>
       ) : null}
     </div>
