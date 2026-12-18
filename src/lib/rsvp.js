@@ -1,7 +1,7 @@
 import { contactEmailOf, phoneGuestName } from './phoneAuth.js'
 import { fullErrorText } from './tierStock.js'
 import { classifyTicketHref } from './ticketLink.js'
-import { priceOf, TIER_NOTES_MAX, tierDisplayName, tierZeroIsFree, isAppRsvpTierName, rsvpTierIsFreeEntry } from './tiers.js'
+import { priceOf, TIER_NOTES_MAX, tierDisplayName, tierZeroIsFree, isAppRsvpTierName, rsvpTierIsFreeEntry, freeTierLabel } from './tiers.js'
 
 // Free RSVP, the pure parts (the API is api/rsvp/[action].js, the tables are supabase/deploy/rsvp).
 
@@ -130,7 +130,7 @@ export function tierChip(t, ev = null) {
   // the app's own RSVP tier ($0) shows its name alone: no "Free" and no "$0"
   if (price === 'Free' && (snap ? isAppRsvpTierName(t.tier_name) : !tierZeroIsFree({ ...t, name: t.name ?? t.label }))) price = ''
   // ...unless the event's own text says entry is free (e.g. "Free entry with RSVP."): then the RSVP tier shows Free
-  if (price === '' && !snap && ev && rsvpTierIsFreeEntry({ ...t, name: t.name ?? t.label }, ev)) price = 'Free'
+  if (price === '' && !snap && ev && rsvpTierIsFreeEntry({ ...t, name: t.name ?? t.label }, ev)) price = freeTierLabel(ev)
   const squash = (s) => s.toLowerCase().replace(/\s+/g, '')
   if (name && price && (squash(name).includes(squash(price)) || (price === 'Free' && /\bfree\b/i.test(name)))) price = ''
   return { name, price }

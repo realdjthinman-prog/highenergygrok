@@ -54,7 +54,7 @@ export function priceInfo(ev) {
   const label = minPriceLabel(ev)           // "$20" | "From $20" | "Free" | "Free–$40" | ''
   const rsvp = ev?.rsvp_enabled === true
   if (!label) return { line: rsvp ? 'RSVP' : 'See the link for entry details', range: '', number: '', free: false, label: '', rsvp }
-  if (label === 'Free') return { line: 'Free', range: 'Free', number: '0', free: true, label, rsvp }
+  if (label === 'Free' || label === 'Free w/RSVP') return { line: label, range: 'Free', number: '0', free: true, label, rsvp }
   const prices = (Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers : []).map(t => Number(t?.price)).filter(n => Number.isFinite(n) && n >= 0)
   const single = Number(ev?.ticket_price)
   const all = prices.length ? prices : (Number.isFinite(single) && single > 0 ? [single] : [])

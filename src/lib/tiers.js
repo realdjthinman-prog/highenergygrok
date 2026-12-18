@@ -107,6 +107,20 @@ export function rsvpTierIsFreeEntry(t, ev) {
   return priceOf(t) === 0 && isAppRsvpTierName(t?.name ?? t?.label) && (textSaysFreeEntry(ev?.description) || flyerSaysFree(ev?.ticket_price_raw))
 }
 
+// Free WITH RSVP (user, 2026-12-18: "its free w/RSVP. not free entry"): when the event's own text says entry is free with RSVP
+// (e.g. "Free entry with RSVP."), the free label keeps that condition: "Free w/RSVP" instead of plain "Free".
+const FREE_WITH_RSVP = /\bfree\s+(?:entry|admission|cover)\b[^.]{0,30}?\b(?:with|w\/|via|w)\s+(?:an?\s+)?rsvp\b|\b(?:entry|admission)\s+(?:is\s+)?free\b[^.]{0,30}?\b(?:with|w\/|via)\s+(?:an?\s+)?rsvp\b/i
+export const FREE_WITH_RSVP_LABEL = 'Free w/RSVP'
+export function freeWithRsvp(ev) {
+  return FREE_WITH_RSVP.test(String(ev?.description ?? '')) || FREE_WITH_RSVP.test(String(ev?.ticket_price_raw ?? ''))
+}
+// Relabel a price label's "Free" as "Free w/RSVP" when the event's free entry is conditional on RSVP.
+export const freeTierLabel = (ev) => withRsvpCondition('Free', ev)
+export function withRsvpCondition(label, ev) {
+  if (!label || !freeWithRsvp(ev)) return label
+  return label.replace(/^Free\b/, FREE_WITH_RSVP_LABEL).replace(/^from Free\b/, 'from ' + FREE_WITH_RSVP_LABEL)
+}
+
 // Does a $0 tier count as Free to show? Not the app's own RSVP tier (Sell adds it as a $0 "RSVP" tier; it says nothing about the
 // price of entry). Otherwise yes, unless the tier's own wording only says the reservation is free.
 export function tierZeroIsFree(t) {
