@@ -234,3 +234,94 @@ console.log('social posting targets: all tests passed')
   noTokenLeak(w, r)
   console.log('social posting targets reels: ok')
 }
+
+// ── picked Instagram account: pending Reel requeues container, resumes via post/tick without duplicates, and records ERROR if IG rejects ──
+{
+  const { readFileSync } = await import('node:fs')
+  const nye = readFileSync('/workspace/pass-fix/ig-reel-check/nye.mp4')
+  const VID = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/1797605731081-o6igiwdk.mp4'
+  const id1 = card(1).id
+  let state2001 = 'IN_PROGRESS'
+  let savedPostError = null
+  const patched = []
+  const w = world({
+    targets: [target('ci1', 'instagram', '2001', TOK.IG), target('ci2', 'instagram', '2002', TOK.A)],
+    mediaRows: { [id1]: { flyer_media_type: 'video', flyer_media_url: VID } },
+    graph: {
+      c_2001: (m) => m === 'GET' ? [200, { status_code: state2001, ...(state2001 === 'ERROR' ? { status: 'video codec error' } : {}) }] : null,
+      c_2002: (m) => m === 'GET' ? [200, { status_code: 'FINISHED' }] : null,
+    },
+  })
+  const origFetch = w.fetch
+  const f = async (url, init) => {
+    const u = String(url)
+    if (u === VID) return new Response(nye, { status: 200 })
+    if (u.includes('/rest/v1/social_posts?') && init?.method === 'PATCH') { patched.push(JSON.parse(init.body)); return new Response('', { status: 204 }) }
+    if (u.endsWith('/rest/v1/rpc/social_post_begin')) {
+      const r = await origFetch(url, init)
+      const data = await r.json()
+      for (const p of data.posts) if (p.platform === 'instagram') p.error = savedPostError
+      return Response.json(data)
+    }
+    if (u.endsWith('/rest/v1/rpc/social_post_finish')) {
+      const body = JSON.parse(init.body)
+      savedPostError = body.p_ok ? null : body.p_error
+      return origFetch(url, init)
+    }
+    return origFetch(url, init)
+  }
+  let now = 1000
+  const sleep = async (ms) => { now += ms }
+  // Attempt 1: 2001 stays IN_PROGRESS (pending), 2002 finishes and posts immediately
+  let r = res()
+  await handler(req('POST', 'post', { token: ADMIN, body: { set_id: SET, platforms: ['instagram'] } }), r, { env: ENV, fetch: f, r2, log: () => {}, now: () => now, sleep })
+  let j = r.json()
+  assert.equal(j.results[0].status, 'scheduled')
+  assert.equal(j.results[0].pending_reel, true)
+  assert.equal(w.finishes[0].p_requeue, true)
+  assert.match(w.finishes[0].p_error, /\[ig_reel:2001=c_2001\]/)
+  assert.equal(patched.length, 1)
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST' && c.path === '2001/media').length, 1)
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST' && c.path === '2002/media_publish').length, 1)
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST' && c.path === '2001/media_publish').length, 0)
+
+  // Attempt 2: 2001 finishes -> 2001 publishes using c_2001 (no duplicate container), 2002 is skipped (no duplicate post!)
+  state2001 = 'FINISHED'
+  now = 1000
+  r = res()
+  await handler(req('POST', 'post', { token: ADMIN, body: { set_id: SET, platforms: ['instagram'] } }), r, { env: ENV, fetch: f, r2, log: () => {}, now: () => now, sleep })
+  j = r.json()
+  assert.equal(j.results[0].status, 'posted')
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST' && c.path === '2001/media').length, 1, 'no duplicate container for 2001')
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST' && c.path === '2001/media_publish').length, 1, '2001 published once')
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST' && c.path === '2002/media_publish').length, 1, '2002 still published only once')
+  assert.equal(w.finishes[1].p_ok, true)
+  noTokenLeak(w, r)
+
+  // Separate case: Instagram reports ERROR on resume -> row fails with IG error, not requeued
+  let errSaved = 'reel_processing: Instagram is still processing the video [ig_reel:2001=c_2001]'
+  const wErr = world({
+    targets: [target('ci1', 'instagram', '2001', TOK.IG)],
+    mediaRows: { [id1]: { flyer_media_type: 'video', flyer_media_url: VID } },
+    graph: { c_2001: (m) => m === 'GET' ? [200, { status_code: 'ERROR', status: 'video codec error' }] : null },
+  })
+  const fErr = async (url, init) => {
+    const u = String(url)
+    if (u.endsWith('/rest/v1/rpc/social_post_begin')) {
+      const rr = await wErr.fetch(url, init)
+      const data = await rr.json()
+      data.posts[0].error = errSaved
+      return Response.json(data)
+    }
+    return wErr.fetch(url, init)
+  }
+  r = res()
+  await handler(req('POST', 'post', { token: ADMIN, body: { set_id: SET, platforms: ['instagram'] } }), r, { env: ENV, fetch: fErr, r2, log: () => {}, sleep: async () => {} })
+  j = r.json()
+  assert.equal(j.results[0].status, 'failed')
+  assert.match(j.results[0].error, /ERROR: video codec error/)
+  assert.equal(wErr.finishes[0].p_ok, false)
+  assert.equal(wErr.finishes[0].p_requeue, false)
+  assert.equal(wErr.calls.graph.filter(c => c.method === 'POST' && c.path === '2001/media').length, 0, 'did not create new container')
+  console.log('social posting targets pending reels: ok')
+}

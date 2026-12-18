@@ -14,6 +14,8 @@ import CaptionEditor from './CaptionEditor'
 import { Section, Notice, Confirm, PLATFORM_LABEL, KIND_LABEL, detroitTime } from './bits'
 
 const STATUS_TONE = { posted: 'bg-brand/15 text-brand', scheduled: 'bg-sky-500/15 text-sky-300', posting: 'bg-amber-500/15 text-amber-300', failed: 'bg-red-500/15 text-red-300', cancelled: 'bg-white/10 text-gray-400', draft: 'bg-white/10 text-gray-300' }
+const isPendingReel = (p) => p?.status === 'scheduled' && (!!p?.pending_reel || String(p?.error || '').startsWith('reel_processing:'))
+const MAX_REEL_POLLS = 12
 
 function defaultSlot() {
   // Next whole hour, Detroit wall time
@@ -41,6 +43,8 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(null) // 'now' | 'schedule'
   const [busy, setBusy] = useState(false)
+  const [checkingReel, setCheckingReel] = useState(false)
+  const reelPollsRef = useRef(0)
   const [slot, setSlot] = useState(defaultSlot)
   const [showSchedule, setShowSchedule] = useState(false)
   const [zipNote, setZipNote] = useState('')
@@ -88,6 +92,38 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
   const metaOk = posting.ok
   const problem = platformProblem(platforms, ids.length, MAX_SET)
   const locked = ['posting', 'posted', 'scheduled'].includes(setStatus)
+  const hasPendingReel = !!result?.posts?.some(isPendingReel)
+
+  async function checkPendingReel({ manual = false } = {}) {
+    if (!setId || checkingReel || busy) return
+    if (manual) reelPollsRef.current = 0
+    setCheckingReel(true)
+    if (manual) setError('')
+    try {
+      const r = await api.postNow(setId, ['instagram'])
+      const rows = r.posts || r.results || []
+      setResult(prev => ({ ...(prev || {}), posts: rows, results: r.results, dry_run: r.dry_run, mock: r.mock || meta?.mock }))
+      setSetStatus(r.set_status || r.set?.status || (rows.some(isPendingReel) ? 'scheduled' : rows.every(p => p.status === 'posted') ? 'posted' : 'failed'))
+      onFinished?.(r)
+    } catch (e) {
+      if (e?.status !== 409 && e?.code !== 'conflict') {
+        setError(explainError(e.code, e.message, e.status) || e.message || 'Could not check Reel status')
+      }
+    } finally { setCheckingReel(false) }
+  }
+
+  useEffect(() => {
+    if (!hasPendingReel || !setId || result?.mock || meta?.mock) {
+      if (!hasPendingReel) reelPollsRef.current = 0
+      return
+    }
+    if (reelPollsRef.current >= MAX_REEL_POLLS) return
+    const timer = setTimeout(() => {
+      reelPollsRef.current += 1
+      checkPendingReel()
+    }, 5000)
+    return () => clearTimeout(timer)
+  }, [hasPendingReel, setId, checkingReel, result?.posts]) // eslint-disable-line react-hooks/exhaustive-deps
   const igName = posting.igName
   const fbName = posting.fbName
 
@@ -120,9 +156,9 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
       if (confirm === 'now') {
         if (kind === 'roundup') await api.approveRoundup(id, platforms, 'now')
         r = await api.postNow(id, platforms)
-        const rows = r.results || r.posts || []
+        const rows = r.posts || r.results || []
         setResult({ posts: rows, results: r.results, dry_run: r.dry_run, mock: r.mock || meta?.mock })
-        setSetStatus(r.set_status || r.set?.status || (rows.some(p => p.status === 'failed') && rows.some(p => p.status === 'posted') ? 'failed' : rows.every(p => p.status === 'posted') ? 'posted' : 'failed'))
+        setSetStatus(r.set_status || r.set?.status || (rows.some(isPendingReel) ? 'scheduled' : rows.some(p => p.status === 'failed') && rows.some(p => p.status === 'posted') ? 'failed' : rows.every(p => p.status === 'posted') ? 'posted' : 'failed'))
       } else {
         const iso = localToUtcIso(slot.date, slot.time, 'America/Detroit')
         if (!iso || new Date(iso).getTime() <= Date.now() + 60000) throw new Error('Pick a time at least a minute from now.')
@@ -215,16 +251,25 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
                 <Notice tone="warn">{result.posts.filter(p => p.status === 'posted').map(p => PLATFORM_LABEL[p.platform]).join(' and ')} went out, but {result.posts.filter(p => p.status === 'failed').map(p => PLATFORM_LABEL[p.platform]).join(' and ')} failed. You can retry the failed side without posting again to the one that worked.</Notice>
               )}
               {result.dry_run && <Notice tone="info">Dry run: nothing reached Facebook or Instagram. You can post for real when you’re ready.</Notice>}
-              {result.posts.map(p => (
-                <div key={p.id} className="flex items-center gap-2 rounded-control bg-white/[0.04] px-3 py-2 text-sm ring-1 ring-white/10">
-                  <span className="min-w-0 flex-1 truncate">{PLATFORM_LABEL[p.platform]} <span className="text-gray-500">· {KIND_LABEL[p.kind] || p.kind}</span></span>
-                  <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[p.status] || STATUS_TONE.draft}`}>{p.status}</span>
-                  {p.permalink && <a href={p.permalink} target="_blank" rel="noopener noreferrer" className="text-xs text-brand underline">Open</a>}
+              {result.posts.map(p => {
+                const pending = isPendingReel(p)
+                return (
+                  <div key={p.id} className="flex items-center gap-2 rounded-control bg-white/[0.04] px-3 py-2 text-sm ring-1 ring-white/10">
+                    <span className="min-w-0 flex-1 truncate">{PLATFORM_LABEL[p.platform]} <span className="text-gray-500">· {pending ? 'Reel' : (KIND_LABEL[p.kind] || p.kind)}</span></span>
+                    <span className={`rounded-full px-2 py-0.5 text-xs ${pending ? STATUS_TONE.posting : (STATUS_TONE[p.status] || STATUS_TONE.draft)}`}>{pending ? 'Processing Reel' : p.status}</span>
+                    {p.permalink && <a href={p.permalink} target="_blank" rel="noopener noreferrer" className="text-xs text-brand underline">Open</a>}
+                  </div>
+                )
+              })}
+              {hasPendingReel && (
+                <div className="space-y-2">
+                  <Notice tone="info">{checkingReel ? 'Checking whether Instagram finished processing the Reel…' : 'Instagram is still processing the video. This page checks automatically and publishes it once ready.'}</Notice>
+                  <button type="button" disabled={checkingReel || busy} onClick={() => checkPendingReel({ manual: true })} className="touch w-full rounded-control bg-raised text-sm font-semibold ring-1 ring-brand/40 disabled:opacity-40">{checkingReel ? 'Checking Reel…' : 'Check Reel status'}</button>
                 </div>
-              ))}
-              {result.posts.filter(p => p.error || p.warning).map(p => <p key={`e-${p.id}`} className="text-xs text-red-300">{PLATFORM_LABEL[p.platform]}: {p.error || p.warning}</p>)}
+              )}
+              {result.posts.filter(p => !isPendingReel(p) && (p.error || p.warning)).map(p => <p key={`e-${p.id}`} className="text-xs text-red-300">{PLATFORM_LABEL[p.platform]}: {p.error || p.warning}</p>)}
               {(result.mock || meta?.mock) && !result.dry_run && <p className="text-xs text-gray-500">Simulated: nothing was sent to Meta.</p>}
-              {setStatus === 'scheduled' && <button type="button" disabled={busy} onClick={cancel} className="touch w-full rounded-control bg-raised text-sm text-red-300">Cancel schedule</button>}
+              {setStatus === 'scheduled' && !hasPendingReel && <button type="button" disabled={busy} onClick={cancel} className="touch w-full rounded-control bg-raised text-sm text-red-300">Cancel schedule</button>}
             </div>
           )}
           {footer}
