@@ -19,7 +19,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { r2Config, makeR2 } from '../_lib/r2.js'
-import { createGraph, metaEnv, metaStatus, redact } from '../_lib/meta.js'
+import { createGraph, metaEnv, metaStatus, redact, PENDING_REEL_CODE, formatPendingReelError, parsePendingReelContainers, isPendingReelError, stripPendingReelTag } from '../_lib/meta.js'
 import { ensureSlide, SIZES, loadFlyerMedia, reelPlan, ensureReelVideo } from '../_lib/socialImage.js'
 import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from '../../src/lib/socialCaption.js'
 import { importEnv, openToken } from '../_lib/socialImport.js'
@@ -103,6 +103,26 @@ async function requireAdmin(req, ctx) {
 
 function needSvc(ctx) { if (!ctx.svc) throw new ApiError(500, 'not_configured', 'SUPABASE_SERVICE_ROLE_KEY is not set'); return ctx.svc }
 
+// social_post_finish(..., p_requeue: true) sets scheduled_for = now() + 1 hour (meant for quota backoff).
+// For a Reel container that Instagram is actively processing, pull scheduled_for back to now() so client polling
+// or the cron tick can check the container without waiting an hour.
+async function markPendingReelReady(postId, ctx) {
+  const svcKey = ctx.env?.SUPABASE_SERVICE_ROLE_KEY
+  if (!svcKey) return
+  const headers = { apikey: svcKey, Authorization: `Bearer ${svcKey}`, 'content-type': 'application/json', Prefer: 'return=minimal' }
+  await ctx.fetch(`${SUPABASE_URL}/rest/v1/social_posts?id=eq.${encodeURIComponent(postId)}&status=eq.scheduled`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ scheduled_for: new Date(ctx.now()).toISOString() }),
+  }).catch(() => {})
+}
+
+function decoratePost(p) {
+  if (!p || typeof p !== 'object' || !isPendingReelError(p.error)) return p
+  return { ...p, pending_reel: true, error: stripPendingReelTag(p.error) }
+}
+
+
 // Slide URLs for a list of cards. Dry run without R2 uses placeholder URLs so the Graph sequence can still be checked.
 async function slidesFor(cards, ctx, size = 'feed') {
   if (!ctx.r2) {
@@ -158,20 +178,42 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
     }
     if (plan.source === 'connections') return await publishToTargets({ post, events, caption, plan, fromTick, deadline, finish, calls }, ctx)
     const target = plan.targets[0]
-    const imageUrls = await slidesFor(events, ctx, 'feed')
+    const pendingContainers = post.platform === 'instagram' ? parsePendingReelContainers(post.error) : new Map()
+    const existingContainerId = pendingContainers.get(target.account_id) || null
     const graph = ctx.graphFactory({ version: ctx.meta.version, token: ctx.meta.token, fetch: ctx.fetch, dryRun: ctx.meta.dryRun, sleep: ctx.sleep, now: ctx.now,
       log: (l) => { calls.push(l); if (ctx.meta.dryRun) ctx.log({ dry_run_call: l, post_id: post.id }) } })
     const left = deadline - ctx.now()
-    if (left < 8000) { await finish(false, { error: 'deferred: out of time in this run', requeue: fromTick }); return { id: post.id, platform: post.platform, status: fromTick ? 'scheduled' : 'failed', error: 'deferred' } }
-    const reel = await reelFor(post.platform, events, imageUrls, ctx)
-    const r = post.platform === 'facebook'
-      ? await graph.postFacebook({ pageId: target.account_id, imageUrls, caption })
-      : reel
-        ? await graph.postInstagramReel({ igId: target.account_id, videoUrl: reel.videoUrl, coverUrl: reel.coverUrl, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
-        : await graph.postInstagram({ igId: target.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+    if (left < 8000) {
+      if (existingContainerId) {
+        const pendingError = formatPendingReelError([{ accountId: target.account_id, containerId: existingContainerId }])
+        const fin = await finish(false, { error: pendingError, requeue: true })
+        await markPendingReelReady(post.id, ctx)
+        return { id: post.id, platform: post.platform, status: 'scheduled', pending_reel: true, container_id: existingContainerId, error: stripPendingReelTag(pendingError), set_status: fin?.set_status }
+      }
+      await finish(false, { error: 'deferred: out of time in this run', requeue: fromTick })
+      return { id: post.id, platform: post.platform, status: fromTick ? 'scheduled' : 'failed', error: 'deferred' }
+    }
+    let r
+    if (existingContainerId) {
+      r = await graph.resumeInstagramReel({ igId: target.account_id, containerId: existingContainerId, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+    } else {
+      const imageUrls = await slidesFor(events, ctx, 'feed')
+      const reel = await reelFor(post.platform, events, imageUrls, ctx)
+      r = post.platform === 'facebook'
+        ? await graph.postFacebook({ pageId: target.account_id, imageUrls, caption })
+        : reel
+          ? await graph.postInstagramReel({ igId: target.account_id, videoUrl: reel.videoUrl, coverUrl: reel.coverUrl, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+          : await graph.postInstagram({ igId: target.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+    }
     if (ctx.meta.dryRun) {
       const fin = await finish(false, { error: 'dry_run: META_DRY_RUN=1, nothing was posted' })
       return { id: post.id, platform: post.platform, status: 'failed', error: 'dry_run', dry_run: true, calls, set_status: fin?.set_status }
+    }
+    if (r?.pending) {
+      const pendingError = formatPendingReelError([{ accountId: target.account_id, containerId: r.container_id }])
+      const fin = await finish(false, { error: pendingError, requeue: true })
+      await markPendingReelReady(post.id, ctx)
+      return { id: post.id, platform: post.platform, status: 'scheduled', pending_reel: true, container_id: r.container_id, error: stripPendingReelTag(pendingError), set_status: fin?.set_status }
     }
     // Published. From here on the row must never be marked failed (a retry would post twice): try to record it twice,
     // then leave it "posting" for an admin to see rather than guess.
@@ -206,23 +248,33 @@ async function loadTargetRows(ctx, platform) {
 async function publishToTargets({ post, events, caption, plan, fromTick, deadline, finish, calls }, ctx) {
   const svc = needSvc(ctx)
   const dry = ctx.meta.dryRun
-  const imageUrls = await slidesFor(events, ctx, 'feed')
+  const pendingContainers = post.platform === 'instagram' ? parsePendingReelContainers(post.error) : new Map()
+  const needsMedia = plan.targets.some(t => !t.problem && !pendingContainers.has(t.account_id))
+  const imageUrls = needsMedia ? await slidesFor(events, ctx, 'feed') : []
   let reel = null
   let reelError = null
-  if (post.platform === 'instagram') {
+  if (needsMedia && post.platform === 'instagram') {
     try { reel = await reelFor(post.platform, events, imageUrls, ctx) } catch (e) { reelError = e }
   }
   const results = []
   for (const t of plan.targets) {
     const base = { label: t.label, connection_id: t.connection_id, account_id: t.account_id }
+    const existingContainerId = pendingContainers.get(t.account_id) || null
     if (t.problem) { results.push({ ...base, status: 'failed', code: t.problem.code, error: t.problem.message }); continue }
-    if (reelError) {
+    if (!existingContainerId && reelError) {
       const code = reelError?.code || 'error'
       results.push({ ...base, status: 'failed', code, error: redact(String(reelError?.message || reelError), ctx.meta.token).replace(/^[a-z_]+:\s*/, '').slice(0, 300) })
       continue
     }
     const left = deadline - ctx.now()
-    if (left < 8000) { results.push({ ...base, status: 'failed', code: 'deferred', error: 'out of time in this run; post again to finish this account' }); continue }
+    if (left < 8000) {
+      if (existingContainerId) {
+        results.push({ ...base, status: 'pending', code: PENDING_REEL_CODE, container_id: existingContainerId, error: 'Instagram is still processing the video; it will publish once ready.' })
+        continue
+      }
+      results.push({ ...base, status: 'failed', code: 'deferred', error: 'out of time in this run; post again to finish this account' })
+      continue
+    }
     let delivery = null
     if (!dry) {
       delivery = await svc('social_post_delivery_begin', { p_post_id: post.id, p_connection_id: t.connection_id, p_account_id: t.account_id, p_label: t.label })
@@ -245,10 +297,17 @@ async function publishToTargets({ post, events, caption, plan, fromTick, deadlin
         log: (l) => { calls.push({ target: t.label, ...l }); if (dry) ctx.log({ dry_run_call: l, post_id: post.id, target: t.label }) } })
       const r = post.platform === 'facebook'
         ? await graph.postFacebook({ pageId: t.account_id, imageUrls, caption })
-        : reel
-          ? await graph.postInstagramReel({ igId: t.account_id, videoUrl: reel.videoUrl, coverUrl: reel.coverUrl, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
-          : await graph.postInstagram({ igId: t.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+        : existingContainerId
+          ? await graph.resumeInstagramReel({ igId: t.account_id, containerId: existingContainerId, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+          : reel
+            ? await graph.postInstagramReel({ igId: t.account_id, videoUrl: reel.videoUrl, coverUrl: reel.coverUrl, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+            : await graph.postInstagram({ igId: t.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
       if (dry) { results.push({ ...base, status: 'dry_run' }); continue }
+      if (r?.pending) {
+        await done(false, { error: `${PENDING_REEL_CODE}: Instagram is still processing the video (container ${r.container_id})` })
+        results.push({ ...base, status: 'pending', code: PENDING_REEL_CODE, container_id: r.container_id, error: 'Instagram is still processing the video; it will publish once ready.' })
+        continue
+      }
       await done(true, r)
       results.push({ ...base, status: 'posted', external_id: r.external_id, permalink: r.permalink })
     } catch (e) {
@@ -264,6 +323,16 @@ async function publishToTargets({ post, events, caption, plan, fromTick, deadlin
   if (dry) {
     const fin = await finish(false, { error: 'dry_run: META_DRY_RUN=1, nothing was posted' })
     return { id: post.id, platform: post.platform, status: 'failed', error: 'dry_run', dry_run: true, calls, targets: pub, set_status: fin?.set_status }
+  }
+  const pendingTargets = results.filter(r => r.status === 'pending' && r.container_id)
+  if (pendingTargets.length) {
+    const labels = pendingTargets.map(r => r.label).join(', ')
+    const note = `${labels}: Instagram is still processing the video; it will publish once ready.`
+    const pendingError = formatPendingReelError(pendingTargets.map(r => ({ accountId: r.account_id, containerId: r.container_id })), note)
+    let fin = null
+    try { fin = await finish(false, { error: pendingError, requeue: true }) } catch (f) { ctx.log({ finish_failed: post.id, error: redact(String(f?.message || f)).slice(0, 200) }) }
+    await markPendingReelReady(post.id, ctx)
+    return { id: post.id, platform: post.platform, status: 'scheduled', pending_reel: true, error: stripPendingReelTag(pendingError), targets: pub, set_status: fin?.set_status }
   }
   const sum = summarize(results)
   if (sum.ok) {
@@ -439,7 +508,8 @@ const actions = {
     const posts = []
     for (const p of begun.posts || []) posts.push(await publishOne({ post: p, set: begun.set, events: begun.events }, ctx, { deadline }))
     const status = await rpc('social_post_status', { p_set_id: b.set_id }).catch(() => null)
-    return { set_id: b.set_id, set_status: status?.set_status ?? null, posts: status?.posts ?? posts, results: posts, ...(ctx.meta.dryRun ? { dry_run: true } : {}) }
+    const rawPosts = status?.posts ?? posts
+    return { set_id: b.set_id, set_status: status?.set_status ?? null, posts: Array.isArray(rawPosts) ? rawPosts.map(decoratePost) : rawPosts, results: posts, ...(ctx.meta.dryRun ? { dry_run: true } : {}) }
   },
 
   async status(req, ctx) {
@@ -448,7 +518,8 @@ const actions = {
     const q = new URL(req.url, 'http://local').searchParams
     const setId = q.get('set_id'), postId = q.get('post_id')
     if (!(setId && UUID.test(setId)) && !(postId && UUID.test(postId))) throw new ApiError(400, 'validation', 'set_id or post_id required')
-    return rpc('social_post_status', { p_set_id: setId && UUID.test(setId) ? setId : null, p_post_id: postId && UUID.test(postId) ? postId : null })
+    const st = await rpc('social_post_status', { p_set_id: setId && UUID.test(setId) ? setId : null, p_post_id: postId && UUID.test(postId) ? postId : null })
+    return st && Array.isArray(st.posts) ? { ...st, posts: st.posts.map(decoratePost) } : st
   },
 
   // Admin e-mail alerts for scheduled posts. See supabase/deploy/resend-admin-notify/README.md. Safe to call by anyone: no input, no

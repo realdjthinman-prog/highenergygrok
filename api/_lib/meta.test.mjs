@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createGraph, mapGraphError, metaEnv, metaStatus, redact } from './meta.js'
+import { createGraph, mapGraphError, metaEnv, metaStatus, redact , formatPendingReelError, parsePendingReelContainers, isPendingReelError, stripPendingReelTag } from './meta.js'
 
 const TOKEN = 'EAAtesttokenvalue1234567890abcdefXYZ'
 // Mock Graph: routes by method + path suffix; records every call.
@@ -239,7 +239,7 @@ console.log('meta graph client: ok')
   await assert.rejects(createGraph(opts(g.fetch)).postInstagramReel({ igId: 'IG', videoUrl: 'https://pub-x.r2.dev/v.mp4', caption: 'c' }), /could not process the video \(ERROR/)
   assert.equal(g.calls.filter(c => c.path === 'IG/media_publish').length, 0)
 }
-// ── Instagram Reel: still processing past the deadline -> timeout, nothing published ──
+// ── Instagram Reel: still processing past the deadline -> pending (keeps container id), then resumes & publishes without duplicate container ──
 {
   let t = 0
   const g = mockGraph([
@@ -247,7 +247,42 @@ console.log('meta graph client: ok')
     ['POST IG/media$', () => ({ id: 'reel3' })],
     ['GET reel3$', () => ({ status_code: 'IN_PROGRESS' })],
   ])
-  await assert.rejects(createGraph(opts(g.fetch, { now: () => (t += 5000) })).postInstagramReel({ igId: 'IG', videoUrl: 'https://pub-x.r2.dev/v.mp4', caption: 'c', maxWaitMs: 20000 }), /still processing the video/)
+  const p = await createGraph(opts(g.fetch, { now: () => (t += 5000) })).postInstagramReel({ igId: 'IG', videoUrl: 'https://pub-x.r2.dev/v.mp4', caption: 'c', maxWaitMs: 20000 })
+  assert.deepEqual(p, { pending: true, container_id: 'reel3', kind: 'reel' })
   assert.equal(g.calls.filter(c => c.path === 'IG/media_publish').length, 0)
   await assert.rejects(createGraph(opts(g.fetch)).postInstagramReel({ igId: 'IG', videoUrl: 'http://insecure/v.mp4' }), /public https URL/)
+
+  // Resume existing container once FINISHED -> publishes without calling POST IG/media
+  const g2 = mockGraph([
+    ['POST IG/media$', () => { throw new Error('must not create duplicate container') }],
+    ['GET reel3$', () => ({ status_code: 'FINISHED' })],
+    ['POST IG/media_publish$', (params) => { assert.equal(params.creation_id, 'reel3'); return { id: 'rm3' } }],
+    ['GET rm3$', () => ({ permalink: 'https://www.instagram.com/reel/resumed/' })],
+  ])
+  const pub = await createGraph(opts(g2.fetch)).resumeInstagramReel({ igId: 'IG', containerId: 'reel3', maxWaitMs: 20000 })
+  assert.deepEqual(pub, { external_id: 'rm3', permalink: 'https://www.instagram.com/reel/resumed/', kind: 'reel' })
+  assert.equal(g2.calls.filter(c => c.path === 'IG/media').length, 0)
+
+  // Resume when container is already PUBLISHED -> does not call media_publish again
+  const g3 = mockGraph([
+    ['GET reel3$', () => ({ status_code: 'PUBLISHED' })],
+    ['POST IG/media_publish$', () => { throw new Error('must not publish twice') }],
+  ])
+  const already = await createGraph(opts(g3.fetch)).resumeInstagramReel({ igId: 'IG', containerId: 'reel3', maxWaitMs: 20000 })
+  assert.deepEqual(already, { external_id: 'reel3', permalink: null, kind: 'reel', already_published: true })
+
+  // Resume when Instagram reports ERROR / EXPIRED -> fails cleanly
+  const g4 = mockGraph([
+    ['GET reel3$', () => ({ status_code: 'EXPIRED', status: 'container expired' })],
+  ])
+  await assert.rejects(createGraph(opts(g4.fetch)).resumeInstagramReel({ igId: 'IG', containerId: 'reel3', maxWaitMs: 20000 }), /EXPIRED: container expired/)
+
+  // Pending container encoding/decoding helpers
+  const encoded = formatPendingReelError([{ accountId: '2001', containerId: 'reel_1' }, { accountId: '2002', containerId: 'reel_2' }])
+  assert.equal(isPendingReelError(encoded), true)
+  assert.equal(encoded.length <= 500, true)
+  const parsed = parsePendingReelContainers(encoded)
+  assert.equal(parsed.get('2001'), 'reel_1')
+  assert.equal(parsed.get('2002'), 'reel_2')
+  assert.ok(!stripPendingReelTag(encoded).includes('[ig_reel:'))
 }

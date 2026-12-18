@@ -14,6 +14,51 @@ export const DEFAULT_GRAPH_VERSION = 'v24.0'
 export const GRAPH_HOST = 'https://graph.facebook.com'
 export const MAX_SLIDES = 10
 
+export const PENDING_REEL_CODE = 'reel_processing'
+const PENDING_REEL_RE = /\[ig_reel:([^\]]+)\]/
+const SAFE_ID = /^[A-Za-z0-9_.-]{1,80}$/
+
+export function isPendingReelError(text) {
+  return typeof text === 'string' && text.startsWith(`${PENDING_REEL_CODE}:`) && PENDING_REEL_RE.test(text)
+}
+
+export function parsePendingReelContainers(text) {
+  const out = new Map()
+  if (typeof text !== 'string') return out
+  const m = text.match(PENDING_REEL_RE)
+  if (!m) return out
+  for (const part of m[1].split(',')) {
+    const eq = part.indexOf('=')
+    if (eq <= 0) continue
+    const acct = part.slice(0, eq).trim()
+    const cid = part.slice(eq + 1).trim()
+    if (SAFE_ID.test(acct) && SAFE_ID.test(cid)) out.set(acct, cid)
+  }
+  return out
+}
+
+export function stripPendingReelTag(text) {
+  if (typeof text !== 'string') return text
+  return text.replace(/\s*\[ig_reel:[^\]]+\]/g, '').trim()
+}
+
+export function formatPendingReelError(containers, note = 'Instagram is still processing the video; it will publish once ready.') {
+  const list = containers instanceof Map
+    ? [...containers.entries()].map(([accountId, containerId]) => ({ accountId, containerId }))
+    : Array.isArray(containers) ? containers : []
+  const pairs = []
+  for (const item of list) {
+    const acct = String(item?.accountId || '').trim()
+    const cid = String(item?.containerId || '').trim()
+    if (SAFE_ID.test(acct) && SAFE_ID.test(cid)) pairs.push(`${acct}=${cid}`)
+  }
+  const tag = pairs.length ? ` [ig_reel:${pairs.join(',')}]` : ''
+  const prefix = `${PENDING_REEL_CODE}: `
+  const maxNote = Math.max(20, 500 - prefix.length - tag.length)
+  const cleanNote = stripPendingReelTag(String(note || 'Instagram is still processing the video; it will publish once ready.')).replace(/^[a-z_]+:\s*/i, '').slice(0, maxNote)
+  return `${prefix}${cleanNote}${tag}`
+}
+
 export class GraphError extends Error {
   constructor(code, message, { status = 0, graphCode = null, subcode = null, transient = false } = {}) {
     super(`${code}: ${message}`)
@@ -105,15 +150,20 @@ export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fet
     }
   }
 
-  // Poll a container until FINISHED. ERROR / EXPIRED fail; past the deadline -> meta_timeout (row fails, nothing posted).
-  async function waitForContainer(id, deadline, what = 'image') {
+  // Poll a container until FINISHED / PUBLISHED. ERROR / EXPIRED fail.
+  // Past the deadline: returnPending=true returns 'IN_PROGRESS' (caller keeps container id to resume later);
+  // otherwise throws meta_timeout (row fails, nothing posted).
+  async function waitForContainer(id, deadline, what = 'image', { returnPending = false } = {}) {
     let wait = 1000
     for (;;) {
       const s = await call('GET', id, { fields: 'status_code,status' })
       const code = String(s?.status_code || '').toUpperCase()
-      if (code === 'FINISHED' || code === 'PUBLISHED') return
+      if (code === 'FINISHED' || code === 'PUBLISHED') return code
       if (code === 'ERROR' || code === 'EXPIRED') throw new GraphError('meta_error', `Instagram could not process the ${what} (${code}${s?.status ? `: ${redact(String(s.status), token).slice(0, 120)}` : ''})`)
-      if (now() + wait > deadline) throw new GraphError('meta_timeout', `Instagram was still processing the ${what}; nothing was published. Try again in a few minutes.`)
+      if (now() + wait > deadline) {
+        if (returnPending) return 'IN_PROGRESS'
+        throw new GraphError('meta_timeout', `Instagram was still processing the ${what}; nothing was published. Try again in a few minutes.`)
+      }
       await sleep(wait)
       wait = Math.min(wait + 1000, 5000)
     }
@@ -161,22 +211,35 @@ export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fet
     return { used: Number.isFinite(used) ? used : null, total: Number.isFinite(total) ? total : null }
   }
 
-  // Reel: POST /{ig}/media {media_type: REELS, video_url, caption, cover_url, share_to_feed} -> poll until FINISHED -> media_publish.
-  // Video processing takes longer than an image, so the poll gets the whole wait budget.
-  async function postInstagramReel({ igId, videoUrl, coverUrl, caption, maxWaitMs = 40000 }) {
-    if (!/^https:\/\//.test(String(videoUrl || ''))) throw new GraphError('validation', 'the Reel video must be a public https URL')
-    if (coverUrl && !/^https:\/\//.test(String(coverUrl))) throw new GraphError('validation', 'the Reel cover must be a public https URL')
+  // Check an existing Reel container and publish it once FINISHED. If Instagram is still processing past the wait budget,
+  // returns { pending: true, container_id, kind: 'reel' } so the caller keeps the container id and checks again later
+  // without creating a duplicate container or duplicate Instagram post.
+  async function resumeInstagramReel({ igId, containerId, maxWaitMs = 40000 }) {
+    const cid = String(containerId || '').trim()
+    if (!cid) throw new GraphError('validation', 'Reel container id is required')
     const deadline = now() + maxWaitMs
-    await igQuota(igId)
-    const params = { media_type: 'REELS', video_url: videoUrl, caption, share_to_feed: true, ...(coverUrl ? { cover_url: coverUrl } : {}) }
-    const c = await call('POST', `${igId}/media`, params, { safe: true })
-    if (!c?.id) throw new GraphError('meta_error', 'Instagram did not return a Reel container id')
-    await waitForContainer(c.id, deadline, 'video')
-    const pub = await call('POST', `${igId}/media_publish`, { creation_id: c.id }, { safe: false })
+    const status = await waitForContainer(cid, deadline, 'video', { returnPending: true })
+    if (status === 'IN_PROGRESS') return { pending: true, container_id: cid, kind: 'reel' }
+    if (status === 'PUBLISHED') return { external_id: cid, permalink: null, kind: 'reel', already_published: true }
+    const pub = await call('POST', `${igId}/media_publish`, { creation_id: cid }, { safe: false })
     let permalink = null
     try { permalink = (await call('GET', pub.id, { fields: 'permalink' }))?.permalink || null } catch { /* stored without one */ }
     // kind stays 'photo' in the database row (social_posts.kind only allows photo / carousel / album); the permalink shows it is a Reel.
     return { external_id: pub.id, permalink, kind: 'reel' }
+  }
+
+  // Reel: POST /{ig}/media {media_type: REELS, video_url, caption, cover_url, share_to_feed} -> poll until FINISHED -> media_publish.
+  // Video processing takes longer than an image: if still IN_PROGRESS at maxWaitMs, returns { pending: true, container_id }
+  // instead of abandoning the container. Passing containerId resumes that container without creating a second one.
+  async function postInstagramReel({ igId, videoUrl, coverUrl, caption, maxWaitMs = 40000, containerId = null }) {
+    if (containerId) return resumeInstagramReel({ igId, containerId, maxWaitMs })
+    if (!/^https:\/\//.test(String(videoUrl || ''))) throw new GraphError('validation', 'the Reel video must be a public https URL')
+    if (coverUrl && !/^https:\/\//.test(String(coverUrl))) throw new GraphError('validation', 'the Reel cover must be a public https URL')
+    await igQuota(igId)
+    const params = { media_type: 'REELS', video_url: videoUrl, caption, share_to_feed: true, ...(coverUrl ? { cover_url: coverUrl } : {}) }
+    const c = await call('POST', `${igId}/media`, params, { safe: true })
+    if (!c?.id) throw new GraphError('meta_error', 'Instagram did not return a Reel container id')
+    return resumeInstagramReel({ igId, containerId: c.id, maxWaitMs })
   }
 
   async function postInstagram({ igId, imageUrls, caption, maxWaitMs = 40000 }) {
@@ -208,7 +271,7 @@ export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fet
     return { external_id: pub.id, permalink, kind: urls.length === 1 ? 'photo' : 'carousel' }
   }
 
-  return { call, waitForContainer, postFacebook, postInstagram, postInstagramReel, igQuota, get dryRun() { return dryRun } }
+  return { call, waitForContainer, postFacebook, postInstagram, postInstagramReel, resumeInstagramReel, igQuota, get dryRun() { return dryRun } }
 }
 
 // Read-only connection check for GET /api/social/meta-status. Never returns the token.

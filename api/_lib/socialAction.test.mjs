@@ -340,4 +340,64 @@ const posting = (platform, id) => ({ id, set_id: SET, platform, kind: platform =
   }
   console.log('api/social reels: ok')
 }
+
+// ── Instagram Reel pending container: requeues without failing, then resumes & publishes without duplicate container ──
+{
+  const { readFileSync } = await import('node:fs')
+  const nye = readFileSync('/workspace/pass-fix/ig-reel-check/nye.mp4')
+  const VID = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/1797605731081-o6igiwdk.mp4'
+  const id1 = card(1).id
+  const r2v = { ...r2, head: async (k) => (k.startsWith('social/slides/') ? { bytes: 1 } : null), put: async () => ({}) }
+  let phase = 'processing'
+  let savedError = null
+  const finishes = []
+  const patched = []
+  const w = world({
+    mediaRows: { [id1]: { flyer_media_type: 'video', flyer_media_url: VID } },
+    rpcs: {
+      social_post_begin: () => ({ set: { id: SET }, posts: [{ ...posting('instagram', 'p-ig'), error: savedError }], events: [card(1)] }),
+      social_post_finish: (b) => { finishes.push(b); if (!b.p_ok) savedError = b.p_error; else savedError = null; return { set_status: b.p_ok ? 'posted' : b.p_requeue ? 'scheduled' : 'failed' } },
+      social_post_status: () => ({ set_status: savedError ? 'scheduled' : 'posted', posts: [{ id: 'p-ig', platform: 'instagram', kind: 'photo', status: savedError ? 'scheduled' : 'posted', error: savedError }] }),
+    },
+    graph: [
+      ['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 0, config: { quota_total: 50 } }] })],
+      ['POST IG/media$', () => ({ id: 'reel_pend_1' })],
+      ['GET ^reel_pend_1$', () => ({ status_code: phase === 'processing' ? 'IN_PROGRESS' : 'FINISHED' })],
+      ['POST IG/media_publish$', () => ({ id: 'rm_pend_1' })],
+      ['GET ^rm_pend_1$', () => ({ permalink: 'https://www.instagram.com/reel/pend1/' })],
+    ],
+  })
+  const f = async (url, init) => {
+    if (String(url) === VID) return new Response(nye, { status: 200 })
+    if (String(url).includes('/rest/v1/social_posts?') && init?.method === 'PATCH') { patched.push(JSON.parse(init.body)); return new Response('', { status: 204 }) }
+    return w.fetch(url, init)
+  }
+  let now = 1000
+  const sleep = async (ms) => { now += ms }
+  // Attempt 1: still IN_PROGRESS at deadline -> requeued as scheduled with saved container id
+  let r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET, platforms: ['instagram'] } }, { fetch: f, r2: r2v, now: () => now, sleep })
+  let j = r.json()
+  assert.equal(j.results[0].status, 'scheduled')
+  assert.equal(j.results[0].pending_reel, true)
+  assert.equal(j.posts[0].pending_reel, true)
+  assert.ok(!j.posts[0].error.includes('[ig_reel:'), 'internal container tag is stripped from API response')
+  assert.equal(finishes[0].p_ok, false); assert.equal(finishes[0].p_requeue, true)
+  assert.match(finishes[0].p_error, /\[ig_reel:IG=reel_pend_1\]/)
+  assert.equal(patched.length, 1, 'scheduled_for pulled back to now()')
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST' && c.path === 'IG/media').length, 1)
+  assert.equal(w.calls.graph.filter(c => c.path === 'IG/media_publish').length, 0)
+
+  // Attempt 2: Instagram finished processing -> resumes saved container without creating a second one, and publishes!
+  phase = 'done'
+  now = 1000
+  r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET, platforms: ['instagram'] } }, { fetch: f, r2: r2v, now: () => now, sleep })
+  j = r.json()
+  assert.equal(j.results[0].status, 'posted')
+  assert.equal(j.results[0].permalink, 'https://www.instagram.com/reel/pend1/')
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST' && c.path === 'IG/media').length, 1, 'no duplicate container created')
+  assert.equal(w.calls.graph.filter(c => c.path === 'IG/media_publish').length, 1, 'published exactly once')
+  assert.equal(finishes[1].p_ok, true)
+  console.log('api/social pending reel resume: ok')
+}
+
 console.log('api/social handler: ok')
