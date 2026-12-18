@@ -5,6 +5,7 @@ import { addRecapMedia, deleteRecapMedia } from '../lib/recapApi'
 import { uploadRecapFile } from '../lib/recapUpload'
 import { showToast } from '../lib/toast'
 import RecapLightbox from './RecapLightbox'
+import { FlagIcon } from './FlagSheet'
 import RecapMediaReportSheet from './RecapMediaReportSheet'
 
 
@@ -34,9 +35,11 @@ function ReportDot({ item, onReport }) {
       aria-label="Report this recap item"
       title="Report"
       data-testid="recap-tile-report"
-      className="absolute left-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-xs text-white/80 backdrop-blur-sm transition hover:bg-black/80 hover:text-brand"
+      className="absolute left-1 top-1 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full"
     >
-      ⚑
+      <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/90 backdrop-blur-sm transition hover:bg-black/80 hover:text-brand">
+        <FlagIcon width="14" height="14" />
+      </span>
     </button>
   )
 }

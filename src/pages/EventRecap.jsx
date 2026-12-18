@@ -13,7 +13,6 @@ import { showToast } from '../lib/toast'
 import { ClapperboardIcon, ImageIcon, ShareIcon, StarIcon } from '../components/Icons'
 import RecapMediaSection from '../components/RecapMediaSection'
 import RecapReviewsSection from '../components/RecapReviewsSection'
-import ReportButton from '../components/ReportButton'
 import SignInSheet from '../components/SignInSheet'
 
 const EMPTY_REVIEWS = {
@@ -160,12 +159,9 @@ export default function EventRecap() {
           </Link>
         ) : null}
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-0.5">
           <h1 className="min-w-0 truncate font-display text-[15px] font-extrabold leading-tight tracking-tight text-white" data-testid="recap-title">
             {title}
           </h1>
-          {uid && <span className="-my-2 shrink-0 [&>button]:h-7 [&>button]:w-7"><ReportButton ev={ev} userId={uid} /></span>}
-          </div>
           <p className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-[11px] text-muted-foreground">
             {dateLabel && <span className="shrink-0">{dateLabel}</span>}
             {dateLabel && ev.venue && <span aria-hidden="true">·</span>}

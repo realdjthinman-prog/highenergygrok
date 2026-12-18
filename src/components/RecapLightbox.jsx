@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { FlagIcon } from './FlagSheet'
 import { createPortal } from 'react-dom'
 import { formatDuration } from '../lib/recap'
 
@@ -89,7 +90,7 @@ export default function RecapLightbox({ items, initialIndex = 0, canDeleteItem, 
               data-testid="lightbox-report"
               className="inline-flex min-h-[40px] items-center rounded-control border border-white/15 bg-white/10 px-3 text-xs font-semibold text-white/90 hover:border-brand/50 hover:text-brand"
             >
-              ⚑ Report
+              <FlagIcon width="14" height="14" /> Report
             </button>
           )}
           {canDeleteItem?.(current) && (
