@@ -6,7 +6,8 @@
 import { addDays, dateParts, firstDay, formatDateRange, formatTimeRange, hm, lastDay, todayKey } from './eventTime.js'
 import { entertainersOf } from './entertainers.js'
 import { primaryGenre, genresOf } from './genres.js'
-import { priceOf, flyerSaysFree, tierZeroIsFree, tierDisplayName } from './tiers.js'
+import { packageOf } from './partyPackage.js'
+import { priceOf, flyerSaysFree, tierZeroIsFree, rsvpTierIsFreeEntry, textSaysFreeEntry, tierDisplayName } from './tiers.js'
 import { classifyTicketHref } from './ticketLink.js'
 
 export const SITE_ORIGIN = 'https://highenergy.app'
@@ -174,7 +175,14 @@ function ticketHref(ev) {
 // Printed prices only (same rules as the card: a bare 0 in ticket_price is the old default, not "Free").
 function printedPrices(ev) {
   const rows = Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers.filter(t => t && typeof t === 'object' && priceOf(t) !== null) : []
-  if (rows.length) return rows.filter(t => priceOf(t) !== 0 || tierZeroIsFree(t)).map(priceOf)
+  // A birthday / party package is not an entry price: it never stands in for the entry price.
+  const entry = rows.filter(t => !packageOf(t))
+  if (rows.length) {
+    const prices = entry.filter(t => priceOf(t) !== 0 || tierZeroIsFree(t) || rsvpTierIsFreeEntry(t, ev)).map(priceOf)
+    if (prices.length) return prices
+    // only packages, or only an RSVP tier: free entry only when the event's own text says entry is free
+    return textSaysFreeEntry(ev?.description) || flyerSaysFree(ev?.ticket_price_raw) ? [0] : []
+  }
   const raw = ev?.ticket_price
   if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean' || !Number.isFinite(Number(raw)) || Number(raw) < 0) return []
   if (Number(raw) === 0) return flyerSaysFree(ev?.ticket_price_raw) ? [0] : []

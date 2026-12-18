@@ -72,7 +72,7 @@ function TierEditRow({ t, i, onSet, onRemove, error }) {
     <div className="rounded-2xl bg-white/[0.06] py-2.5 pl-4 pr-2 ring-1 ring-white/10" data-testid="sell-tier">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <input value={t.name} onChange={e => onSet(i, 'name', e.target.value)} placeholder="Tier" aria-label="Tier name (as printed)" maxLength={200}
+          <input value={tierDisplayName(t.name) ?? ''} onChange={e => onSet(i, 'name', e.target.value)} placeholder="Tier" aria-label="Tier name (as printed)" maxLength={200}
             className="w-full bg-transparent text-[17px] font-semibold leading-tight text-white outline-none placeholder:text-white/30" />
           <input value={t.notes || ''} onChange={e => onSet(i, 'notes', e.target.value)} placeholder="fine print" aria-label="Fine print" maxLength={200}
             className="w-full truncate bg-transparent text-[12.5px] text-white/50 outline-none placeholder:text-white/25" />
