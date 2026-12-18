@@ -20,6 +20,7 @@ import { recurrenceLabel } from '../lib/recurrence'
 import { organizersOf } from '../lib/organizer'
 import { normalizeName } from '../lib/entertainers'
 import VerifiedMark from './VerifiedMark'
+import EventTitleRow from './EventTitleRow'
 import { MapPinIcon, CalendarIcon, MoreIcon, PlusIcon, CheckIcon } from './Icons'
 import EventMoreSheet from './EventMoreSheet'
 import CardActionsStatic from './CardActionsStatic'
@@ -226,16 +227,31 @@ function EventSlide({
       {/* Key info sits directly under the flyer, in priority order: title, venue name, address (tap = directions), date and
           time, price. It never shrinks; the flyer above gives up the height instead. */}
       <div className="mt-1 shrink-0 px-1 sm:mt-1.5">
-        <h2 className="line-clamp-2 rounded bg-muted/30 px-2 font-display text-lg font-bold uppercase leading-tight tracking-wide sm:py-0.5 sm:leading-normal" data-testid="slide-title">{title}</h2>
-        {byline.length > 0 && (
-          <p className="mt-[2px] flex min-w-0 items-center truncate px-2 text-[10px] leading-4 text-muted-foreground/70 sm:mt-0.5" data-testid="slide-byline">
-            <span className="shrink-0">Presented by&nbsp;</span>{byline.map((o, i) => { const sep = i > 0 ? (i === byline.length - 1 ? ' & ' : ', ') : ''
-              return phone
-                ? <PromoterLink key={o.name} name={o.name} verified={o.verified} sep={sep} />
-                : <span key={o.name}>{sep}{o.name}{o.verified && <VerifiedMark size={10} className="ml-0.5" />}</span>
-            })}
-          </p>
-        )}
+        <EventTitleRow
+          as="h2"
+          title={title}
+          titleTestId="slide-title"
+          bylineTestId="slide-byline"
+          hasByline={byline.length > 0}
+          boxClassName="rounded bg-muted/30 px-2 sm:py-0.5"
+          titleClassName="line-clamp-2 font-display text-lg font-bold uppercase leading-tight tracking-wide sm:leading-normal"
+          inlineBylineClassName="text-[10px] leading-4 text-muted-foreground/70"
+          stackedBylineClassName="mt-[2px] flex min-w-0 items-center px-2 text-[10px] leading-4 text-muted-foreground/70 sm:mt-0.5"
+          gap={8}
+          minInlineWidth={84}
+          byline={byline.map((o, i) => {
+            const sep = i > 0 ? (i === byline.length - 1 ? ' & ' : ', ') : ''
+            return phone
+              ? <PromoterLink key={o.name} name={o.name} verified={o.verified} sep={sep} />
+              : (
+                <span key={o.name} className="inline-flex min-w-0 items-center">
+                  {sep && <span className="shrink-0">{sep}</span>}
+                  <span className="min-w-0 truncate">{o.name}</span>
+                  {o.verified && <VerifiedMark size={10} className="ml-0.5 shrink-0" />}
+                </span>
+              )
+          })}
+        />
         {matchNote && <p className="mt-0.5 truncate px-2 text-[11px] text-brand/80" data-testid="slide-match-note">{matchNote}</p>}
         {series.isSeries && <div className="mt-1 px-2"><SeriesNav ev={ev} list={series.list} prev={series.prev} next={series.next} go={series.go} info={series.info} now={now} /></div>}
         <div className="px-2 pt-0.5 sm:pt-1" data-testid="info-panel">
