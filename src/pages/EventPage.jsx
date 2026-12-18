@@ -10,6 +10,9 @@ import { directionsUrl } from '../lib/maps'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
 import { listEventRecapStats } from '../lib/recapApi'
 import { formatRecapBadge } from '../lib/recap'
+import GoingCount from '../components/GoingCount'
+import { recapSocialOn } from '../lib/recapSocial'
+import { listEventGoingCounts } from '../lib/recapSocialApi'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { entertainersOf, useFollows } from '../lib/follow'
 import { organizersOf } from '../lib/organizer'
@@ -111,6 +114,8 @@ function Loaded({ ev, pkg, onChanged }) {
   const [signInOpen, setSignInOpen] = useState(false)
   const [viewer, setViewer] = useState(false)
   const [recapStat, setRecapStat] = useState(null)
+  const socialOn = recapSocialOn()
+  const [goingCount, setGoingCount] = useState(null)
   const ticketBtn = useRef(null)
   const shareBtn = useRef(null)
 
@@ -122,6 +127,12 @@ function Loaded({ ev, pkg, onChanged }) {
     listEventRecapStats([ev.id]).then(map => { if (live) setRecapStat(map[ev.id] || null) }, () => {})
     return () => { live = false }
   }, [ev?.id, upcoming])
+  useEffect(() => {
+    let live = true
+    if (!socialOn || !upcoming || !ev?.id) { setGoingCount(null); return }
+    listEventGoingCounts([ev.id]).then(map => { if (live) setGoingCount(Number(map[ev.id] || 0)) }, () => {})
+    return () => { live = false }
+  }, [ev?.id, upcoming, socialOn])
   const title = eventTitle(ev)
   const entertainers = entertainersOf(ev)
   const followedN = entertainers.filter(e => follows.has(e.key)).length
@@ -289,6 +300,9 @@ function Loaded({ ev, pkg, onChanged }) {
                   ? <ul className="space-y-1">{parts.map(p => <li key={p.date} className="text-base font-semibold text-foreground">{p.text}</li>)}</ul>
                   : <p className="text-lg font-semibold text-foreground">{dateLine}</p>}
                 {fine && <p className="mt-1 text-sm text-muted-foreground">{fine}</p>}
+                {socialOn && upcoming && goingCount > 0 && (
+                  <div className="mt-2"><GoingCount eventId={ev.id} count={goingCount} testid="page-going-count" /></div>
+                )}
               </div>
             </div>
             {(showName || addressText || venueName) && (
