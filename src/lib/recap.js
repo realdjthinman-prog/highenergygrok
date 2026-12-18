@@ -142,3 +142,67 @@ export function isRecapSchemaMissing(err) {
   const msg = String(err.message || err || '')
   return code === '42883' || code === '42P01' || code === 'PGRST202' || /could not find the function|does not exist/i.test(msg)
 }
+
+export const HIGHLIGHT_MAX_CHARS = 800
+export const REPORT_DETAILS_MAX_CHARS = 300
+
+export const RECAP_REPORT_REASONS = [
+  { id: 'inappropriate', label: 'Inappropriate or explicit' },
+  { id: 'abusive', label: 'Abusive or harassment' },
+  { id: 'different_event', label: 'Different event' },
+  { id: 'spam', label: 'Spam or unrelated promo' },
+  { id: 'other', label: 'Other' },
+]
+
+export const RECAP_REPORT_REASON_LABELS = Object.fromEntries(
+  RECAP_REPORT_REASONS.map(r => [r.id, r.label]),
+)
+
+export function validateManualHighlightInput({ rating = null, body = '', vibeTags = [], authorLabel = 'High Energy' } = {}) {
+  const trimmedBody = String(body || '').trim()
+  if (!trimmedBody) return { ok: false, error: 'Write the High Energy highlight review first.' }
+  if (trimmedBody.length > HIGHLIGHT_MAX_CHARS) {
+    return { ok: false, error: `Keep the highlight under ${HIGHLIGHT_MAX_CHARS} characters.` }
+  }
+  const label = String(authorLabel || '').trim() || 'High Energy'
+  if (label.length > 60) {
+    return { ok: false, error: 'Author label must be 60 characters or fewer.' }
+  }
+  let parsedRating = null
+  if (rating !== null && rating !== undefined && rating !== '' && rating !== 0) {
+    const n = Number(rating)
+    if (!Number.isInteger(n) || n < 1 || n > 5) {
+      return { ok: false, error: 'Pick a rating from 1 to 5 stars (or leave unrated).' }
+    }
+    parsedRating = n
+  }
+  const tv = validateVibeTags(vibeTags)
+  if (!tv.ok) return { ok: false, error: tv.error }
+  return {
+    ok: true,
+    value: {
+      rating: parsedRating,
+      body: trimmedBody,
+      vibeTags: tv.tags,
+      authorLabel: label,
+    },
+  }
+}
+
+export function validateRecapReportInput({ reason = '', details = '' } = {}) {
+  const r = String(reason || '').trim().toLowerCase()
+  if (!RECAP_REPORT_REASON_LABELS[r]) {
+    return { ok: false, error: 'Choose a reason for your report.' }
+  }
+  const trimmed = String(details || '').trim()
+  if (trimmed.length > REPORT_DETAILS_MAX_CHARS) {
+    return { ok: false, error: `Keep details under ${REPORT_DETAILS_MAX_CHARS} characters.` }
+  }
+  return {
+    ok: true,
+    value: {
+      reason: r,
+      details: trimmed || null,
+    },
+  }
+}

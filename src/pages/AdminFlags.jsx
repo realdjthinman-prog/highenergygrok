@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { listFlags, reviewFlag, setPosting } from '../lib/contentFlagsApi'
+import { listRecapMediaReports, resolveRecapMediaReport } from '../lib/recapApi'
+import { RECAP_REPORT_REASON_LABELS } from '../lib/recap'
 import { groupFlags, flagLabels, STRIKE_LIMIT } from '../lib/contentFlags'
 import { flyerSrc } from '../lib/flyer'
 import { when } from '../lib/roles'
@@ -20,17 +22,25 @@ export default function AdminFlags() {
   const auth = useAuth()
   const [tab, setTab] = useState('open')
   const [rows, setRows] = useState(null)
+  const [recapReports, setRecapReports] = useState([])
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     setError('')
-    try { setRows(groupFlags(await listFlags(tab))) } catch (e) { setError(e?.message || 'Could not load flags'); setRows([]) }
+    try {
+      const [flags, repRes] = await Promise.all([
+        listFlags(tab),
+        listRecapMediaReports(tab).catch(() => ({ reports: [] })),
+      ])
+      setRows(groupFlags(flags))
+      setRecapReports(repRes.reports || [])
+    } catch (e) { setError(e?.message || 'Could not load flags'); setRows([]) }
   }, [tab])
   const admin = auth.isAdmin
   useEffect(() => { if (admin) { setRows(null); load() } }, [load, admin])
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
   if (!admin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
-  const open = rows?.filter(r => r.status === 'open').length || 0
+  const open = (rows?.filter(r => r.status === 'open').length || 0) + recapReports.filter(r => r.status === 'open').length
 
   return (
     <div className="page-content mx-auto space-y-4" data-testid="admin-flags">
@@ -47,9 +57,19 @@ export default function AdminFlags() {
         ))}
       </div>
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
+      {recapReports.length > 0 && (
+        <section className="space-y-2.5" aria-label="Recap media reports" data-testid="admin-recap-reports">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-brand">
+            Recap Media Reports ({recapReports.length})
+          </h2>
+          <ul className="space-y-3">
+            {recapReports.map(r => <RecapReportCard key={r.id} r={r} onDone={load} />)}
+          </ul>
+        </section>
+      )}
       {rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
-        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">All clear.</div>
-        : <ul className="space-y-3">{rows.map(g => <FlagCard key={g.key} g={g} onDone={load} />)}</ul>}
+        : rows.length === 0 && recapReports.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">All clear.</div>
+        : rows.length > 0 ? <ul className="space-y-3">{rows.map(g => <FlagCard key={g.key} g={g} onDone={load} />)}</ul> : null}
     </div>
   )
 }
@@ -124,6 +144,61 @@ function FlagCard({ g, onDone }) {
         <div className="px-3 pb-3"><Act testId="flag-posting" icon={<PlayIcon width="16" height="16" />} label="Restore posting" busy={!!busy} onClick={posting} /></div>
       )}
       {error && <p className="px-3 pb-3 text-sm text-red-400" role="alert">{error}</p>}
+    </li>
+  )
+}
+
+function RecapReportCard({ r, onDone }) {
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const isOpen = r.status === 'open'
+  async function handle(action) {
+    if (action === 'remove' && !window.confirm('Remove this recap photo/video from the event?')) return
+    setBusy(action); setError('')
+    try {
+      await resolveRecapMediaReport({ reportId: r.id, action })
+      onDone()
+    } catch (e) {
+      setError(e?.message || 'Could not update report')
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <li className="card overflow-hidden" data-testid="recap-report-card">
+      <div className="flex gap-3 p-3">
+        {r.thumbnail_url ? (
+          <img src={r.thumbnail_url} alt="" className="h-24 w-[72px] shrink-0 rounded-md object-cover bg-black/40" loading="lazy" />
+        ) : (
+          <span className="flex h-24 w-[72px] shrink-0 items-center justify-center rounded-md bg-raised text-[10px] text-gray-500">Removed</span>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-semibold text-red-300">
+              <FlagIcon width="12" height="12" /> {RECAP_REPORT_REASON_LABELS[r.reason] || r.reason}
+            </span>
+            {!isOpen && <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-gray-400">{r.status}</span>}
+          </div>
+          {r.event_id && (
+            <Link to={`/events/${encodeURIComponent(r.event_id)}/recap`} className="mt-1 block truncate text-sm font-semibold text-foreground hover:text-brand">
+              {r.event_title || 'Event recap'} →
+            </Link>
+          )}
+          {r.details && <p className="mt-0.5 line-clamp-2 text-xs text-gray-300">“{r.details}”</p>}
+          <p className="mt-1 text-[12px] text-gray-400">
+            Reported by <span className="text-foreground/85">{r.reporter_name || 'Member'}</span>
+            {r.uploader_name && <> · Uploaded by <span className="text-foreground/85">{r.uploader_name}</span></>}
+            {r.created_at && <> · <span className="text-gray-500">{when(r.created_at)}</span></>}
+          </p>
+        </div>
+      </div>
+      {error && <p className="px-3 pb-2 text-xs text-red-400" role="alert">{error}</p>}
+      {isOpen && (
+        <div className="flex gap-2 px-3 pb-3">
+          <Act testId="recap-report-dismiss" tone="gold" icon={<CheckIcon width="16" height="16" />} label="Dismiss" busy={!!busy} onClick={() => handle('dismiss')} />
+          <Act testId="recap-report-remove" tone="red" icon={<CloseIcon width="16" height="16" />} label="Remove media" busy={!!busy} onClick={() => handle('remove')} />
+        </div>
+      )}
     </li>
   )
 }

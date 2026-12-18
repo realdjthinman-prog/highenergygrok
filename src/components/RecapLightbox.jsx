@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { formatDuration } from '../lib/recap'
 
 // Fullscreen touch-swipeable lightbox for past-event recap photos & videos.
-export default function RecapLightbox({ items, initialIndex = 0, canDeleteItem, onDelete, onClose }) {
+export default function RecapLightbox({ items, initialIndex = 0, canDeleteItem, onDelete, onReport, onClose }) {
   const [index, setIndex] = useState(Math.max(0, Math.min(initialIndex, items.length - 1)))
   const [deleting, setDeleting] = useState(false)
   const touchStartX = useRef(null)
@@ -82,6 +82,16 @@ export default function RecapLightbox({ items, initialIndex = 0, canDeleteItem, 
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {onReport && (
+            <button
+              type="button"
+              onClick={() => onReport(current)}
+              data-testid="lightbox-report"
+              className="inline-flex min-h-[40px] items-center rounded-control border border-white/15 bg-white/10 px-3 text-xs font-semibold text-white/90 hover:border-brand/50 hover:text-brand"
+            >
+              ⚑ Report
+            </button>
+          )}
           {canDeleteItem?.(current) && (
             <button
               type="button"
