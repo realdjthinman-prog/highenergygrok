@@ -53,7 +53,7 @@ const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 const DATE_LIST_MAX = 2   // a long multi-date list shows 2 dates and "+N"; tapping it opens the rest (the flyer shrinks, down to 40% of the card)
 function EventSlide({
   ev: baseEv, matchNote = null, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, actions = null,
-  staticBooked = 0, staticPaid = false, staticDoor = false, onEdit = null,
+  staticBooked = 0, staticPaid = false, staticDoor = false, onEdit = null, recapStat = null,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -264,6 +264,15 @@ function EventSlide({
           {/* "Every Sunday": only when the event really repeats (stored cadence or the flyer's own words) and it is not a linked
               series, whose SeriesNav above already says "Every Friday · N dates". */}
           {!series.isSeries && <RecurrenceChip label={recurrenceLabel(ev)} className="mt-0.5" testid="slide-recurrence" />}
+          {!upcoming && ev.id && formatRecapBadge(recapStat) && (
+            <Link
+              to={`/events/${encodeURIComponent(ev.id)}/recap`}
+              data-testid="slide-recap-badge"
+              className="mt-1 inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand/10 px-2.5 py-0.5 text-[11px] font-semibold text-brand hover:bg-brand/20"
+            >
+              {formatRecapBadge(recapStat)}
+            </Link>
+          )}
           {partLines.length > 0 && (
             <ul className="mt-1 space-y-0.5 text-xs leading-4 text-muted-foreground" data-testid="slide-date-list">
               {(datesOpen ? partLines : partLines.slice(0, DATE_LIST_MAX)).map((l, i) => (

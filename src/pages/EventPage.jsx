@@ -107,11 +107,18 @@ function Loaded({ ev, pkg, onChanged }) {
   const [reserveOpen, setReserveOpen] = useState(false)
   const [signInOpen, setSignInOpen] = useState(false)
   const [viewer, setViewer] = useState(false)
+  const [recapStat, setRecapStat] = useState(null)
   const ticketBtn = useRef(null)
   const shareBtn = useRef(null)
 
   const status = eventStatus(ev, now)
   const upcoming = status !== 'past'
+  useEffect(() => {
+    let live = true
+    if (upcoming || !ev?.id) { setRecapStat(null); return }
+    listEventRecapStats([ev.id]).then(map => { if (live) setRecapStat(map[ev.id] || null) }, () => {})
+    return () => { live = false }
+  }, [ev?.id, upcoming])
   const title = eventTitle(ev)
   const entertainers = entertainersOf(ev)
   const followedN = entertainers.filter(e => follows.has(e.key)).length
@@ -313,7 +320,14 @@ function Loaded({ ev, pkg, onChanged }) {
               {canEdit && engineOn() && ev.id && doorDay(ev) && (
                 <Link to={'/door/' + encodeURIComponent(ev.id)} data-testid="page-door" className={cta + ' border border-brand/50 bg-brand/15 text-brand'}><ScanIcon width="20" height="20" /> Door</Link>
               )}
-              {!upcoming && <Link to={'/events/' + ev.id + '/recap'} className={cta + ' border border-border text-foreground hover:border-brand/50'}>See the recap</Link>}
+              {!upcoming && (
+                <Link to={'/events/' + ev.id + '/recap'} data-testid="page-recap" className={cta + ' border border-border text-foreground hover:border-brand/50'}>
+                  <span>See the recap</span>
+                  {formatRecapBadge(recapStat) && (
+                    <span className="ml-1 rounded-full bg-brand/15 px-2 py-0.5 text-xs font-semibold text-brand">{formatRecapBadge(recapStat)}</span>
+                  )}
+                </Link>
+              )}
             </div>
           </section>
 

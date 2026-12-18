@@ -127,6 +127,13 @@ export function uploadKey({ userId, name, contentType, now = Date.now(), rand })
 }
 
 // Reserved prefixes for future media (kept here so every feature uses the same shape).
+// A recap media key a signed-in user may upload to: events/<event id>/recap/(photo|video)/<user id>-<stamp>-<rand>-<name>
+export function isOwnRecapKey(key, userId) {
+  if (!/^[0-9a-f-]{36}$/i.test(userId || '') || typeof key !== 'string') return false
+  const m = /^events\/([0-9a-f-]{36})\/recap\/(photo|video)\/([0-9a-f-]{36})-([A-Za-z0-9._-]{1,160})$/i.exec(key)
+  return !!m && m[3].toLowerCase() === userId.toLowerCase() && !m[4].startsWith('.') && !key.includes('..')
+}
+
 export function eventMediaKey({ eventId, kind, userId, name, contentType, now = Date.now(), rand }) {
   const prefix = { 'recap-video': 'recap/video', 'recap-photo': 'recap/photo', audio: 'audio', promo: 'promo', flyer: 'flyer' }[kind]
   if (!prefix || !/^[0-9a-f-]{36}$/i.test(eventId || '') || !/^[0-9a-f-]{36}$/i.test(userId || '')) throw new Error('bad event media key')

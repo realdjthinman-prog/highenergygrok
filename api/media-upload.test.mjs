@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import handler, { validateFiles } from './media-upload.js'
+import handler, { validateFiles, validateRecapFiles } from './media-upload.js'
 const U = '0b6d1c1e-3f7a-4d2b-9c1e-2a3b4c5d6e7f'
 const ENV = { MEDIA_STORAGE: 'r2', R2_ACCOUNT_ID: 'acct', R2_ACCESS_KEY_ID: 'AKID', R2_SECRET_ACCESS_KEY: 'SECRET', R2_BUCKET: 'high-energy-media', R2_PUBLIC_BASE: 'https://pub-0123456789abcdef0123456789abcdef.r2.dev' }
 const f = (o = {}) => ({ path: `u/${U}/1700-ab.jpg`, contentType: 'image/jpeg', size: 1000, ...o })
@@ -82,3 +82,16 @@ assert.equal(out.statusCode, 200); assert.match(seen.url, /\/rest\/v1\/rpc\/he_c
   assert.equal(out.statusCode, 403, 'without kind avatar it is a normal upload, gated as before')
   console.log('media-upload avatar tests passed')
 }
+
+// recap uploads: any signed-in user (no he_can_create needed), only own events/<id>/recap/(photo|video)/<uid>-*
+const E = '11111111-1111-4111-8111-111111111111'
+const rf = (o = {}) => ({ path: `events/${E}/recap/photo/${U}-1700-ab-crowd.jpg`, contentType: 'image/jpeg', size: 2048, ...o })
+assert.equal(validateRecapFiles([rf()], U), null)
+assert.equal(validateRecapFiles([rf({ path: `events/${E}/recap/video/${U}-1700-ab-clip.mp4`, contentType: 'video/mp4', size: 10_000_000 }), rf()], U), null)
+assert.match(validateRecapFiles([rf({ path: `events/${E}/recap/photo/22222222-2222-4222-8222-222222222222-1700-ab.jpg` })], U), /own/)
+assert.match(validateRecapFiles([rf({ path: `u/${U}/1700-ab.jpg` })], U), /own/)
+let recapCheckedCreate = false
+out = res(); await handler(req({ kind: 'recap', files: [rf()] }), out, { env: ENV, userFromToken: asUser, canCreate: async () => { recapCheckedCreate = true; return false } })
+assert.equal(out.statusCode, 200, 'any signed-in user can upload recap media without he_can_create')
+assert.equal(recapCheckedCreate, false, 'recap upload skips he_can_create')
+assert.equal(out.body.files[0].publicUrl, `${ENV.R2_PUBLIC_BASE}/events/${E}/recap/photo/${U}-1700-ab-crowd.jpg`)

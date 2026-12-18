@@ -10,7 +10,7 @@
 // Supabase flyers bucket uses, so ownership checks, fingerprints and the cleanup sweep work unchanged.
 import { r2Config, uploadsOnR2, makeR2 } from './_lib/r2.js'
 import { bearer, userFromToken, userRpc, readJson, sendJson } from './_lib/supabaseAdmin.js'
-import { isOwnUploadKey, MAX_UPLOAD_BYTES, UPLOAD_TYPES, isOwnAvatarKey, AVATAR_MAX_BYTES, AVATAR_UPLOAD_TYPES } from '../src/lib/mediaKeys.js'
+import { isOwnUploadKey, isOwnRecapKey, MAX_UPLOAD_BYTES, UPLOAD_TYPES, isOwnAvatarKey, AVATAR_MAX_BYTES, AVATAR_UPLOAD_TYPES } from '../src/lib/mediaKeys.js'
 
 export function validateFiles(files, userId) {
   if (!Array.isArray(files) || files.length < 1 || files.length > 2) return 'Send one or two files'
@@ -40,6 +40,21 @@ export function validateAvatarFiles(files, userId) {
   return null
 }
 
+// {"kind": "recap", "files": [1-2 files]}: past-event recap photos & videos (plus optional poster frame).
+// Any signed-in user (no posting access needed), only their own events/<event id>/recap/(photo|video)/<user id>-* keys.
+export function validateRecapFiles(files, userId) {
+  if (!Array.isArray(files) || files.length < 1 || files.length > 2) return 'Send one or two files'
+  for (const f of files) {
+    if (!f || typeof f !== 'object') return 'Bad file entry'
+    if (!isOwnRecapKey(f.path, userId)) return 'path must be a recap file in your own events/<event id>/recap/ folder'
+    if (!UPLOAD_TYPES[f.contentType]) return `File type ${String(f.contentType).slice(0, 40)} is not allowed`
+    const n = Number(f.size)
+    if (!Number.isInteger(n) || n < 1) return 'size is required'
+    if (n > MAX_UPLOAD_BYTES) return 'Files can be up to 50 MB'
+  }
+  return null
+}
+
 export default async function handler(req, res, deps = {}) {
   const env = deps.env || process.env
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' })
@@ -53,6 +68,16 @@ export default async function handler(req, res, deps = {}) {
     const r2a = deps.r2 || makeR2(r2Config(env), deps.fetch || fetch)
     const f = body.files[0]
     return sendJson(res, 200, { files: [{ path: f.path, uploadUrl: await r2a.presignPut(f.path, { contentType: f.contentType, length: Number(f.size) }), publicUrl: r2a.publicUrl(f.path), headers: { 'content-type': f.contentType, 'if-none-match': '*' } }] })
+  }
+  if (body?.kind === 'recap') {
+    const badRecap = validateRecapFiles(body.files, user.id)
+    if (badRecap) return sendJson(res, 400, { error: badRecap })
+    const r2r = deps.r2 || makeR2(r2Config(env), deps.fetch || fetch)
+    const files = []
+    for (const f of body.files) {
+      files.push({ path: f.path, uploadUrl: await r2r.presignPut(f.path, { contentType: f.contentType, length: Number(f.size) }), publicUrl: r2r.publicUrl(f.path), headers: { 'content-type': f.contentType, 'if-none-match': '*' } })
+    }
+    return sendJson(res, 200, { files })
   }
   let may
   try { may = await (deps.canCreate || (t => userRpc(t, 'he_can_create', {}, deps.fetch || fetch)))(user.token) } catch { may = null }
