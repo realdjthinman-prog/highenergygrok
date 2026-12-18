@@ -49,6 +49,9 @@ import MediaViewer from '../components/MediaViewer'
 import FlyerDesigner from '../components/FlyerDesigner'
 import { designContext } from '../lib/flyerDesignContext'
 import { aiMarkFromAnalysis, generatedMark, withAiFlyer } from '../lib/aiFlyer'
+import { requestMotionPlan, withMotionPlan } from '../lib/motionPlan'
+import { DATE_MISSING_PLACEHOLDER } from '../lib/publicGate'
+import QuickPublishReview from '../components/QuickPublishReview'
 import { recurrenceFromText } from '../lib/recurrence'
 import { seededTix, ticketsRowValue } from '../lib/reviewTickets'
 import { PROMO_MAX, attachPromoMedia, promoSummary } from '../lib/promoQueue'
@@ -316,6 +319,12 @@ export default function CreateEvent() {
   // Review (step 4): the row being edited in place (with a snapshot for ✕), the open sheet, the full-screen flyer, the promo media
   // waiting to be attached after posting, and the success screen (step 5) once a new event is created.
   const [editing, setEditing] = useState('')
+  const [showFullReview, setShowFullReview] = useState(false)
+  const [animateOn, setAnimateOn] = useState(false)
+  const [motionPlan, setMotionPlan] = useState(null)
+  const [motionBusy, setMotionBusy] = useState(false)
+  const [motionError, setMotionError] = useState('')
+  const motionPromiseRef = useRef(null)
   const editSnap = useRef(null)
   const [sheet, setSheet] = useState('') // tickets | people | description
   const [viewer, setViewer] = useState(false)
@@ -355,6 +364,7 @@ export default function CreateEvent() {
     setFile(f)
     setPreview(url)
     setPreviewIsVideo(check.kind === 'video')
+    setShowFullReview(false); setAnimateOn(false); setMotionPlan(null); setMotionError(''); motionPromiseRef.current = null
     setStep(2)
     setDupHits([])
     shaRef.current = null
@@ -749,20 +759,57 @@ export default function CreateEvent() {
     editSnap.current = blank; setEditing('title') // the title row opens first (cancel goes back to the empty form)
   }
 
-  async function publish() {
+  async function handleToggleAnimate(nextOn) {
+    setAnimateOn(nextOn)
+    setMotionError('')
+    if (!nextOn) return
+    if (motionPlan || motionPromiseRef.current) return
+    const imgSrc = importCtx?.flyer?.url || aiFlyer?.url || ''
+    setMotionBusy(true)
+    const p = (async () => {
+      try {
+        let imageDataUrl = ''
+        if (!imgSrc && file) {
+          imageDataUrl = await new Promise((resolve, reject) => {
+            const r = new FileReader()
+            r.onload = () => resolve(String(r.result || ''))
+            r.onerror = () => reject(new Error('Could not read flyer'))
+            r.readAsDataURL(file)
+          })
+        }
+        const plan = await requestMotionPlan({
+          imageDataUrl: imageDataUrl || undefined,
+          imageUrl: imgSrc || undefined,
+          eventContext: { title: form.title, venue: form.venue, category: form.category },
+          accessToken: auth.accessToken || '',
+        })
+        setMotionPlan(plan)
+        return plan
+      } catch (e) {
+        setMotionError('Could not plan custom motion right now — you can still publish and toggle it in Edit.')
+        return null
+      } finally {
+        setMotionBusy(false)
+        motionPromiseRef.current = null
+      }
+    })()
+    motionPromiseRef.current = p
+  }
+
+  async function publish({ quickPublish = false } = {}) {
     if (!file && !importCtx && !aiFlyer) return setError(detailsMode ? 'Design a flyer with AI, or use your own, before posting.' : 'Add a flyer first.')
     // Client-side check: title, date and venue must be filled. Opens the form with the empty ones highlighted.
     const miss = missingRequired(eff)
     setCheckedRequired(true)
-    if (Object.keys(miss).length) {
+    if (!quickPublish && Object.keys(miss).length) {
       setError('')
       // On Review the first empty one opens in place (red ring); the long form only when publishing from elsewhere.
       if (step === 4) { setSheet(''); openRow(miss.title ? 'title' : miss.event_date ? 'date' : 'venue') } else setStep(3)
       return
     }
-    if (matchStatus === 'loading') return setError('Still checking saved venues and people. Try again in a moment.')
+    if (!quickPublish && matchStatus === 'loading') return setError('Still checking saved venues and people. Try again in a moment.')
     const pending = unresolved(selections)
-    if (pending.length) {
+    if (!quickPublish && pending.length) {
       if (step === 4) { if (selections.venue?.choice === '') openRow('venue'); else setSheet('people') }
       return setError(`Pick a match (or "New") for: ${pending.join(', ')}`)
     }
@@ -851,7 +898,24 @@ export default function CreateEvent() {
       const linkTo = seriesMatch?.band === 'suggest' && seriesChoice === 'link' ? seriesMatch.group_key : null
 
       const people = flyerPeople({ entertainers, hosts, promoters })
-      const args = publishPayload({ event, form: eff, tz: dateMeta?.tz, selections, people, original })
+      const effSelections = quickPublish ? {
+        venue: selections.venue ? { ...selections.venue, choice: selections.venue.choice || 'new' } : null,
+        people: (selections.people || []).map(p => ({ ...p, choice: p.choice || 'new' })),
+      } : selections
+      let finalMotionPlan = animateOn ? motionPlan : null
+      if (animateOn && !finalMotionPlan) {
+        if (motionPromiseRef.current) {
+          finalMotionPlan = await motionPromiseRef.current.catch(() => null)
+        } else if (media?.flyer_url) {
+          finalMotionPlan = await requestMotionPlan({
+            imageUrl: media.flyer_url,
+            eventContext: { title: eff.title, venue: eff.venue, category: form.category },
+            accessToken: auth.accessToken || '',
+          }).catch(() => null)
+        }
+      }
+      const dateMissing = !eff.event_date
+      const args = publishPayload({ event: { ...event, title: eff.title || '', venue: eff.venue || '', event_date: eff.event_date || null }, form: eff, tz: dateMeta?.tz, selections: effSelections, people, original })
       // Imported post: track our stored copy on the event through p_event.storage_paths, even when p_fp is null (the
       // submit_flyer wrapper merges it into p_fp.storage_paths). Landing in p_extracted too is harmless.
       if (importCtx?.flyer?.key) args.p_event = { ...args.p_event, storage_paths: [importCtx.flyer.key] }
@@ -864,12 +928,20 @@ export default function CreateEvent() {
         media,
         importItemId: importCtx?.itemId || null,
         fpUnchecked: !!importCtx && !serverFp,
-        tickets: ticketsPlan({ ticket_url: form.ticket_url, tix }),
+        quickPublish,
+        dateMissing,
+        tickets: ticketsPlan({ ticket_url: form.ticket_url, tix: quickPublish && !form.ticket_url ? { ...tix, rsvp_enabled: true } : tix }),
         cats: createCategoryPatch(cats, { on: catMeta.on, genresTouched: genresTouched.current }),
         series: { linkTo, optOut: seriesMatch?.band === 'auto' && seriesChoice === 'none' },
         args: { ...args, p_fp: importCtx && !serverFp ? null : fpForSubmit(media, serverFp, browserSha),
                 // ai_flyer: the AI tag travels with the flyer's own record (events.primary_extracted); a non-AI flyer carries none, which clears an old tag on replace
-                p_extracted: withAiFlyer(withAiMeta({ event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null }, aiMetaRef.current), usingAi ? generatedMark(aiFlyer.preset) : aiDetectRef.current) },
+                p_extracted: {
+                  ...withMotionPlan(
+                    withAiFlyer(withAiMeta({ event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null }, aiMetaRef.current), usingAi ? generatedMark(aiFlyer.preset) : aiDetectRef.current),
+                    finalMotionPlan,
+                  ),
+                  ...(dateMissing ? { date_missing: true } : {}),
+                } },
       }
       await sendSubmit(targetChoice(targetMode, target?.id))
     } catch (err) {
@@ -900,7 +972,12 @@ export default function CreateEvent() {
     const cur = submitRef.current
     if (!cur) return
     // ?importMock=1: nothing is published; the answer is a made-up 'created'
-    const { data: res, error: err } = IMPORT_MOCK && cur.importItemId ? { data: { action: 'created', event_id: 'mock-event' }, error: null } : await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
+    let { data: res, error: err } = IMPORT_MOCK && cur.importItemId ? { data: { action: 'created', event_id: 'mock-event' }, error: null } : await supabase.rpc('submit_flyer', { ...cur.args, p_choice: choice })
+    // Graceful fallback before creator_flyer_flow.sql drops NOT NULL on events.event_date:
+    if (err && cur.dateMissing && (err.code === '23502' || /event_date/.test(err.message || ''))) {
+      const retryArgs = { ...cur.args, p_event: { ...cur.args.p_event, event_date: DATE_MISSING_PLACEHOLDER }, p_extracted: { ...(cur.args.p_extracted || {}), date_missing: true, date_missing_placeholder: DATE_MISSING_PLACEHOLDER } }
+      ;({ data: res, error: err } = await supabase.rpc('submit_flyer', { ...retryArgs, p_choice: choice }))
+    }
     if (err) throw err
     if (res?.action === 'created') refreshOwnedIds() // the new event is mine: show its Edit button
     const d = describeResult(res)
@@ -963,7 +1040,14 @@ export default function CreateEvent() {
         nav(IMPORT_MOCK ? '/import?tab=published' : `/?focus=${encodeURIComponent(res.event_id)}`)
         return
       }
-      // A new event: the success screen (View it / Add another), with the promo media attaching under it.
+      // 1-tap Publish: land straight on the published event screen (Frame 2) with the Edit pen & Link-only bar.
+      if (created && cur.quickPublish && !waiting) {
+        promoInBackground()
+        const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 1024
+        nav(isDesktop ? `/e/${encodeURIComponent(res.event_id)}` : `/?focus=${encodeURIComponent(res.event_id)}`)
+        return
+      }
+      // A new event (details mode / full review): the success screen (View it / Add another), with the promo media attaching under it.
       if (created) {
         setDone({ eventId: res.event_id, waiting, title: cur.args?.p_event?.title || form.title, promo: hasPromo ? 'busy' : null })
         setEditing(''); setSheet(''); setStep(5)
@@ -1324,7 +1408,25 @@ export default function CreateEvent() {
         </div>
       )}
 
-      {step === 4 && (() => {
+      {step === 4 && !detailsMode && !showFullReview && (
+        <QuickPublishReview
+          preview={preview || importCtx?.flyer?.url || aiFlyer?.url || ''}
+          isVideo={isVideo}
+          form={form}
+          tiers={tiers}
+          animateOn={animateOn}
+          motionPlan={motionPlan}
+          motionBusy={motionBusy}
+          motionError={motionError}
+          loading={loading}
+          error={error}
+          onToggleAnimate={handleToggleAnimate}
+          onSwapFlyer={() => { setError(''); setShowFullReview(false); if (importId) nav('/import'); else setStep(1) }}
+          onPublish={() => publish({ quickPublish: true })}
+          onEditDetails={() => setShowFullReview(true)}
+        />
+      )}
+      {step === 4 && (detailsMode || showFullReview) && (() => {
         const dateEv = { ...eff, event_dates: datesList(form.dates), event_tz: dateMeta?.tz || undefined }
         const dateText = cardDateLine(dateEv)
         const repeat = recurrenceFromText(dateMeta?.raw_date_text) || (typeof dateMeta?.recurring === 'string' ? recurrenceFromText(dateMeta.recurring, { loose: true }) : '')

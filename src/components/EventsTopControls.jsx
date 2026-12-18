@@ -112,6 +112,10 @@ function SearchPanel({ onClosed, chips = null }) {
 export default function EventsTopControls({ chips = null }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const { open: searching } = useEventSearch()
+  const { user, isAdmin } = useAuth()
+  const owned = useOwnedIds()
+  const { ev: curEv, openEdit } = useCurrentEvent()
+  const canEdit = !!curEv && !!openEdit && canManageEvent(curEv, { userId: user?.id || null, isAdmin, owned })
   const menuBtn = useRef(null)
   const searchBtn = useRef(null)
   const toggleSearch = () => { if (searching) return; setMenuOpen(false); openSearch() }
@@ -125,7 +129,13 @@ export default function EventsTopControls({ chips = null }) {
         </button>
         {searching && <div className="pointer-events-auto"><SearchPanel onClosed={() => {}} chips={chips} /></div>}
       </div>
-      <div className="relative">
+      <div className="relative flex items-center gap-1.5">
+        {canEdit && (
+          <button type="button" onClick={() => { setMenuOpen(false); openEdit(curEv) }} aria-label="Edit event" data-testid="header-edit-event"
+            className="glass-btn pointer-events-auto">
+            <span className="glass-round text-brand ring-1 ring-brand/35"><PencilIcon width="17" height="17" /></span>
+          </button>
+        )}
         <button ref={menuBtn} type="button" onClick={toggleMenu} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'events-menu' : undefined} aria-label="Menu" data-testid="menu-open"
           className="glass-btn pointer-events-auto">
           <span className="glass-round"><MenuIcon width="18" height="18" /></span>

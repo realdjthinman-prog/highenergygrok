@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { loadEventById } from '../lib/events'
 import AiFlyerBadge from '../components/AiFlyerBadge'
+import AnimatedFlyerBadge from '../components/AnimatedFlyerBadge'
+import LinkOnlyGateBar from '../components/LinkOnlyGateBar'
+import CreatorTicketsSheet from '../components/tix/CreatorTicketsSheet'
 import { eventStatus, cardDateLine, dateLines, formatPrice, minPriceLabel } from '../lib/eventTime'
 import { directionsUrl } from '../lib/maps'
 import { eventTitle, calmTitle, looksLikeAddress, cityFromAddress } from '../lib/text'
@@ -41,7 +44,7 @@ import MediaViewer from '../components/MediaViewer'
 import FlyerMotion from '../components/FlyerMotion'
 import TicketCodeChip from '../components/TicketCodeChip'
 import VerifiedMark from '../components/VerifiedMark'
-import { MapPinIcon, CalendarIcon, ShareIcon, TicketIcon, CheckIcon, ScanIcon } from '../components/Icons'
+import { MapPinIcon, CalendarIcon, ShareIcon, TicketIcon, CheckIcon, ScanIcon, PencilIcon } from '../components/Icons'
 import { doorDay } from '../lib/doorDay'
 
 // /e/:id on desktop (lg+): the whole event on one page. The flyer on the left (sticky), then the title, when, where, tickets, the lineup
@@ -97,6 +100,8 @@ function Loaded({ ev, pkg, onChanged }) {
   const myTickets = useMyTickets(uid)
   const [verified, setVerified] = useState(NO_VERIFIED)
   const [editing, setEditing] = useState(false)
+  const [editRow, setEditRow] = useState('')
+  const [creatorTicketsOpen, setCreatorTicketsOpen] = useState(false)
   const [ticketOpen, setTicketOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [reserveOpen, setReserveOpen] = useState(false)
@@ -144,7 +149,7 @@ function Loaded({ ev, pkg, onChanged }) {
     return () => { document.title = prev }
   }, [title])
   // The top bar's pencil (owner / admin) edits this event, the same as on the swiper.
-  const openEdit = useCallback(() => setEditing(true), [])
+  const openEdit = useCallback((_, row = '') => { setEditRow(row || ''); setEditing(true) }, [])
   useEffect(() => { setCurrentEvent(ev, openEdit); return () => setCurrentEvent(null, null) }, [ev, openEdit])
   useEffect(() => {
     const t = setTimeout(() => metaPixel.viewContent({ id: ev.id, title: ev.title }), 1200)
@@ -190,7 +195,7 @@ function Loaded({ ev, pkg, onChanged }) {
   const cta = 'inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl px-7 text-base font-bold transition active:scale-[0.98]'
   const primary = cta + ' bg-brand text-brand-fg hover:brightness-110'
   const ticketCta = () => {
-    if (!upcoming || cancelled || !act.show) return null
+    if (!upcoming || cancelled || (!act.show && !canEdit)) return null
     if (booked > 0) {
       return (
         <button type="button" onClick={openReserve} data-testid="page-rsvp" data-booked={booked} className={cta + ' border border-brand/50 bg-brand/10 text-brand hover:bg-brand/15'}>
@@ -198,7 +203,8 @@ function Loaded({ ev, pkg, onChanged }) {
         </button>
       )
     }
-    const text = act.mode === 'rsvp' ? (act.pillText ? 'Reserve · ' + act.pillText : 'Reserve') : act.pillText ? 'Tickets · ' + act.pillText : 'Get tickets'
+    const text = act.mode === 'rsvp' || !act.pillText ? (act.pillText ? 'Reserve · ' + act.pillText : 'Reserve') : 'Tickets · ' + act.pillText
+    if (canEdit) return <button type="button" onClick={() => setCreatorTicketsOpen(true)} aria-haspopup="dialog" data-testid="page-creator-tickets" className={primary}><TicketIcon width="22" height="22" />{text}</button>
     if (act.mode === 'rsvp') return <button type="button" onClick={openReserve} aria-haspopup="dialog" data-testid="page-rsvp" className={primary}><TicketIcon width="22" height="22" />{text}</button>
     if (act.mode === 'link' && act.link.kind === 'internal') return <Link to={act.link.path} onClick={() => trackAction('ticket_tap', { eventId: ev.id, channel: 'link' })} data-testid="page-tickets" className={primary}><TicketIcon width="22" height="22" />{text}</Link>
     if (act.mode === 'link') return <a href={act.link.href} target="_blank" rel="noopener noreferrer" onClick={() => trackAction('ticket_tap', { eventId: ev.id, channel: 'link' })} data-testid="page-tickets" className={primary}><TicketIcon width="22" height="22" />{text}</a>
@@ -208,7 +214,16 @@ function Loaded({ ev, pkg, onChanged }) {
 
   return (
     <article data-testid="event-page" data-status={status} aria-label={title}>
-      <Link to="/" className="mb-5 inline-flex min-h-[44px] items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground" data-testid="page-back">← All events</Link>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <Link to="/" className="inline-flex min-h-[44px] items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground" data-testid="page-back">← All events</Link>
+        {canEdit && (
+          <button type="button" onClick={() => openEdit(ev)} aria-label="Edit event" data-testid="page-header-edit"
+            className="chrome inline-flex h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold text-brand ring-1 ring-brand/35 transition active:scale-95">
+            <PencilIcon width="16" height="16" /><span>Edit</span>
+          </button>
+        )}
+      </div>
+      <LinkOnlyGateBar ev={ev} canEdit={canEdit} onEdit={openEdit} className="mb-5" />
       <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-14">
         <div className="lg:sticky lg:top-24">
           {src ? (
@@ -216,6 +231,7 @@ function Loaded({ ev, pkg, onChanged }) {
               className="relative block w-full overflow-hidden rounded-2xl border border-border bg-zinc-900 shadow-[0_18px_48px_rgb(0_0_0/0.55)] transition hover:border-brand/40">
               <img src={src} srcSet={flyerSrcSet(ev.flyer_url)} sizes="(min-width: 1280px) 480px, 416px" alt={'Flyer for ' + title} className={'block h-auto w-full ' + (upcoming ? '' : 'opacity-80')} />
               <FlyerMotion ev={ev} active near className={'absolute inset-0 h-full w-full object-contain ' + (upcoming ? '' : 'opacity-80')} />
+              <AnimatedFlyerBadge ev={ev} className="absolute right-3 top-3 z-[2]" />
               <AiFlyerBadge ev={ev} className="absolute bottom-3 left-3 z-[1]" />
             </button>
           ) : <div className="flex aspect-[4/5] items-center justify-center rounded-2xl border border-border bg-zinc-900 text-sm text-zinc-600">No flyer</div>}
@@ -324,7 +340,15 @@ function Loaded({ ev, pkg, onChanged }) {
       {storyOpen && <StoryShareSheet ev={ev} onClose={() => setStoryOpen(false)} />}
       {reserveOpen && user && (engineOn() ? <TierPickerSheet ev={ev} onClose={closeReserve} initialPackage={pkg} /> : <ReserveSheet ev={ev} onClose={closeReserve} />)}
       {signInOpen && !user && <SignInSheet onClose={() => setSignInOpen(false)} />}
-      {editing && <EventEditSheet ev={ev} onClose={() => setEditing(false)} onChanged={(next) => { onChanged(next); }} />}
+      {editing && <EventEditSheet ev={ev} initialRow={editRow} onClose={() => { setEditing(false); setEditRow('') }} onChanged={(next) => { onChanged(next); }} />}
+      {creatorTicketsOpen && (
+        <CreatorTicketsSheet
+          ev={ev}
+          onClose={() => setCreatorTicketsOpen(false)}
+          onAddTickets={() => openEdit(ev, 'tickets')}
+          onPreviewReserve={act.rsvp ? openReserve : null}
+        />
+      )}
     </article>
   )
 }

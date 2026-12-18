@@ -1,5 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import AiFlyerBadge from './AiFlyerBadge'
+import AnimatedFlyerBadge from './AnimatedFlyerBadge'
+import LinkOnlyGateBar from './LinkOnlyGateBar'
 import { pt } from '../lib/pointerCopy'
 import { Link } from 'react-router-dom'
 import { eventStatus, minPriceLabel, cardDateLine, proximityTone, dateLines } from '../lib/eventTime'
@@ -20,7 +22,7 @@ import VerifiedMark from './VerifiedMark'
 import { MapPinIcon, CalendarIcon, MoreIcon, PlusIcon, CheckIcon } from './Icons'
 import EventMoreSheet from './EventMoreSheet'
 import CardActionsStatic from './CardActionsStatic'
-import { isOwnEvent } from '../lib/eventPerms'
+import { isOwnEvent, canManageEvent } from '../lib/eventPerms'
 import { useOwnedIds } from '../lib/ownedEvents'
 import { eventApprovalBadge } from '../lib/moderation'
 import ReportButton from './ReportButton'
@@ -51,7 +53,7 @@ const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 const DATE_LIST_MAX = 2   // a long multi-date list shows 2 dates and "+N"; tapping it opens the rest (the flyer shrinks, down to 40% of the card)
 function EventSlide({
   ev: baseEv, matchNote = null, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, actions = null,
-  staticBooked = 0, staticPaid = false, staticDoor = false,
+  staticBooked = 0, staticPaid = false, staticDoor = false, onEdit = null,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -117,6 +119,7 @@ function EventSlide({
   const flyerPress = useRef(null)
 
   // Report (content flags) lives in the more sheet: signed-in users, not on their own events.
+  const canEdit = !!(ev.id && onEdit && canManageEvent(ev, { userId, isAdmin, owned }))
   const canReport = !!(userId && ev.id && !isOwnEvent(ev, userId, owned))
   const hasMore = entertainers.length > 0 || !!(ev.description || ev.special_details) || canReport
   const allFollowed = entertainers.length > 0 && followedN === entertainers.length
@@ -144,6 +147,7 @@ function EventSlide({
         <span aria-hidden="true" data-testid="card-backdrop" className="absolute inset-0 -z-20" style={{ background: 'radial-gradient(120% 80% at 50% 20%, hsl(var(--accent) / 0.45), hsl(var(--accent) / 0.12) 60%, transparent)' }} />
       ))}
       <span aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-b from-black/45 via-black/55 to-black/75" />
+      <LinkOnlyGateBar ev={ev} canEdit={canEdit} onEdit={onEdit} className="mb-1.5 shrink-0" />
       <button
         type="button"
         onPointerDown={(e) => {
@@ -200,6 +204,7 @@ function EventSlide({
             )}
           </>
         )}
+        {src && !broken && <AnimatedFlyerBadge ev={ev} className="absolute right-2 top-2 z-[2]" />}
         {src && !broken && <AiFlyerBadge ev={ev} className="absolute bottom-2 left-2 z-[1]" />}
         {approval && (
           <span className={`absolute left-2 right-2 ${cancelled ? 'top-14' : 'top-2'} rounded-md bg-black/80 px-3 py-2 text-center text-xs font-bold uppercase tracking-wide ${ev.moderation_status === 'rejected' ? 'text-red-300' : 'text-amber-300'}`} data-testid="approval-banner">

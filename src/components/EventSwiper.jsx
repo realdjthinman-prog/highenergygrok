@@ -25,6 +25,7 @@ import TicketSheet from './TicketSheet'
 import TicketCodeChip from './TicketCodeChip'
 import ReserveSheet from './ReserveSheet'
 import TierPickerSheet from './tix/TierPickerSheet'
+import CreatorTicketsSheet from './tix/CreatorTicketsSheet'
 import { engineOn } from '../lib/ticketApi'
 import { useMyTickets } from '../lib/myTicketsStore'
 import { prefetchQuote } from '../lib/ticketApi'
@@ -91,9 +92,10 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   const myTickets = useMyTickets(uid)
   // Owner / admin: the Edit sheet for one event (see EventEditSheet). The database re-checks every save.
   const [editing, setEditing] = useState(null)
-  const openEdit = useCallback((ev) => setEditing(ev), [])
+  const [creatorTicketsOpen, setCreatorTicketsOpen] = useState(false)
+  const openEdit = useCallback((ev, initialRow = '') => setEditing(ev ? { ev, initialRow } : null), [])
   const closeEdit = useCallback(() => setEditing(null), [])
-  const editChanged = useCallback((next) => { setEditing(next); onEventChanged?.(next) }, [onEventChanged])
+  const editChanged = useCallback((next) => { setEditing(cur => (cur ? { ...cur, ev: next } : null)); onEventChanged?.(next) }, [onEventChanged])
   // The occurrence on screen (a series card can step to another date); the floating actions act on it.
   const [activeEv, setActiveEv] = useState(null)
   const [shareOpen, setShareOpen] = useState(false)
@@ -290,6 +292,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     return () => clearTimeout(t)
   }, [actEv?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const actUpcoming = actEv ? eventStatus(actEv, now) !== 'past' : false
+  const actCanEdit = !!(actEv?.id && canManageEvent(actEv, { userId: uid, isAdmin, owned }))
   const actTicket = actEv ? ticketAction(actEv, typeof window !== 'undefined' ? window.location.origin : '') : { show: false, label: '', mode: 'noop', tiers: [], link: { kind: 'none' } }
   // Booked on this card: warm the ticket sheet's quote now, so tapping the Booked pill opens straight on their tickets (cached a minute).
   const actBooked = !!(actEv && user && actTicket.mode === 'rsvp' && heldFor(myTickets.list, actEv.id) > 0)
@@ -391,7 +394,9 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           </span>
         ) : pillText
           ? <span className={textCls} data-testid={isRsvp ? 'rsvp-label' : 'ticket-price'}>{pillText}</span>
-          : <TicketIcon width={26} height={26} className="shrink-0" />}
+          : (isRsvp || actCanEdit)
+            ? <><TicketIcon width={18} height={18} className="mr-1.5 shrink-0" /><span className={textCls} data-testid="rsvp-label">Reserve</span></>
+            : <TicketIcon width={26} height={26} className="shrink-0" />}
         {pillAnim === 'shimmer' && <span className="deal-shimmer" aria-hidden="true" data-testid="pill-shimmer" />}
       </>
       const isInternal = actTicket.mode === 'link' && actTicket.link.kind === 'internal'
@@ -400,7 +405,9 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
         <div className={ticketWrap} data-ticket-wrap="">
           {/* High Energy code for a non-Eventbrite outside link: a small copyable chip just above the Tickets pill. */}
           {actTicket.codeChip && !ticketOpen && !reserveOpen && <TicketCodeChip code={actTicket.codeChip} className="absolute bottom-[calc(100%+6px)] right-0 z-10" />}
-          {isRsvp ? (
+          {actCanEdit ? (
+            <button type="button" ref={ticketBtnRef} onClick={() => { setShareOpen(false); setTicketOpen(false); setCreatorTicketsOpen(true) }} aria-haspopup="dialog" aria-label={aria} data-testid="rail-creator-tickets" className={cls}>{inner}</button>
+          ) : isRsvp ? (
             <button type="button" onClick={openReserve} onPointerDown={user && engineOn() ? () => prefetchQuote(actEv.id) : undefined} aria-haspopup="dialog" aria-label={aria} data-testid="rail-rsvp" className={cls}>{inner}</button>
           ) : isInternal ? (
             <Link to={actTicket.link.path} onClick={() => trackAction('ticket_tap', { eventId: actEv?.id, channel: 'link' })} aria-label={aria} data-testid="rail-tickets" className={cls}>{inner}</Link>
@@ -428,7 +435,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
             <ScanIcon width="24" height="24" />
           </Link>
         )}
-        {actUpcoming ? (actTicket.show && ticket()) : (
+        {actUpcoming ? ((actTicket.show || actCanEdit) && ticket()) : (
           <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`order-3 sm:order-none ${pill} ${solid} action-side`}>
             <ClapperboardIcon width="26" height="26" />
           </Link>
@@ -497,7 +504,15 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       {ticketOpen && actEv && actTicket.mode === 'sheet' && (
         <TicketSheet onGet={() => trackAction('ticket_tap', { eventId: actEv?.id, channel: 'sheet_get' })} tiers={actTicket.tiers} link={actTicket.link} rsvpPath={actTicket.rsvpPath} onReserve={actTicket.rsvp ? openReserve : null} onClose={closeTickets} returnFocusRef={ticketBtnRef} codeChip={actTicket.codeChip} />
       )}
-      {editing && <EventEditSheet ev={editing} onClose={closeEdit} onChanged={editChanged} />}
+      {editing && <EventEditSheet ev={editing.ev} initialRow={editing.initialRow} onClose={closeEdit} onChanged={editChanged} />}
+      {creatorTicketsOpen && actEv && (
+        <CreatorTicketsSheet
+          ev={actEv}
+          onClose={() => setCreatorTicketsOpen(false)}
+          onAddTickets={() => openEdit(actEv, 'tickets')}
+          onPreviewReserve={actTicket.rsvp ? openReserve : null}
+        />
+      )}
       {shareOpen && actEv && (
         <ShareSheet
           hasFlyer={!!actEv.flyer_url}

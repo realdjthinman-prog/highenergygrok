@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { eventMedia } from '../lib/flyerMedia'
+import { motionPlanOf } from '../lib/motionPlan'
+import FlyerCanvasMotion from './FlyerCanvasMotion'
 
 // True while `ref` is on screen (always true where IntersectionObserver is missing).
 function useInView(ref, rootMargin = '0px') {
@@ -24,6 +26,7 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
 // Renders nothing for a plain image flyer.
 export default function FlyerMotion({ ev, active = true, near = false, className = 'absolute inset-0 h-full w-full rounded-xl object-contain' }) {
   const media = eventMedia(ev)
+  const plan = motionPlanOf(ev)
   const boxRef = useRef(null)
   const videoRef = useRef(null)
   const inView = useInView(boxRef)
@@ -53,7 +56,9 @@ export default function FlyerMotion({ ev, active = true, near = false, className
     }
   }, [want, armed])
 
-  if (media.type === 'image' || failed) return null
+  if (media.type === 'image' || failed) {
+    return plan ? <FlyerCanvasMotion plan={plan} active={active} className={className} /> : null
+  }
   return (
     <span ref={boxRef} className="pointer-events-none absolute inset-0 block" aria-hidden="true">
       {media.type === 'video' && armed && (
