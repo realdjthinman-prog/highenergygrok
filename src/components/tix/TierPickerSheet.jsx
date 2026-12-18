@@ -293,7 +293,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
                   <div className="flex min-h-[64px] items-center justify-between gap-3 border-t border-white/[0.08] px-4 py-3">
                     <span className="flex items-center gap-2 text-[17px] font-semibold"><TicketIcon width="20" height="20" className="text-[#F2C744]" />Total</span>
                     <span className="text-right leading-tight">
-                      <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{cart.net <= 0 ? 'Free' : usd(cart.net)}</span>
+                      <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{cart.net <= 0 ? (cart.lines.some(l => l.net === 0 && Number(l.unit?.price) > 0) ? 'Free' : freeTierLabel(ev)) : usd(cart.net)}</span>
                       {cart.off > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(cart.full)}</s> · {usd(cart.off)} off</span>}
                     </span>
                   </div>
