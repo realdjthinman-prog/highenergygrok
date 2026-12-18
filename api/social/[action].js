@@ -31,6 +31,16 @@ import { renderDetails } from '../_lib/flyerDetails.js'
 import { grokKey, grokModel, makeGrok } from '../_lib/grok.js'
 import { validateMotionInput, checkMotionLimit, planMotion } from '../_lib/motionPlanner.js'
 import { withMotionPlan } from '../../src/lib/motionPlan.js'
+import {
+  validateAnimateInput,
+  validateStatusInput,
+  validateVideoUrl,
+  checkAnimateLimit,
+  animatorEnv,
+  startFlyerAnimation,
+  pollFlyerAnimation,
+} from '../_lib/flyerAnimator.js'
+import { withFlyerAnimation, flyerAnimationOf, DEFAULT_ANIMATION_TIER, DEFAULT_ANIMATION_DURATION } from '../../src/lib/flyerAnimation.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PLATFORMS = ['facebook', 'instagram']
@@ -87,7 +97,7 @@ function ctxFor(deps) {
   const origin = String(env.PUBLIC_SITE_ORIGIN || DEFAULT_SITE_ORIGIN).replace(/\/+$/, '')
   const now = deps.now || (() => Date.now())
   return { env, fetch: fetchImpl, log, r2, meta, origin, now, sleep: deps.sleep, graphFactory: deps.graph || createGraph, tokenKey: importEnv(env).tokenKey,
-           designImage: deps.designImage, designGrok: deps.designGrok, designDetails: deps.designDetails,
+           designImage: deps.designImage, designGrok: deps.designGrok, designDetails: deps.designDetails, motionPlanner: deps.motionPlanner, flyerAnimator: deps.flyerAnimator, flyerAnimatorPoll: deps.flyerAnimatorPoll,
            svc: env.SUPABASE_SERVICE_ROLE_KEY ? makeRpc(env.SUPABASE_SERVICE_ROLE_KEY, fetchImpl) : null }
 }
 
@@ -349,6 +359,43 @@ async function publishToTargets({ post, events, caption, plan, fromTick, deadlin
   return { id: post.id, platform: post.platform, status: requeue ? 'scheduled' : 'failed', error: sum.error, targets: pub, set_status: fin?.set_status }
 }
 
+async function persistEventFlyerAnimation(eventId, { enabled, videoUrl, tier, duration, stageUsed }, ctx) {
+  const svcKey = ctx.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!svcKey) throw new ApiError(503, 'not_configured', 'Service key not configured')
+  const headers = { apikey: svcKey, Authorization: `Bearer ${svcKey}`, 'content-type': 'application/json' }
+  const getRes = await ctx.fetch(`${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(eventId)}&select=id,flyer_url,flyer_media_type,flyer_media_url,primary_extracted`, { headers })
+  if (!getRes.ok) throw new ApiError(502, 'db_error', 'Could not load event')
+  const rows = await getRes.json()
+  const row = Array.isArray(rows) ? rows[0] : null
+  if (!row) throw new ApiError(404, 'not_found', 'Event not found')
+
+  const existing = flyerAnimationOf(row)
+  const resolvedVideoUrl = videoUrl || existing?.video_url || null
+  if (enabled && !resolvedVideoUrl) {
+    throw new ApiError(400, 'validation', 'No animated video available for this flyer yet')
+  }
+
+  const nextExtracted = withFlyerAnimation(row.primary_extracted, resolvedVideoUrl ? {
+    enabled,
+    tier: tier || existing?.tier || DEFAULT_ANIMATION_TIER,
+    duration: duration || existing?.duration || DEFAULT_ANIMATION_DURATION,
+    video_url: resolvedVideoUrl,
+    stage_used: stageUsed || existing?.stage_used || null,
+  } : null)
+
+  const patch = enabled
+    ? { flyer_media_type: 'video', flyer_media_url: resolvedVideoUrl, primary_extracted: nextExtracted }
+    : { flyer_media_type: 'image', flyer_media_url: null, primary_extracted: nextExtracted }
+
+  const patchRes = await ctx.fetch(`${SUPABASE_URL}/rest/v1/events?id=eq.${encodeURIComponent(eventId)}`, {
+    method: 'PATCH',
+    headers: { ...headers, Prefer: 'return=minimal' },
+    body: JSON.stringify(patch),
+  })
+  if (!patchRes.ok) throw new ApiError(502, 'db_error', 'Could not save flyer animation')
+  return patch
+}
+
 const actions = {
   // Creators: "Use AI to help design a flyer" (Create from details, Edit -> Flyers). POST { title, event_date, start_time, venue, city,
   // lineup[], genres[], occasions[], themes[], dress_code, preset, note, event_id? } -> { url, key, width, height, preset, title_ok }.
@@ -437,6 +484,142 @@ const actions = {
     if (!patchRes.ok) throw new ApiError(502, 'db_error', 'Could not save animation')
     ctx.log({ action: 'set-motion-plan', user: user.id, event_id: eventId, enabled: !!nextExtracted.motion_plan })
     return { ok: true, primary_extracted: nextExtracted, motion_plan: nextExtracted.motion_plan || null }
+  },
+
+  // 1-tap Pro AI 6-second flyer animation (POST /api/social/animate-flyer).
+  // Calls the Modal worker (Stage 1 grok-imagine-video 720p + quality gate, Stage 2 Python-agent fallback).
+  // Supports both async job polling (status: 'pending', job_id) and synchronous completion (status: 'completed', video_url).
+  async 'animate-flyer'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const token = bearer(req)
+    const user = await userFromToken(token, ctx.fetch)
+    if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+    const body = await readJson(req)
+    const v = validateAnimateInput(body)
+    if (!v.ok) throw new ApiError(400, 'validation', v.error)
+    const rpc = makeRpc(token, ctx.fetch, true)
+    if (v.eventId) {
+      if ((await rpc('he_can_manage', { p_event_id: v.eventId }).catch(() => false)) !== true) {
+        throw new ApiError(403, 'forbidden', 'Only the event owner or an admin can animate this flyer')
+      }
+    } else if ((await rpc('he_can_create').catch(() => false)) !== true) {
+      throw new ApiError(403, 'forbidden', 'Creator access is needed to animate flyers')
+    }
+    const envCfg = animatorEnv(ctx.env)
+    if (!ctx.flyerAnimator && !envCfg.configured) {
+      throw new ApiError(503, 'not_configured', 'Pro AI flyer animation is not configured right now.')
+    }
+    const lim = checkAnimateLimit(user.id, ctx.now())
+    if (!lim.ok) throw new ApiError(429, 'rate_limited', lim.message)
+
+    const out = ctx.flyerAnimator
+      ? await ctx.flyerAnimator(v)
+      : await startFlyerAnimation(v, { workerUrl: envCfg.workerUrl, webhookSecret: envCfg.webhookSecret, fetchImpl: ctx.fetch })
+
+    let persisted = null
+    if (out.status === 'completed' && out.video_url && v.eventId) {
+      persisted = await persistEventFlyerAnimation(v.eventId, {
+        enabled: true,
+        videoUrl: out.video_url,
+        tier: out.tier || v.tier.id,
+        duration: out.duration || v.tier.duration,
+        stageUsed: out.stage_used || null,
+      }, ctx)
+    }
+    ctx.log({ action: 'animate-flyer', user: user.id, event_id: v.eventId, tier: v.tier.id, status: out.status })
+    return {
+      ok: true,
+      ...out,
+      ...(persisted ? {
+        flyer_media_type: persisted.flyer_media_type,
+        flyer_media_url: persisted.flyer_media_url,
+        primary_extracted: persisted.primary_extracted,
+      } : {}),
+    }
+  },
+
+  // Poll an async Modal flyer animation job (POST /api/social/animate-status).
+  async 'animate-status'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const token = bearer(req)
+    const user = await userFromToken(token, ctx.fetch)
+    if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+    const body = await readJson(req)
+    const v = validateStatusInput(body)
+    if (!v.ok) throw new ApiError(400, 'validation', v.error)
+    const rpc = makeRpc(token, ctx.fetch, true)
+    if (v.eventId) {
+      if ((await rpc('he_can_manage', { p_event_id: v.eventId }).catch(() => false)) !== true) {
+        throw new ApiError(403, 'forbidden', 'Only the event owner or an admin can update this event')
+      }
+    } else if ((await rpc('he_can_create').catch(() => false)) !== true) {
+      throw new ApiError(403, 'forbidden', 'Creator access is needed to animate flyers')
+    }
+    const envCfg = animatorEnv(ctx.env)
+    if (!ctx.flyerAnimatorPoll && !envCfg.configured) {
+      throw new ApiError(503, 'not_configured', 'Pro AI flyer animation is not configured right now.')
+    }
+
+    const out = ctx.flyerAnimatorPoll
+      ? await ctx.flyerAnimatorPoll(v)
+      : await pollFlyerAnimation(v, { workerUrl: envCfg.workerUrl, webhookSecret: envCfg.webhookSecret, fetchImpl: ctx.fetch })
+
+    let persisted = null
+    if (out.status === 'completed' && out.video_url && v.eventId) {
+      persisted = await persistEventFlyerAnimation(v.eventId, {
+        enabled: true,
+        videoUrl: out.video_url,
+        tier: out.tier || v.tier.id,
+        duration: out.duration || v.tier.duration,
+        stageUsed: out.stage_used || null,
+      }, ctx)
+    }
+    ctx.log({ action: 'animate-status', user: user.id, event_id: v.eventId, job_id: v.jobId, status: out.status })
+    return {
+      ok: out.status !== 'failed',
+      ...out,
+      ...(persisted ? {
+        flyer_media_type: persisted.flyer_media_type,
+        flyer_media_url: persisted.flyer_media_url,
+        primary_extracted: persisted.primary_extracted,
+      } : {}),
+    }
+  },
+
+  // Toggle an existing event's Pro AI flyer video on or off (POST /api/social/set-flyer-animation).
+  // Stores the MP4 in events.flyer_media_type = 'video' + events.flyer_media_url so public EventSlide / EventPage /
+  // MediaViewer play it natively, and caches metadata in events.primary_extracted.flyer_animation.
+  async 'set-flyer-animation'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const token = bearer(req)
+    const user = await userFromToken(token, ctx.fetch)
+    if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+    const body = await readJson(req)
+    const eventId = String(body?.event_id || '').trim()
+    if (!UUID.test(eventId)) throw new ApiError(400, 'validation', 'event_id must be a UUID')
+    const rpc = makeRpc(token, ctx.fetch, true)
+    if ((await rpc('he_can_manage', { p_event_id: eventId }).catch(() => false)) !== true) {
+      throw new ApiError(403, 'forbidden', 'Only the event owner or an admin can update animation')
+    }
+    const enabled = Boolean(body?.enabled)
+    const bodyVideoUrl = body?.video_url ? validateVideoUrl(body.video_url) : null
+    if (body?.video_url && !bodyVideoUrl) throw new ApiError(400, 'validation', 'video_url must be an HTTPS URL')
+
+    const persisted = await persistEventFlyerAnimation(eventId, {
+      enabled,
+      videoUrl: bodyVideoUrl,
+      tier: body?.tier || DEFAULT_ANIMATION_TIER,
+      duration: DEFAULT_ANIMATION_DURATION,
+      stageUsed: body?.stage_used || null,
+    }, ctx)
+    ctx.log({ action: 'set-flyer-animation', user: user.id, event_id: eventId, enabled: persisted.flyer_media_type === 'video' })
+    return {
+      ok: true,
+      flyer_media_type: persisted.flyer_media_type,
+      flyer_media_url: persisted.flyer_media_url,
+      primary_extracted: persisted.primary_extracted,
+      flyer_animation: persisted.primary_extracted?.flyer_animation || null,
+    }
   },
 
     async 'meta-status'(req, ctx) {
