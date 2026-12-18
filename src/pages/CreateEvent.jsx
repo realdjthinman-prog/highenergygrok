@@ -760,6 +760,7 @@ export default function CreateEvent() {
   }
 
   async function handleToggleAnimate(nextOn) {
+    if (previewIsVideo) return
     setAnimateOn(nextOn)
     setMotionError('')
     if (!nextOn) return
@@ -1411,7 +1412,7 @@ export default function CreateEvent() {
       {step === 4 && !detailsMode && !showFullReview && (
         <QuickPublishReview
           preview={preview || importCtx?.flyer?.url || aiFlyer?.url || ''}
-          isVideo={isVideo}
+          isVideo={previewIsVideo}
           form={form}
           tiers={tiers}
           animateOn={animateOn}
