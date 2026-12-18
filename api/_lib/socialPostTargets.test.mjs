@@ -19,7 +19,7 @@ const card = (i) => ({ id: `eeeeeeee-0000-4000-8000-00000000000${i}`, title: `Ni
 const target = (id, platform, account, token, o = {}) => ({ connection_id: id, platform, auth_kind: 'facebook_login', account_id: account, display_name: `Acct ${account}`,
   status: 'active', scopes: FULL, token_ciphertext: sealToken(token, KEY), token_kind: 'page', enabled: true, owner_is_admin: true, ...o })
 
-function world({ targets = null, graph = {} } = {}) {
+function world({ targets = null, graph = {}, mediaRows = {} } = {}) {
   const calls = { rpc: [], graph: [] }
   const deliveries = []
   const finishes = []
@@ -42,6 +42,10 @@ function world({ targets = null, graph = {} } = {}) {
     const u = new URL(url)
     const auth = (init.headers?.Authorization || '').replace(/^Bearer /, '')
     if (u.pathname === '/auth/v1/user') return auth === ADMIN || auth === MEMBER ? Response.json({ id: auth === ADMIN ? ADMIN_ID : '00000000-0000-4000-a000-000000000011' }) : new Response('{}', { status: 401 })
+    if (u.pathname === '/rest/v1/events') { // animated-flyer lookup: image flyers unless a test says otherwise
+      const ids = (u.searchParams.get('id') || '').replace(/^in\.\(|\)$/g, '').split(',').filter(Boolean)
+      return Response.json(ids.map(id => ({ id, ...(mediaRows[id] || { flyer_media_type: 'image', flyer_media_url: null }) })))
+    }
     if (u.pathname.startsWith('/rest/v1/rpc/')) {
       const fn = u.pathname.split('/').pop(); const body = JSON.parse(init.body || '{}')
       calls.rpc.push({ fn, body, auth })
@@ -52,7 +56,7 @@ function world({ targets = null, graph = {} } = {}) {
     if (u.host === 'graph.facebook.com') {
       const path = u.pathname.replace(/^\/v\d+\.\d+\//, ''); const method = init.method || 'GET'
       const params = method === 'GET' ? Object.fromEntries(u.searchParams) : JSON.parse(init.body)
-      calls.graph.push({ method, path, token: params.access_token })
+      calls.graph.push({ method, path, token: params.access_token, params })
       const page = path.split('/')[0]
       if (graph[page]) { const o = graph[page](method, path); if (o) return Response.json(o[1], { status: o[0] }) }
       if (method === 'POST' && path.endsWith('/photos')) return Response.json({ id: `ph_${page}`, post_id: `${page}_1` })
@@ -211,3 +215,22 @@ const noTokenLeak = (w, r) => {
   assert.equal(e.headers.location, 'https://highenergy.app/admin/social?error=access_denied')
 }
 console.log('social posting targets: all tests passed')
+
+// ── picked Instagram account: an animated video flyer is posted as a Reel ──
+{
+  const { readFileSync } = await import('node:fs')
+  const nye = readFileSync('/workspace/pass-fix/ig-reel-check/nye.mp4')
+  const VID = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/1797605731081-o6igiwdk.mp4'
+  const id1 = card(1).id
+  const w = world({ targets: [target('ci', 'instagram', '2001', TOK.IG)], mediaRows: { [id1]: { flyer_media_type: 'video', flyer_media_url: VID } } })
+  const f = async (url, init) => (String(url) === VID ? new Response(nye, { status: 200 }) : w.fetch(url, init))
+  const r = res()
+  await handler(req('POST', 'post', { token: ADMIN, body: { set_id: SET, platforms: ['instagram'] } }), r, { env: ENV, fetch: f, r2, log: () => {}, sleep: async () => {} })
+  const j = r.json()
+  assert.equal(j.results.find(x => x.platform === 'instagram').status, 'posted')
+  const m = w.calls.graph.filter(c => c.method === 'POST' && c.path === '2001/media')
+  assert.equal(m.length, 1); assert.equal(m[0].params.media_type, 'REELS'); assert.match(m[0].params.video_url, /social\/reels/)
+  assert.equal(m[0].token, TOK.IG)
+  noTokenLeak(w, r)
+  console.log('social posting targets reels: ok')
+}

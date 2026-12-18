@@ -47,3 +47,44 @@ for (const size of ['feed', 'story']) {
   await assert.rejects(ensureSlide({ id, flyer_hash: 'h', flyer_url: '/storage/flyers/x.jpg' }, 'feed', { r2: null }), /not_configured/)
 }
 console.log('socialImage: ok')
+
+// ── animated flyer videos for Instagram Reels ──
+{
+  const { normalizeReelMp4, reelPlan, loadFlyerMedia, ensureReelVideo } = await import('./socialImage.js')
+  const { readFileSync } = await import('node:fs')
+  const nye = readFileSync('/workspace/pass-fix/ig-reel-check/nye.mp4')
+  const n = normalizeReelMp4(nye)
+  assert.equal(n.changed, true, 'NYE Ball video carries an edit list')
+  assert.equal(n.moovBeforeMdat, true)
+  assert.equal(n.durationSec, 6)
+  assert.equal(n.buf.length, nye.length, 'same size: edts renamed to free')
+  assert.equal(n.buf.includes(Buffer.from('edts')), false)
+  assert.equal(normalizeReelMp4(n.buf).changed, false, 'idempotent')
+  assert.throws(() => normalizeReelMp4(Buffer.from('not a video at all')), /MP4/)
+
+  const vid = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/v.mp4'
+  assert.deepEqual(reelPlan([{ id: 'a', flyer_media_type: 'video', flyer_media_url: vid }]), { reel: true, url: vid })
+  assert.deepEqual(reelPlan([{ id: 'a', flyer_media_type: 'image', flyer_media_url: null }]), { reel: false })
+  assert.deepEqual(reelPlan([{ id: 'a', flyer_media_type: 'gif', flyer_media_url: 'https://x/a.gif' }]), { reel: false }, 'GIF flyers keep the picture')
+  assert.deepEqual(reelPlan([{ id: 'a', flyer_media_type: 'video' }, { id: 'b' }]), { reel: false }, 'multi-event posts stay carousels')
+  assert.match(reelPlan([{ id: 'a', flyer_media_type: 'video', flyer_media_url: 'https://x/a.webm' }]).problem, /not an MP4 or MOV/)
+
+  const id = 'eeeeeeee-0000-4000-8000-000000000001'
+  const cards = await loadFlyerMedia([{ id }], { supabaseUrl: 'https://db.test', serviceKey: 'svc', fetch: async (u, init) => {
+    assert.match(u, /\/rest\/v1\/events\?id=in\.\(/); assert.equal(init.headers.Authorization, 'Bearer svc')
+    return Response.json([{ id, flyer_media_type: 'video', flyer_media_url: vid }])
+  } })
+  assert.equal(cards[0].flyer_media_type, 'video')
+  await assert.rejects(loadFlyerMedia([{ id }], { supabaseUrl: 'https://db.test', serviceKey: 'svc', fetch: async () => new Response('x', { status: 500 }) }), /could not check whether the flyer is animated/)
+
+  const puts = []
+  const r2 = { head: async () => null, put: async (k, b, o) => { puts.push({ k, n: b.length, o, edts: Buffer.from(b).includes(Buffer.from('edts')) }) }, publicUrl: (k) => `https://pub-a.r2.dev/${k}` }
+  const out = await ensureReelVideo({ id }, vid, { r2, fetch: async (u) => { assert.equal(u, vid); return new Response(nye, { status: 200 }) } })
+  assert.equal(out.prepared, true)
+  assert.match(out.url, new RegExp(`^https://pub-a\\.r2\\.dev/social/reels/${id}/[0-9a-f]{16}\\.mp4$`))
+  assert.equal(puts.length, 1); assert.equal(puts[0].edts, false); assert.equal(puts[0].o.contentType, 'video/mp4')
+  const clean = await ensureReelVideo({ id }, vid, { r2, fetch: async () => new Response(n.buf, { status: 200 }) })
+  assert.deepEqual(clean, { url: vid, prepared: false }, 'a compliant video is sent as-is')
+  await assert.rejects(ensureReelVideo({ id }, 'https://evil.example/v.mp4', { r2, fetch: async () => { throw new Error('must not fetch') } }), /not on a supported host/)
+  console.log('socialImage reels: ok')
+}

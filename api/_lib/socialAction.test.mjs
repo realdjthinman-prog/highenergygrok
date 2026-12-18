@@ -12,12 +12,16 @@ const card = (i, extra = {}) => ({ id: `eeeeeeee-0000-4000-8000-00000000000${i}`
 const ENV = { SUPABASE_SERVICE_ROLE_KEY: SVC, CRON_SECRET: CRON, META_APP_ID: '1', META_APP_SECRET: 'appsecret', META_PAGE_ID: 'PAGE', META_IG_BUSINESS_ID: 'IG',
   META_SYSTEM_USER_TOKEN: TOKEN, PUBLIC_SITE_ORIGIN: 'https://site.test' }
 
-function world({ rpcs = {}, graph = [] } = {}) {
+function world({ rpcs = {}, graph = [], mediaRows = {} } = {}) {
   const calls = { rpc: [], graph: [] }
   const fetch = async (url, init = {}) => {
     const u = new URL(url)
     const auth = (init.headers?.Authorization || '').replace(/^Bearer /, '')
     if (u.pathname === '/auth/v1/user') return auth === ADMIN || auth === MEMBER ? Response.json({ id: auth === ADMIN ? ADMIN_ID : '00000000-0000-4000-a000-000000000011' }) : new Response('{}', { status: 401 })
+    if (u.pathname === '/rest/v1/events') { // animated-flyer lookup: image flyers unless a test says otherwise
+      const ids = (u.searchParams.get('id') || '').replace(/^in\.\(|\)$/g, '').split(',').filter(Boolean)
+      return Response.json(ids.map(id => ({ id, ...(mediaRows[id] || { flyer_media_type: 'image', flyer_media_url: null }) })))
+    }
     if (u.pathname.startsWith('/rest/v1/rpc/')) {
       const fn = u.pathname.split('/').pop(); const body = JSON.parse(init.body || '{}')
       calls.rpc.push({ fn, body, auth })
@@ -254,5 +258,86 @@ const posting = (platform, id) => ({ id, set_id: SET, platform, kind: platform =
   const w5m = { ...w5, fetch: async (url, init) => String(url).startsWith('https://api.resend.com/') ? Response.json({ message: 'down' }, { status: 503 }) : w5.fetch(url, init) }
   r = await call(w5m, 'GET', 'tick', { token: CRON }, { env: envOn })
   assert.equal(r.statusCode, 200); assert.equal(r.json().notify.failed, 1)
+}
+
+// ── Instagram: a single event with an animated video flyer posts a Reel; no video -> picture; video failure -> failed, no picture ──
+{
+  const { readFileSync } = await import('node:fs')
+  const nye = readFileSync('/workspace/pass-fix/ig-reel-check/nye.mp4')
+  const VID = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/1b9fe066-15b8-4239-b19c-ec5830b97ba6/1797605731081-o6igiwdk.mp4'
+  const id1 = card(1).id
+  const puts = []
+  const r2v = { ...r2, head: async (k) => (k.startsWith('social/slides/') ? { bytes: 1 } : null), put: async (k, b) => { puts.push(k) } }
+  const reelGraph = [...fbGraph,
+    ['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 0, config: { quota_total: 50 } }] })],
+    ['POST IG/media$', (p) => ({ id: p.media_type === 'REELS' ? 'reelc' : 'imgc' })],
+    ['GET ^(reelc|imgc)$', () => ({ status_code: 'FINISHED' })],
+    ['POST IG/media_publish$', () => ({ id: 'm1' })],
+    ['GET m1$', () => ({ permalink: 'https://www.instagram.com/reel/x/' })],
+  ]
+  const mk = (media, videoBody = nye) => {
+    const finishes = []
+    const w = world({ mediaRows: { [id1]: media }, graph: reelGraph, rpcs: {
+      social_post_begin: () => ({ set: { id: SET, caption: null, include_hashtags: false }, posts: [posting('facebook', 'p-fb'), posting('instagram', 'p-ig')], events: [card(1)] }),
+      social_post_finish: (b) => { finishes.push(b); return { set_status: 'posted' } },
+      social_post_status: () => ({}),
+    } })
+    const fetched = []
+    w.fetch2 = async (url, init) => { if (String(url) === VID) { fetched.push(url); return videoBody ? new Response(videoBody, { status: 200 }) : new Response('nope', { status: 404 }) } return w.fetch(url, init) }
+    return { w, finishes, fetched }
+  }
+  // video event
+  let { w, finishes } = mk({ flyer_media_type: 'video', flyer_media_url: VID })
+  let r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } }, { fetch: w.fetch2, r2: r2v })
+  let j = r.json()
+  assert.deepEqual(j.results.map(x => `${x.platform}:${x.status}`), ['facebook:posted', 'instagram:posted'])
+  const igMedia = w.calls.graph.filter(c => c.method === 'POST' && c.path === 'IG/media')
+  assert.equal(igMedia.length, 1); assert.equal(igMedia[0].params.media_type, 'REELS')
+  assert.match(igMedia[0].params.video_url, new RegExp(`^https://pub-a\\.r2\\.dev/social/reels/${id1}/[0-9a-f]{16}\\.mp4$`))
+  assert.equal(igMedia[0].params.cover_url, `https://pub-a.r2.dev/social/slides/${id1}/h1-feed.jpg`, 'static poster slide is the cover')
+  assert.match(igMedia[0].params.caption, /Night 1/, 'caption kept')
+  assert.equal(puts.length, 1)
+  assert.equal(w.calls.graph.filter(c => c.path === 'PAGE/photos').length, 1, 'Facebook still posts the picture')
+  assert.equal(finishes.find(f => f.p_id === 'p-ig').p_permalink, 'https://www.instagram.com/reel/x/')
+
+  // image event: picture as before
+  ;({ w } = mk({ flyer_media_type: 'image', flyer_media_url: null }))
+  r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } }, { fetch: w.fetch2, r2: r2v })
+  const img = w.calls.graph.filter(c => c.method === 'POST' && c.path === 'IG/media')
+  assert.equal(img.length, 1); assert.equal(img[0].params.media_type, undefined); assert.match(img[0].params.image_url, /social\/slides/)
+
+  // gif event: picture (GIF is not a Reel video)
+  ;({ w } = mk({ flyer_media_type: 'gif', flyer_media_url: 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/x/a.gif' }))
+  r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } }, { fetch: w.fetch2, r2: r2v })
+  assert.equal(w.calls.graph.filter(c => c.method === 'POST' && c.path === 'IG/media')[0].params.media_type, undefined)
+
+  // video cannot be loaded: Instagram row fails with the reason, and no picture is posted instead
+  ;({ w, finishes } = mk({ flyer_media_type: 'video', flyer_media_url: VID }, null))
+  r = await call(w, 'POST', 'post', { token: ADMIN, body: { set_id: SET } }, { fetch: w.fetch2, r2: r2v })
+  j = r.json()
+  assert.deepEqual(j.results.map(x => `${x.platform}:${x.status}`), ['facebook:posted', 'instagram:failed'])
+  assert.match(j.results[1].error, /could not load the animated flyer video.*picture was not posted instead/)
+  assert.equal(w.calls.graph.filter(c => c.path === 'IG/media').length, 0)
+  assert.equal(finishes.find(f => f.p_id === 'p-ig').p_ok, false)
+
+  // Instagram rejects the video (processing ERROR): failed, nothing published, no picture fallback
+  {
+    const finishes2 = []
+    const w2 = world({ mediaRows: { [id1]: { flyer_media_type: 'video', flyer_media_url: VID } }, rpcs: {
+      social_post_begin: () => ({ set: { id: SET }, posts: [posting('instagram', 'p-ig')], events: [card(1)] }),
+      social_post_finish: (b) => { finishes2.push(b); return {} }, social_post_status: () => ({}),
+    }, graph: [
+      ['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 0, config: { quota_total: 50 } }] })],
+      ['POST IG/media$', () => ({ id: 'reelc' })],
+      ['GET ^reelc$', () => ({ status_code: 'ERROR', status: 'bad video' })],
+    ] })
+    const f2 = async (url, init) => (String(url) === VID ? new Response(nye, { status: 200 }) : w2.fetch(url, init))
+    r = await call(w2, 'POST', 'post', { token: ADMIN, body: { set_id: SET } }, { fetch: f2, r2: r2v })
+    assert.equal(r.json().results[0].status, 'failed')
+    assert.match(finishes2[0].p_error, /could not process the video/)
+    assert.equal(w2.calls.graph.filter(c => c.method === 'POST' && c.path === 'IG/media').length, 1, 'no second (picture) container')
+    assert.equal(w2.calls.graph.filter(c => c.path === 'IG/media_publish').length, 0)
+  }
+  console.log('api/social reels: ok')
 }
 console.log('api/social handler: ok')

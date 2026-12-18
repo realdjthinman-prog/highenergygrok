@@ -3,6 +3,7 @@
 //   Facebook, 2-10 images: POST /{page}/photos {url, published:false} per slide, then POST /{page}/feed {message, attached_media}
 //   Facebook, 1 image:     POST /{page}/photos {url, caption} (a normal photo post)
 //   Instagram, 1 image:    POST /{ig}/media {image_url, caption} -> poll status_code -> POST /{ig}/media_publish
+//   Instagram, 1 video:    POST /{ig}/media {media_type: REELS, video_url, caption, cover_url, share_to_feed} -> poll status_code -> media_publish
 //   Instagram carousel:    POST /{ig}/media {image_url, is_carousel_item} per slide -> poll each -> POST /{ig}/media
 //                          {media_type: CAROUSEL, children, caption} -> poll until FINISHED -> media_publish
 // Fixes: status_code is polled (the original slept 3-5 s and hoped); a failed child fails the post (the original quietly
@@ -105,14 +106,14 @@ export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fet
   }
 
   // Poll a container until FINISHED. ERROR / EXPIRED fail; past the deadline -> meta_timeout (row fails, nothing posted).
-  async function waitForContainer(id, deadline) {
+  async function waitForContainer(id, deadline, what = 'image') {
     let wait = 1000
     for (;;) {
       const s = await call('GET', id, { fields: 'status_code,status' })
       const code = String(s?.status_code || '').toUpperCase()
       if (code === 'FINISHED' || code === 'PUBLISHED') return
-      if (code === 'ERROR' || code === 'EXPIRED') throw new GraphError('meta_error', `Instagram could not process the image (${code}${s?.status ? `: ${redact(String(s.status), token).slice(0, 120)}` : ''})`)
-      if (now() + wait > deadline) throw new GraphError('meta_timeout', 'Instagram was still processing the image; nothing was published. Try again in a few minutes.')
+      if (code === 'ERROR' || code === 'EXPIRED') throw new GraphError('meta_error', `Instagram could not process the ${what} (${code}${s?.status ? `: ${redact(String(s.status), token).slice(0, 120)}` : ''})`)
+      if (now() + wait > deadline) throw new GraphError('meta_timeout', `Instagram was still processing the ${what}; nothing was published. Try again in a few minutes.`)
       await sleep(wait)
       wait = Math.min(wait + 1000, 5000)
     }
@@ -160,6 +161,24 @@ export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fet
     return { used: Number.isFinite(used) ? used : null, total: Number.isFinite(total) ? total : null }
   }
 
+  // Reel: POST /{ig}/media {media_type: REELS, video_url, caption, cover_url, share_to_feed} -> poll until FINISHED -> media_publish.
+  // Video processing takes longer than an image, so the poll gets the whole wait budget.
+  async function postInstagramReel({ igId, videoUrl, coverUrl, caption, maxWaitMs = 40000 }) {
+    if (!/^https:\/\//.test(String(videoUrl || ''))) throw new GraphError('validation', 'the Reel video must be a public https URL')
+    if (coverUrl && !/^https:\/\//.test(String(coverUrl))) throw new GraphError('validation', 'the Reel cover must be a public https URL')
+    const deadline = now() + maxWaitMs
+    await igQuota(igId)
+    const params = { media_type: 'REELS', video_url: videoUrl, caption, share_to_feed: true, ...(coverUrl ? { cover_url: coverUrl } : {}) }
+    const c = await call('POST', `${igId}/media`, params, { safe: true })
+    if (!c?.id) throw new GraphError('meta_error', 'Instagram did not return a Reel container id')
+    await waitForContainer(c.id, deadline, 'video')
+    const pub = await call('POST', `${igId}/media_publish`, { creation_id: c.id }, { safe: false })
+    let permalink = null
+    try { permalink = (await call('GET', pub.id, { fields: 'permalink' }))?.permalink || null } catch { /* stored without one */ }
+    // kind stays 'photo' in the database row (social_posts.kind only allows photo / carousel / album); the permalink shows it is a Reel.
+    return { external_id: pub.id, permalink, kind: 'reel' }
+  }
+
   async function postInstagram({ igId, imageUrls, caption, maxWaitMs = 40000 }) {
     const urls = checkUrls(imageUrls)
     const deadline = now() + maxWaitMs
@@ -189,7 +208,7 @@ export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fet
     return { external_id: pub.id, permalink, kind: urls.length === 1 ? 'photo' : 'carousel' }
   }
 
-  return { call, waitForContainer, postFacebook, postInstagram, igQuota, get dryRun() { return dryRun } }
+  return { call, waitForContainer, postFacebook, postInstagram, postInstagramReel, igQuota, get dryRun() { return dryRun } }
 }
 
 // Read-only connection check for GET /api/social/meta-status. Never returns the token.
