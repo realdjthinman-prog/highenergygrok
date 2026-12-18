@@ -158,9 +158,11 @@ export function matchEventByRootSlug(rawSlug, events, now = new Date()) {
 // Lightweight client-side cache of non-removed events for resolving share slugs and root event routes in the browser.
 const CACHE_TTL_MS = 5 * 60 * 1000
 let slugListCache = null
+let slugListRows = null
 
 export function resetEventSlugCache() {
   slugListCache = null
+  slugListRows = null
 }
 
 export async function loadEventSlugIndex(supabase, { fresh = false } = {}) {
@@ -177,8 +179,15 @@ export async function loadEventSlugIndex(supabase, { fresh = false } = {}) {
     () => []
   )
   slugListCache = { at: Date.now(), promise }
-  promise.then((rows) => { if (!rows.length) slugListCache = null })
+  promise.then((rows) => { slugListRows = rows; if (!rows.length) slugListCache = null })
   return promise
+}
+
+// The share slug worked out from the event list already loaded (no network), or null when the list is not loaded yet.
+// Lets a tap on Text / the share sheet build the event-name link straight away, without waiting (a wait can lose the tap).
+export function cachedShareSlugForEvent(ev) {
+  if (!ev?.id || !slugListRows) return null
+  return eventShareSlug(ev, slugListRows.length ? slugListRows : [ev])
 }
 
 // Resolve the share slug for an event using the live event list (fails soft to single-event slug if offline).
@@ -192,6 +201,16 @@ export async function resolveShareSlugForEvent(ev, supabase) {
   } catch {
     return eventShareSlug(ev)
   }
+}
+
+// Share slugs for several events at once (the multi-event WhatsApp share), from one load of the event list.
+// -> { [event id]: share slug } ('' when the event has no usable title)
+export async function resolveShareSlugsForEvents(events, supabase) {
+  const evs = (events || []).filter((e) => e?.id)
+  if (!evs.length) return {}
+  let rows = []
+  try { rows = await loadEventSlugIndex(supabase) } catch { rows = [] }
+  return Object.fromEntries(evs.map((e) => [e.id, eventShareSlug(e, rows.length ? rows : evs)]))
 }
 
 // Resolve a root slug in the browser -> event id or null.

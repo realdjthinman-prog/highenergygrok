@@ -3,6 +3,7 @@ import FloatSheet from '../FloatSheet'
 import { GoldButton, Chip } from './TixUi'
 import { ShareIcon, QrIcon, ClockIcon, LockIcon, UndoIcon, CardIcon, ChatIcon, MailIcon, ClipboardIcon } from '../Icons'
 import { usd, sharePayload } from '../../lib/ticketEngine'
+import { linkOnlyUrl } from '../../lib/passes'
 import { shareLink, canNativeShare } from '../../lib/share'
 import { copyText } from '../../lib/clipboard'
 import FlyerImage from '../FlyerImage'
@@ -22,7 +23,7 @@ export function SendSheet({ seat, onClose, onSent, onShareFallback }) {
       const out = await transferSeat(seat.seat_id)
       const p = sharePayload(out, seat)   // title "Ticket for …" is the link-preview title in the phone's share sheet
       if (!canNativeShare(p.url) && onShareFallback) onShareFallback(p)   // no Web Share here: our own sheet (Messages / Mail / Copy link)
-      else if ((await shareLink(p)) === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })
+      else if ((await shareLink({ url: linkOnlyUrl(p.url) })) === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })   // link only: just the claim link
       onSent?.(out.seat)
       close()
     } catch (e) { setError(ticketErrorText(e)) }
@@ -83,7 +84,7 @@ export function PayButton({ seats, cents, label, className = '' }) {
 // Where the phone has no share sheet (desktop): the same link preview, then Messages / Mail / Copy link (tix-20). Never a screenshot.
 export function ShareFallbackSheet({ seat, payload, onClose }) {
   const ev = seat.event || {}
-  const body = encodeURIComponent(`${payload.text ? `${payload.text}\n` : ''}${payload.url}`)
+  const body = encodeURIComponent(linkOnlyUrl(payload.url))   // Messages gets only the claim link
   const copy = async () => { showToast({ text: (await copyText(payload.url)) ? 'Claim link copied' : 'Couldn’t copy the link', ms: 3000 }) }
   const Opt = ({ icon: I, label, href, onClick, testid }) => {
     const cls = 'flex w-[76px] flex-col items-center gap-1.5 text-[12.5px] text-white/70'

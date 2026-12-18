@@ -61,22 +61,18 @@ export function eventBlock(ev, { origin = WA_SITE_ORIGIN, now = new Date(), deta
 
 /** -> { text, url, trimmed, tooLong } for the picked events (full rows), in picked order. Rows without an id are skipped.
  *  One event: link only (https://highenergy.app/<event-name>, no title/date/venue lines, no tracking tags).
- *  Multiple events: existing multi-event blocks unchanged. */
-export function buildWhatsAppShare(events, { origin = WA_SITE_ORIGIN, now = new Date(), maxUrl = WA_URL_MAX, src = '', slug = '' } = {}) {
+ *  Several events (user, 2026-12-18: "link only, short link"): only the event-name links, one per event in picked order,
+ *  separated by a blank line, no title/date/venue lines and no tracking tags. slugs = { [event id]: share slug }. */
+export function buildWhatsAppShare(events, { origin = WA_SITE_ORIGIN, maxUrl = WA_URL_MAX, slug = '', slugs = null } = {}) {
   const evs = (events || []).filter(e => e && e.id)
   if (evs.length === 1) {
     const text = singleEventWhatsAppLink(evs[0], origin, slug)
     const url = whatsappUrl(text)
     return { text, url, trimmed: false, tooLong: url.length > maxUrl }
   }
-  let text = ''; let level = 0
-  for (level = 0; level < STEPS.length; level++) {
-    text = evs.map(e => eventBlock(e, { origin, now, detail: STEPS[level], src })).join('\n\n')
-    if (whatsappUrl(text).length <= maxUrl) break
-  }
-  if (level === STEPS.length) level = STEPS.length - 1
+  const text = evs.map(e => eventNameUrl(e, origin, { slug: (slugs && slugs[e.id]) || '' })).join('\n\n')
   const url = whatsappUrl(text)
-  return { text, url, trimmed: level > 0, tooLong: url.length > maxUrl }
+  return { text, url, trimmed: false, tooLong: url.length > maxUrl }
 }
 
 // Phones skip the web page and hand the message straight to the WhatsApp app. Opening api.whatsapp.com in a new tab
@@ -126,8 +122,8 @@ export function openWhatsAppText(text, { win = null, nav = typeof navigator !== 
 /** Build and open. events = full event rows. Phones (and no reserved tab): straight to the app. Desktop: the web page,
  *  falling back to copying the message when the browser blocks the new tab.
  *  -> 'opened' | 'copied' | 'blocked' | 'empty' */
-export async function shareOnWhatsApp(events, { win = null, now = new Date(), src = '', slug = '', nav = typeof navigator !== 'undefined' ? navigator : null, go = null, openImpl } = {}) {
-  const r = buildWhatsAppShare(events, { now, src, slug })
+export async function shareOnWhatsApp(events, { win = null, slug = '', slugs = null, nav = typeof navigator !== 'undefined' ? navigator : null, go = null, openImpl } = {}) {
+  const r = buildWhatsAppShare(events, { slug, slugs })
   if (!r.text) { try { win?.close() } catch { /* ignore */ } return 'empty' }
   if (openWhatsAppText(r.text, { win, nav, go, openImpl }) === 'opened') return 'opened'
   const ok = await nav?.clipboard?.writeText(r.text).then(() => true, () => false)

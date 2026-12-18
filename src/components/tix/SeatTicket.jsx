@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import SiteMark from '../SiteMark'
 import { useNavigate } from 'react-router-dom'
 import LiveQr, { useOnline } from './LiveQr'
@@ -12,6 +12,10 @@ import { seatView, usd, SEND_BLOCK_TEXT, sharePayload } from '../../lib/ticketEn
 import { revokeSeat, transferSeat, ticketErrorText } from '../../lib/ticketApi'
 import { shareLink, canNativeShare } from '../../lib/share'
 import { trackAction } from '../../lib/trackAction'
+import { linkOnlyUrl } from '../../lib/passes'
+import { cachedShareSlugForEvent, eventNameUrl, loadEventSlugIndex } from '../../lib/eventSlug'
+import { supabase } from '../../lib/supabase'
+import { SITE_ORIGIN } from '../../lib/eventSeo'
 import { downloadIcs } from '../../lib/calendar'
 import { showToast } from '../../lib/toast'
 import { usePayAtDoor, withDoor } from '../../lib/usePayAtDoor'
@@ -37,6 +41,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
   const door = usePayAtDoor(seat)
   const v = seatView(withDoor(seat, door))
   const ev = seat.event || {}
+  useEffect(() => { loadEventSlugIndex(supabase).catch(() => []) }, [])   // event list ahead of a Share tap, so the event-name link needs no wait
   const tz = ev.event_tz
   const calEv = { id: ev.id, title: ev.title, event_date: ev.event_date, start_time: ev.start_time, end_time: ev.end_time, venue_name: ev.venue, address: ev.venue_address }
   const tryRevoke = async () => {
@@ -49,12 +54,12 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
       const out = await transferSeat(seat.seat_id)
       const p = sharePayload(out, seat)
       if (!canNativeShare(p.url)) { setShareData(p); setSheet('share'); return }
-      const how = await shareLink(p); if (how === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })
+      const how = await shareLink({ url: linkOnlyUrl(p.url) }); if (how === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })   // link only
     } catch (e) { showToast({ text: ticketErrorText(e) }) }
   }
   const onSend = () => { if (!online) showToast({ text: 'Sending needs a connection', ms: 2500 }); else if (v.shareMode === 'send') setSheet('send'); else if (v.sendBlock === 'unpaid') return; else showToast({ text: SEND_BLOCK_TEXT[v.sendBlock] || 'Can’t be sent', ms: 2500 }) }
   const shareEvent = async () => {
-    const r = await shareLink({ title: ev.title, url: `${window.location.origin}/e/${ev.id}?src=share` })
+    const r = await shareLink({ url: eventNameUrl(ev, SITE_ORIGIN, { slug: cachedShareSlugForEvent(ev) || '' }) })   // link only: the short event-name link
     if (r === 'shared' || r === 'copied') trackAction('share', { eventId: ev.id, channel: r === 'shared' ? 'native' : 'copy', ref: 'ticket' })
     return r
   }
