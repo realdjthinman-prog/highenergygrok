@@ -1,0 +1,144 @@
+// Past-event recap media & verified-attendee reviews helpers. Pure & node-tested.
+import { eventStatus } from './eventTime.js'
+import { MAX_UPLOAD_BYTES, UPLOAD_TYPES } from './mediaKeys.js'
+
+export const VIBE_TAGS = ['Music', 'Crowd', 'Venue', 'Service', 'Energy']
+export const REVIEW_MAX_CHARS = 600
+export const CAPTION_MAX_CHARS = 300
+export const RECAP_MAX_BYTES = MAX_UPLOAD_BYTES
+
+const VIBE_MAP = new Map(VIBE_TAGS.map(t => [t.toLowerCase(), t]))
+
+export function isPastEvent(ev, now = new Date()) {
+  if (!ev || !ev.event_date) return false
+  return eventStatus(ev, now) === 'past'
+}
+
+export function normalizeVibeTags(tags) {
+  if (!Array.isArray(tags)) return []
+  const seen = new Set()
+  const out = []
+  for (const raw of tags) {
+    const canonical = VIBE_MAP.get(String(raw || '').trim().toLowerCase())
+    if (canonical && !seen.has(canonical)) {
+      seen.add(canonical)
+      out.push(canonical)
+    }
+  }
+  return out.sort((a, b) => VIBE_TAGS.indexOf(a) - VIBE_TAGS.indexOf(b))
+}
+
+export function validateVibeTags(tags) {
+  if (tags == null) return { ok: true, tags: [] }
+  if (!Array.isArray(tags)) return { ok: false, error: 'Vibe tags must be a list', tags: [] }
+  for (const raw of tags) {
+    if (!VIBE_MAP.has(String(raw || '').trim().toLowerCase())) {
+      return { ok: false, error: `Unknown vibe tag: ${String(raw).slice(0, 30)}`, tags: [] }
+    }
+  }
+  return { ok: true, tags: normalizeVibeTags(tags) }
+}
+
+export function validateReviewInput({ rating, body = '', vibeTags = [] } = {}) {
+  const r = Number(rating)
+  if (!Number.isInteger(r) || r < 1 || r > 5) {
+    return { ok: false, error: 'Pick a rating from 1 to 5 stars.' }
+  }
+  const trimmedBody = String(body || '').trim()
+  if (trimmedBody.length > REVIEW_MAX_CHARS) {
+    return { ok: false, error: `Keep your review under ${REVIEW_MAX_CHARS} characters.` }
+  }
+  const tv = validateVibeTags(vibeTags)
+  if (!tv.ok) return { ok: false, error: tv.error }
+  return {
+    ok: true,
+    value: {
+      rating: r,
+      body: trimmedBody || null,
+      vibeTags: tv.tags,
+    },
+  }
+}
+
+export function summarizeReviews(reviews) {
+  const list = Array.isArray(reviews) ? reviews : []
+  let sum = 0
+  let count = 0
+  const vibeCounts = {}
+  for (const r of list) {
+    const n = Number(r?.rating)
+    if (Number.isFinite(n) && n >= 1 && n <= 5) {
+      sum += n
+      count++
+    }
+    for (const tag of normalizeVibeTags(r?.vibe_tags || r?.vibeTags || [])) {
+      vibeCounts[tag] = (vibeCounts[tag] || 0) + 1
+    }
+  }
+  const avgRating = count > 0 ? Math.round((sum / count) * 100) / 100 : null
+  const topVibes = Object.entries(vibeCounts)
+    .sort((a, b) => b[1] - a[1] || VIBE_TAGS.indexOf(a[0]) - VIBE_TAGS.indexOf(b[0]))
+    .map(([tag, n]) => ({ tag, count: n }))
+  return { avgRating, reviewCount: count, vibeCounts, topVibes }
+}
+
+export function validateRecapFile(file) {
+  if (!file || typeof file !== 'object') return { ok: false, error: 'Choose a photo or video.' }
+  const type = ({ 'video/mov': 'video/quicktime', 'image/jpg': 'image/jpeg' })[file.type] || String(file.type || '').toLowerCase()
+  const name = String(file.name || '').toLowerCase()
+  let resolvedType = type
+  if (!resolvedType) {
+    if (/\.(jpe?g)$/.test(name)) resolvedType = 'image/jpeg'
+    else if (/\.png$/.test(name)) resolvedType = 'image/png'
+    else if (/\.webp$/.test(name)) resolvedType = 'image/webp'
+    else if (/\.gif$/.test(name)) resolvedType = 'image/gif'
+    else if (/\.mp4$/.test(name)) resolvedType = 'video/mp4'
+    else if (/\.mov$/.test(name)) resolvedType = 'video/quicktime'
+    else if (/\.webm$/.test(name)) resolvedType = 'video/webm'
+    else if (/\.m4v$/.test(name)) resolvedType = 'video/x-m4v'
+  }
+  if (!UPLOAD_TYPES[resolvedType]) {
+    return { ok: false, error: 'Use a JPG, PNG, WebP, GIF photo or MP4, MOV, WebM video.' }
+  }
+  const size = Number(file.size)
+  if (!Number.isFinite(size) || size <= 0) {
+    return { ok: false, error: 'That file appears to be empty.' }
+  }
+  if (size > RECAP_MAX_BYTES) {
+    return { ok: false, error: 'Files can be up to 50 MB.' }
+  }
+  const mediaType = resolvedType.startsWith('video/') ? 'video' : 'image'
+  return { ok: true, mediaType, contentType: resolvedType }
+}
+
+export function formatDuration(seconds) {
+  const s = Number(seconds)
+  if (!Number.isFinite(s) || s <= 0) return ''
+  const mins = Math.floor(s / 60)
+  const secs = Math.floor(s % 60)
+  return `${mins}:${String(secs).padStart(2, '0')}`
+}
+
+export function formatRecapBadge(stat) {
+  if (!stat) return null
+  const reviews = Number(stat.review_count || 0)
+  const media = Number(stat.recap_media_count || 0)
+  const avg = Number(stat.avg_rating)
+  if (reviews <= 0 && media <= 0) return null
+  const parts = []
+  if (reviews > 0 && Number.isFinite(avg)) {
+    parts.push(`★ ${avg.toFixed(1)} (${reviews})`)
+  }
+  if (media > 0) {
+    parts.push(`${media} recap`)
+  }
+  return parts.join(' · ')
+}
+
+// Graceful degradation when event_recaps.sql has not been applied to prod yet
+export function isRecapSchemaMissing(err) {
+  if (!err) return false
+  const code = String(err.code || '')
+  const msg = String(err.message || err || '')
+  return code === '42883' || code === '42P01' || code === 'PGRST202' || /could not find the function|does not exist/i.test(msg)
+}

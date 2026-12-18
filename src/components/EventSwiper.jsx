@@ -1,4 +1,5 @@
 import { verifiedForCards } from '../lib/rolesApi'
+import { listEventRecapStats } from '../lib/recapApi'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -56,6 +57,17 @@ const NO_VERIFIED = { people: new Set() }
 
 export default function EventSwiper({ events, focusId, onEventChanged, matchNotes = null, jumpTo = null }) {
   const [now, setNow] = useState(() => new Date())
+  const [recapStats, setRecapStats] = useState({})
+  const pastEventIdsKey = useMemo(
+    () => events.filter(e => e?.id && eventStatus(e, now) === 'past').map(e => e.id).slice(0, 200).join(','),
+    [events, now],
+  )
+  useEffect(() => {
+    let live = true
+    if (!pastEventIdsKey) { setRecapStats({}); return }
+    listEventRecapStats(pastEventIdsKey.split(',')).then(map => { if (live) setRecapStats(map) }, () => {})
+    return () => { live = false }
+  }, [pastEventIdsKey])
   // A shared link / search pick (focusId) opens that event's own card; else the first featured pin (Events.jsx adds them); else the
   // live / next event as before.
   const [home] = useState(() => openingIndex(events, { focusId }))
@@ -481,7 +493,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
                   >
                     <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} actions={i === selected ? cardActions : null}
                       staticBooked={user && Math.abs(i - selected) <= 2 ? heldFor(myTickets.list, ev.id) : 0} staticPaid={user && Math.abs(i - selected) <= 2 ? paidFor(myTickets.list, ev.id) : false}
-                      staticDoor={Math.abs(i - selected) <= 2 && !!ev.id && engineOn() && doorDay(ev, now) && canManageEvent(ev, { userId: uid, isAdmin, owned })} />
+                      staticDoor={Math.abs(i - selected) <= 2 && !!ev.id && engineOn() && doorDay(ev, now) && canManageEvent(ev, { userId: uid, isAdmin, owned })} recapStat={recapStats[ev.id] || null} />
                   </div>
                 ))}
               </div>

@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import {
+  VIBE_TAGS,
+  REVIEW_MAX_CHARS,
+  isPastEvent,
+  normalizeVibeTags,
+  validateVibeTags,
+  validateReviewInput,
+  summarizeReviews,
+  validateRecapFile,
+  formatDuration,
+  formatRecapBadge,
+  isRecapSchemaMissing,
+} from './recap.js'
+import { eventMediaKey, isOwnRecapKey } from './mediaKeys.js'
+
+const NOW = new Date('2026-12-18T02:00:00Z') // 2026-12-17 9:00 PM America/Detroit
+
+// Past-event check
+assert.equal(isPastEvent({ event_date: '2026-12-16' }, NOW), true, 'yesterday is past')
+assert.equal(isPastEvent({ event_date: '2026-12-17' }, NOW), false, 'today in Detroit is not past')
+assert.equal(isPastEvent({ event_date: '2026-12-18' }, NOW), false, 'future is not past')
+assert.equal(isPastEvent({ event_date: '2026-12-15', end_date: '2026-12-17' }, NOW), false, 'multi-date ending today is not past')
+assert.equal(isPastEvent({ event_date: '2026-12-14', end_date: '2026-12-16' }, NOW), true, 'multi-date ending yesterday is past')
+assert.equal(isPastEvent(null, NOW), false)
+
+// Vibe tags
+assert.deepEqual(VIBE_TAGS, ['Music', 'Crowd', 'Venue', 'Service', 'Energy'])
+assert.deepEqual(normalizeVibeTags(['energy', 'Music', 'ENERGY', 'invalid']), ['Music', 'Energy'])
+assert.equal(validateVibeTags(['Music', 'Venue']).ok, true)
+assert.equal(validateVibeTags(['Music', 'Parking']).ok, false)
+
+// Review validation
+assert.equal(validateReviewInput({ rating: 0 }).ok, false)
+assert.equal(validateReviewInput({ rating: 6 }).ok, false)
+assert.equal(validateReviewInput({ rating: 4.5 }).ok, false)
+assert.equal(validateReviewInput({ rating: 5, body: 'x'.repeat(REVIEW_MAX_CHARS + 1) }).ok, false)
+const validRev = validateReviewInput({ rating: 5, body: '  Incredible DJ set!  ', vibeTags: ['Energy', 'music'] })
+assert.equal(validRev.ok, true)
+assert.deepEqual(validRev.value, { rating: 5, body: 'Incredible DJ set!', vibeTags: ['Music', 'Energy'] })
+
+// Summary calculation
+const summary = summarizeReviews([
+  { rating: 5, vibe_tags: ['Music', 'Energy'] },
+  { rating: 4, vibe_tags: ['Music', 'Crowd'] },
+  { rating: 5, vibe_tags: ['Music'] },
+])
+assert.equal(summary.reviewCount, 3)
+assert.equal(summary.avgRating, 4.67)
+assert.equal(summary.topVibes[0].tag, 'Music')
+assert.equal(summary.topVibes[0].count, 3)
+assert.equal(summarizeReviews([]).avgRating, null)
+
+// Media file validation
+assert.deepEqual(validateRecapFile({ name: 'party.jpg', type: 'image/jpeg', size: 1024 }), { ok: true, mediaType: 'image', contentType: 'image/jpeg' })
+assert.deepEqual(validateRecapFile({ name: 'clip.mov', type: 'video/mov', size: 5000 }), { ok: true, mediaType: 'video', contentType: 'video/quicktime' })
+assert.equal(validateRecapFile({ name: 'evil.svg', type: 'image/svg+xml', size: 500 }).ok, false)
+assert.equal(validateRecapFile({ name: 'huge.mp4', type: 'video/mp4', size: 60 * 1024 * 1024 }).ok, false)
+assert.equal(validateRecapFile({ name: 'empty.jpg', type: 'image/jpeg', size: 0 }).ok, false)
+
+// Recap keys
+const U = '0b6d1c1e-3f7a-4d2b-9c1e-2a3b4c5d6e7f'
+const E = '11111111-1111-4111-8111-111111111111'
+const k = eventMediaKey({ eventId: E, kind: 'recap-photo', userId: U, name: 'crowd.jpg', contentType: 'image/jpeg', now: 123, rand: 'ab' })
+assert.equal(isOwnRecapKey(k, U), true)
+assert.equal(isOwnRecapKey(k, '22222222-2222-4222-8222-222222222222'), false)
+
+// Formatting & graceful degradation
+assert.equal(formatDuration(75), '1:15')
+assert.equal(formatDuration(0), '')
+assert.equal(formatRecapBadge({ avg_rating: 4.8, review_count: 12, recap_media_count: 5 }), '★ 4.8 (12) · 5 recap')
+assert.equal(formatRecapBadge({ avg_rating: null, review_count: 0, recap_media_count: 3 }), '3 recap')
+assert.equal(formatRecapBadge({ avg_rating: null, review_count: 0, recap_media_count: 0 }), null)
+assert.equal(isRecapSchemaMissing({ code: 'PGRST202' }), true)
+assert.equal(isRecapSchemaMissing({ message: 'function public.list_event_reviews(uuid) does not exist' }), true)
+assert.equal(isRecapSchemaMissing({ code: '42501', message: 'permission denied' }), false)
+
+console.log('recap tests passed')
