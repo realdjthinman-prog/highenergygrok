@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
+import { useOwnedIds } from '../lib/ownedEvents'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
 import { formatDay } from '../lib/eventTime'
@@ -27,6 +28,7 @@ const EMPTY_REVIEWS = {
 export default function EventRecap() {
   const { id } = useParams()
   const { user, isAdmin } = useAuth()
+  const owned = useOwnedIds()
   const [ev, setEv] = useState(null)
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
@@ -56,7 +58,7 @@ export default function EventRecap() {
     setNotFound(false)
     supabase
       .from('events')
-      .select('id,title,flyer_url,event_date,end_date,start_time,end_time,venue,venue_address,owner_id,status')
+      .select('id,title,flyer_url,event_date,end_date,start_time,end_time,venue,venue_address,status')
       .eq('id', id)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -77,6 +79,7 @@ export default function EventRecap() {
 
   const title = ev ? eventTitle(ev) : ''
   const isPast = ev ? isPastEvent(ev) : false
+  const isEventOwner = !!ev?.id && owned.has(ev.id)
   const dateLabel = ev?.event_date ? formatDay(ev.event_date) : ''
 
   if (loading) {
@@ -187,7 +190,7 @@ export default function EventRecap() {
         items={media}
         user={user}
         isAdmin={isAdmin}
-        eventOwnerId={ev.owner_id}
+        isEventOwner={isEventOwner}
         schemaReady={schemaReady}
         onUploaded={(row) => setMedia(prev => [row, ...prev])}
         onDeleted={(mediaId) => setMedia(prev => prev.filter(m => m.id !== mediaId))}
@@ -203,7 +206,7 @@ export default function EventRecap() {
         reviewData={reviewData}
         user={user}
         isAdmin={isAdmin}
-        eventOwnerId={ev.owner_id}
+        isEventOwner={isEventOwner}
         schemaReady={schemaReady}
         onChanged={loadRecapData}
         onRequireSignIn={() => setSignInOpen(true)}
