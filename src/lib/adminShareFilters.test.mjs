@@ -109,14 +109,15 @@ const ev1 = { id: 'x1', title: 'Best of the Best', event_date: '2026-12-12', sta
   entertainers: [{ id: 'd1', name: 'DJ Pressure' }], promoters: [{ id: 'p1', name: 'High Energy Sound' }], ticket_pricing_tiers: [{ name: 'Early', price: 10 }, { name: '', price: 20 }] }
 const ev2 = { id: 'x2', title: 'Slow Whine', event_date: '2026-12-13', venue: '', entertainers: [], promoters: [], ticket_price: 0, ticket_price_raw: '' }
 const cap = buildCaption([ev1, ev2], { origin: 'https://he.test', now: new Date('2026-12-05T12:00:00Z') })
-assert.equal(cap, 'Best of the Best\nSat, Dec 12 at 9 PM – 2 AM\nClub Caribbean, Detroit\nWith DJ Pressure, High Energy Sound\nEarly $10 · $20\nhttps://he.test/e/x1\n\nSlow Whine\nSun, Dec 13\nhttps://he.test/e/x2')
+assert.equal(cap, '✨ Best of the Best\n📅 Sat, Dec 12 at 9 PM – 2 AM\n📍 Club Caribbean, Detroit\n🎧 DJ Pressure\n🎤 High Energy Sound\n🎟️ Early $10 · $20\n🔗 https://he.test/e/x1\n\n✨ Slow Whine\n📅 Sun, Dec 13\n🔗 https://he.test/e/x2\n\nSee you there! 🎉')
 assert.ok(!/free/i.test(cap))
 assert.equal(printedTicketLine({ ticket_pricing_tiers: [{ name: 'RSVP', price: 0 }] }), 'RSVP')
 assert.equal(printedTicketLine({ ticket_price_raw: 'FREE BEFORE 10PM', ticket_pricing_tiers: [{ name: 'RSVP', price: 0 }] }), 'FREE BEFORE 10PM')
 assert.equal(printedTicketLine({ ticket_pricing_tiers: [{ name: 'General Admission', price: 0, quantity: 100 }] }), '')
 assert.equal(printedTicketLine({ ticket_price: 0, ticket_price_raw: 'FREE before 11' }), 'FREE before 11')
 assert.ok(!/\(Free\)/.test(printedTicketLine({ ticket_pricing_tiers: [{ name: 'RSVP', price: 0 }] })))
-assert.ok(buildCaption([ev1], { includeHashtags: true }).endsWith('#ClubCaribbean #DJPressure #HighEnergySound'))
+assert.ok(buildCaption([ev1], { includeHashtags: true }).endsWith('#DetroitNightlife #ClubCaribbean #DJPressure #HighEnergySound'))
+assert.ok(!buildCaption([ev1]).includes('#'), 'hashtags off by default')
 
 // Error mapping: 409 and 422 codes, plus a rejected slide URL.
 assert.equal(parseErrorCode('needs_review: hash drifted', 409), 'needs_review')

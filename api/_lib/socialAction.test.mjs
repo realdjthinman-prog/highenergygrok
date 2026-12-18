@@ -86,7 +86,7 @@ const posting = (platform, id) => ({ id, set_id: SET, platform, kind: platform =
   const w = world({ rpcs: { social_event_cards: (b, auth) => { assert.equal(auth, ADMIN, 'cards read as the admin'); return b.p_event_ids.map((id, i) => card(i + 1, { ticket_pricing_tiers: [{ name: 'General Admission', price: 0, quantity: 100 }] })) } } })
   const r = await call(w, 'POST', 'caption', { token: ADMIN, body: { event_ids: [card(1).id, card(2).id] } })
   const j = r.json()
-  assert.equal(r.statusCode, 200); assert.match(j.caption, /^Night 1\n/); assert.match(j.caption, /https:\/\/site\.test\/e\//)
+  assert.equal(r.statusCode, 200); assert.match(j.caption, /^✨ Night 1\n/); assert.match(j.caption, /https:\/\/site\.test\/e\//)
   assert.doesNotMatch(j.caption, /free|general admission|#|\$/i, j.caption)
   assert.equal((await call(w, 'POST', 'caption', { token: ADMIN, body: { event_ids: [] } })).statusCode, 400)
   assert.equal((await call(w, 'POST', 'caption', { token: ADMIN, body: { event_ids: Array.from({ length: 11 }, (_, i) => card(1).id.replace(/1$/, String(i).padStart(1))) } })).statusCode, 400)
@@ -130,7 +130,7 @@ const posting = (platform, id) => ({ id, set_id: SET, platform, kind: platform =
   assert.equal(r.statusCode, 200); assert.equal(j.set_status, 'posted')
   assert.deepEqual(j.results.map(x => `${x.platform}:${x.status}`), ['facebook:posted', 'instagram:posted'])
   assert.deepEqual(finishes.map(f => [f.p_id, f.p_ok, f.p_external_id]), [['p-fb', true, 'PAGE_9'], ['p-ig', true, 'm1']])
-  assert.match(finishes[0].p_caption, /^Night 1\n/); assert.equal(finishes[0].p_caption, finishes[1].p_caption)
+  assert.match(finishes[0].p_caption, /^✨ Night 1\n/); assert.equal(finishes[0].p_caption, finishes[1].p_caption)
   assert.equal(w.calls.graph.filter(c => c.path === 'PAGE/feed').length, 1); assert.equal(w.calls.graph.filter(c => c.path === 'IG/media_publish').length, 1)
   assert.deepEqual(w.calls.graph.filter(c => c.path === 'PAGE/photos').map(c => c.params.url), [card(1), card(2)].map(c => `https://pub-a.r2.dev/social/slides/${c.id}/${c.flyer_hash}-feed.jpg`), 'R2 feed slides in set order')
 }
