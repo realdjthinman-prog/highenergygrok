@@ -23,6 +23,7 @@ import QrCode from '../QrCode'
 import BirthdayPackage from './BirthdayPackage'
 import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
 import MarketingOptIn from '../MarketingOptIn'
+import { tierDisplayName, tierZeroIsFree } from '../../lib/tiers'
 import { packageOf, PACKAGE_TYPES, bookingsClosed, packageCutoff, dayLabel } from '../../lib/partyPackage'
 import { GiftIcon } from '../Icons'
 
@@ -141,7 +142,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const raw = useMemo(() => rawTierMap(ev.ticket_pricing_tiers), [ev.ticket_pricing_tiers])
   const flags = { sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }
   const isPkg = (t) => !!packageOf(raw.get(t.id))
-  const tiers = useMemo(() => (q?.tiers || []).filter(t => !isPkg(t)).map(t => ({ key: t.id, id: t.id, name: t.name, notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100,
+  const tiers = useMemo(() => (q?.tiers || []).filter(t => !isPkg(t)).map(t => ({ key: t.id, id: t.id, name: tierDisplayName(t.name), notes: t.notes, price: t.price_cents / 100, discount: (t.discount_cents || 0) / 100,
     cap: perPersonCap({ tier: raw.get(t.id), dueCents: t.due_cents ?? (t.price_cents - (t.discount_cents || 0)), sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }),
     // stock: sold_out only. The picker always honours a whole order while the tier is not sold out (the booking goes through, then it flips to sold out), so a
     // remaining count (owner / admin only) never caps the stepper either.
@@ -333,7 +334,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
                     </span>
                     {has && (
                       <span className="text-right leading-tight">
-                        <span className="block font-display text-[21px] font-bold text-[#F2C744]">{t.price - t.discount <= 0 ? 'Free' : usd((t.price - t.discount) * 100)}</span>
+                        <span className="block font-display text-[21px] font-bold text-[#F2C744]">{t.price - t.discount <= 0 ? (tierZeroIsFree(t) ? 'Free' : '') : usd((t.price - t.discount) * 100)}</span>
                         {t.discount > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(t.price * 100)}</s></span>}
                       </span>
                     )}

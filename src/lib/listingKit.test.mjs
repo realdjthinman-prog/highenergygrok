@@ -59,7 +59,8 @@ assert.equal(u.searchParams.get('utm_campaign'), 'afro-plus-dancehall-2027-01-07
 assert.notEqual(K.listingLink(EV, 'metro-times'), link)
 
 // ---- price / age ----
-assert.equal(K.priceInfo(EV).line, 'Free RSVP')
+assert.equal(K.priceInfo(EV).line, 'RSVP')
+assert.equal(K.priceInfo(EV).free, false, 'RSVP with no printed price is not Free')
 assert.equal(K.priceInfo({ ...EV, rsvp_enabled: false }).line, 'See the link for entry details')
 const paid = K.priceInfo({ ...EV, rsvp_enabled: false, ticket_pricing_tiers: [{ id: 'a', name: 'GA', price: 20 }, { id: 'b', name: 'VIP', price: 40 }] })
 assert.match(paid.line, /^Tickets from \$20$/); assert.equal(paid.range, '$20–40'); assert.equal(paid.number, '20'); assert.equal(paid.free, false)
@@ -95,7 +96,7 @@ assert.equal(get('facebook-events', 'ticketLink'), K.listingLink(EV, 'facebook-e
 assert.match(get('facebook-events', 'longDesc'), /Lineup: DJ Benga, DJ Stiflah/)
 assert.match(get('facebook-events', 'longDesc'), /When: Thursday, January 7, 2027 · 10:00 PM – 2:00 AM \(next day\) · Detroit time \(ET\)/)
 assert.match(get('facebook-events', 'longDesc'), /Age: 21\+/)
-assert.match(get('facebook-events', 'longDesc'), /Entry: Free RSVP/)
+assert.match(get('facebook-events', 'longDesc'), /Entry: RSVP/)
 assert.equal(get('facebook-events', 'endTime'), '2:00 AM')
 const fb = K.siteKit(EV, 'facebook-events')
 assert.equal(fb.fields.find(f => f.key === 'title').max, 64)
@@ -115,7 +116,7 @@ assert.ok(K.wordCount(mt.value) <= 100 && mt.over === false); assert.ok(mt.value
 const lrm = K.siteKit(EV, 'live-reggae-music')
 assert.equal(lrm.email.to, 'shows@livereggaemusic.com')
 assert.match(K.mailtoHref(lrm.email), /^mailto:shows@livereggaemusic\.com\?subject=Show%20submission/)
-assert.match(lrm.email.body, /Price: Free/)
+assert.doesNotMatch(lrm.email.body, /Price:/, 'RSVP with no printed price: no price line, never Free')
 assert.equal(K.mailtoHref(null), '')
 
 // age override reaches every site

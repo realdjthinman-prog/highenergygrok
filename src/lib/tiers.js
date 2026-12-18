@@ -73,7 +73,36 @@ export function cleanTiers(tiers) {
 // $0 "Free RSVP" tier so nobody loses free entry by accident. It goes through the existing free path (tier price 0: no Stripe, free cap 2, counts toward
 // the event's spots). The host can remove it (their choice). Editing an event that already sells with no free tier never adds one on its own: the editor
 // offers "Add Free RSVP tier". _auto marks the row Sell added (and nothing the host touched), so turning Sell off again takes only that row back.
-export const FREE_RSVP_NAME = 'Free RSVP'
+export const FREE_RSVP_NAME = 'RSVP'
+// The name the app gave that tier before 2026-12-18 ("Free RSVP"). Saved tiers keep it in the database (no data change); it is
+// shown as plain "RSVP". Only this exact casing is the app's own label: a flyer's printed "FREE RSVP" stays verbatim.
+export const LEGACY_FREE_RSVP_NAME = 'Free RSVP'
+export const isAppRsvpTierName = (name) => { const n = String(name ?? '').trim(); return n === FREE_RSVP_NAME || n === LEGACY_FREE_RSVP_NAME }
+// A tier name as shown: the app's old "Free RSVP" reads "RSVP"; every other name is shown as stored (flyer wording verbatim).
+export const tierDisplayName = (name) => String(name ?? '').trim() === LEGACY_FREE_RSVP_NAME ? FREE_RSVP_NAME : name
+
+// Free rule (user, 2026-12-18): an event or ticket price may be marked Free only when the flyer specifically says the event is free
+// or has no cost, or the event creator / an admin says it is free. A missing price, a free reservation, or "reserve your spot for
+// free and pay at the door" never makes it Free. This reads the flyer's own price text for that.
+const RESERVATION_FREE = [
+  /\b(?:reserve|reserving|reservation|reservations|rsvp|hold|save)\b[^.•|$]{0,30}?\b(?:for\s+free|free)\b/gi,   // "reserve your spot for free", "RSVP free". A printed "FREE RSVP" (Slow Whine) still says FREE, so it stays Free.
+]
+const NO_COST = /\bfree\b|\bno\s+(?:cover|cost|charge)\b|\bcomplimentary\b/i
+export function flyerSaysFree(text) {
+  let s = String(text ?? '')
+  if (!s.trim()) return false
+  for (const re of RESERVATION_FREE) s = s.replace(re, ' ')
+  return NO_COST.test(s)
+}
+// Does a $0 tier count as Free to show? Not the app's own RSVP tier (Sell adds it as a $0 "RSVP" tier; it says nothing about the
+// price of entry). Otherwise yes, unless the tier's own wording only says the reservation is free.
+export function tierZeroIsFree(t) {
+  const name = String(t?.name ?? t?.label ?? '').trim()
+  if (isAppRsvpTierName(name)) return false
+  const words = [name, t?.notes, t?.fine_print].map(x => String(x ?? '')).join(' ')
+  if (/\b(?:rsvp|reserv\w*|spot)\b/i.test(words) && !flyerSaysFree(words)) return false
+  return true
+}
 export const hasFreeTier = (tiers) => cleanTiers(tiers).some(t => t.price === 0)
 export function withFreeRsvp(tiers, { auto = false, rand } = {}) {
   const list = Array.isArray(tiers) ? tiers : []
@@ -82,7 +111,7 @@ export function withFreeRsvp(tiers, { auto = false, rand } = {}) {
   return [row, ...list]
 }
 const blankQty = (t) => t?.quantity === '' || t?.quantity === null || t?.quantity === undefined
-export const isAutoFreeRsvp = (t) => t?._auto === true && String(t.name ?? '').trim() === FREE_RSVP_NAME && priceOf(t) === 0 && !String(t.notes ?? '').trim() && blankQty(t) && !t.max_per_person
+export const isAutoFreeRsvp = (t) => t?._auto === true && isAppRsvpTierName(t.name) && priceOf(t) === 0 && !String(t.notes ?? '').trim() && blankQty(t) && !t.max_per_person
 export const dropAutoFreeRsvp = (tiers) => (Array.isArray(tiers) ? tiers.filter(t => !isAutoFreeRsvp(t)) : [])
 
 // A row the owner added ("+ tier", or Sell opening one) and has not filled in: no label, no price, no fine print, no quantity.
@@ -93,14 +122,14 @@ export const pruneBlankTiers = (tiers) => (Array.isArray(tiers) ? tiers.filter(t
 export const hasTier = (tiers) => cleanTiers(tiers).length > 0
 export const SELL_NEEDS_TIER = 'Add a tier to sell'
 // "Free" only for a price of exactly 0 (printed FREE). A price of null is "not listed", never Free.
-export const tierPriceText = (t) => { const p = priceOf(t); return p === null ? 'price not listed' : p === 0 ? 'Free' : `$${Number.isInteger(p) ? p : p.toFixed(2)}` }
+export const tierPriceText = (t) => { const p = priceOf(t); return p === null ? 'price not listed' : p === 0 ? (tierZeroIsFree(t) ? 'Free' : '') : `$${Number.isInteger(p) ? p : p.toFixed(2)}` }
 
 // How a tier is shown: the printed label plus the price, or just the price when the flyer printed no label.
 // Never invents "Ticket" / "GA" / "General Admission".
 export function formatTier(t) {
-  const name = String(t?.name ?? t?.label ?? '').trim()
+  const name = String(tierDisplayName(t?.name ?? t?.label) ?? '').trim()
   const price = tierPriceText(t)
-  return name ? `${name} (${price})` : price
+  return name ? (price ? `${name} (${price})` : name) : price
 }
 
 // Per-tier quantity, before and after privacy step 12 (12_tier_quantity_private.sql). After 12 the numbers live in the private column

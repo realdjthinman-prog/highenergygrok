@@ -1,4 +1,4 @@
-import { priceOf } from './tiers.js'
+import { priceOf, flyerSaysFree, tierZeroIsFree } from './tiers.js'
 // Event date/time helpers for the chronological swipe view.
 //
 // Why this exists: `event_date` is a calendar date (YYYY-MM-DD, or midnight-UTC ISO from older rows).
@@ -259,13 +259,15 @@ export function formatPrice(p) {
 }
 
 // Prices an event prints: tier prices (null = none printed, never 0), else the single ticket_price column. A bare 0 in the
-// single column is the old site's default for "no price", so it counts only when the flyer's own text says FREE.
+// single column is the old site's default for "no price", so it counts only when the flyer's own text says the event is free or
+// has no cost (flyerSaysFree: "reserve your spot for free" does not count). A $0 tier counts as Free unless it is the app's own
+// RSVP tier or its wording only says the reservation is free (tierZeroIsFree).
 function printedPrices(ev) {
-  const tiers = Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers.map(priceOf).filter(n => n !== null) : []
-  if (tiers.length) return tiers
+  const rows = Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers.filter(t => t && typeof t === 'object' && priceOf(t) !== null) : []
+  if (rows.length) return rows.filter(t => priceOf(t) !== 0 || tierZeroIsFree(t)).map(priceOf)
   const raw = ev?.ticket_price
   if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean' || !Number.isFinite(Number(raw)) || Number(raw) < 0) return []
-  if (Number(raw) === 0) return /\bfree\b/i.test(String(ev?.ticket_price_raw || '')) ? [0] : []
+  if (Number(raw) === 0) return flyerSaysFree(ev?.ticket_price_raw) ? [0] : []
   return [Number(raw)]
 }
 

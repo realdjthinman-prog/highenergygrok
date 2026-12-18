@@ -3,7 +3,7 @@ import { useFocusTrap } from '../lib/focusTrap'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useSheetPresence } from '../lib/sheetPresence'
-import { tierPriceText } from '../lib/tiers'
+import { tierPriceText, tierDisplayName } from '../lib/tiers'
 import SoldOutChip from './SoldOutChip'
 import { CloseIcon, CheckIcon } from './Icons'
 import TicketCodeChip from './TicketCodeChip'
@@ -11,7 +11,7 @@ import TicketCodeChip from './TicketCodeChip'
 // Printed tier, as printed: the label (name / label) and the price. When the label already carries the price
 // ("FREE BEFORE 10PM", "$10 AFTER") the price is not repeated beside it.
 export function tierRowParts(t) {
-  const label = String(t?.name ?? t?.label ?? '').trim()
+  const label = String(tierDisplayName(t?.name ?? t?.label) ?? '').trim()
   const price = tierPriceText(t)
   const norm = (s) => s.toLowerCase().replace(/\s+/g, '')
   const dup = label && (norm(label).includes(norm(price)) || (price === 'Free' && /\bfree\b/i.test(label)))

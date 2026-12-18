@@ -1,4 +1,4 @@
-import { cleanTiers, priceOf } from './tiers.js'
+import { cleanTiers, priceOf, tierDisplayName, tierZeroIsFree } from './tiers.js'
 
 // Create > Tickets starts on RSVP (a reservation, pay at the door) with this many spots whenever the flyer reading found NO outside ticket link.
 // Pure helpers, no React. Prices are only ever what the flyer printed: nothing is invented, nothing is labelled "Free".
@@ -17,5 +17,5 @@ export function doorLine(tiers) {
 
 // The printed prices as listed, for the Sell chip ("$5", or "GA $20 · VIP $40"); '' when none is printed.
 export function printedPrices(tiers) {
-  return cleanTiers(tiers).map(t => { const p = priceOf(t); return [t.name, p === null ? '' : fmt(p)].filter(Boolean).join(' ') }).filter(Boolean).join(' · ')
+  return cleanTiers(tiers).map(t => { const p = priceOf(t); return [tierDisplayName(t.name), p === null ? '' : (p === 0 && !tierZeroIsFree(t) ? '' : fmt(p))].filter(Boolean).join(' ') }).filter(Boolean).join(' · ')
 }

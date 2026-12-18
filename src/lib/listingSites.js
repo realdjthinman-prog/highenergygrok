@@ -138,7 +138,7 @@ export const SITES = [
     fields: ['title', 'dateLong', 'startTime', 'venue', 'address', 'priceLine', 'ticketLink'],
     email: { to: 'Contact@Irondigitalmi.com', subject: 'Event submission' },
     sources: ['https://thedethub.com/submit/'],
-    notes: ['They never mark an event free unless you say so; say "Free RSVP" plainly.'],
+    notes: ['They never mark an event free unless you say so; say "RSVP" plainly, and "Free" only when the event is free.'],
   },
 ]
 

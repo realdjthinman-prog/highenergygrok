@@ -48,18 +48,19 @@ export const time24 = (t) => { const v = hm(t); return v === null ? '' : String(
 export const tzLabel = (tz) => (!tz || tz === DEFAULT_TZ ? 'Detroit time (ET)' : tz)
 
 // ---- price / age ----
-// What to say about getting in. Free RSVP when the event takes RSVPs and prints no price; else the printed price; else a neutral line.
+// What to say about getting in. RSVP (reserving a spot, free or not) when the event takes RSVPs and prints no price; else the printed price;
+// else a neutral line. "Free" only when the event's price label is Free (the flyer says free / no cost). Never "Free RSVP".
 export function priceInfo(ev) {
   const label = minPriceLabel(ev)           // "$20" | "From $20" | "Free" | "Free–$40" | ''
   const rsvp = ev?.rsvp_enabled === true
-  if (!label) return { line: rsvp ? 'Free RSVP' : 'See the link for entry details', range: rsvp ? 'Free' : '', number: rsvp ? '0' : '', free: rsvp, label: '', rsvp }
-  if (label === 'Free') return { line: rsvp ? 'Free RSVP' : 'Free', range: 'Free', number: '0', free: true, label, rsvp }
+  if (!label) return { line: rsvp ? 'RSVP' : 'See the link for entry details', range: '', number: '', free: false, label: '', rsvp }
+  if (label === 'Free') return { line: 'Free', range: 'Free', number: '0', free: true, label, rsvp }
   const prices = (Array.isArray(ev?.ticket_pricing_tiers) ? ev.ticket_pricing_tiers : []).map(t => Number(t?.price)).filter(n => Number.isFinite(n) && n >= 0)
   const single = Number(ev?.ticket_price)
   const all = prices.length ? prices : (Number.isFinite(single) && single > 0 ? [single] : [])
   const lo = all.length ? Math.min(...all) : null, hi = all.length ? Math.max(...all) : null
   const range = lo === null ? label : lo === hi ? formatPrice(lo) : formatPrice(lo) + '–' + formatPrice(hi).replace(/^\$/, '')
-  return { line: (rsvp ? 'Free RSVP, or tickets ' : 'Tickets ') + (label.startsWith('From') ? label.toLowerCase() : label), range, number: lo === null ? '' : String(lo), free: false, label, rsvp }
+  return { line: (rsvp ? 'RSVP, or tickets ' : 'Tickets ') + (label.startsWith('From') ? label.toLowerCase() : label), range, number: lo === null ? '' : String(lo), free: false, label, rsvp }
 }
 export function ageInfo(ev) {
   const direct = oneLine(ev?.age_restriction)
@@ -165,7 +166,7 @@ export const FIELD_BUILDERS = {
   eventLink: (c, s, link) => ({ value: link }),
   priceLine: (c) => ({ value: c.price.line + (c.price.range && !c.price.free && c.price.range !== c.price.label ? ' (' + c.price.range + ')' : ''), note: c.price.label ? '' : (c.price.rsvp ? '' : 'No price on the event: check before you post.') }),
   priceNumber: (c) => ({ value: c.price.free ? '' : c.price.number, note: c.price.free ? 'Free: leave the price empty and choose "Free" for admission.' : '' }),
-  priceRange: (c) => ({ value: c.price.range || (c.price.rsvp ? 'Free' : '') }),
+  priceRange: (c) => ({ value: c.price.range || '' }),
   ageLine: (c) => ({ value: c.age, note: c.age ? '' : 'No age policy on the event: add one (like 21+ or All ages) before you post.' }),
   category: (c) => ({ value: 'Nightlife / Music / Dance party', note: 'Pick the closest category the site offers (music, nightlife, party).' }),
   promoter: (c) => ({ value: c.promoter || 'High Energy Events' }),

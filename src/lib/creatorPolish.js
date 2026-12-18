@@ -54,7 +54,7 @@ export function starterSteps(events, stats = {}) {
   const steps = [
     { id: 'post', label: 'Post your first event', done: mine.length > 0, to: '/create' },
     { id: 'categories', label: 'Set event categories & genres', done: mine.some((e) => has(e.genres) || has(e.occasions) || has(e.themes)), hint: 'Open an event, then Edit, then Details.' },
-    { id: 'booking', label: 'Turn on Free RSVP or add a ticket link', done: mine.some((e) => e.rsvp_enabled === true || e.sell_tickets === true || has(e.ticket_url)), hint: 'Edit, then Tickets.' },
+    { id: 'booking', label: 'Turn on RSVP or add a ticket link', done: mine.some((e) => e.rsvp_enabled === true || e.sell_tickets === true || has(e.ticket_url)), hint: 'Edit, then Tickets.' },
     { id: 'door', label: 'Open your door link or share pass links', done: st.some((s) => s && (s.door === true || (s.passes || 0) > 0)), hint: 'Edit, then Guests (door link) or Pass links.' },
   ]
   return { steps, done: steps.filter((s) => s.done).length, total: steps.length, complete: steps.every((s) => s.done) }

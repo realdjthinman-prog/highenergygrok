@@ -1,4 +1,5 @@
 import { formatShortDate } from './eventTime.js'
+import { tierZeroIsFree } from './tiers.js'
 // The ticket engine, the PURE parts the screens share (no React, no fetch, no Supabase): the discount math, a seat's state -> what its
 // ticket shows, a door scan result -> what the host sees, the QR text and its rotating 30 s code. Spec:
 // /workspace/he-knowledge/ticketing-engine-proposal.md (§3.4 code, §3.5 re-entry, §4.1 seat states, §4.2 scan results).
@@ -71,7 +72,7 @@ export function cartTotal(tiers, qty = {}) {
 export const cartLine = (cart) => cart.lines.map(l => `${l.qty} × ${l.name || usd(l.unit.price)}`).join(' · ')
 // The cheapest real price among the tiers -> "from $20" (one price: "$20"); '' when no tier has one. 0 only counts when printed (FREE).
 export function fromPrice(tiers) {
-  const prices = (Array.isArray(tiers) ? tiers : []).map(t => toCents(t?.price)).filter(c => c !== null)
+  const prices = (Array.isArray(tiers) ? tiers : []).filter(t => toCents(t?.price) !== null && !(toCents(t?.price) === 0 && !tierZeroIsFree(t))).map(t => toCents(t?.price))
   if (!prices.length) return ''
   const min = Math.min(...prices)
   const label = min === 0 ? 'Free' : usd(min)

@@ -3,7 +3,7 @@
 // plus the brushed-gold "+ Add / Share tickets" CTA for the creator.
 import { useState } from 'react'
 import FloatSheet from '../FloatSheet'
-import { cleanTiers } from '../../lib/tiers'
+import { cleanTiers, tierDisplayName, tierZeroIsFree } from '../../lib/tiers'
 import { cardDateLine, formatPrice } from '../../lib/eventTime'
 import { eventTitle } from '../../lib/text'
 import { eventLink } from '../../lib/shareSource'
@@ -58,7 +58,7 @@ export default function CreatorTicketsSheet({ ev, onClose, onAddTickets, onPrevi
           {tiers.length > 0 ? (
             <div className="space-y-2" data-testid="creator-tiers-list">
               {tiers.map((t, i) => {
-                const priceText = typeof t.price === 'number' ? formatPrice(t.price) : ''
+                const priceText = typeof t.price === 'number' ? (t.price === 0 && !tierZeroIsFree(t) ? '' : formatPrice(t.price)) : ''
                 return (
                   <button
                     key={t.id || i}
@@ -71,7 +71,7 @@ export default function CreatorTicketsSheet({ ev, onClose, onAddTickets, onPrevi
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px] font-semibold text-white">
-                        {t.name || priceText || 'Ticket'}
+                        {tierDisplayName(t.name) || priceText || 'Ticket'}
                       </span>
                       {(t.notes || (t.name && priceText)) && (
                         <span className="block truncate text-[13px] text-white/55">
