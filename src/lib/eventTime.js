@@ -1,5 +1,5 @@
 import { packageOf } from './partyPackage.js'
-import { priceOf, flyerSaysFree, tierZeroIsFree, rsvpTierIsFreeEntry, textSaysFreeEntry } from './tiers.js'
+import { priceOf, flyerSaysFree, tierZeroIsFree, rsvpTierIsFreeEntry, textSaysFreeEntry, withRsvpCondition } from './tiers.js'
 // Event date/time helpers for the chronological swipe view.
 //
 // Why this exists: `event_date` is a calendar date (YYYY-MM-DD, or midnight-UTC ISO from older rows).
@@ -306,8 +306,8 @@ export function minPriceLabel(ev) {
   const prices = printedPrices(ev)
   if (!prices.length) return ''
   const lo = Math.min(...prices), hi = Math.max(...prices)
-  if (hi === 0) return 'Free'
-  if (lo === 0) return `Free–${formatPrice(hi)}`
+  if (hi === 0) return withRsvpCondition('Free', ev)
+  if (lo === 0) return withRsvpCondition(`Free–${formatPrice(hi)}`, ev)
   return lo === hi ? formatPrice(lo) : `From ${formatPrice(lo)}`
 }
 
@@ -316,7 +316,7 @@ export function minPriceLabel(ev) {
 export function ticketPillLabel(ev) {
   const prices = printedPrices(ev)
   if (!prices.length) return ''
-  return formatPrice(Math.min(...prices))
+  return withRsvpCondition(formatPrice(Math.min(...prices)), ev)
 }
 
 export function mapsUrl(venue, address, city, state) {
@@ -351,10 +351,10 @@ export function ticketPriceLabel(ev) {
   const prices = printedPrices(ev)
   if (!prices.length) return ''
   const lo = Math.min(...prices), hi = Math.max(...prices)
-  if (lo === 0 && hi === 0) return 'Free'
+  if (lo === 0 && hi === 0) return withRsvpCondition('Free', ev)
   if (lo === hi) return formatPrice(lo)
   const top = formatPrice(hi)
-  if (lo === 0) return `Free–${top}`
+  if (lo === 0) return withRsvpCondition(`Free–${top}`, ev)
   return `${formatPrice(lo)}–${top.replace(/^\$/, '')}`
 }
 
