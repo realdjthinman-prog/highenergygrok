@@ -16,6 +16,7 @@
 // The price always comes from the database (the tier), never from the browser. Photos never go in the public bucket or in event_media.
 import { randomBytes } from 'node:crypto'
 import { r2Config, makeR2 } from './r2.js'
+import { allow, clientIp } from './rateLimit.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
 import { attrMeta } from './metaCapi.js'
 import { firstName, possessive, cleanNote, noteLength, NOTE_MAX } from '../../src/lib/partyPackage.js'
@@ -23,6 +24,7 @@ import { firstName, possessive, cleanNote, noteLength, NOTE_MAX } from '../../sr
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 const CLAIM = /^[0-9A-Za-z]{32}$/
+const SHARE_SLUG = /^[a-z0-9][a-z0-9-]{1,29}$/
 const IDEM = /^[\x21-\x7e]{8,64}$/
 export const PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
 export const PHOTO_MAX = 15 * 1024 * 1024
@@ -203,6 +205,18 @@ export function makePartyActions(h, tix) {
       const n = Number(b.seat_no)
       if (!Number.isInteger(n) || n < 2 || n > 10) throw new ApiError(400, 'validation', 'Pick an entry to name')
       return { ok: true, package: decorate(await svcCall(ctx, 'tkt_party_label', { p_id: b.id, p_user_id: user.id, p_seat_no: n, p_label: text(b.label, 40) || null }), ctx.env) }
+    },
+
+    async 'party-share'(req, ctx) {
+      get(req)
+      const slug = String(q(req).get('slug') || '').trim().toLowerCase()
+      const ip = clientIp(req)
+      if (ip && !allow('party-share:' + ip, 60, 60e3, ctx.now?.())) throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
+      if (!SHARE_SLUG.test(slug)) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const info = await svcCall(ctx, 'tkt_party_share_info', { p_slug: slug, p_count: true })
+      if (!info) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const ref = info.flyer_url ? flyerRef(info.flyer_url, ctx.env) : null
+      return { ...info, ...(ref ? { flyer_ref: ref } : {}) }
     },
   }
 

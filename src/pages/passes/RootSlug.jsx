@@ -1,6 +1,7 @@
 import { useEffect, useState, lazy, Suspense } from 'react'
 import { useParams, useLocation, Navigate } from 'react-router-dom'
 import PassLink from './PassLink'
+import PackageShare from '../tix/PackageShare'
 import NotFound from '../NotFound'
 import { rootSlugOf } from '../../lib/passSlug'
 import { eventSlugOf, resolveEventIdByRootSlug } from '../../lib/eventSlug'
@@ -41,7 +42,7 @@ export default function RootSlug() {
   const raw = '/' + (slug || '')
   const passSlug = rootSlugOf(raw)
   const evSlug = eventSlugOf(raw)
-  if (passSlug) return <PassLink key={passSlug} fallback={evSlug ? <EventSlugRoute slug={evSlug} /> : <NotFound />} />
+  if (passSlug) return <PassLink key={passSlug} fallback={<PackageShare slug={passSlug} fallback={evSlug ? <EventSlugRoute slug={evSlug} /> : <NotFound />} />} />
   if (evSlug) return <EventSlugRoute slug={evSlug} />
   return <NotFound />
 }

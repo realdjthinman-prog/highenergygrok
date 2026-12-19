@@ -21,7 +21,7 @@ import { canonicalUrl, homeHtml, notFoundHtml, isAppRoute, isStaticPage, legacyR
 import { loadCategoryMeta, loadLandingData } from './src/lib/seoData.js'
 import { buildEntities, categoryEvents, categoryItem, findEntity, genrePages, personKey, venueKey } from './src/lib/landing.js'
 import { genreBySlug, genresOf } from './src/lib/genres.js'
-import { packagePreview, invitePreview } from './src/lib/packagePreview.js'
+import { packagePreview, invitePreview, packageSharePreview, ticketViewPreview } from './src/lib/packagePreview.js'
 import { passPreview } from './src/lib/passPreview.js'
 import { rootSlugOf } from './src/lib/passSlug.js'
 import { entityPageHtml, genrePageHtml, categoryPageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
@@ -380,6 +380,26 @@ export async function invitePage(token, origin, fetchImpl = fetch) {
   const page = renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override })
   return html(page, 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
+// A birthday package's personal event share link (/<share_slug>, e.g. /miracles-birthday): previews the approved birthday flyer.
+export async function packageSharePage(slug, origin, fetchImpl = fetch) {
+  const info = await rpcJson('package_share_preview', { p_slug: slug }, fetchImpl)
+  if (!info?.event_id || !ID.test(info.event_id)) return null
+  const ev = await fetchEvent(info.event_id, fetchImpl)
+  const over = ev ? packageSharePreview(info, ev, slug) : null
+  if (!over) return null
+  return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+}
+// A ticket link (/t/<view_id>) shared into a chat: shows the birthday flyer when tied to a live birthday package, else the event's cover/flyer.
+export async function ticketViewPage(viewId, origin, fetchImpl = fetch) {
+  const info = await rpcJson('ticket_view_preview', { p_view_id: viewId }, fetchImpl)
+  if (!info?.event_id || !ID.test(info.event_id)) return null
+  const rawEv = await fetchEvent(info.event_id, fetchImpl)
+  if (!rawEv) return null
+  const ev = info.flyer_url ? rawEv : await applyCover(rawEv, fetchImpl)
+  const over = ticketViewPreview(info, ev, viewId)
+  if (!over) return null
+  return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+}
 // A promoter pass link (/p/<name>) shared into a chat: pass_link_preview(slug) (anon; only an OPEN named link) + the event row for its flyer. A name that is
 // not a pass (a promoter's landing page, or a link that closed) returns null and the normal /p/<slug> handling runs. -> a Response, or null
 // root = true: the short form highenergy.app/<name> (the card and its links name that address instead of /p/<name>).
@@ -442,6 +462,12 @@ export default async function middleware(request) {
     const page = await invitePage(inv[1], url.origin)
     if (page) return page
   }
+  // a ticket receipt link (/t/<view_id>) shared into a chat: shows the birthday package flyer when applicable, else the event flyer (no holder/price details).
+  const tv = path.match(/^\/t\/([0-9A-Za-z]{22})\/?$/)
+  if (tv && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
+    const page = await ticketViewPage(tv[1], url.origin)
+    if (page) return page
+  }
   // a promoter pass link (/p/<name>) shared into a chat: a card with the deal and the flyer. Not a pass (or not open any more): the promoter landing page below.
   const pl = path.match(/^\/p\/([A-Za-z0-9-]{2,32})\/?$/)
   if (pl && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
@@ -456,7 +482,7 @@ export default async function middleware(request) {
   // a name that is not an open pass falls through to the normal handling (the crawler 404 below).
   const rs = rootSlugOf(path)
   if (rs && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
-    const page = await passPage(rs, url.origin, fetch, { root: true })
+    const page = (await passPage(rs, url.origin, fetch, { root: true })) || (await packageSharePage(rs, url.origin))
     if (page) return page
   }
 

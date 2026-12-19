@@ -9,6 +9,7 @@ import { showToast } from '../../lib/toast'
 import { Chip, GoldButton, GhostButton, RoundBtn, Empty, evWhen, timeIn } from '../../components/tix/TixUi'
 import LiveQr from '../../components/tix/LiveQr'
 import { PackageSteps, PackageFlyer } from '../../components/tix/PackageParts'
+import { birthdayShareUrl } from '../../lib/partyFlyer'
 import { BackIcon, GiftIcon, CheckIcon, ShareIcon, LockIcon, UsersIcon, UndoIcon } from '../../components/Icons'
 import GuestCardName from '../../components/tix/GuestCardName'
 import { useGuestCards } from '../../lib/accountApi'
@@ -108,6 +109,7 @@ export default function PackagePage() {
       {pkg.stage !== 'cancelled' && pkg.stage !== 'refunded' && <PackageSteps pkg={pkg} />}
       {packageOverdue(pkg) && <p className="rounded-2xl bg-amber-400/10 px-3.5 py-2.5 text-[13px] text-amber-200 ring-1 ring-amber-400/30">Your flyer is taking longer than planned. The promoter has been reminded. It was due {dayLabel(pkg.due_by)}.</p>}
       <PackageFlyer pkg={pkg} onChange={(p) => p && setPkg(p)} />
+      {pkg.stage === 'live' && pkg.share_slug && <PackagePromoCard pkg={pkg} />}
       {paid && (pkg.seats || []).length > 1 && (
         <section data-testid="package-invites">
           <h2 className="mb-1 font-display text-[16px] font-semibold uppercase">Share invites</h2>
@@ -120,5 +122,41 @@ export default function PackagePage() {
         <Link to="/tickets" className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-white/[0.06] text-[15px] font-semibold ring-1 ring-white/10">My Tickets</Link>
       </div>
     </div>
+  )
+}
+
+function PackagePromoCard({ pkg }) {
+  const url = birthdayShareUrl(pkg)
+  const b = pkg.bucket || {}
+  const total = Number(b.total ?? (pkg.seats || []).length ?? pkg.guests ?? 0)
+  const claimed = Number(b.claimed ?? 0)
+  const invited = Number(b.invited ?? 0)
+  const host = Number(b.host ?? 1)
+  const remaining = Number(b.remaining ?? Math.max(0, total - host - claimed - invited))
+  const entered = Number(b.entered ?? 0)
+  const opens = Number(pkg.share_opens ?? 0)
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); showToast({ text: 'Event link copied', ms: 2500 }) } catch { showToast({ text: url, ms: 3500 }) }
+  }
+  return (
+    <section className="space-y-3 rounded-[22px] border border-white/10 bg-white/[0.03] p-4" data-testid="package-promo-card">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-display text-[16px] font-semibold uppercase">Your event link &amp; bucket</h2>
+        <Chip tone="gold" icon={UsersIcon}>{total} max</Chip>
+      </div>
+      <div className="flex items-center gap-2 rounded-xl bg-white/[0.05] px-3 py-2 ring-1 ring-white/10">
+        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-brand">{url.replace(/^https?:\/\//, '')}</span>
+        <button type="button" onClick={copy} className="shrink-0 rounded-lg bg-brand px-2.5 py-1 text-[12px] font-bold text-brand-fg" data-testid="package-promo-copy">Copy</button>
+        <Link to={'/' + pkg.share_slug} className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1 text-[12px] font-semibold text-white">Open</Link>
+      </div>
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="rounded-xl bg-white/[0.04] px-2 py-2"><p className="font-display text-[18px] font-bold text-white">{opens}</p><p className="text-[11px] text-white/55">Link opens</p></div>
+        <div className="rounded-xl bg-white/[0.04] px-2 py-2"><p className="font-display text-[18px] font-bold text-brand">{host + claimed}/{total}</p><p className="text-[11px] text-white/55">Bucket used</p></div>
+        <div className="rounded-xl bg-white/[0.04] px-2 py-2"><p className="font-display text-[18px] font-bold text-white">{entered}</p><p className="text-[11px] text-white/55">Checked in</p></div>
+      </div>
+      <p className="text-[12.5px] leading-snug text-white/55">
+        {host} host · {claimed} claimed · {invited} invited · {remaining} left to send. Your package bucket is capped at {total} entries; other guests can reserve their own tickets for {pkg.event?.title || 'this event'} through your link.
+      </p>
+    </section>
   )
 }

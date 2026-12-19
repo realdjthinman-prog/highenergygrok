@@ -23,6 +23,8 @@ export function birthdayShareText(pkg) {
 // Link only: the short event-name link on the public site, no tracking tags (user, 2026-12-18: "link only, short link").
 // Worked out from the event list already loaded; before it loads, from the event's own title.
 export const birthdayShareUrl = (pkg) => {
+  const slug = String(pkg?.share_slug || '').trim().toLowerCase()
+  if (/^[a-z0-9][a-z0-9-]{1,29}$/.test(slug)) return SITE_ORIGIN + '/' + slug
   const ev = pkg?.event
   if (!ev?.id) return SITE_ORIGIN
   return eventNameUrl(ev, SITE_ORIGIN, { slug: cachedShareSlugForEvent(ev) || '' })

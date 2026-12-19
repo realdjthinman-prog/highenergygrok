@@ -162,4 +162,15 @@ const ANS = { order_id: 'o1', party_id: PID, pending_seat_ids: ['s1', 's2', 's3'
   assert.equal(seen.length, 2)
   assert.deepEqual(await plain.wrappers.claim(async () => ({ state: 'open' }))(req('GET', null, '?token=' + TOKEN), plain.ctx), { state: 'open' })
 }
+// ── party-share: personal birthday event link lookup (public, counts open, returns flyer_ref)
+{
+  const info = { share_slug: 'miracles-birthday', honoree_first: 'Miracle', flyer_url: 'https://media.test/u/' + M + '/miracle.jpg', event_id: EV, event: { id: EV, title: 'AFRO Plus Dancehall' } }
+  const seen = []
+  const w = build({ env: { R2_PUBLIC_BASE: 'https://media.test' }, svc: { tkt_party_share_info: async (a) => { seen.push(a); return a.p_slug === 'miracles-birthday' ? info : null } } })
+  const out = await w.actions['party-share'](req('GET', null, '?slug=miracles-birthday'), w.ctx)
+  assert.equal(out.share_slug, 'miracles-birthday'); assert.equal(out.honoree_first, 'Miracle'); assert.ok(out.flyer_ref)
+  assert.deepEqual(seen[0], { p_slug: 'miracles-birthday', p_count: true })
+  await rejects(w.actions['party-share'](req('GET', null, '?slug=unknown-slug'), w.ctx), 404)
+  await rejects(w.actions['party-share'](req('GET', null, '?slug=BAD!!'), w.ctx), 404)
+}
 console.log('party package action tests passed')

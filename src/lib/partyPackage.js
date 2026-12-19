@@ -136,7 +136,7 @@ export function packageSteps(p) {
     { key: 'paid', label: paid ? 'Paid' + (paidDay ? ' · ' + dayLabel(paidDay) : '') : 'Waiting for payment', state: paid ? 'done' : 'now' },
     { key: 'processing', label: 'Processing your photo and flyer', sub: due && !review ? 'Ready by ' + dayLabel(due) : '', state: review ? 'done' : paid ? 'now' : 'todo' },
     { key: 'review', label: 'Flyer ready for your OK', state: live ? 'done' : stage === 'flyer_review' ? 'now' : 'todo' },
-    { key: 'live', label: 'Live on the event page', state: live ? 'done' : 'todo' },
+    { key: 'live', label: 'Flyer & link are live', state: live ? 'done' : 'todo' },
   ]
 }
 // a booking still in processing after its due day
