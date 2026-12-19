@@ -1,5 +1,5 @@
 import { GiftIcon, MinusIcon, PlusIcon } from './Icons'
-import { NOTE_LABEL_DEFAULT, NOTE_LABEL_MAX, NOTE_MAX, PACKAGE_SEATS_MAX, PROCESS_DAYS, dayLabel, packageCutoff, packageOf, perNightOf } from '../lib/partyPackage'
+import { NOTE_LABEL_DEFAULT, NOTE_LABEL_MAX, NOTE_MAX, PACKAGE_SEATS_MAX, PACKAGE_TYPES, PROCESS_DAYS, dayLabel, packageCutoff, packageOf, perNightOf } from '../lib/partyPackage'
 import { priceOf } from '../lib/tiers'
 
 // The "This is a package" panel inside a ticket tier (the one shared tier editor: Create and Edit both render it through TiersSheet, so
@@ -26,6 +26,15 @@ export default function PackagePanel({ t, i, setTier, eventDate = '' }) {
     setTier(i, 'max_per_person', 1)
     if (!String(t.name ?? '').trim()) setTier(i, 'name', 'Birthday Package')
   }
+  // birthday <-> celebration: the type decides the word on the host's links, headings and previews. A default slug / tier name of the
+  // other type follows along; a slug or name the host chose stays.
+  const setType = (k) => {
+    const cur = t.package || SEED
+    const next = { ...cur, type: k }
+    if (!cur.slug || Object.values(PACKAGE_TYPES).some((v) => v.slug === cur.slug)) next.slug = PACKAGE_TYPES[k].slug
+    setTier(i, 'package', next)
+    if (!String(t.name ?? '').trim() || Object.values(PACKAGE_TYPES).some((v) => v.label === String(t.name).trim())) setTier(i, 'name', PACKAGE_TYPES[k].label)
+  }
   const setSeats = (n) => {
     const seats = Math.min(PACKAGE_SEATS_MAX, Math.max(1, n))
     setTier(i, 'package', { ...(t.package || SEED), seats })
@@ -50,6 +59,15 @@ export default function PackagePanel({ t, i, setTier, eventDate = '' }) {
       </button>
       {on && p && (
         <div className="mt-3 space-y-3 text-sm" data-testid="package-fields">
+          <div data-testid="package-type">
+            <span className="mb-1.5 block text-white/70">Package type</span>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Package type">
+              {Object.entries(PACKAGE_TYPES).map(([k, v]) => (
+                <button key={k} type="button" aria-pressed={p.type === k} onClick={() => setType(k)} data-testid={`package-type-${k}`} 
+                  className={'min-h-9 rounded-full px-3.5 text-[13px] ' + (p.type === k ? 'bg-brand text-brand-fg font-semibold' : 'bg-white/10 text-white/70')}>{v.label}</button>
+              ))}
+            </div>
+          </div>
           <div className="flex items-center gap-3">
             <span className="flex-1 text-white/70">People included</span>
             <button type="button" aria-label="Fewer people" onClick={() => setSeats(p.seats - 1)} disabled={p.seats <= 1} className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white disabled:opacity-30"><MinusIcon width="18" height="18" /></button>

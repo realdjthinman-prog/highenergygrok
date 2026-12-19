@@ -14,7 +14,7 @@ import { BackIcon, GiftIcon, CheckIcon, ShareIcon, LockIcon, UsersIcon, UndoIcon
 import GuestCardName from '../../components/tix/GuestCardName'
 import { useGuestCards } from '../../lib/accountApi'
 import { PROFILES_MOCK } from '../../lib/profileApi'
-import { STAGE_LABEL, dayLabel, packageOverdue, firstName, possessive } from '../../lib/partyPackage'
+import { STAGE_LABEL, dayLabel, packageOverdue, firstName, possessive, packageOccasionOf, PACKAGE_TYPES } from '../../lib/partyPackage'
 
 // /me/packages/<id>: the host's page for one Birthday Package. Confirmation with the QR for entry 1 and the status of the flyer, the invites
 // (one link per entry; the guest claims it on /claim/<token> and gets their own QR), the flyer approval, and once approved the digital flyer
@@ -94,7 +94,7 @@ export default function PackagePage() {
     <div className="mx-auto max-w-sm space-y-3 pb-8" data-testid="package-page" data-stage={pkg.stage}>
       <div className="flex items-center gap-3">
         <RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} />
-        <h1 className="min-w-0 flex-1 truncate font-display text-[20px] font-semibold uppercase">{first ? possessive(first) + ' birthday' : 'Birthday package'}</h1>
+        <h1 className="min-w-0 flex-1 truncate font-display text-[20px] font-semibold uppercase">{first ? possessive(first) + ' ' + packageOccasionOf(pkg) : PACKAGE_TYPES[packageOccasionOf(pkg)].label}</h1>
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-brand-fg"><GiftIcon width="20" height="20" /></span>
       </div>
       <section className="rounded-[22px] border border-brand/25 bg-brand/[0.04] p-4 text-center" data-testid="package-confirmation">

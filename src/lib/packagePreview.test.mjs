@@ -79,5 +79,12 @@ assert.equal(tp.ev.flyer_url, 'https://media.highenergy.app/u/y/miracle.jpg')
 r = await ask('/t/9mhHsc5KpiS96RfQBnonwT', FB); body = await r.text()
 assert.equal(r.status, 200); assert.match(body, /Miracle&#39;s birthday ticket · Afro Plus Dancehall/); assert.match(body, /miracle.jpg/); assert.equal(r.headers.get('x-robots-tag'), 'noindex'); assert.equal(r.headers.get('cache-control'), 'private, no-store')
 assert.equal(await ticketViewPage('AAAAAAAAAAAAAAAAAAAAAA', 'https://highenergy.app'), null)
+// celebration packages say celebration in their previews; birthday packages keep saying birthday
+const cel = { honoree_first: 'Dana', package_type: 'celebration', flyer_url: 'https://media.highenergy.app/u/y/dana.jpg', event_id: EV }
+assert.equal(packageSharePreview(cel, ev, 'danas-celebration').override.title, "Dana's celebration · Afro Plus Dancehall")
+assert.equal(ticketViewPreview(cel, ev, '9mhHsc5KpiS96RfQBnonwT').override.title, "Dana's celebration ticket · Afro Plus Dancehall")
+assert.equal(invitePreview(cel, ev, TOKEN).override.title, "You're invited to Dana's celebration · Afro Plus Dancehall")
+assert.equal(packageSharePreview({ ...cel, package_type: 'birthday' }, ev, 'danas-birthday').override.title, "Dana's birthday · Afro Plus Dancehall")
+assert.equal(invitePreview({ ...info, package_type: undefined }, ev, TOKEN).override.title, ip.override.title, 'no type = birthday (as before)')
 globalThis.fetch = realFetch
 console.log('package preview tests passed')

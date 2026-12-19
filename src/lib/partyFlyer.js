@@ -3,7 +3,7 @@
 // Share = the phone's share sheet WITH the flyer file where the browser allows it, else the link to the event (which shows the approved flyer).
 import { saveFlyer, supportsFileShare, flyerSaveSrc, flyerFilename } from './shareFlyer.js'
 import { shareLink } from './share.js'
-import { firstName, possessive } from './partyPackage.js'
+import { firstName, possessive, packageOccasionOf } from './partyPackage.js'
 import { formatShortDate } from './eventTime.js'
 import { cachedShareSlugForEvent, eventNameUrl, loadEventSlugIndex } from './eventSlug.js'
 import { supabase } from './supabase.js'
@@ -11,14 +11,15 @@ import { SITE_ORIGIN } from './eventSeo.js'
 
 export const flyerLive = (pkg) => pkg?.stage === 'live' && !!pkg?.flyer?.url
 // the pieces saveFlyer / flyerSaveSrc read from an event row, named after the birthday
-export const birthdayFlyerEv = (pkg) => ({ flyer_url: pkg?.flyer?.url || '', title: 'Birthday ' + (pkg?.honoree_name || 'flyer'), event_date: pkg?.event?.event_date })
+export const birthdayFlyerEv = (pkg) => { const occ = packageOccasionOf(pkg); return { flyer_url: pkg?.flyer?.url || '', title: occ[0].toUpperCase() + occ.slice(1) + ' ' + (pkg?.honoree_name || 'flyer'), event_date: pkg?.event?.event_date } }
 export const downloadBirthdayFlyer = (pkg, deps = {}) => (flyerLive(pkg) ? saveFlyer(birthdayFlyerEv(pkg), deps) : Promise.resolve('failed'))
 
 export function birthdayShareText(pkg) {
   const first = firstName(pkg?.honoree_name)
   const ev = pkg?.event || {}
   const when = formatShortDate(ev.event_date)
-  return (first ? 'Come celebrate ' + possessive(first) + ' birthday' : 'Come celebrate a birthday') + (ev.title ? ' at ' + ev.title : '') + (when ? ', ' + when.replace(',', '') : '')
+  const occ = packageOccasionOf(pkg)
+  return (first ? 'Come celebrate ' + possessive(first) + ' ' + occ : 'Come celebrate a ' + occ) + (ev.title ? ' at ' + ev.title : '') + (when ? ', ' + when.replace(',', '') : '')
 }
 // Link only: the short event-name link on the public site, no tracking tags (user, 2026-12-18: "link only, short link").
 // Worked out from the event list already loaded; before it loads, from the event's own title.

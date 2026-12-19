@@ -7,7 +7,7 @@ import FlyerImage from '../FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
 import { getMyPackages, partyDecide, ticketErrorText, engineOn } from '../../lib/ticketApi'
 import { downloadBirthdayFlyer, shareBirthdayFlyer, flyerLive } from '../../lib/partyFlyer'
-import { packageSteps, packageOverdue, STAGE_LABEL, dayLabel } from '../../lib/partyPackage'
+import { packageSteps, packageOverdue, STAGE_LABEL, dayLabel, packageOccasionOf, PACKAGE_TYPES } from '../../lib/partyPackage'
 import { showToast } from '../../lib/toast'
 import { useAuth } from '../../lib/auth'
 import { evWhen } from './TixUi'
@@ -54,8 +54,8 @@ export function PackageFlyer({ pkg, onChange }) {
   const review = pkg.stage === 'flyer_review'
   return (
     <section className="rounded-[22px] border border-brand/30 bg-brand/[0.04] p-3" data-testid={review ? 'package-review' : 'package-flyer'}>
-      <p className="mb-2 flex items-center gap-1.5 font-display text-[16px] font-semibold uppercase">{review ? 'Your flyer is ready for your OK' : 'Your birthday flyer'}{!review && <Chip tone="green" icon={CheckIcon}>Live</Chip>}</p>
-      <div className="mx-auto w-[62%] overflow-hidden rounded-xl bg-zinc-900 ring-1 ring-white/10"><FlyerImage src={flyerSrc(url, { w: 960 })} alt={'Birthday flyer for ' + (pkg.honoree_name || '')} className="block w-full" /></div>
+      <p className="mb-2 flex items-center gap-1.5 font-display text-[16px] font-semibold uppercase">{review ? 'Your flyer is ready for your OK' : 'Your ' + packageOccasionOf(pkg) + ' flyer'}{!review && <Chip tone="green" icon={CheckIcon}>Live</Chip>}</p>
+      <div className="mx-auto w-[62%] overflow-hidden rounded-xl bg-zinc-900 ring-1 ring-white/10"><FlyerImage src={flyerSrc(url, { w: 960 })} alt={PACKAGE_TYPES[packageOccasionOf(pkg)].short + ' flyer for ' + (pkg.honoree_name || '')} className="block w-full" /></div>
       {review ? (
         asking ? (
           <div className="mt-3">

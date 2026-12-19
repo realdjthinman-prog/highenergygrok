@@ -40,4 +40,8 @@ assert.equal(rowItem({ ...bdayRow, source: 'upload' }, live.event), null)
 assert.ok(rowItem(promoRow, live.event))
 const items = eventMediaItems({ title: 'AFRO Plus Dancehall', flyer_url: 'https://media.highenergy.app/u/abc/main.jpg' }, [promoRow, bdayRow])
 assert.ok(!items.some((i) => i.src.includes('bday.jpg')), 'birthday flyer must not appear in public media items')
+// celebration package: download name and share text say celebration
+const celeb = { ...live, honoree_name: 'Dana Cole', package_type: 'celebration' }
+assert.equal(birthdayFlyerEv(celeb).title, 'Celebration Dana Cole'); assert.equal(birthdayFlyerEv(live).title, 'Birthday Keisha Morgan')
+assert.equal(birthdayShareText(celeb), "Come celebrate Dana's celebration at AFRO Plus Dancehall, Thu Jan 7")
 console.log('party flyer tests passed')

@@ -19,7 +19,7 @@ import { r2Config, makeR2 } from './r2.js'
 import { allow, clientIp } from './rateLimit.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
 import { attrMeta } from './metaCapi.js'
-import { firstName, possessive, cleanNote, noteLength, NOTE_MAX } from '../../src/lib/partyPackage.js'
+import { firstName, possessive, packageOccasion, cleanNote, noteLength, NOTE_MAX } from '../../src/lib/partyPackage.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -237,8 +237,9 @@ export function makePartyActions(h, tix) {
       const token = String(out.claim_url || '').split('/').pop()
       const info = CLAIM.test(token) ? await maybe(svc('tkt_party_claim_info', { p_token: token })) : null
       const first = firstName(info?.honoree_first)
+      const occ = packageOccasion(info?.package_type)   // 'celebration' for a celebration package, else 'birthday'
       const share = first && out.share
-        ? { ...out.share, title: "You're invited · " + possessive(first) + ' birthday', text: String(out.share.text || '').replace(/sent you a ticket:/, "invited you to " + possessive(first) + ' birthday:') }
+        ? { ...out.share, title: "You're invited · " + possessive(first) + ' ' + occ, text: String(out.share.text || '').replace(/sent you a ticket:/, 'invited you to ' + possessive(first) + ' ' + occ + ':') }
         : out.share
       return { ...out, expires_at: exp, share, package: true }
     },
@@ -250,7 +251,7 @@ export function makePartyActions(h, tix) {
         const info = svc && CLAIM.test(token) ? await maybe(svc('tkt_party_claim_info', { p_token: token })) : null
         if (!info?.package) return out
         const ref = info.flyer_url ? flyerRef(info.flyer_url, ctx.env) : null
-        return { ...out, package: { honoree_first: info.honoree_first, label: info.label || null, seat_no: info.seat_no, seat_count: info.seat_count, flyer_url: info.flyer_url || null, ...(ref ? { flyer_ref: ref } : {}) } }
+        return { ...out, package: { honoree_first: info.honoree_first, label: info.label || null, seat_no: info.seat_no, seat_count: info.seat_count, package_type: packageOccasion(info.package_type), flyer_url: info.flyer_url || null, ...(ref ? { flyer_ref: ref } : {}) } }
       }
       if (req.method !== 'POST') return orig(req, ctx)
       const b = await body(req)

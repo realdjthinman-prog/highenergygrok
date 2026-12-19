@@ -4,7 +4,7 @@ import { getPartyShare, engineOn } from '../../lib/ticketApi'
 import { loadEventById } from '../../lib/events'
 import { useAuth } from '../../lib/auth'
 import { flyerSrc } from '../../lib/flyer'
-import { firstName, possessive } from '../../lib/partyPackage'
+import { firstName, possessive, packageOccasionOf } from '../../lib/partyPackage'
 import { eventTitle } from '../../lib/text'
 import { ticketAction } from '../../lib/ticketAction'
 import { useMyTickets } from '../../lib/myTicketsStore'
@@ -58,7 +58,8 @@ export default function PackageShare({ slug, fallback = null }) {
 
   const ev = fullEv || info.event || {}
   const first = firstName(info.honoree_first)
-  const heading = first ? possessive(first) + ' birthday' : 'Birthday party'
+  const occ = packageOccasionOf(info)
+  const heading = first ? possessive(first) + ' ' + occ : occ === 'celebration' ? 'Celebration' : 'Birthday party'
   const title = eventTitle(ev)
   const act = fullEv ? ticketAction(fullEv, typeof window !== 'undefined' ? window.location.origin : '') : { mode: 'rsvp', show: true, rsvp: true }
   const booked = user && ev.id ? heldFor(myTickets.list, ev.id) : 0

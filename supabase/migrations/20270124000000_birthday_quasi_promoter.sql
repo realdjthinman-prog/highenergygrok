@@ -1,4 +1,4 @@
--- Birthday package quasi-promoter links, ticket bucket cap, birthday flyer privacy, and ticket-link previews.
+-- Birthday and celebration package quasi-promoter links, ticket bucket cap, birthday flyer privacy, and ticket-link previews.
 -- NOT APPLIED to production by this branch. Safe to re-run (idempotent).
 -- Needs: deploy/birthday-packages/birthday_packages.sql, deploy/promoter-passes/promoter_passes.sql,
 --        deploy/promoter-passes/pass_slug_guard.sql.
@@ -13,7 +13,11 @@
 --      a birthday package can never issue seats past party_requests.guests (e.g. 6 for Miracle).
 --   4. Overlays the approved birthday flyer onto event.flyer_url in tkt_receipt_json and tkt_seat_json, and adds
 --      public.ticket_view_preview(view_id) so /t/<view_id> links show the birthday flyer in both link previews and TicketView.
---   5. Backfills share_slug for any already-live birthday packages (idempotent).
+--   5. Backfills share_slug for any already-live birthday or celebration packages, on any event and for any account (idempotent).
+--      Packages that are already live (their flyer was approved) get a link even if no payment was taken.
+--   6. Package type: the package tier's "package" block carries type 'birthday' (default) or 'celebration'. The type is looked up from
+--      the event's tier (he_party_package_type), so link names end in -birthday or -celebration and the pages and previews say the
+--      right word. Nothing here is tied to one event or one account.
 
 ------------------------------------------------------------------------------------------------------------------------------
 -- 1. party_requests: personal event share link + opens counter
@@ -61,7 +65,18 @@ create trigger he_party_share_slug_guard
   before insert or update of share_slug on public.party_requests
   for each row execute function public.he_party_share_slug_guard();
 
--- Generate a clean, collision-free root slug for a birthday package (e.g. "Miracle" -> "miracles-birthday").
+-- The package type of a booking: 'celebration' when its tier's package block says so, else 'birthday'.
+create or replace function public.he_party_package_type(p_event_id uuid, p_tier_id text) returns text
+language sql stable security definer set search_path = public, pg_temp as $$
+  select case when lower(coalesce((
+           select t->'package'->>'type'
+             from public.events e
+             cross join lateral jsonb_array_elements(case when jsonb_typeof(e.ticket_pricing_tiers) = 'array' then e.ticket_pricing_tiers else '[]'::jsonb end) t
+            where e.id = p_event_id and jsonb_typeof(t) = 'object' and t->>'id' = p_tier_id
+            limit 1), 'birthday')) = 'celebration' then 'celebration' else 'birthday' end
+$$;
+
+-- Generate a clean, collision-free root slug for a package (e.g. "Miracle" -> "miracles-birthday"; a celebration package -> "miracles-celebration").
 create or replace function public.he_party_make_slug(p_party_id uuid, p_honoree text, p_event_id uuid) returns text
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
@@ -70,18 +85,20 @@ declare
   cand text;
   sk text;
   i integer;
+  occ text;
 begin
+  occ := public.he_party_package_type(p_event_id, (select tier_id from public.party_requests where id = p_party_id));
   first_raw := split_part(btrim(coalesce(p_honoree, '')), ' ', 1);
   first_raw := trim(both '-' from regexp_replace(lower(first_raw), '[^a-z0-9]+', '-', 'g'));
   if first_raw = '' then
-    base := 'birthday-party';
+    base := occ || '-party';
   elsif right(first_raw, 1) = 's' then
-    base := left(first_raw, 18) || '-birthday';
+    base := left(first_raw, 29 - length(occ)) || '-' || occ;
   else
-    base := left(first_raw, 17) || 's-birthday';
+    base := left(first_raw, 28 - length(occ)) || 's-' || occ;
   end if;
   base := trim(both '-' from regexp_replace(base, '-{2,}', '-', 'g'));
-  if length(base) < 2 then base := 'birthday-party'; end if;
+  if length(base) < 2 then base := occ || '-party'; end if;
 
   for i in 0..99 loop
     cand := case when i = 0 then left(base, 30) else left(base, 27 - length(i::text)) || '-' || i::text end;
@@ -100,7 +117,7 @@ begin
       return cand;
     end if;
   end loop;
-  return 'bday-' || left(replace(p_party_id::text, '-', ''), 8);
+  return (case when occ = 'celebration' then 'celeb-' else 'bday-' end) || left(replace(p_party_id::text, '-', ''), 8);
 end $$;
 
 ------------------------------------------------------------------------------------------------------------------------------
@@ -115,7 +132,7 @@ begin
   if not found then return new; end if;
   select count(*)::integer into existing from public.ticket_seats s where s.order_id = new.order_id and s.status <> 'void';
   if existing >= coalesce(pr.guests, 0) then
-    raise exception 'over_limit: This birthday package is limited to % assigned tickets', pr.guests;
+    raise exception 'over_limit: This package is limited to % assigned tickets', pr.guests;
   end if;
   return new;
 end $$;
@@ -266,14 +283,15 @@ begin
   if not found then return null; end if;
   select id, status, is_hidden, removed_at into e from public.events where id = s.event_id;
   if not found or e.removed_at is not null or coalesce(e.is_hidden, false) or coalesce(e.status, 'active') <> 'active' then return null; end if;
-  select honoree_name, flyer_url into pr
+  select honoree_name, flyer_url, event_id, tier_id into pr
     from public.party_requests
    where reservation_id = s.order_id and kind = 'package' and stage = 'live'
    limit 1;
   return jsonb_build_object(
     'event_id', s.event_id,
     'flyer_url', pr.flyer_url,
-    'honoree_first', case when pr.honoree_name is not null then split_part(btrim(pr.honoree_name), ' ', 1) end
+    'honoree_first', case when pr.honoree_name is not null then split_part(btrim(pr.honoree_name), ' ', 1) end,
+    'package_type', case when pr.event_id is not null then public.he_party_package_type(pr.event_id, pr.tier_id) end
   );
 end $$;
 
@@ -311,6 +329,7 @@ begin
            'honoree_name', r.honoree_name, 'honoree_birthday', r.honoree_birthday, 'amount_cents', r.amount_cents, 'fee_cents', r.fee_cents, 'livemode', r.livemode,
            'paid_at', r.paid_at, 'due_by', r.due_by, 'created_at', r.created_at, 'host_note', r.host_note,
            'flyer', jsonb_build_object('state', fl, 'url', case when r.stage = 'live' then r.flyer_url when r.stage = 'flyer_review' then r.flyer_draft_url end),
+           'package_type', public.he_party_package_type(r.event_id, r.tier_id),
            'share_slug', case when r.stage = 'live' then r.share_slug end,
            'share_path', case when r.stage = 'live' and r.share_slug is not null then '/' || r.share_slug end,
            'share_opens', coalesce(r.share_opens, 0),
@@ -357,6 +376,7 @@ begin
   return jsonb_build_object(
     'share_slug', r.share_slug,
     'honoree_first', split_part(btrim(coalesce(r.honoree_name, '')), ' ', 1),
+    'package_type', public.he_party_package_type(r.event_id, r.tier_id),
     'flyer_url', r.flyer_url,
     'event_id', r.event_id,
     'event', ev
@@ -369,11 +389,33 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select jsonb_build_object(
            'share_slug', i->>'share_slug',
            'honoree_first', i->>'honoree_first',
+           'package_type', i->>'package_type',
            'flyer_url', i->>'flyer_url',
            'event_id', i->>'event_id'
          )
     from (select public.tkt_party_share_info(p_slug, false) i) q
    where i is not null
+$$;
+
+-- Guest invites: the claim page and the invite preview learn the package type (birthday / celebration).
+create or replace function public.tkt_party_claim_info(p_token text)
+returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object('package', true, 'honoree_first', left(split_part(btrim(coalesce(r.honoree_name, '')), ' ', 1), 40),
+           'label', r.party_names->>(s.seat_no::text), 'seat_no', s.seat_no, 'seat_count', s.seat_count, 'party_id', r.id,
+           'package_type', public.he_party_package_type(r.event_id, r.tier_id),
+           'flyer_url', case when r.stage = 'live' then r.flyer_url end, 'event_id', r.event_id,
+           'open', x.status = 'offered' and x.expires_at > now() and s.entry_state = 'never')
+    from public.ticket_transfers x join public.ticket_seats s on s.id = x.seat_id join public.party_requests r on r.reservation_id = s.order_id and r.kind = 'package'
+   where x.claim_token = btrim(coalesce(p_token, ''))
+$$;
+
+create or replace function public.package_invite_preview(p_token text)
+returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object('honoree_first', i->>'honoree_first', 'flyer_url', i->'flyer_url', 'event_id', i->>'event_id',
+           'package_type', i->>'package_type',
+           'event', jsonb_build_object('title', e.title, 'event_date', e.event_date, 'start_time', e.start_time, 'venue', e.venue))
+    from (select public.tkt_party_claim_info(p_token) i) q join public.events e on e.id = (q.i->>'event_id')::uuid
+   where q.i is not null and (q.i->>'open')::boolean and e.removed_at is null and not coalesce(e.is_hidden, false)
 $$;
 
 ------------------------------------------------------------------------------------------------------------------------------
@@ -392,6 +434,7 @@ end $bf$;
 ------------------------------------------------------------------------------------------------------------------------------
 revoke all on function public.he_party_share_slug_guard() from public, anon, authenticated;
 revoke all on function public.he_party_make_slug(uuid, text, uuid) from public, anon, authenticated;
+revoke all on function public.he_party_package_type(uuid, text) from public, anon, authenticated;
 revoke all on function public.he_party_bucket_cap() from public, anon, authenticated;
 revoke all on function public.he_seat_flyer_url(uuid) from public, anon, authenticated;
 revoke all on function public.tkt_party_share_info(text, boolean) from public, anon, authenticated;

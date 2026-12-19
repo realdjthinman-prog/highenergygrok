@@ -101,4 +101,10 @@ assert.deepEqual(cleanTiers(cleanTiers(withNote))[0].package, cleanTiers(withNot
   assert.deepEqual(labelled.patch.ticket_pricing_tiers[0].package, { type: 'birthday', slug: 'birthday', seats: 6, needs: { honoree: true, birthday: true, photo: true, names: false }, note: { on: true, label: 'Bottle preference?' } })
   assert.equal(labelled.patch.ticket_pricing_tiers[0].id, 'trgwxs7', 'the tier keeps its id')
 }
+// celebration packages: a supported package type; anything else still reads as birthday
+assert.equal(P.packageOf({ package: { type: 'celebration', seats: 4 } }).type, 'celebration')
+assert.equal(P.packageOf({ package: { type: 'celebration', seats: 4 } }).slug, 'celebration')
+assert.equal(P.packageOf({ package: { type: 'other', seats: 4 } }).type, 'birthday')
+assert.equal(P.packageTierFrom({ id: 'c', price: 100, seats: 4, type: 'celebration' }).package.type, 'celebration')
+assert.equal(P.packageOccasion('celebration'), 'celebration'); assert.equal(P.packageOccasion(undefined), 'birthday'); assert.equal(P.packageOccasionOf({ package_type: 'celebration' }), 'celebration')
 console.log('party package tests passed')
