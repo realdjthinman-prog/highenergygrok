@@ -6,7 +6,7 @@
 //   POST pass-create     manager    { event_id, kind: link|bundle|person, label, tier_id, due_cents, qty, hold, slug, expires_at, name, email }
 //   GET  pass-event      signed in  ?event_id= the event's passes (a manager sees all of them, a promoter their own)
 //   GET  pass-stats      owner / manager / partner   ?id= one deal's numbers (a partner sees counts, revenue and first names only)
-//   POST pass-manage     owner / manager   { id, op: pause|resume|close|void_seat|reset_partner, seat_id }
+//   POST pass-manage     owner / manager   { id, op: pause|resume|close|void_seat|reset_partner|cancel, seat_id }
 //   POST pass-partner    signed in  { key } opens a stats key: this account becomes the deal's read-only partner
 //   GET  pass-link       anyone     ?key=<link name or token> what a link is (counts an open)
 //   POST pass-claim      signed in  { key, name, email } claim it: free -> a ticket now; priced -> the payment to make (express or hosted)
@@ -31,7 +31,7 @@ const KEY = /^[0-9A-Za-z-]{2,32}$/
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 const PI = /^pi_[A-Za-z0-9_]{6,200}$/
 const KINDS = ['link', 'bundle', 'person']
-const OPS = ['pause', 'resume', 'close', 'void_seat', 'reset_partner']
+const OPS = ['pause', 'resume', 'close', 'void_seat', 'reset_partner', 'cancel']
 const MODES = ['off', 'admins', 'owners']
 
 // What a link's RECIPIENT may see. Only the pass's creator / the link's sender (own), the event's owner or an admin (canManage) see how many are on a
@@ -294,7 +294,8 @@ export function makePassActions(h, tix) {
       if (!info || info.kind !== 'multi' || !UUID.test(String(info.event?.id || ''))) throw new ApiError(404, 'not_found', 'That link is not valid')
       let open = info.state === 'open'
       if (open) { const qt = await maybe(needSvc(ctx)('tkt_quote', { p_event_id: info.event.id })); if (qt && qt.spots_left === 0) open = false }
-      return { open, event_id: info.event.id }
+      // a canceled link is not sent on to the event page: the pass page says "This pass has been canceled"
+      return info.state === 'cancelled' ? { open: true, event_id: info.event.id, cancelled: true } : { open, event_id: info.event.id }
     },
 
     async 'pass-claim'(req, ctx) {

@@ -30,7 +30,7 @@ import { CalendarXIcon, UsersIcon } from '../../components/Icons'
 //   seat link   one pass for one guest (sent by a person holding a batch, or one link per person)
 //   bundle link a batch for a person who hands them out: "Take your 4 passes", then My passes
 // a link that can't be claimed says why, with its own icon, and never shows a claim button
-const STATE_TITLE = { full: 'Full', sold_out: 'Full', expired: 'Link expired', closed: 'Link closed', paused: 'Paused', claimed: 'Already claimed', revoked: 'Taken back' }
+const STATE_TITLE = { full: 'Full', sold_out: 'Full', expired: 'Link expired', closed: 'Link closed', paused: 'Paused', claimed: 'Already claimed', revoked: 'Taken back', cancelled: 'Pass canceled' }
 const STATE_ICON = { full: UsersIcon, sold_out: UsersIcon, expired: CalendarXIcon, closed: CalendarXIcon, paused: ClockIcon, claimed: CheckIcon, revoked: CloseIcon }
 const firstName = (u) => String(u?.user_metadata?.full_name || u?.user_metadata?.name || '').trim()
 

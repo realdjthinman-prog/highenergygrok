@@ -6,7 +6,7 @@ import { Chip, RoundBtn, Empty, evWhen, Spinner } from '../../components/tix/Tix
 import { ClaimSignIn } from '../tix/Claim'
 import { BackIcon, ClipboardIcon, EyeIcon } from '../../components/Icons'
 import { showToast } from '../../lib/toast'
-import { dollars, headline, partnerKey, countUnits, UNIT_LABEL } from '../../lib/passes'
+import { dollars, headline, partnerKey, countUnits, UNIT_LABEL, CANCEL_CONFIRM, isCancelled } from '../../lib/passes'
 import ShareLinkRow from '../../components/ShareLinkRow'
 import { ticketShareLine, passDeal } from '../../lib/ticketShareText'
 import { passRef } from '../../lib/shareAttribution'
@@ -43,6 +43,7 @@ export default function PassStats() {
   const { pass, counts: c, event: ev, claims = [], by_day: days = [], links, units } = d
   const owner = d.role === 'owner'
   const act = async (op) => { setBusy(op); try { await passManage(id, op); await load() } catch (e) { showToast({ text: ticketErrorText(e) }) } setBusy('') }
+  const cancel = async () => { if (!window.confirm(CANCEL_CONFIRM)) return; setBusy('cancel'); try { await passManage(id, 'cancel'); showToast({ text: 'Pass canceled', ms: 2500 }); if (window.history.length > 1) nav(-1); else await load() } catch (e) { showToast({ text: ticketErrorText(e) }) } setBusy('') }
   const copy = async (u, msg) => { try { await navigator.clipboard.writeText(u); showToast({ text: msg, ms: 2000 }) } catch { showToast({ text: u }) } }
   const origin = window.location.origin
   const partnerUrl = owner && pass.view_token ? origin + '/pass-stats?k=' + pass.view_token : ''
@@ -54,7 +55,7 @@ export default function PassStats() {
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} /><h1 className="min-w-0 flex-1 truncate font-display text-[22px] font-semibold">{pass.label}</h1>
         {!owner && <Chip tone="grey" icon={EyeIcon}>View only</Chip>}</div>
       <div className="rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10">
-        <div className="flex items-center justify-between gap-2"><span className="font-display text-[15px] font-semibold uppercase">{ev?.title}</span><Chip tone={pass.status === 'open' ? 'green' : 'red'}>{pass.status}</Chip></div>
+        <div className="flex items-center justify-between gap-2"><span className="font-display text-[15px] font-semibold uppercase">{ev?.title}</span><Chip tone={pass.status === 'open' && !isCancelled(pass) ? 'green' : 'red'}>{isCancelled(pass) ? 'canceled' : pass.status}</Chip></div>
         <p className="text-[12.5px] text-white/55">{ev ? evWhen(ev) : ''} · {pass.tier_name || 'Ticket'} · {headline(pass)} (regular {dollars(pass.face_cents)})</p>
         {mainLink && <button type="button" onClick={() => copy(mainLink.url, 'Link copied')} className="mt-2 flex w-full items-center justify-between rounded-xl bg-black/25 px-3 py-2 ring-1 ring-white/10"><span className="truncate font-mono text-[12.5px] text-brand">{mainLink.url.replace(/^https?:\/\//, '')}</span><ClipboardIcon width="16" height="16" className="text-white/55" /></button>}
         {owner && mainLink && (
@@ -82,10 +83,12 @@ export default function PassStats() {
           {partnerUrl && <button type="button" onClick={() => copy(partnerUrl, 'Stats link copied')} className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[15px] font-semibold ring-1 ring-white/10" data-testid="partner-link"><EyeIcon width="18" height="18" />Copy the read-only stats link for {pass.label}</button>}
           {partnerUrl && pass.partner_linked && <button type="button" disabled={!!busy} onClick={() => act('reset_partner')} className="h-10 w-full text-[13px] text-white/50 underline">Remove the partner’s access</button>}
           <div className="flex gap-2">
-            {pass.status === 'open' && <button type="button" disabled={!!busy} onClick={() => act('pause')} className="h-11 flex-1 rounded-xl bg-white/[0.08] text-[14px] font-semibold ring-1 ring-white/10">Pause link</button>}
-            {pass.status === 'paused' && <button type="button" disabled={!!busy} onClick={() => act('resume')} className="h-11 flex-1 rounded-xl bg-white/[0.08] text-[14px] font-semibold ring-1 ring-white/10">Resume link</button>}
-            {!['closed', 'expired'].includes(pass.status) && <button type="button" disabled={!!busy} onClick={() => { if (window.confirm('Close this pass? Unclaimed passes are released.')) act('close') }} className="h-11 flex-1 rounded-xl bg-red-500/10 text-[14px] font-semibold text-red-300 ring-1 ring-red-400/30">Close</button>}
+            {pass.status === 'open' && !isCancelled(pass) && <button type="button" disabled={!!busy} onClick={() => act('pause')} className="h-11 flex-1 rounded-xl bg-white/[0.08] text-[14px] font-semibold ring-1 ring-white/10">Pause link</button>}
+            {pass.status === 'paused' && !isCancelled(pass) && <button type="button" disabled={!!busy} onClick={() => act('resume')} className="h-11 flex-1 rounded-xl bg-white/[0.08] text-[14px] font-semibold ring-1 ring-white/10">Resume link</button>}
+            {!['closed', 'expired'].includes(pass.status) && !isCancelled(pass) && <button type="button" disabled={!!busy} onClick={() => { if (window.confirm('Close this pass? Unclaimed passes are released.')) act('close') }} className="h-11 flex-1 rounded-xl bg-red-500/10 text-[14px] font-semibold text-red-300 ring-1 ring-red-400/30">Close</button>}
           </div>
+          {!isCancelled(pass) && <button type="button" disabled={!!busy} onClick={cancel} className="h-11 w-full rounded-xl bg-red-500/10 text-[14px] font-semibold text-red-300 ring-1 ring-red-400/30 disabled:opacity-50" data-testid="pass-cancel">Cancel pass and remove it from the list</button>}
+          {isCancelled(pass) && <p className="text-center text-[12.5px] text-white/45" data-testid="pass-canceled-note">This pass was canceled. Its links say “This pass has been canceled”.</p>}
         </div>
       )}
       {!owner && <p className="mt-4 text-center text-[11.5px] text-white/35">Read only. Prices and passes can only be changed by the person who made the link.</p>}
