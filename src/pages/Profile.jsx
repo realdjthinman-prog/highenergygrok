@@ -14,6 +14,7 @@ import { useAuth } from '../lib/auth'
 import { accountContactLine } from '../lib/phoneAuth'
 import { userLabel } from '../lib/authCore'
 import BadgeRow from '../components/BadgeRow'
+import { VipBadge } from '../components/profile/InviteWelcome'
 import ApprovalCard from '../components/ApprovalCard'
 import { postingRow } from '../lib/creatorPolish'
 import { listRoleRequests } from '../lib/rolesApi'
@@ -181,6 +182,7 @@ export default function Profile() {
           )}
         </div>
         {auth.user && <BadgeRow roles={auth.roles} />}
+        {live && p.vip_badge && <div className="mt-2"><VipBadge /></div>}
         {live && p.avatar_status === 'pending' && <p className="mt-2 text-[12px] text-gray-500">Your picture is being checked. Others see your initials for now.</p>}
       </section>
       {auth.user && <ApprovalCard />}

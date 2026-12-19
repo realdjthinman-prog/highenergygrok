@@ -24,6 +24,7 @@ import { genreBySlug, genresOf } from './src/lib/genres.js'
 import { packagePreview, invitePreview, packageSharePreview, ticketViewPreview } from './src/lib/packagePreview.js'
 import { passPreview } from './src/lib/passPreview.js'
 import { rootSlugOf } from './src/lib/passSlug.js'
+import { invitePreviewCard } from './src/lib/profileInvites.js'
 import { entityPageHtml, genrePageHtml, categoryPageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
 
 // Every page path except API routes, built assets and files (anything with a dot: /sitemap.xml, /robots.txt, images).
@@ -448,6 +449,18 @@ async function rpcPreview(token, fetchImpl = fetch) {
   } catch { return null } finally { clearTimeout(timer) }
 }
 
+
+// A personal profile invite (/i/<code>) shared into a chat: "Hi <Name> · Thinman invited you to High Energy". The preview RPC never
+// returns the phone number. Before the invite migration (or an unknown code) the card is the plain High Energy card.
+export async function profileInvitePage(code, origin, fetchImpl = fetch) {
+  const info = /^[0-9A-Za-z]{8,16}$/.test(code) ? await rpcJson('get_profile_invite_preview', { p_code: code }, fetchImpl) : null
+  const card = invitePreviewCard(info, code) || { title: 'Thinman invited you to High Energy', description: 'Claim your profile on High Energy.', path: '/i/' + encodeURIComponent(code), open: '/i/' + encodeURIComponent(code) + '?app=1' }
+  let ev = { title: card.title, flyer_url: null }
+  if (info?.event_id && UUID.test(info.event_id)) ev = (await fetchEvent(info.event_id, fetchImpl)) || ev
+  const page = renderPreviewHtml({ ev, id: info?.event_id || '', origin, redirect: true, override: card })
+  return html(page, 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer' })
+}
+
 export default async function middleware(request) {
   const url = new URL(request.url)
   const path = url.pathname
@@ -455,6 +468,13 @@ export default async function middleware(request) {
   if (url.hostname === 'www.' + CANONICAL_HOST) return redirect(`${SITE_ORIGIN}${path}${url.search}`, 308)
   // a door link (/d/<token>, api/_lib/doorLinks.js): the app for everyone (crawlers too: no preview card), never indexed, cached or sent on as a referrer
   if (isDoorPath(path)) return next({ headers: DOOR_HEADERS })
+  // a personal profile invite (/i/<code>): crawlers get the greeting card; everyone else gets the app
+  const pi = path.match(/^\/i\/([^/]{1,40})\/?$/)
+  if (pi && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
+    let c = ''
+    try { c = decodeURIComponent(pi[1]) } catch { c = '' }
+    return profileInvitePage(c, url.origin)
+  }
   // a Birthday Package invite (/claim/<token>) shared into a chat: crawlers get a card with the honoree's first name and the approved flyer. Anyone else, an
   // unknown / used / revoked link, or a crawler told to open the app gets the app as before.
   const inv = path.match(/^\/claim\/([A-Za-z0-9_-]{16,80})\/?$/)
