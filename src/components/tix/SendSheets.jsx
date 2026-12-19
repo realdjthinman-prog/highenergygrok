@@ -4,6 +4,8 @@ import { GoldButton, Chip } from './TixUi'
 import { ShareIcon, QrIcon, ClockIcon, LockIcon, UndoIcon, CardIcon, ChatIcon, MailIcon, ClipboardIcon } from '../Icons'
 import { usd, sharePayload } from '../../lib/ticketEngine'
 import { linkOnlyUrl } from '../../lib/passes'
+import { canOpenSms, smsHref } from '../../lib/shareIntents'
+import { noteOutbound } from '../../lib/updateGuard'
 import { shareLink, canNativeShare } from '../../lib/share'
 import { copyText } from '../../lib/clipboard'
 import FlyerImage from '../FlyerImage'
@@ -84,7 +86,15 @@ export function PayButton({ seats, cents, label, className = '' }) {
 // Where the phone has no share sheet (desktop): the same link preview, then Messages / Mail / Copy link (tix-20). Never a screenshot.
 export function ShareFallbackSheet({ seat, payload, onClose }) {
   const ev = seat.event || {}
-  const body = encodeURIComponent(linkOnlyUrl(payload.url))   // Messages gets only the claim link
+  const link = linkOnlyUrl(payload.url)   // Messages gets only the claim link
+  const body = encodeURIComponent(link)
+  // Messages used to be a plain <a href="sms:...">. The sheet only shows where the browser has no share sheet, which is mostly
+  // computers, and a computer has no texting app: the sms: navigation failed there ("scheme does not have a registered handler")
+  // or left the page. Same rule as the event / pass Text buttons: phones open Messages, computers copy the link to paste into a text.
+  const messages = async () => {
+    if (canOpenSms()) { noteOutbound(); window.location.href = smsHref(link); return }
+    showToast({ text: (await copyText(link)) ? 'Claim link copied. Paste it into a text' : 'Couldn’t copy the link', ms: 3000 })
+  }
   const copy = async () => { showToast({ text: (await copyText(payload.url)) ? 'Claim link copied' : 'Couldn’t copy the link', ms: 3000 }) }
   const Opt = ({ icon: I, label, href, onClick, testid }) => {
     const cls = 'flex w-[76px] flex-col items-center gap-1.5 text-[12.5px] text-white/70'
@@ -101,7 +111,7 @@ export function ShareFallbackSheet({ seat, payload, onClose }) {
               <span className="block truncate text-[13px] text-white/50">{[payload.text, payload.url.replace(/^https?:\/\//, '')].filter(Boolean).join(' · ')}</span></span>
           </div>
           <div className="flex justify-around pt-4">
-            <Opt icon={ChatIcon} label="Messages" href={`sms:?&body=${body}`} testid="share-messages" />
+            <Opt icon={ChatIcon} label="Messages" onClick={messages} testid="share-messages" />
             <Opt icon={MailIcon} label="Mail" href={`mailto:?subject=${encodeURIComponent(payload.title)}&body=${body}`} testid="share-mail" />
             <Opt icon={ClipboardIcon} label="Copy link" onClick={copy} testid="share-copy" />
           </div>
