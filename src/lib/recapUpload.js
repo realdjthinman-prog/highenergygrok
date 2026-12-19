@@ -4,6 +4,44 @@ import { eventMediaKey } from './mediaKeys'
 import { validateRecapFile } from './recap'
 
 const BUCKET = 'flyers'
+
+export const RECAP_FILE_UNREADABLE = 'Couldn’t read that file from your phone. If it is stored in the cloud (Google Photos, iCloud), download it to the device first, then pick it again.'
+
+/**
+ * Copy a picked file into memory right away.
+ * Android Chrome can hand the picker a file backed by a content:// provider (Photo Picker / cloud gallery).
+ * Streaming that File later as a fetch() body can reject with a bare TypeError "Failed to fetch" even though the
+ * phone is online. Reading the bytes up front either succeeds (and the upload sends an in-memory Blob) or fails
+ * with a clear message.
+ * Returns a new File with the same name, type and lastModified. Throws Error(RECAP_FILE_UNREADABLE) if unreadable.
+ */
+export async function snapshotRecapFile(file) {
+  if (!file || typeof file.arrayBuffer !== 'function') return file
+  let buf
+  try {
+    buf = await file.arrayBuffer()
+  } catch {
+    // One more try shortly after the picker closes; the provider is sometimes not ready on the first resume frame.
+    await new Promise(r => setTimeout(r, 400))
+    try {
+      buf = await file.arrayBuffer()
+    } catch {
+      throw new Error(RECAP_FILE_UNREADABLE)
+    }
+  }
+  if (!buf || buf.byteLength === 0) throw new Error(RECAP_FILE_UNREADABLE)
+  try {
+    return new File([buf], file.name || 'recap', { type: file.type || '', lastModified: file.lastModified || Date.now() })
+  } catch {
+    const blob = new Blob([buf], { type: file.type || '' })
+    blob.name = file.name || 'recap'
+    return blob
+  }
+}
+
+function friendlyNetworkError(what) {
+  return new Error(`Could not upload ${what}. The connection to storage failed. Check your connection and try again.`)
+}
 let recapR2Off = false
 
 function readImageDimensions(file) {
@@ -95,7 +133,9 @@ async function putViaR2(supabase, files, fetchImpl = fetch) {
       }),
     })
   } catch {
-    return null
+    // The presign request never got an answer. The Supabase fallback cannot store recap keys
+    // (its upload policy only allows u/<user id>/), so say what happened instead of falling through to it.
+    throw friendlyNetworkError('recap media')
   }
   if (res.status === 503 || res.status === 404) {
     recapR2Off = true
@@ -105,15 +145,41 @@ async function putViaR2(supabase, files, fetchImpl = fetch) {
   if (!res.ok) throw new Error(j.error || `Upload failed (${res.status})`)
   const out = {}
   for (const [i, f] of files.entries()) {
-    const slot = j.files[i]
-    const put = await fetchImpl(slot.uploadUrl, { method: 'PUT', headers: slot.headers, body: f.body })
+    const slot = j.files && j.files[i]
+    if (!slot || !slot.uploadUrl) throw new Error(`Could not upload ${f.what}`)
+    let put
+    try {
+      put = await fetchImpl(slot.uploadUrl, { method: 'PUT', headers: slot.headers, body: f.body })
+    } catch {
+      // No automatic retry: the upload is signed with If-None-Match: *, so if the first PUT landed and only the
+      // response was lost, a retry would be refused. The file stays selected so the user can publish again.
+      throw friendlyNetworkError(f.what)
+    }
     if (!put.ok) throw new Error(`Could not upload ${f.what} (${put.status})`)
     out[f.path] = slot.publicUrl
   }
   return out
 }
 
-export async function uploadRecapFile(supabase, file, { eventId, userId, fetchImpl = fetch }) {
+
+// Upload one recap file. Presigned R2 PUT first; the Supabase bucket only when R2 uploads are off (503/404).
+async function putOne(supabase, f, fetchImpl) {
+  let urls = await putViaR2(supabase, [f], fetchImpl)
+  if (!urls) {
+    const { error } = await supabase.storage.from(BUCKET).upload(f.path, f.body, {
+      contentType: f.contentType,
+      cacheControl: '31536000',
+      upsert: false,
+    })
+    if (error) throw new Error(error.message || `Could not upload ${f.what}`)
+    return supabase.storage.from(BUCKET).getPublicUrl(f.path).data.publicUrl
+  }
+  return urls[f.path]
+}
+
+export async function uploadRecapFile(supabase, picked, { eventId, userId, fetchImpl = fetch }) {
+  // Send an in-memory copy, never a picker File that Android may only be able to stream from a content provider.
+  const file = await snapshotRecapFile(picked)
   const check = validateRecapFile(file)
   if (!check.ok) throw new Error(check.error)
 
@@ -143,38 +209,31 @@ export async function uploadRecapFile(supabase, file, { eventId, userId, fetchIm
     posterBlob = meta.posterBlob
   }
 
-  const files = [{ path: mainKey, body: file, contentType, what: mediaType }]
-  let posterKey = null
-  if (mediaType === 'video' && posterBlob) {
-    posterKey = eventMediaKey({
+  const main = { path: mainKey, body: file, contentType, what: mediaType }
+  const mainUrl = await putOne(supabase, main, fetchImpl)
+
+  // The poster frame is optional. If its upload fails, still publish the video (the gallery falls back to the video).
+  let posterUrl = null
+  if (mediaType === 'video' && posterBlob && posterBlob.size > 0) {
+    const posterKey = eventMediaKey({
       eventId,
       kind: 'recap-photo',
       userId,
       name: 'poster.jpg',
       contentType: 'image/jpeg',
     })
-    files.push({ path: posterKey, body: posterBlob, contentType: 'image/jpeg', what: 'poster' })
-  }
-
-  let urls = await putViaR2(supabase, files, fetchImpl)
-  if (!urls) {
-    urls = {}
-    for (const f of files) {
-      const { error } = await supabase.storage.from(BUCKET).upload(f.path, f.body, {
-        contentType: f.contentType,
-        cacheControl: '31536000',
-        upsert: false,
-      })
-      if (error) throw new Error(error.message || `Could not upload ${f.what}`)
-      urls[f.path] = supabase.storage.from(BUCKET).getPublicUrl(f.path).data.publicUrl
+    try {
+      posterUrl = await putOne(supabase, { path: posterKey, body: posterBlob, contentType: 'image/jpeg', what: 'poster' }, fetchImpl)
+    } catch {
+      posterUrl = null
     }
   }
 
   return {
-    url: urls[mainKey],
+    url: mainUrl,
     mediaType,
-    posterUrl: posterKey ? urls[posterKey] : null,
-    thumbnailUrl: posterKey ? urls[posterKey] : null,
+    posterUrl,
+    thumbnailUrl: posterUrl,
     width,
     height,
     duration,

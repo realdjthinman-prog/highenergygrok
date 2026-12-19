@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { RECAP_BATCH_MAX, formatDuration, selectRecapBatch } from '../lib/recap'
 import { addRecapMedia, deleteRecapMedia } from '../lib/recapApi'
-import { uploadRecapFile } from '../lib/recapUpload'
+import { snapshotRecapFile, uploadRecapFile } from '../lib/recapUpload'
 import { showToast } from '../lib/toast'
 import RecapLightbox from './RecapLightbox'
 import { FlagIcon } from './FlagSheet'
@@ -115,13 +115,29 @@ export default function RecapMediaSection({
     if (inputRef.current) inputRef.current.value = ''
   }
 
-  function handleFileChange(e) {
+  async function handleFileChange(e) {
     const picked = Array.from(e.target.files || [])
+    if (!picked.length || uploading) return
+    // Copy the picked files into memory BEFORE clearing the input. On Android the picked File can be backed by a
+    // content:// provider, and clearing the input (or reading it later at Publish) can make that stream fail,
+    // which showed up as a bare "Failed to fetch" during upload.
+    const copies = new Map()
+    const unreadable = []
+    for (const f of picked) {
+      try {
+        copies.set(f, await snapshotRecapFile(f))
+      } catch (err) {
+        unreadable.push({ name: String(f?.name || 'File'), error: String(err?.message || 'Could not read that file.') })
+      }
+    }
     // Allow picking the same file again later.
     if (inputRef.current) inputRef.current.value = ''
-    if (!picked.length || uploading) return
     const current = draftsRef.current
-    const { accepted, rejected, overLimit } = selectRecapBatch(picked, current.length)
+    const readable = picked.filter((f) => copies.has(f))
+    const batch = selectRecapBatch(readable, current.length)
+    const accepted = batch.accepted.map(({ file, mediaType }) => ({ file: copies.get(file) || file, mediaType }))
+    const rejected = [...unreadable, ...batch.rejected]
+    const overLimit = batch.overLimit
     const added = accepted.map(({ file, mediaType }) => ({
       id: 'd' + (nextDraftId.current++),
       file,
@@ -176,7 +192,11 @@ export default function RecapMediaSection({
         setDrafts((prev) => prev.filter((x) => x.id !== d.id))
         if (row) onUploaded?.(row)
       } catch (err) {
-        const msg = String(err?.message || 'Could not upload.').replace(/^[a-z_]+:\s*/i, '')
+        let msg = String(err?.message || 'Could not upload.').replace(/^[a-z_]+:\s*/i, '')
+        // Browsers report a blocked or dropped request as a bare TypeError: "Failed to fetch" (Chrome) or "Load failed" (Safari).
+        if (/failed to fetch|load failed|networkerror|network request failed/i.test(msg)) {
+          msg = 'The upload could not reach storage. Check your connection and tap Publish again.'
+        }
         failed.push({ draft: d, msg })
         setDrafts((prev) => prev.map((x) => (x.id === d.id ? { ...x, status: 'failed', error: msg } : x)))
       }
@@ -270,7 +290,7 @@ export default function RecapMediaSection({
             ref={inputRef}
             type="file"
             multiple
-            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,video/x-m4v"
+            accept="image/jpeg,image/png,image/webp,image/gif,video/*,.mp4,.mov,.m4v,.webm"
             onChange={handleFileChange}
             disabled={uploading || drafts.length >= RECAP_BATCH_MAX}
             data-testid="recap-file-input"

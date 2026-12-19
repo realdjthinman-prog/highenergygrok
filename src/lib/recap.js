@@ -82,20 +82,38 @@ export function summarizeReviews(reviews) {
   return { avgRating, reviewCount: count, vibeCounts, topVibes }
 }
 
+const RECAP_EXT_TYPES = [
+  [/\.(jpe?g)$/, 'image/jpeg'],
+  [/\.png$/, 'image/png'],
+  [/\.webp$/, 'image/webp'],
+  [/\.gif$/, 'image/gif'],
+  [/\.mp4$/, 'video/mp4'],
+  [/\.mov$/, 'video/quicktime'],
+  [/\.webm$/, 'video/webm'],
+  [/\.m4v$/, 'video/x-m4v'],
+]
+
+// Phone pickers (Android especially) sometimes hand over a real MP4/MOV with no type, a generic
+// "application/octet-stream", or a type with codec parameters (video/mp4; codecs="...").
+// Trust a known type; otherwise fall back to the file extension. A specific unsupported type
+// (for example image/svg+xml or video/3gpp) is still rejected.
+const GENERIC_TYPES = new Set(['', 'application/octet-stream', 'binary/octet-stream', 'application/download'])
+
+function typeFromName(name) {
+  for (const [re, mime] of RECAP_EXT_TYPES) if (re.test(name)) return mime
+  return ''
+}
+
 export function validateRecapFile(file) {
   if (!file || typeof file !== 'object') return { ok: false, error: 'Choose a photo or video.' }
-  const type = ({ 'video/mov': 'video/quicktime', 'image/jpg': 'image/jpeg' })[file.type] || String(file.type || '').toLowerCase()
+  const rawType = String(file.type || '').toLowerCase().split(';')[0].trim()
+  const aliased = ({ 'video/mov': 'video/quicktime', 'video/x-quicktime': 'video/quicktime', 'image/jpg': 'image/jpeg', 'image/pjpeg': 'image/jpeg' })[rawType] || rawType
   const name = String(file.name || '').toLowerCase()
-  let resolvedType = type
-  if (!resolvedType) {
-    if (/\.(jpe?g)$/.test(name)) resolvedType = 'image/jpeg'
-    else if (/\.png$/.test(name)) resolvedType = 'image/png'
-    else if (/\.webp$/.test(name)) resolvedType = 'image/webp'
-    else if (/\.gif$/.test(name)) resolvedType = 'image/gif'
-    else if (/\.mp4$/.test(name)) resolvedType = 'video/mp4'
-    else if (/\.mov$/.test(name)) resolvedType = 'video/quicktime'
-    else if (/\.webm$/.test(name)) resolvedType = 'video/webm'
-    else if (/\.m4v$/.test(name)) resolvedType = 'video/x-m4v'
+  let resolvedType = aliased
+  if (!UPLOAD_TYPES[resolvedType] && GENERIC_TYPES.has(aliased)) resolvedType = typeFromName(name)
+  else if (!UPLOAD_TYPES[resolvedType] && aliased.startsWith('video/') && /\.(mp4|mov|m4v|webm)$/.test(name)) {
+    // e.g. video/3gpp reported for a file named .mp4
+    resolvedType = typeFromName(name)
   }
   if (!UPLOAD_TYPES[resolvedType]) {
     return { ok: false, error: 'Use a JPG, PNG, WebP, GIF photo or MP4, MOV, WebM video.' }
