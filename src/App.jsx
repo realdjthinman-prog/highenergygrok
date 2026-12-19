@@ -19,6 +19,7 @@ import AdminFlags from './pages/AdminFlags'
 import AdminIdeas from './pages/AdminIdeas'
 import AdminPosting from './pages/AdminPosting'
 import AdminFeatured from './pages/AdminFeatured'
+import AdminInvites from './pages/AdminInvites'
 import MyTickets from './pages/MyTickets'
 import Profile from './pages/Profile'
 import Welcome from './pages/Welcome'
@@ -146,6 +147,7 @@ export default function App() {
         <Route path="/admin/ideas" element={<RequireAuth title="Sign in" blurb=""><AdminIdeas /></RequireAuth>} />
         <Route path="/admin/social" element={<RequireAuth title="Sign in" blurb=""><AdminPosting /></RequireAuth>} />
         <Route path="/admin/featured" element={<RequireAuth title="Sign in" blurb=""><AdminFeatured /></RequireAuth>} />
+        <Route path="/admin/invites" element={<RequireAuth title="Sign in" blurb=""><AdminInvites /></RequireAuth>} />
         <Route path="/import" element={<RequireAuth title="Sign in to import your flyers" blurb="Connect your Instagram or Facebook and turn flyers into events."><ImportFlyers /></RequireAuth>} />
         <Route path="/shares" element={<RequireAuth title="Sign in to see your shares" blurb="Posts you shared to Instagram and Facebook show up here."><ShareHistory /></RequireAuth>} />
         <Route path="/signin" element={<SignIn />} />
