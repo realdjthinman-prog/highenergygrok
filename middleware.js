@@ -459,6 +459,7 @@ export async function profileInvitePage(code, origin, fetchImpl = fetch) {
   if (info?.event_id && UUID.test(info.event_id)) ev = (await fetchEvent(info.event_id, fetchImpl)) || ev
   const page = renderPreviewHtml({ ev, id: info?.event_id || '', origin, redirect: true, override: card })
   return html(page, 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer' })
+}
 
 // A ticket sent to a friend (/claim/<token>, not a package invite) or a single pass link (/p/<token>: one link per person, or a pass a batch
 // holder sent) shared into a chat: the event flyer as the picture and a "claim your ticket" caption. Facts come from the site's own public
