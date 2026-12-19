@@ -486,7 +486,7 @@ export async function ticketClaimPage(token, origin, fetchImpl = fetch) {
   const ev = await applyCover(await fetchEvent(evId, fetchImpl), fetchImpl)
   if (!ev) return null
   const free = p.status === 'free' || p.status === 'comp'
-  const title = fitTitleSafe(claimWords(p.recipient_name, free ? 'free' : 'ticket') + ' · ', ev)
+  const title = fitTitleSafe(claimWords(p.recipient_name, free ? 'free' : 'ticket') + ' · ', eventTitle(ev))
   const description = [p.from_short ? 'From ' + p.from_short : '', shortWhenSafe(ev), ev.venue].filter(Boolean).join(' · ')
   return html(renderPreviewHtml({ ev, id: ev.id, origin, redirect: true, override: { title, description, path: '/claim/' + token, open: '/claim/' + token + '?app=1' } }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
@@ -499,7 +499,7 @@ export async function passTokenPage(key, origin, path, fetchImpl = fetch) {
   const due = Number(info.pass.due_cents) || 0, face = Number(info.pass.face_cents) || 0
   const deal = due === 0 ? 'free' : face > due ? 'discounted' : 'ticket'
   const open = info.state === 'open'
-  const title = open ? fitTitleSafe(claimWords(info.recipient_name, deal) + ' · ', ev) : (ev.title || '')
+  const title = open ? fitTitleSafe(claimWords(info.recipient_name, deal) + ' · ', eventTitle(ev)) : eventTitle(ev)
   const description = [info.from_short ? 'From ' + info.from_short : '', shortWhenSafe(ev), ev.venue].filter(Boolean).join(' · ')
   const at = path.startsWith('/p/') ? '/p/' + key : '/' + key
   return html(renderPreviewHtml({ ev, id: ev.id, origin, redirect: true, override: { title, description, path: at, open: at + '?app=1' } }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
