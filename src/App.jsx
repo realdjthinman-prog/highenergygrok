@@ -27,6 +27,7 @@ import VenueClaimPage from './pages/VenueClaimPage'
 import Unsubscribe from './pages/Unsubscribe'
 import EmailUnsubscribe from './pages/EmailUnsubscribe'
 import SignIn from './pages/SignIn'
+import InviteLanding from './pages/InviteLanding'
 import ResetPassword from './pages/ResetPassword'
 import MyEvents from './pages/MyEvents'
 import RequireAuth from './components/RequireAuth'
@@ -181,6 +182,8 @@ export default function App() {
         <Route path="/profile/dj" element={<RequireAuth title="Sign in to claim your DJ page" blurb="Find your page, add your Instagram and we’ll verify you."><DjApplyPage /></RequireAuth>} />
         <Route path="/profile/venue" element={<RequireAuth title="Sign in to claim your venue" blurb="Find your venue, add its Instagram and we’ll verify you."><VenueClaimPage /></RequireAuth>} />
         <Route path="/welcome" element={<Welcome />} />
+        {/* personal profile invites: highenergy.app/i/<code> */}
+        <Route path="/i/:code" element={<InviteLanding />} />
         <Route path="/admin/analytics" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminAnalytics /></Suspense></RequireAuth>} />
         <Route path="/admin/events/:id/listings" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><ListingKit /></Suspense></RequireAuth>} />
         <Route path="/admin/share" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminShare /></Suspense></RequireAuth>} />
