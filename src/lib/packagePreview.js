@@ -4,7 +4,7 @@
 // Only the honoree's FIRST name is ever in a preview, and only for an open invite (the database function package_invite_preview decides).
 import { eventTitle } from './text.js'
 import { formatDateRange, formatTimeRange } from './eventTime.js'
-import { packageOf, tierBySlug, PACKAGE_TYPES, packageCutoff, dayLabel, firstName, possessive } from './partyPackage.js'
+import { packageOf, tierBySlug, PACKAGE_TYPES, packageCutoff, dayLabel, firstName, possessive, packageOccasion } from './partyPackage.js'
 
 const tiersOf = (ev) => {
   let t = ev?.ticket_pricing_tiers
@@ -31,7 +31,29 @@ export function packagePreview(ev, slug, origin = '', now = new Date()) {
 export function invitePreview(info, ev, token, now = new Date()) {
   const first = firstName(info?.honoree_first)
   const flyer = info?.flyer_url ? { ...ev, flyer_url: info.flyer_url, flyer_width: null, flyer_height: null, flyer_media_type: 'image', flyer_media_url: null } : ev
-  const title = (first ? "You're invited to " + possessive(first) + ' birthday' : "You're invited") + ' · ' + eventTitle(ev)
+  const title = (first ? "You're invited to " + possessive(first) + ' ' + packageOccasion(info?.package_type) : "You're invited") + ' · ' + eventTitle(ev)
   const description = [whenOf(ev, now), whereOf(ev), 'claim your entry'].filter(Boolean).join(' · ')
   return { ev: flyer, override: { title, description, path: '/claim/' + token, open: '/claim/' + token + '?app=1' } }
+}
+
+// info = package_share_preview(slug) -> personal birthday event link (/<share_slug>, e.g. /miracles-birthday)
+export function packageSharePreview(info, ev, slug, now = new Date()) {
+  if (!info?.event_id || !ev?.id || !/^[a-z0-9][a-z0-9-]{1,29}$/i.test(String(slug || ''))) return null
+  const first = firstName(info?.honoree_first)
+  const flyer = info?.flyer_url ? { ...ev, flyer_url: info.flyer_url, flyer_width: null, flyer_height: null, flyer_media_type: 'image', flyer_media_url: null } : ev
+  const occ = packageOccasion(info?.package_type)
+  const title = (first ? possessive(first) + ' ' + occ : occ === 'celebration' ? 'Celebration' : 'Birthday party') + ' · ' + eventTitle(ev)
+  const description = [whenOf(ev, now), whereOf(ev), 'Reserve on High Energy'].filter(Boolean).join(' · ')
+  const clean = String(slug).toLowerCase()
+  return { ev: flyer, override: { title, description, path: '/' + clean, open: '/' + clean + '?app=1' } }
+}
+
+// info = ticket_view_preview(view_id) -> /t/<view_id> link preview (uses birthday flyer when ticket belongs to a live birthday package)
+export function ticketViewPreview(info, ev, viewId, now = new Date()) {
+  if (!info?.event_id || !ev?.id || !/^[0-9A-Za-z]{22}$/.test(String(viewId || ''))) return null
+  const first = firstName(info?.honoree_first)
+  const flyer = info?.flyer_url ? { ...ev, flyer_url: info.flyer_url, flyer_width: null, flyer_height: null, flyer_media_type: 'image', flyer_media_url: null } : ev
+  const title = (first ? possessive(first) + ' ' + packageOccasion(info?.package_type) + ' ticket' : 'Ticket') + ' · ' + eventTitle(ev)
+  const description = [whenOf(ev, now), whereOf(ev)].filter(Boolean).join(' · ')
+  return { ev: flyer, override: { title, description, path: '/t/' + viewId, open: '/t/' + viewId + '?app=1' } }
 }

@@ -16,13 +16,15 @@
 // The price always comes from the database (the tier), never from the browser. Photos never go in the public bucket or in event_media.
 import { randomBytes } from 'node:crypto'
 import { r2Config, makeR2 } from './r2.js'
+import { allow, clientIp } from './rateLimit.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
 import { attrMeta } from './metaCapi.js'
-import { firstName, possessive, cleanNote, noteLength, NOTE_MAX } from '../../src/lib/partyPackage.js'
+import { firstName, possessive, packageOccasion, cleanNote, noteLength, NOTE_MAX } from '../../src/lib/partyPackage.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 const CLAIM = /^[0-9A-Za-z]{32}$/
+const SHARE_SLUG = /^[a-z0-9][a-z0-9-]{1,29}$/
 const IDEM = /^[\x21-\x7e]{8,64}$/
 export const PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
 export const PHOTO_MAX = 15 * 1024 * 1024
@@ -204,6 +206,18 @@ export function makePartyActions(h, tix) {
       if (!Number.isInteger(n) || n < 2 || n > 10) throw new ApiError(400, 'validation', 'Pick an entry to name')
       return { ok: true, package: decorate(await svcCall(ctx, 'tkt_party_label', { p_id: b.id, p_user_id: user.id, p_seat_no: n, p_label: text(b.label, 40) || null }), ctx.env) }
     },
+
+    async 'party-share'(req, ctx) {
+      get(req)
+      const slug = String(q(req).get('slug') || '').trim().toLowerCase()
+      const ip = clientIp(req)
+      if (ip && !allow('party-share:' + ip, 60, 60e3, ctx.now?.())) throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
+      if (!SHARE_SLUG.test(slug)) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const info = await svcCall(ctx, 'tkt_party_share_info', { p_slug: slug, p_count: true })
+      if (!info) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const ref = info.flyer_url ? flyerRef(info.flyer_url, ctx.env) : null
+      return { ...info, ...(ref ? { flyer_ref: ref } : {}) }
+    },
   }
 
   // a request with its JSON body already read, so the wrapped action can read it again
@@ -223,8 +237,9 @@ export function makePartyActions(h, tix) {
       const token = String(out.claim_url || '').split('/').pop()
       const info = CLAIM.test(token) ? await maybe(svc('tkt_party_claim_info', { p_token: token })) : null
       const first = firstName(info?.honoree_first)
+      const occ = packageOccasion(info?.package_type)   // 'celebration' for a celebration package, else 'birthday'
       const share = first && out.share
-        ? { ...out.share, title: "You're invited · " + possessive(first) + ' birthday', text: String(out.share.text || '').replace(/sent you a ticket:/, "invited you to " + possessive(first) + ' birthday:') }
+        ? { ...out.share, title: "You're invited · " + possessive(first) + ' ' + occ, text: String(out.share.text || '').replace(/sent you a ticket:/, 'invited you to ' + possessive(first) + ' ' + occ + ':') }
         : out.share
       return { ...out, expires_at: exp, share, package: true }
     },
@@ -236,7 +251,7 @@ export function makePartyActions(h, tix) {
         const info = svc && CLAIM.test(token) ? await maybe(svc('tkt_party_claim_info', { p_token: token })) : null
         if (!info?.package) return out
         const ref = info.flyer_url ? flyerRef(info.flyer_url, ctx.env) : null
-        return { ...out, package: { honoree_first: info.honoree_first, label: info.label || null, seat_no: info.seat_no, seat_count: info.seat_count, flyer_url: info.flyer_url || null, ...(ref ? { flyer_ref: ref } : {}) } }
+        return { ...out, package: { honoree_first: info.honoree_first, label: info.label || null, seat_no: info.seat_no, seat_count: info.seat_count, package_type: packageOccasion(info.package_type), flyer_url: info.flyer_url || null, ...(ref ? { flyer_ref: ref } : {}) } }
       }
       if (req.method !== 'POST') return orig(req, ctx)
       const b = await body(req)

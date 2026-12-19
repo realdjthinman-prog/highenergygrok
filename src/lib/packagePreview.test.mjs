@@ -1,7 +1,7 @@
 // Run with: node src/lib/packagePreview.test.mjs   (also part of npm test): link previews for the package page and a guest invite, through the real middleware
 import assert from 'node:assert/strict'
-import { packagePreview, invitePreview } from './packagePreview.js'
-import middleware, { invitePage, renderPreviewHtml } from '../../middleware.js'
+import { packagePreview, invitePreview, packageSharePreview, ticketViewPreview } from './packagePreview.js'
+import middleware, { invitePage, packageSharePage, ticketViewPage, renderPreviewHtml } from '../../middleware.js'
 
 const EV = 'eeeeeeee-0000-4000-8000-000000000001'
 const TOKEN = 'b'.repeat(32)
@@ -36,6 +36,10 @@ const calls = []
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url); calls.push(u.pathname + u.search)
   if (u.pathname.endsWith('/rpc/package_invite_preview')) return JSON.parse(init.body).p_token === TOKEN ? Response.json(info) : Response.json(null)
+  if (u.pathname.endsWith('/rpc/package_share_preview')) return JSON.parse(init.body).p_slug === 'miracles-birthday' ? Response.json({ share_slug: 'miracles-birthday', honoree_first: 'Miracle', flyer_url: 'https://media.highenergy.app/u/y/miracle.jpg', event_id: EV }) : Response.json(null)
+  if (u.pathname.endsWith('/rpc/ticket_view_preview')) return JSON.parse(init.body).p_view_id === '9mhHsc5KpiS96RfQBnonwT' ? Response.json({ event_id: EV, flyer_url: 'https://media.highenergy.app/u/y/miracle.jpg', honoree_first: 'Miracle' }) : Response.json(null)
+  if (u.pathname.endsWith('/rpc/pass_link_preview')) return Response.json(null)
+  if (u.pathname.endsWith('/api/rsvp/pass-where')) return new Response(null, { status: 404 })
   if (u.pathname.endsWith('/rpc/resolve_event_id')) return Response.json(EV)
   if (u.pathname.endsWith('/rest/v1/events')) return Response.json([ev])
   return Response.json([])
@@ -56,5 +60,31 @@ r = await ask('/claim/' + TOKEN, 'Mozilla/5.0 (iPhone) Safari/604.1')   // a per
 assert.equal(calls.length, before, 'people never trigger the preview lookup')
 r = await ask('/claim/' + TOKEN + '?app=1', FB); assert.equal(calls.length, before, 'the app hop skips it too')
 const direct = await invitePage('c'.repeat(32), 'https://highenergy.app'); assert.equal(direct, null)
+
+// personal birthday event share link (/<share_slug>): previews the birthday flyer (not event promo video)
+const sp = packageSharePreview({ honoree_first: 'Miracle', flyer_url: 'https://media.highenergy.app/u/y/miracle.jpg', event_id: EV }, { ...ev, flyer_media_type: 'video', flyer_media_url: 'https://media.highenergy.app/u/x/promo.mp4' }, 'miracles-birthday', new Date('2026-12-15T12:00:00Z'))
+assert.equal(sp.override.title, "Miracle's birthday · Afro Plus Dancehall")
+assert.equal(sp.override.path, '/miracles-birthday')
+assert.equal(sp.ev.flyer_url, 'https://media.highenergy.app/u/y/miracle.jpg')
+assert.equal(sp.ev.flyer_media_type, 'image'); assert.equal(sp.ev.flyer_media_url, null)
+r = await ask('/miracles-birthday', FB); body = await r.text()
+assert.equal(r.status, 200); assert.match(body, /Miracle&#39;s birthday · Afro Plus Dancehall/); assert.match(body, /miracle.jpg/); assert.equal(r.headers.get('x-robots-tag'), 'noindex')
+assert.equal(await packageSharePage('unknown-slug', 'https://highenergy.app'), null)
+
+// ticket receipt link (/t/<view_id>): previews the birthday flyer when tied to a live birthday package
+const tp = ticketViewPreview({ event_id: EV, flyer_url: 'https://media.highenergy.app/u/y/miracle.jpg', honoree_first: 'Miracle' }, ev, '9mhHsc5KpiS96RfQBnonwT', new Date('2026-12-15T12:00:00Z'))
+assert.equal(tp.override.title, "Miracle's birthday ticket · Afro Plus Dancehall")
+assert.equal(tp.override.path, '/t/9mhHsc5KpiS96RfQBnonwT')
+assert.equal(tp.ev.flyer_url, 'https://media.highenergy.app/u/y/miracle.jpg')
+r = await ask('/t/9mhHsc5KpiS96RfQBnonwT', FB); body = await r.text()
+assert.equal(r.status, 200); assert.match(body, /Miracle&#39;s birthday ticket · Afro Plus Dancehall/); assert.match(body, /miracle.jpg/); assert.equal(r.headers.get('x-robots-tag'), 'noindex'); assert.equal(r.headers.get('cache-control'), 'private, no-store')
+assert.equal(await ticketViewPage('AAAAAAAAAAAAAAAAAAAAAA', 'https://highenergy.app'), null)
+// celebration packages say celebration in their previews; birthday packages keep saying birthday
+const cel = { honoree_first: 'Dana', package_type: 'celebration', flyer_url: 'https://media.highenergy.app/u/y/dana.jpg', event_id: EV }
+assert.equal(packageSharePreview(cel, ev, 'danas-celebration').override.title, "Dana's celebration · Afro Plus Dancehall")
+assert.equal(ticketViewPreview(cel, ev, '9mhHsc5KpiS96RfQBnonwT').override.title, "Dana's celebration ticket · Afro Plus Dancehall")
+assert.equal(invitePreview(cel, ev, TOKEN).override.title, "You're invited to Dana's celebration · Afro Plus Dancehall")
+assert.equal(packageSharePreview({ ...cel, package_type: 'birthday' }, ev, 'danas-birthday').override.title, "Dana's birthday · Afro Plus Dancehall")
+assert.equal(invitePreview({ ...info, package_type: undefined }, ev, TOKEN).override.title, ip.override.title, 'no type = birthday (as before)')
 globalThis.fetch = realFetch
 console.log('package preview tests passed')

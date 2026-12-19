@@ -54,6 +54,7 @@ export function flyerItem(ev) {
 export function rowItem(r, ev) {
   if (!r?.url || !TYPES.includes(r.media_type)) return null
   if (r.status && r.status !== 'approved') return null // belt and braces; the RPC / RLS already filter
+  if (r.category === 'birthday' || r.source === 'party_flyer') return null // birthday package flyers belong only on package links
   const role = r.is_flyer ? 'flyer' : ROLES.includes(r.category) ? r.category : 'promo'
   const poster = r.media_type === 'image' ? r.url : (r.poster_url || r.thumbnail_url || '')
   return {

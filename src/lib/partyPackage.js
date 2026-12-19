@@ -1,10 +1,17 @@
 // Party packages (the Birthday Package): the pure rules, shared by the API, the pages and the tests. No I/O.
-// A package is an ordinary ticket tier with a "package" block: { type: 'birthday', slug, seats, needs: { honoree, birthday, photo, names } }.
+// A package is an ordinary ticket tier with a "package" block: { type: 'birthday' | 'celebration', slug, seats, needs: { honoree, birthday, photo, names } }.
 // The database (supabase/deploy/birthday-packages) enforces the same cutoff, split and limits; these helpers are what the screens show.
 
 export const PACKAGE_SEATS_MAX = 10
 export const PROCESS_DAYS = 2            // business days: the cutoff before the night and the time to make the flyer
-export const PACKAGE_TYPES = { birthday: { label: 'Birthday Package', short: 'Birthday', slug: 'birthday' } }
+export const PACKAGE_TYPES = {
+  birthday: { label: 'Birthday Package', short: 'Birthday', slug: 'birthday', occasion: 'birthday' },
+  celebration: { label: 'Celebration Package', short: 'Celebration', slug: 'celebration', occasion: 'celebration' },
+}
+// the word a package's links, headings and previews use: 'celebration' only for a celebration package, else 'birthday'
+export const packageOccasion = (type) => (String(type || '').toLowerCase() === 'celebration' ? 'celebration' : 'birthday')
+// a package booking (tkt_party_json / share / invite info carries package_type) -> 'birthday' | 'celebration'
+export const packageOccasionOf = (pkg) => packageOccasion(pkg?.package_type)
 const SLUG = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/
 // the guest's note on a booking: optional, plain text, 120 characters at most (the API and the database enforce the same limit).
 // The host sets the question per package ("Any special requests?" unless they change it) and can switch the note off.
@@ -136,7 +143,7 @@ export function packageSteps(p) {
     { key: 'paid', label: paid ? 'Paid' + (paidDay ? ' · ' + dayLabel(paidDay) : '') : 'Waiting for payment', state: paid ? 'done' : 'now' },
     { key: 'processing', label: 'Processing your photo and flyer', sub: due && !review ? 'Ready by ' + dayLabel(due) : '', state: review ? 'done' : paid ? 'now' : 'todo' },
     { key: 'review', label: 'Flyer ready for your OK', state: live ? 'done' : stage === 'flyer_review' ? 'now' : 'todo' },
-    { key: 'live', label: 'Live on the event page', state: live ? 'done' : 'todo' },
+    { key: 'live', label: 'Flyer & link are live', state: live ? 'done' : 'todo' },
   ]
 }
 // a booking still in processing after its due day

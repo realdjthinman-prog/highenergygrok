@@ -15,7 +15,7 @@ import SocialSignIn from '../../components/SocialSignIn'
 import { downloadIcs } from '../../lib/calendar'
 import { useMarketingOptIn } from '../../lib/useMarketingOptIn'
 import MarketingOptIn from '../../components/MarketingOptIn'
-import { possessive } from '../../lib/partyPackage'
+import { possessive, packageOccasion } from '../../lib/partyPackage'
 import { seatNumberLabel } from '../../lib/passes'
 
 // /claim/<token> (tix-09 claim, tix-10 "It's yours", tix-21 sign in, tix-22/23 the error states): the friend a ticket was sent to. Public
@@ -179,7 +179,7 @@ export default function Claim() {
         <span className="absolute bottom-3 left-4 inline-flex items-center gap-1.5 rounded-full bg-brand px-3 py-1.5 text-[13px] font-bold text-brand-fg"><ShareIcon width="14" height="14" />from {p.from_short}</span>
       </div>
       {isPkg && <p className="mt-3 inline-flex items-center rounded-full bg-brand/15 px-3 py-1 text-[12px] font-bold uppercase tracking-wide text-brand ring-1 ring-brand/35" data-testid="claim-invited">You’re invited</p>}
-      <h1 className="mt-2 font-display text-[24px] font-semibold uppercase leading-tight">{isPkg && pk.honoree_first ? `Celebrate ${possessive(pk.honoree_first)} birthday` : ev.title}</h1>
+      <h1 className="mt-2 font-display text-[24px] font-semibold uppercase leading-tight">{isPkg && pk.honoree_first ? `Celebrate ${possessive(pk.honoree_first)} ${packageOccasion(pk.package_type)}` : ev.title}</h1>
       {isPkg && pk.honoree_first && <p className="text-[13px] text-white/60">{ev.title}</p>}
       <p className="mt-1 text-[15px] text-white/85">{ev.venue}</p>
       {ev.venue_address && <p className="flex items-center gap-1 text-[12.5px] text-white/50"><MapPinIcon width="13" height="13" />{ev.venue_address}</p>}

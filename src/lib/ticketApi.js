@@ -168,6 +168,7 @@ export const partyFlyerSend = (id, flyerUrl) => call('party-stage', { method: 'P
 export const partyCancel = (id) => call('party-stage', { method: 'POST', body: { id, op: 'cancel' } })
 export const partyDecide = (id, approve, note) => call('party-decide', { method: 'POST', body: { id, approve: approve === true, ...(note ? { note } : {}) } })
 export const partyLabel = (id, seatNo, label) => call('party-label', { method: 'POST', body: { id, seat_no: seatNo, label } })
+export const getPartyShare = (slug) => call('party-share', { query: { slug }, auth: false })
 
 // ── promoter passes (api/_lib/passActions.js, supabase/deploy/promoter-passes) ──
 export const getPassSettings = () => call('pass-settings')
