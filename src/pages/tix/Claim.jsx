@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
+import { useProfile } from '../../lib/profileApi'
+import { claimNameChoice } from '../../lib/ticketShareText'
 import { claimPreview, claimSeat, ticketErrorText } from '../../lib/ticketApi'
 import { initials, claimErrorView } from '../../lib/ticketEngine'
 import { Chip, GoldButton, RoundBtn, evWhen, Empty } from '../../components/tix/TixUi'
@@ -120,15 +122,23 @@ export default function Claim() {
   const [done, setDone] = useState(null)
   const [error, setError] = useState('')
   const [guestName, setGuestName] = useState('')
+  const [claimName, setClaimName] = useState('')   // a sent ticket with a recipient name: prefilled unless the signed-in person has a display name
+  const claimNameTouched = useRef(false)
+  const prof = useProfile()
   useEffect(() => { const m = document.createElement('meta'); m.name = 'robots'; m.content = 'noindex, nofollow'; document.head.appendChild(m); return () => m.remove() }, [])
   useEffect(() => { let live = true; claimPreview(token).then(r => { if (live) setP(r) }, e => { if (live) setErr(e.code === 'not_found' || e.status === 404 ? 'not_found' : 'error') }); return () => { live = false } }, [token])
   const pk = p?.package || null   // a Birthday Package invite: the honoree's first name, the flyer once approved, and the guest's name for the list
   const isPkg = !!pk
+  // name rule (user, 2026-12-19): signed in with a display name -> their own name; otherwise the recipient name on the ticket, which they can change
+  const displayName = String(prof?.profile?.display_name || '').trim() || String(user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim()
+  const claimChoice = claimNameChoice({ signedIn: !!user, displayName, ticketName: p?.recipient_name || '' })
+  const askClaimName = !isPkg && !!p?.recipient_name && !claimChoice.fromAccount
+  useEffect(() => { if (!isPkg && !claimNameTouched.current && !(user && prof?.loading)) setClaimName(claimChoice.name) }, [isPkg, user, prof?.loading, claimChoice.name]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (isPkg && !guestName) setGuestName(user?.user_metadata?.full_name || user?.user_metadata?.name || '') }, [isPkg, user]) // eslint-disable-line react-hooks/exhaustive-deps
   // the sign-in card is replaced by the terms box once the sign-in lands (the page stays on this link)
   const claim = async () => {
     setBusy(true); setError('')
-    try { const out = await claimSeat(token, (isPkg ? guestName.trim() : '') || user?.user_metadata?.full_name || user?.user_metadata?.name || ''); setDone(out); opt.record(undefined, 'claim') } catch (e) { if (claimErrorView(e.code, p || {})) setErr(e.code); else setError(ticketErrorText(e)) }
+    try { const out = await claimSeat(token, (isPkg ? guestName.trim() : claimChoice.fromAccount ? claimChoice.name : claimName.trim()) || user?.user_metadata?.full_name || user?.user_metadata?.name || ''); setDone(out); opt.record(undefined, 'claim') } catch (e) { if (claimErrorView(e.code, p || {})) setErr(e.code); else setError(ticketErrorText(e)) }
     setBusy(false)
   }
   if (err || (p && p.state !== 'open' && !done)) {
@@ -199,6 +209,7 @@ export default function Claim() {
         ) : null}
         {ready && user ? (
           <>
+            {askClaimName && <label className="block"><span className="mb-1 block px-1 text-[12.5px] text-white/55">Your name (it goes on the ticket)</span><input value={claimName} onChange={e => { claimNameTouched.current = true; setClaimName(e.target.value.slice(0, 80)) }} placeholder="Your name" aria-label="Your name" autoComplete="name" data-testid="claim-name" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] text-white outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>}
             {isPkg && <label className="block"><span className="mb-1 block px-1 text-[12.5px] text-white/55">Your name (so the host knows it’s you)</span><input value={guestName} onChange={e => setGuestName(e.target.value.slice(0, 80))} placeholder="Your name" aria-label="Your name" autoComplete="name" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] text-white outline-none ring-1 ring-white/10 placeholder:text-white/35 focus:ring-brand/60" data-testid="claim-name" /></label>}
             <label className="flex items-center gap-3 px-1 text-[13.5px] text-white/70">
               <input type="checkbox" checked={agree} onChange={e => setAgree(e.target.checked)} className="h-5 w-5 accent-[hsl(var(--brand))]" data-testid="claim-terms" />
@@ -206,7 +217,7 @@ export default function Claim() {
             </label>
             {error && <p className="text-center text-sm text-red-300" role="alert">{error}</p>}
             <MarketingOptIn opt={opt} tone="sheet" />
-            <GoldButton icon={TicketIcon} disabled={!agree || (isPkg && !guestName.trim())} busy={busy} onClick={claim} data-testid="claim-go">Claim</GoldButton>
+            <GoldButton icon={TicketIcon} disabled={!agree || (isPkg && !guestName.trim()) || (askClaimName && !claimName.trim())} busy={busy} onClick={claim} data-testid="claim-go">Claim</GoldButton>
           </>
         ) : ready ? <ClaimSignIn token={token} /> : null}
       </div>

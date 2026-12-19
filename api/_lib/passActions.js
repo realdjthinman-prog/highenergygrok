@@ -23,6 +23,7 @@
 // of the same mode; without it the guest goes to the hosted Stripe page. The price always comes from the database (locked at creation).
 import { slugProblem, passPath } from '../../src/lib/passSlug.js'
 import { allow, clientIp } from './rateLimit.js'
+import { readShareNames, writeShareName, cleanRecipientName, keyOfUrl } from './shareNames.js'
 import { queueTicketEmail } from './ticketEmail.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -178,7 +179,21 @@ export function makePassActions(h, tix) {
       const out = await svcCall(ctx, 'tkt_pass_create', { p_event_id: b.event_id, p_user_id: user.id, p_is_admin: admin, p_kind: b.kind, p_label: text(b.label, 60), p_tier_id: b.tier_id ? String(b.tier_id) : null,
         p_due_cents: due, p_qty: qty, p_hold: b.hold === true, p_slug: text(b.slug, 40) || null, p_expires_at: expires, p_name: text(b.name, 200), p_email: text(b.email, 300), p_livemode: stripeMode(ctx.env) === 'live' })
       const origin = siteOrigin(req, ctx.env)
-      return { ok: true, pass: out.pass, links: withUrls(origin, out.pass, out.links), event: out.event, giveaway: out.giveaway }
+      const links = withUrls(origin, out.pass, out.links)
+      // optional recipient names: one for the whole deal (recipient_name) or one per link (recipient_names, same order as links)
+      const perLink = Array.isArray(b.recipient_names) ? b.recipient_names : null
+      const one = cleanRecipientName(b.recipient_name)
+      let namesSaved = null
+      for (let i = 0; i < links.length; i++) {
+        const nm = cleanRecipientName(perLink ? perLink[i] : one)
+        if (!nm) continue
+        const keys = [links[i].key, links[i].token].filter(Boolean)
+        let ok = true
+        for (const k of keys) ok = (await writeShareName(ctx, k, nm, user.id)) && ok
+        namesSaved = (namesSaved ?? true) && ok
+        if (ok) links[i] = { ...links[i], recipient_name: nm }
+      }
+      return { ok: true, pass: out.pass, links, event: out.event, giveaway: out.giveaway, ...(namesSaved == null ? {} : { recipient_names_saved: namesSaved }) }
     },
 
     async 'pass-event'(req, ctx) {
@@ -201,7 +216,9 @@ export function makePassActions(h, tix) {
       if (!info) throw new ApiError(404, 'not_found', 'Link not found')
       const manager = await canManage(req, ctx, info.event_id)
       const out = await svcCall(ctx, 'tkt_pass_stats', { p_pass_id: id, p_user_id: user.id, p_manager: manager })
-      return { ...out, links: out.links ? withUrls(siteOrigin(req, ctx.env), out.pass, out.links) : null }
+      const ls = out.links ? withUrls(siteOrigin(req, ctx.env), out.pass, out.links) : null
+      const names = ls ? await readShareNames(ctx, ls.flatMap((l) => [l.key, l.token]).filter(Boolean)) : {}
+      return { ...out, links: ls ? ls.map((l) => (names[l.key] || names[l.token] ? { ...l, recipient_name: names[l.key] || names[l.token] } : l)) : null }
     },
 
     async 'pass-manage'(req, ctx) {
@@ -244,7 +261,24 @@ export function makePassActions(h, tix) {
       // counts only for the pass's creator / the link's sender, the event's owner or an admin (he_can_manage covers admins)
       const owner = !!info.own || (!!user && !!info.event?.id && (await canManage(req, ctx, info.event.id)))
       const off = paidAllowed(ctx)
-      return { ...publicPassInfo(info, owner), key, pay: { available: info.pass?.due_cents > 0 ? off === '' : true, express: off === '' && !!publishableKey(ctx.env), publishable_key: off === '' ? publishableKey(ctx.env) || null : null, message: info.pass?.due_cents > 0 && off ? off : null } }
+      const names = await readShareNames(ctx, [key])
+      return { ...publicPassInfo(info, owner), key, ...(names[key] ? { recipient_name: names[key] } : {}), pay: { available: info.pass?.due_cents > 0 ? off === '' : true, express: off === '' && !!publishableKey(ctx.env), publishable_key: off === '' ? publishableKey(ctx.env) || null : null, message: info.pass?.due_cents > 0 && off ? off : null } }
+    },
+
+    // POST share-name { key, recipient_name }  the link's sender / the event's manager sets (or clears, with '') the optional recipient name
+    // shown in the share message and prefilled on the claim page. saved: false until ticket_share_names exists.
+    async 'share-name'(req, ctx) {
+      post(req)
+      const user = await requireSignedIn(req, ctx)
+      const b = await body(req)
+      const key = String(b.key || '')
+      if (!KEY.test(key)) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const info = await svcCall(ctx, 'tkt_pass_info', { p_key: key, p_user_id: user.id, p_count: false })
+      if (!info) throw new ApiError(404, 'not_found', 'That link is not valid')
+      const allowed = !!info.own || (!!info.event?.id && (await canManage(req, ctx, info.event.id)))
+      if (!allowed) throw new ApiError(403, 'forbidden', 'Only the person who made this link can name it')
+      const saved = await writeShareName(ctx, key, b.recipient_name, user.id)
+      return { ok: true, saved, recipient_name: cleanRecipientName(b.recipient_name) || null }
     },
 
     // GET pass-where ?key=<link name>  anyone. Where a named link that can't be claimed any more sends people: { open, event_id }. A full / closed /
@@ -322,7 +356,8 @@ export function makePassActions(h, tix) {
       const user = await requireSignedIn(req, ctx)
       const list = await svcCall(ctx, 'tkt_pass_mine', { p_user_id: user.id })
       const origin = siteOrigin(req, ctx.env)
-      return { batches: (Array.isArray(list) ? list : []).map((b) => ({ ...b, units: (b.units || []).map((u) => ({ ...u, url: u.token ? origin + '/p/' + u.token : null })) })) }
+      const names = await readShareNames(ctx, (Array.isArray(list) ? list : []).flatMap((b) => (b.units || []).map((u) => u.token)).filter(Boolean))
+      return { batches: (Array.isArray(list) ? list : []).map((b) => ({ ...b, units: (b.units || []).map((u) => ({ ...u, url: u.token ? origin + '/p/' + u.token : null, ...(u.token && names[u.token] ? { recipient_name: names[u.token] } : {}) })) })) }
     },
 
     async 'pass-send'(req, ctx) {
@@ -333,7 +368,10 @@ export function makePassActions(h, tix) {
       const out = await svcCall(ctx, 'tkt_pass_send', { p_user_id: user.id, p_seat_id: b.seat_id })
       const url = siteOrigin(req, ctx.env) + '/p/' + out.token
       const title = out.event?.title || 'a High Energy event'
-      return { ok: true, ...out, url, share: { title: 'Your pass · ' + title, text: 'Your pass for ' + title, url } }
+      const nm = cleanRecipientName(b.recipient_name)
+      let saved
+      if (nm && out.token) saved = await writeShareName(ctx, out.token, nm, user.id)
+      return { ok: true, ...out, url, ...(nm && saved ? { recipient_name: nm } : {}), ...(nm ? { recipient_name_saved: !!saved } : {}), share: { title: 'Your pass · ' + title, text: 'Your pass for ' + title, url } }
     },
 
     async 'pass-takeback'(req, ctx) {

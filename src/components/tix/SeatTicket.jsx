@@ -12,7 +12,7 @@ import { seatView, usd, SEND_BLOCK_TEXT, sharePayload } from '../../lib/ticketEn
 import { revokeSeat, transferSeat, ticketErrorText } from '../../lib/ticketApi'
 import { shareLink, canNativeShare } from '../../lib/share'
 import { trackAction } from '../../lib/trackAction'
-import { linkOnlyUrl } from '../../lib/passes'
+import { ticketSharePayload, seatDeal } from '../../lib/ticketShareText'
 import { cachedShareSlugForEvent, eventNameUrl, loadEventSlugIndex } from '../../lib/eventSlug'
 import { supabase } from '../../lib/supabase'
 import { SITE_ORIGIN } from '../../lib/eventSeo'
@@ -52,9 +52,9 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
   const reshare = async () => {   // the same open offer returns the same link (§6.13)
     try {
       const out = await transferSeat(seat.seat_id)
-      const p = sharePayload(out, seat)
+      const p = { ...sharePayload(out, seat), recipient_name: out.recipient_name || '', deal: seatDeal(seat) }
       if (!canNativeShare(p.url)) { setShareData(p); setSheet('share'); return }
-      const how = await shareLink({ url: linkOnlyUrl(p.url) }); if (how === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })   // link only
+      const how = await shareLink(ticketSharePayload({ name: p.recipient_name, deal: p.deal, url: p.url, title: p.title })); if (how === 'copied') showToast({ text: 'Message copied', ms: 3000 })
     } catch (e) { showToast({ text: ticketErrorText(e) }) }
   }
   const onSend = () => { if (!online) showToast({ text: 'Sending needs a connection', ms: 2500 }); else if (v.shareMode === 'send') setSheet('send'); else if (v.sendBlock === 'unpaid') return; else showToast({ text: SEND_BLOCK_TEXT[v.sendBlock] || 'Can’t be sent', ms: 2500 }) }

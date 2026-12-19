@@ -4,6 +4,7 @@ import { GoldButton, Chip } from './TixUi'
 import { ShareIcon, QrIcon, ClockIcon, LockIcon, UndoIcon, CardIcon, ChatIcon, MailIcon, ClipboardIcon } from '../Icons'
 import { usd, sharePayload } from '../../lib/ticketEngine'
 import { linkOnlyUrl } from '../../lib/passes'
+import { ticketSharePayload, ticketShareMessage, seatDeal, cleanRecipientName } from '../../lib/ticketShareText'
 import { canOpenSms, smsHref } from '../../lib/shareIntents'
 import { noteOutbound } from '../../lib/updateGuard'
 import { shareLink, canNativeShare } from '../../lib/share'
@@ -19,13 +20,15 @@ import { metaPixel } from '../../lib/metaPixel'
 export function SendSheet({ seat, onClose, onSent, onShareFallback }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [recipient, setRecipient] = useState('')   // optional name on the ticket
   const go = async (close) => {
     setBusy(true); setError('')
     try {
-      const out = await transferSeat(seat.seat_id)
-      const p = sharePayload(out, seat)   // title "Ticket for …" is the link-preview title in the phone's share sheet
+      const want = cleanRecipientName(recipient)
+      const out = await transferSeat(seat.seat_id, want || undefined)
+      const p = { ...sharePayload(out, seat), recipient_name: want || out.recipient_name || '', deal: seatDeal(seat) }
       if (!canNativeShare(p.url) && onShareFallback) onShareFallback(p)   // no Web Share here: our own sheet (Messages / Mail / Copy link)
-      else if ((await shareLink({ url: linkOnlyUrl(p.url) })) === 'copied') showToast({ text: 'Claim link copied', ms: 3000 })   // link only: just the claim link
+      else if ((await shareLink(ticketSharePayload({ name: p.recipient_name, deal: p.deal, url: p.url, title: p.title }))) === 'copied') showToast({ text: 'Message copied', ms: 3000 })
       onSent?.(out.seat)
       close()
     } catch (e) { setError(ticketErrorText(e)) }
@@ -54,6 +57,8 @@ export function SendSheet({ seat, onClose, onSent, onShareFallback }) {
           <ul className="my-3 space-y-2.5 text-[14px] text-white/70">
             {rows.map(([I, t], i) => <li key={i} className="flex items-start gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-brand"><I width="17" height="17" /></span><span className="pt-1">{t}</span></li>)}
           </ul>
+          <label className="mb-3 block"><span className="mb-1 block px-1 text-[12.5px] text-white/55">Recipient name (optional)</span>
+            <input value={recipient} onChange={(e) => setRecipient(e.target.value.slice(0, 60))} placeholder="Who is this ticket for? e.g. Jordan" aria-label="Recipient name (optional)" data-testid="send-recipient" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>
           {error && <p className="mb-2 text-center text-sm text-red-300" role="alert">{error}</p>}
           <GoldButton icon={ShareIcon} busy={busy} onClick={() => go(close)} data-testid="send-confirm">Send</GoldButton>
         </div>
@@ -86,16 +91,18 @@ export function PayButton({ seats, cents, label, className = '' }) {
 // Where the phone has no share sheet (desktop): the same link preview, then Messages / Mail / Copy link (tix-20). Never a screenshot.
 export function ShareFallbackSheet({ seat, payload, onClose }) {
   const ev = seat.event || {}
-  const link = linkOnlyUrl(payload.url)   // Messages gets only the claim link
-  const body = encodeURIComponent(link)
+  const link = linkOnlyUrl(payload.url)
+  // "Jordan, claim your free ticket <link>" (user, 2026-12-19); the name is the recipient name on the ticket
+  const message = ticketShareMessage({ name: payload.recipient_name, deal: payload.deal || seatDeal(seat), url: link })
+  const body = encodeURIComponent(message)
   // Messages used to be a plain <a href="sms:...">. The sheet only shows where the browser has no share sheet, which is mostly
   // computers, and a computer has no texting app: the sms: navigation failed there ("scheme does not have a registered handler")
   // or left the page. Same rule as the event / pass Text buttons: phones open Messages, computers copy the link to paste into a text.
   const messages = async () => {
-    if (canOpenSms()) { noteOutbound(); window.location.href = smsHref(link); return }
-    showToast({ text: (await copyText(link)) ? 'Claim link copied. Paste it into a text' : 'Couldn’t copy the link', ms: 3000 })
+    if (canOpenSms()) { noteOutbound(); window.location.href = smsHref(message); return }
+    showToast({ text: (await copyText(message)) ? 'Message copied. Paste it into a text' : 'Couldn’t copy the link', ms: 3000 })
   }
-  const copy = async () => { showToast({ text: (await copyText(payload.url)) ? 'Claim link copied' : 'Couldn’t copy the link', ms: 3000 }) }
+  const copy = async () => { showToast({ text: (await copyText(message)) ? 'Message copied' : 'Couldn’t copy the message', ms: 3000 }) }
   const Opt = ({ icon: I, label, href, onClick, testid }) => {
     const cls = 'flex w-[76px] flex-col items-center gap-1.5 text-[12.5px] text-white/70'
     const dot = <span className="flex h-[60px] w-[60px] items-center justify-center rounded-2xl bg-white/[0.09] text-white"><I width="26" height="26" /></span>
@@ -108,7 +115,7 @@ export function ShareFallbackSheet({ seat, payload, onClose }) {
           <div className="flex items-center gap-3 border-b border-white/10 pb-3">
             <span className="block h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-zinc-800">{ev.flyer_url && <FlyerImage src={flyerSrc(ev.flyer_url, { w: 160 })} alt="" className="h-full w-full object-cover" />}</span>
             <span className="min-w-0"><span className="block truncate font-display text-[17px] font-semibold" data-testid="share-title">{payload.title}</span>
-              <span className="block truncate text-[13px] text-white/50">{[payload.text, payload.url.replace(/^https?:\/\//, '')].filter(Boolean).join(' · ')}</span></span>
+              <span className="block truncate text-[13px] text-white/50">{message}</span></span>
           </div>
           <div className="flex justify-around pt-4">
             <Opt icon={ChatIcon} label="Messages" onClick={messages} testid="share-messages" />

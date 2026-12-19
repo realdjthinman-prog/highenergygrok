@@ -11,6 +11,7 @@ import { SUPABASE_URL } from './supabaseAdmin.js'
 import { attrMeta, purchaseReturnPath } from './metaCapi.js'
 import { queueTicketEmail } from './ticketEmail.js'
 import { allow, clientIp } from './rateLimit.js'
+import { readShareNames, writeShareName, cleanRecipientName, keyOfUrl } from './shareNames.js'
 import { isDoorReq, doorSession, staffScan, staffGuests, makeDoorActions } from './doorLinks.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -518,7 +519,14 @@ export function makeTicketActions(h) {
       if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'seat_id required')
       const o = await needSvc(ctx)('tkt_transfer_offer', { p_user_id: user.id, p_seat_id: b.seat_id, p_from_name: null })
       const s = shareFor(o, siteOrigin(req, ctx.env))
-      return { ok: true, seat_id: o.seat_id, claim_url: s.claim_url, expires_at: o.expires_at, share: s.share, seat: o.seat }
+      // optional recipient name on this claim link (saved by the holder; kept when the same open link is shared again)
+      const tok = keyOfUrl(s.claim_url)
+      const want = cleanRecipientName(b.recipient_name)
+      let saved
+      if (want && tok) saved = await writeShareName(ctx, tok, want, user.id)
+      const names = want && saved ? { [tok]: want } : tok ? await readShareNames(ctx, [tok]) : {}
+      const rn = names[tok] || null
+      return { ok: true, seat_id: o.seat_id, claim_url: s.claim_url, expires_at: o.expires_at, share: s.share, seat: o.seat, ...(rn ? { recipient_name: rn } : {}), ...(want ? { recipient_name_saved: !!saved } : {}) }
     },
 
     async revoke(req, ctx) {
@@ -535,7 +543,8 @@ export function makeTicketActions(h) {
         if (!CLAIM.test(token)) throw new ApiError(404, 'not_found', 'Claim link not found')
         const p = await needSvc(ctx)('tkt_claim_preview', { p_token: token })
         if (!p) throw new ApiError(404, 'not_found', 'Claim link not found')
-        return p
+        const names = await readShareNames(ctx, [token])
+        return names[token] ? { ...p, recipient_name: names[token] } : p
       }
       post(req)
       const user = await requireSignedIn(req, ctx)
