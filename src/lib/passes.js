@@ -29,6 +29,10 @@ export const snapOf = (face, due) => SNAPS.find((s) => dueFor(face, s.pct) === d
 export const slugify = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)
 export const slugOk = (v) => /^[a-z0-9][a-z0-9-]{1,29}$/.test(String(v || ''))
 // the discount a deal gives away if every pass is claimed
+// Cancel (not Close): voids the pass and every ticket it made that nobody paid for, stops its links, frees its share of the giveaway limit,
+// and takes it off the passes list. Asked before it happens, because a guest's claimed ticket stops working at the door.
+export const CANCEL_CONFIRM = 'Cancel this pass and remove it from the list? Its links stop working, and any free ticket already claimed from it is canceled too (a ticket a guest paid for stays until it is refunded). Its share of the giveaway limit is freed.'
+export const isCancelled = (p) => !!p?.cancelled
 export const giveaway = (qty, face, due) => Math.max(0, Number(qty) || 0) * Math.max(0, (Number(face) || 0) - (Number(due) || 0))
 export function capMessage(committed, add, cap) {
   const left = Math.max(0, cap - committed)
@@ -40,6 +44,7 @@ export const LINK_STATE_TEXT = {
   open: '', claimed: 'This pass was already claimed.', revoked: 'The sender took this pass back.', expired: 'This link has expired.', closed: 'This link is closed.',
   paused: 'This link is paused for now. Try again later.', sold_out: 'This link is full. No spots left.',
   full: 'There are no spots left for this event.',
+  cancelled: 'This pass has been canceled.',
 }
 // unit states of a batch, counted (the DJ's and the report's number tiles)
 export function countUnits(units) {
