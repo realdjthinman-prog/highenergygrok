@@ -10,7 +10,8 @@ import FlyerImage from '../../components/FlyerImage'
 import { flyerSrc } from '../../lib/flyer'
 import { shareLink } from '../../lib/share'
 import { showToast } from '../../lib/toast'
-import { headline, countUnits, UNIT_LABEL, passShare, linkOnlyUrl } from '../../lib/passes'
+import { headline, countUnits, UNIT_LABEL } from '../../lib/passes'
+import { ticketSharePayload, passDeal, cleanRecipientName } from '../../lib/ticketShareText'
 
 // /me/passes: the batches someone handed you to give out. Each pass goes to ONE guest: Send makes a link for that guest (they sign in and claim it, and it can't be
 // forwarded again), Take back cancels an unclaimed send, Keep one for me puts it in My Tickets. The price was locked by whoever made the batch.
@@ -20,17 +21,20 @@ function Unit({ u, batch, onChange }) {
   const nav = useNavigate()
   const { user } = useAuth()
   const [busy, setBusy] = useState('')
+  const [recipient, setRecipient] = useState('')   // optional name for this guest
+  const deal = passDeal(batch.pass || batch)
   const send = async () => {
     setBusy('send')
     try {
-      const r = await passSend(u.seat_id)
+      const want = cleanRecipientName(recipient)
+      const r = await passSend(u.seat_id, want || undefined)
       onChange()
-      const how = await shareLink({ url: linkOnlyUrl(r.share?.url || r.url) })   // link only: just the guest's pass link
+      const how = await shareLink(ticketSharePayload({ name: want || r.recipient_name, deal, url: r.share?.url || r.url }))
       if (how === 'copied') showToast({ text: 'Link copied. Paste it to your guest.', ms: 3000 })
     } catch (e) { showToast({ text: ticketErrorText(e) }) }
     setBusy('')
   }
-  const again = async () => { const how = await shareLink(passShare(batch, u.url)); if (how === 'copied') showToast({ text: 'Link copied', ms: 2000 }) }
+  const again = async () => { const how = await shareLink(ticketSharePayload({ name: u.recipient_name, deal, url: u.url })); if (how === 'copied') showToast({ text: 'Link copied', ms: 2000 }) }
   const back = async () => { setBusy('back'); try { await passTakeback(u.seat_id); onChange() } catch (e) { showToast({ text: ticketErrorText(e) }) } setBusy('') }
   const keep = async () => {
     if (!requireContact(user)) return
@@ -40,12 +44,16 @@ function Unit({ u, batch, onChange }) {
   }
   const btn = 'flex h-10 items-center justify-center gap-1.5 rounded-xl px-3.5 text-[14px] font-semibold disabled:opacity-50'
   return (
-    <li className="flex items-center gap-3 border-t border-white/10 py-2.5 first:border-t-0" data-testid="my-unit" data-state={u.state}>
+    <li className="border-t border-white/10 py-2.5 first:border-t-0" data-testid="my-unit" data-state={u.state}>
+    <div className="flex items-center gap-3">
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-[13px] font-bold">{u.no}</span>
       <span className="min-w-0 flex-1"><span className="block truncate text-[14.5px] font-semibold">{u.name || (u.state === 'kept' ? 'For you' : 'Pass ' + u.no)}</span><span className="mt-0.5 flex items-center gap-1.5"><Chip tone={tone[u.state] || 'grey'}>{UNIT_LABEL[u.state] || u.state}</Chip>{u.entered && <Chip tone="green">In</Chip>}</span></span>
       {u.state === 'held' && <span className="flex gap-1.5"><button type="button" disabled={!!busy} onClick={keep} className={btn + ' bg-white/[0.08] ring-1 ring-white/10'} data-testid="unit-keep">Keep</button><button type="button" disabled={!!busy} onClick={send} className={btn + ' bg-brand font-bold text-brand-fg'} data-testid="unit-send"><SendIcon width="16" height="16" />Send</button></span>}
       {u.state === 'sent' && <span className="flex gap-1.5"><button type="button" disabled={!!busy} onClick={back} aria-label="Take back" className={btn + ' bg-white/[0.08] ring-1 ring-white/10'} data-testid="unit-takeback"><UndoIcon width="16" height="16" />Take back</button>{u.url && <button type="button" onClick={again} aria-label="Share again" className={btn + ' bg-brand text-brand-fg'}><ShareIcon width="16" height="16" /></button>}</span>}
       {u.state === 'kept' && u.view_path && <button type="button" onClick={() => nav(u.view_path)} className={btn + ' bg-brand font-bold text-brand-fg'}><QrIcon width="16" height="16" />Ticket</button>}
+    </div>
+    {u.state === 'held' && <input value={recipient} onChange={(e) => setRecipient(e.target.value.slice(0, 60))} placeholder="Recipient name (optional)" aria-label={'Recipient name for pass ' + u.no + ' (optional)'} data-testid="unit-recipient" className="mt-2 h-10 w-full rounded-xl bg-white/[0.07] px-3 text-[15px] outline-none ring-1 ring-white/10 focus:ring-brand/60" />}
+    {u.state === 'sent' && u.recipient_name && <p className="mt-1 pl-11 text-[12px] text-white/50">For {u.recipient_name}</p>}
     </li>
   )
 }

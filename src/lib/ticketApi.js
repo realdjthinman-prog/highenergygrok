@@ -106,7 +106,7 @@ export function batchCodeKeys(seatId, { access = '', waitMs = 15 } = {}) {
 export const getView = (viewId, { sync = false, access = '' } = {}) => call('view', { query: { view_id: viewId, sync: sync ? 1 : '' }, access })
 export const getCodeKeys = (seatIds, { access = '' } = {}) => call('code-key', { method: 'POST', body: seatIds ? { seat_ids: seatIds } : {}, access, auth: !access })
 // ── transfer (§6.13-6.15) ──
-export const transferSeat = (seatId) => call('transfer', { method: 'POST', body: { seat_id: seatId } })
+export const transferSeat = (seatId, recipientName) => call('transfer', { method: 'POST', body: { seat_id: seatId, ...(recipientName ? { recipient_name: recipientName } : {}) } })
 export const revokeSeat = (seatId) => call('revoke', { method: 'POST', body: { seat_id: seatId } })
 export const claimPreview = (token) => call('claim', { query: { token }, auth: false })
 // name (optional, v1.1): the new holder's name on the ticket ("Kim M."); without it the seat shows "Guest"
@@ -184,7 +184,9 @@ export const passClaim = ({ key, name, email }) => call('pass-claim', { method: 
 export const passPay = ({ seatId, key }) => call('pass-pay', { method: 'POST', body: { seat_id: seatId, key } })
 export const passConfirm = ({ seatId, paymentIntent }) => call('pass-confirm', { method: 'POST', body: { seat_id: seatId, payment_intent: paymentIntent } })
 export const getMyPasses = () => call('pass-mine')
-export const passSend = (seatId) => call('pass-send', { method: 'POST', body: { seat_id: seatId } })
+export const passSend = (seatId, recipientName) => call('pass-send', { method: 'POST', body: { seat_id: seatId, ...(recipientName ? { recipient_name: recipientName } : {}) } })
+// set (or clear, with '') the optional recipient name on a pass link you made / manage -> { saved, recipient_name }
+export const setShareName = (key, recipientName) => call('share-name', { method: 'POST', body: { key, recipient_name: recipientName || '' } })
 export const passTakeback = (seatId) => call('pass-takeback', { method: 'POST', body: { seat_id: seatId } })
 export const passKeep = ({ seatId, name, email }) => call('pass-keep', { method: 'POST', body: { seat_id: seatId, name, email } })
 

@@ -22,7 +22,7 @@ import { loadCategoryMeta, loadLandingData } from './src/lib/seoData.js'
 import { buildEntities, categoryEvents, categoryItem, findEntity, genrePages, personKey, venueKey } from './src/lib/landing.js'
 import { genreBySlug, genresOf } from './src/lib/genres.js'
 import { packagePreview, invitePreview, packageSharePreview, ticketViewPreview } from './src/lib/packagePreview.js'
-import { passPreview } from './src/lib/passPreview.js'
+import { passPreview, fitTitle as fitTitleSafe, shortWhen as shortWhenSafe } from './src/lib/passPreview.js'
 import { rootSlugOf } from './src/lib/passSlug.js'
 import { entityPageHtml, genrePageHtml, categoryPageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
 
@@ -448,6 +448,50 @@ async function rpcPreview(token, fetchImpl = fetch) {
   } catch { return null } finally { clearTimeout(timer) }
 }
 
+// A ticket sent to a friend (/claim/<token>, not a package invite) or a single pass link (/p/<token>: one link per person, or a pass a batch
+// holder sent) shared into a chat: the event flyer as the picture and a "claim your ticket" caption. Facts come from the site's own public
+// API (service role stays on the server). -> a Response, or null (unknown link: the app answers as before).
+async function apiJson(path, origin, fetchImpl = fetch) {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 2500)
+  try {
+    const res = await fetchImpl(String(origin || SITE_ORIGIN).replace(/\/$/, '') + path, { signal: ctl.signal, headers: { accept: 'application/json' } })
+    if (!res.ok) return null
+    const j = await res.json()
+    return j && typeof j === 'object' && !Array.isArray(j) ? j : null
+  } catch { return null } finally { clearTimeout(timer) }
+}
+const claimWords = (name, deal) => {
+  const phrase = deal === 'free' ? 'Claim your free ticket' : deal === 'discounted' ? 'Claim your discounted ticket' : 'Claim your ticket'
+  const n = String(name || '').trim()
+  return n ? n + ', ' + phrase.charAt(0).toLowerCase() + phrase.slice(1) : phrase
+}
+export async function ticketClaimPage(token, origin, fetchImpl = fetch) {
+  const p = await apiJson('/api/rsvp/claim?token=' + encodeURIComponent(token), origin, fetchImpl)
+  const evId = p?.event?.id
+  if (!evId || !ID.test(evId)) return null
+  const ev = await applyCover(await fetchEvent(evId, fetchImpl), fetchImpl)
+  if (!ev) return null
+  const free = p.status === 'free' || p.status === 'comp'
+  const title = fitTitleSafe(claimWords(p.recipient_name, free ? 'free' : 'ticket') + ' · ', ev)
+  const description = [p.from_short ? 'From ' + p.from_short : '', shortWhenSafe(ev), ev.venue].filter(Boolean).join(' · ')
+  return html(renderPreviewHtml({ ev, id: ev.id, origin, redirect: true, override: { title, description, path: '/claim/' + token, open: '/claim/' + token + '?app=1' } }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+}
+export async function passTokenPage(key, origin, path, fetchImpl = fetch) {
+  const info = await apiJson('/api/rsvp/pass-link?key=' + encodeURIComponent(key), origin, fetchImpl)
+  const evId = info?.event?.id
+  if (!info?.pass || !evId || !ID.test(evId) || info.kind === 'multi') return null
+  const ev = await applyCover(await fetchEvent(evId, fetchImpl), fetchImpl)
+  if (!ev) return null
+  const due = Number(info.pass.due_cents) || 0, face = Number(info.pass.face_cents) || 0
+  const deal = due === 0 ? 'free' : face > due ? 'discounted' : 'ticket'
+  const open = info.state === 'open'
+  const title = open ? fitTitleSafe(claimWords(info.recipient_name, deal) + ' · ', ev) : (ev.title || '')
+  const description = [info.from_short ? 'From ' + info.from_short : '', shortWhenSafe(ev), ev.venue].filter(Boolean).join(' · ')
+  const at = path.startsWith('/p/') ? '/p/' + key : '/' + key
+  return html(renderPreviewHtml({ ev, id: ev.id, origin, redirect: true, override: { title, description, path: at, open: at + '?app=1' } }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+}
+
 export default async function middleware(request) {
   const url = new URL(request.url)
   const path = url.pathname
@@ -459,7 +503,7 @@ export default async function middleware(request) {
   // unknown / used / revoked link, or a crawler told to open the app gets the app as before.
   const inv = path.match(/^\/claim\/([A-Za-z0-9_-]{16,80})\/?$/)
   if (inv && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
-    const page = await invitePage(inv[1], url.origin)
+    const page = (await invitePage(inv[1], url.origin)) || (await ticketClaimPage(inv[1], url.origin))
     if (page) return page
   }
   // a ticket receipt link (/t/<view_id>) shared into a chat: shows the birthday package flyer when applicable, else the event flyer (no holder/price details).
@@ -471,7 +515,7 @@ export default async function middleware(request) {
   // a promoter pass link (/p/<name>) shared into a chat: a card with the deal and the flyer. Not a pass (or not open any more): the promoter landing page below.
   const pl = path.match(/^\/p\/([A-Za-z0-9-]{2,32})\/?$/)
   if (pl && !url.searchParams.has('app') && isCrawler(request.headers.get('user-agent'))) {
-    const page = await passPage(pl[1], url.origin)
+    const page = (await passPage(pl[1], url.origin)) || (await passTokenPage(pl[1], url.origin, path))
     if (page) return page
   }
   if (isAppRoute(path)) return passThrough(url)

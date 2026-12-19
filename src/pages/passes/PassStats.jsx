@@ -8,6 +8,7 @@ import { BackIcon, ClipboardIcon, EyeIcon } from '../../components/Icons'
 import { showToast } from '../../lib/toast'
 import { dollars, headline, partnerKey, countUnits, UNIT_LABEL } from '../../lib/passes'
 import ShareLinkRow from '../../components/ShareLinkRow'
+import { ticketShareLine, passDeal } from '../../lib/ticketShareText'
 import { passRef } from '../../lib/shareAttribution'
 import GuestCardName from '../../components/tix/GuestCardName'
 import { useGuestCards } from '../../lib/accountApi'
@@ -59,7 +60,7 @@ export default function PassStats() {
         {owner && mainLink && (
           <div className="mt-2.5" data-testid="pass-share">
             <p className="mb-1.5 text-[12px] text-white/50">Share this link. Each button is tracked, so you can see which one brings people.</p>
-            <ShareLinkRow path={new URL(mainLink.url, window.location.origin).pathname} text={[pass.label, ev?.title].filter(Boolean).join(' · ')} campaign={ev?.slug || ev?.title || 'pass'} eventId={ev?.id || null} refCode={passRef(pass.slug || (/^[0-9a-f]{32}$/i.test(mainKey) ? '' : mainKey))} />
+            <ShareLinkRow path={new URL(mainLink.url, window.location.origin).pathname} text={[pass.label, ev?.title].filter(Boolean).join(' · ')} message={ticketShareLine({ name: mainLink.recipient_name, deal: passDeal(pass) })} campaign={ev?.slug || ev?.title || 'pass'} eventId={ev?.id || null} refCode={passRef(pass.slug || (/^[0-9a-f]{32}$/i.test(mainKey) ? '' : mainKey))} />
           </div>
         )}
       </div>

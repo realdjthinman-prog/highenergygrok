@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
+import { useProfile } from '../../lib/profileApi'
+import { claimNameChoice } from '../../lib/ticketShareText'
 import { accountPrefill } from '../../lib/rsvp'
 import { requireContact, accountContactLine } from '../../lib/phoneAuth'
 import { passRef, parseAttribution, rememberTouch } from '../../lib/shareAttribution'
@@ -115,7 +117,14 @@ export default function PassLink({ fallback = null }) {
   }, [evId]) // eslint-disable-line react-hooks/exhaustive-deps
   const load = useCallback(() => getPassLink(key).then(setInfo, (e) => setErr(e.code === 'not_found' || e.status === 404 ? 'not_found' : 'error')), [key])
   useEffect(() => { if (ready) load() }, [ready, user?.id, key]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (user && !name) setName(firstName(user)) }, [user]) // eslint-disable-line react-hooks/exhaustive-deps
+  // name on the ticket: a signed-in person with a display name keeps their own; otherwise the recipient name on the link fills it in (editable)
+  const prof = useProfile()
+  const displayName = String(prof?.profile?.display_name || '').trim() || firstName(user)
+  const profilePending = !!user && prof?.loading
+  const ticketName = info?.recipient_name || ''
+  const choice = claimNameChoice({ signedIn: !!user, displayName, ticketName })
+  const nameTouched = useRef(false)
+  useEffect(() => { if (user && !profilePending && !nameTouched.current) setName(choice.name) }, [user, profilePending, choice.name]) // eslint-disable-line react-hooks/exhaustive-deps
   // a full / closed / expired / paused link: the guest goes to the event's own page (RSVP or buy there, or see it is sold out)
   const fullTo = fullLinkTarget(info)
   useEffect(() => { if (fullTo) nav(fullTo, { replace: true }) }, [fullTo]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -146,7 +155,7 @@ export default function PassLink({ fallback = null }) {
     if (info.pass?.due_cents > 0 && (!info.pay?.available || (info.pay?.express && !hosted))) return
     if (!requireContact(user)) return
     setBusy(true); setError('')
-    passClaim({ key, name: g.name || firstName(user), email: user.email || g.email })
+    passClaim({ key, name: g.name || firstName(user) || ticketName, email: user.email || g.email })
       .then((r) => {
         if (r.pay?.mode === 'hosted' && r.pay.checkout_url) { window.location.assign(r.pay.checkout_url); return }
         if (r.state === 'claimed' || r.state === 'already') setDone({ seat: r.seat, paid: false }); else load()
@@ -246,7 +255,7 @@ export default function PassLink({ fallback = null }) {
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-[12px] font-bold">{(fname || user.email || '#').slice(0, 1).toUpperCase()}</span>
               <span className="min-w-0 flex-1 truncate text-[13.5px] text-white/70">Signed in · {accountContactLine(user)}</span>
             </div>
-            {!firstName(user) && <label className="block"><span className="mb-1 block px-1 text-[12.5px] text-white/55">Your name (it goes on the ticket)</span><input value={name} onChange={(e) => setName(e.target.value.slice(0, 80))} placeholder="Your name" aria-label="Your name" autoComplete="name" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] text-white outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>}
+            {!choice.fromAccount && <label className="block"><span className="mb-1 block px-1 text-[12.5px] text-white/55">Your name (it goes on the ticket)</span><input value={name} onChange={(e) => { nameTouched.current = true; setName(e.target.value.slice(0, 80)) }} placeholder="Your name" aria-label="Your name" autoComplete="name" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] text-white outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>}
             <MarketingOptIn opt={opt} tone="sheet" />
             {bundle
               ? <GoldButton icon={SendIcon} busy={busy} disabled={!fname} onClick={claimBundle} data-testid="pass-take">Take my {bundleCount} passes</GoldButton>

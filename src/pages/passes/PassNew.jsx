@@ -9,7 +9,8 @@ import { BackIcon, LinkIcon, GiftIcon, UsersIcon, ShareIcon, CheckIcon, Clipboar
 import { shareLink } from '../../lib/share'
 import { showToast } from '../../lib/toast'
 import { slugProblem } from '../../lib/passSlug'
-import { KINDS, SNAPS, dollars, dueFor, dueFromText, pctOff, snapOf, slugify, slugOk, giveaway, capMessage, passShare } from '../../lib/passes'
+import { ticketSharePayload, passDeal, cleanRecipientName } from '../../lib/ticketShareText'
+import { KINDS, SNAPS, dollars, dueFor, dueFromText, pctOff, snapOf, slugify, slugOk, giveaway, capMessage } from '../../lib/passes'
 
 // /me/events/<id>/passes/new: make a pass link (a price for anyone who opens it), a batch for one person to hand out, or one link per person.
 // The price is chosen here once and locked: every forward costs the same and the claimer pays it online. Nothing is charged to the maker.
@@ -18,8 +19,9 @@ const card = 'rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10'
 
 function Ready({ made, ev, nav }) {
   const { pass, links } = made
-  const share = async (l) => { const how = await shareLink(passShare({ pass, event: ev }, l.url)); if (how === 'copied') showToast({ text: 'Link copied', ms: 2500 }) }
-  const copy = async (l) => { try { await navigator.clipboard.writeText(l.url); showToast({ text: 'Link copied', ms: 2500 }) } catch { showToast({ text: l.url }) } }
+  const msg = (l) => ticketSharePayload({ name: l.recipient_name || (links.length === 1 ? made.recipient : '') || '', deal: passDeal(pass), url: l.url, title: ev.title })
+  const share = async (l) => { const how = await shareLink(msg(l)); if (how === 'copied') showToast({ text: 'Message copied', ms: 2500 }) }
+  const copy = async (l) => { try { await navigator.clipboard.writeText(msg(l).copyText); showToast({ text: 'Message copied', ms: 2500 }) } catch { showToast({ text: msg(l).copyText }) } }
   return (
     <div className="page-compact mx-auto pb-8" data-testid="pass-ready">
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back to passes" to={'/me/events/' + pass.event_id + '/passes'} /><h1 className="flex-1 font-display text-[22px] font-semibold">{pass.kind === 'link' ? (pass.label || 'Your') + '’s link is live' : pass.kind === 'bundle' ? 'Your batch is ready' : 'Your passes are ready'}</h1></div>
@@ -29,6 +31,7 @@ function Ready({ made, ev, nav }) {
           {links.map((l, i) => (
             <li key={l.token || i} className="rounded-xl bg-black/30 p-2.5 ring-1 ring-white/10" data-testid="pass-ready-link">
               <p className="truncate font-mono text-[13px] text-brand" data-testid="pass-url">{l.url.replace(/^https?:\/\//, '')}</p>
+              {(l.recipient_name || (links.length === 1 && made.recipient)) && <p className="mt-1 truncate text-[12.5px] text-white/60" data-testid="pass-ready-recipient">For {l.recipient_name || made.recipient}</p>}
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={() => share(l)} className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand text-[15px] font-bold text-brand-fg"><ShareIcon width="18" height="18" />Share link</button>
                 <button type="button" onClick={() => copy(l)} className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] text-[15px] font-semibold ring-1 ring-white/10"><ClipboardIcon width="18" height="18" />Copy</button>
@@ -58,6 +61,8 @@ export default function PassNew() {
   const [err, setErr] = useState('')
   const [kind, setKind] = useState('link')
   const [label, setLabel] = useState('')
+  const [recipient, setRecipient] = useState('')
+  const [recipients, setRecipients] = useState([])   // one link per person, several links: a name for each
   const [slug, setSlug] = useState('')
   const [slugTouched, setSlugTouched] = useState(false)
   const [tierId, setTierId] = useState('')
@@ -111,8 +116,10 @@ export default function PassNew() {
     setBusy(true); setError('')
     try {
       const nm = user?.user_metadata?.full_name || user?.user_metadata?.name || ''
-      const r = await passCreate({ eventId: id, kind, label: label.trim() || (kind === 'bundle' ? 'Batch' : 'Passes'), tierId, dueCents: due, qty, hold, slug: kind === 'link' && slug ? slug : undefined, expiresAt: expiresAt(), name: nm || undefined, email: accountPrefill(user).email || undefined })
-      setMade(r)
+      const r = await passCreate({ eventId: id, kind, label: label.trim() || (kind === 'bundle' ? 'Batch' : 'Passes'), tierId, dueCents: due, qty, hold, slug: kind === 'link' && slug ? slug : undefined, expiresAt: expiresAt(), recipient_name: kind === 'person' && qty > 1 ? undefined : (cleanRecipientName(recipient) || undefined), recipient_names: kind === 'person' && qty > 1 ? Array.from({ length: qty }, (_, i) => cleanRecipientName(recipients[i])) : undefined, name: nm || undefined, email: accountPrefill(user).email || undefined })
+      const typed = kind === 'person' && qty > 1 ? recipients : []
+        // the typed names drive the share message even before the recipient-name table exists on the server
+        setMade({ ...r, links: (r.links || []).map((l, i) => ({ ...l, recipient_name: l.recipient_name || cleanRecipientName(typed[i]) || undefined })), recipient: kind === 'person' && qty > 1 ? '' : cleanRecipientName(recipient) })
     } catch (e) { setError(e.code === 'over_cap' ? 'This is over the giveaway limit for the event. Lower the discount or the number of passes.' : ticketErrorText(e)) }
     setBusy(false)
   }
@@ -136,6 +143,15 @@ export default function PassNew() {
       <div className={'mt-4 space-y-3 ' + card}>
         <label className="block"><span className="mb-1 block text-[12.5px] text-white/55">{kind === 'link' ? 'Whose link is it? (shown on the stats)' : kind === 'bundle' ? 'Who is it for?' : 'Label'}</span>
           <input value={label} onChange={(e) => setLabel(e.target.value.slice(0, 40))} placeholder={kind === 'link' ? 'Benga' : kind === 'bundle' ? 'DJ Benga' : 'Guest list'} aria-label="Label" data-testid="pass-label" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>
+        {!(kind === 'person' && qty > 1) && (
+          <label className="block"><span className="mb-1 block text-[12.5px] text-white/55">Recipient name (optional)</span>
+            <input value={recipient} onChange={(e) => setRecipient(e.target.value.slice(0, 60))} placeholder="Who is this ticket for? e.g. Jordan" aria-label="Recipient name (optional)" data-testid="pass-recipient" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] outline-none ring-1 ring-white/10 focus:ring-brand/60" />
+            <span className="mt-1 block text-[12px] text-white/45">Goes in the share message, like “Jordan, claim your free ticket”, and fills in their name when they claim.</span></label>
+        )}
+        {kind === 'person' && qty > 1 && (
+          <div data-testid="pass-recipients"><span className="mb-1 block text-[12.5px] text-white/55">Recipient names (optional, one per link)</span>
+            <div className="space-y-1.5">{Array.from({ length: Math.min(qty, 50) }, (_, i) => <input key={i} value={recipients[i] || ''} onChange={(e) => setRecipients((r) => { const n = [...r]; n[i] = e.target.value.slice(0, 60); return n })} placeholder={'Link ' + (i + 1) + ' · name'} aria-label={'Recipient name for link ' + (i + 1)} className="h-11 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] outline-none ring-1 ring-white/10 focus:ring-brand/60" />)}</div></div>
+        )}
         {kind === 'link' && (
           <label className="block"><span className="mb-1 block text-[12.5px] text-white/55">Link name (optional)</span>
             <span className="flex items-center rounded-xl bg-white/[0.07] ring-1 ring-white/10 focus-within:ring-brand/60"><span className="pl-3.5 text-[15px] text-white/45">highenergy.app/</span>
