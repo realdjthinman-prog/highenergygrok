@@ -75,6 +75,10 @@ let w = world({ tkt_quote: () => ({ event: { id: EV }, tiers: [{ id: 'ga', price
 let r = await call(w, 'GET', 'quote', { query: `?event_id=${EV}` })
 assert.equal(r.statusCode, 200); assert.equal(r.json().payments, true); assert.equal(r.json().tiers[0].due_cents, 1500)
 r = await call(w, 'GET', 'quote', { query: '?event_id=nope' }); assert.equal(r.statusCode, 400)
+// the member (sign-up) discount is a price and must reach guests even though 'discount' contains 'count'; counts stay hidden
+w = world({ tkt_quote: () => ({ event: { id: EV }, signup_discount_cents: 500, capacity: 30, spots_left: 23, tiers: [] }) })
+r = await call(w, 'GET', 'quote', { query: `?event_id=${EV}` })
+assert.equal(r.statusCode, 200); assert.equal(r.json().signup_discount_cents, 500); assert.equal(r.json().capacity, undefined); assert.equal(r.json().spots_left, undefined)
 
 // --- book: validation never reaches the database ---
 w = world({ tkt_book: (b) => bookAns(b.p_mode), tkt_seats_lookup: () => [], tkt_attach_session: () => null, tkt_release: () => ({ seats: [] }), tkt_book_answer: () => bookAns('reserve') })
