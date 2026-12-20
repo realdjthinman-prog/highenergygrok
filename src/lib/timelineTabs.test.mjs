@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { buildTabs, tabForIndex, formatTabDateRange, dayHeadingLabel, refineTabLabel } from './timelineTabs.js'
+import { buildTabs, tabForIndex, formatTabDateRange, holidayHeadingName } from './timelineTabs.js'
 import { sortChronological, initialIndex } from './eventTime.js'
 
 const now = new Date('2026-12-03T17:00:00Z') // Thu 12:00 PM Detroit
@@ -21,11 +21,14 @@ assert.equal(ids(by.today), 'g', 'date only: an event stays "today" until midnig
 assert.equal(ids(by.tonight), 'h')
 assert.equal(ids(by.tomorrow), 'i'); assert.equal(ids(by.saturday), 'j'); assert.equal(ids(by.sunday), 'k')
 assert.equal(ids(by['next-week']), 'l'); assert.equal(ids(by['next-weekend']), 'm')
-assert.equal(by['next-week'].label, 'Thursday', 'single day in Next Week, within 7 days, uses the weekday')
+assert.equal(by['next-week'].label, 'Next Week', 'Next Week keeps its broad name even with one day')
 assert.equal(by['next-weekend'].label, 'Next Weekend', 'weekend buckets keep their group name')
-assert.equal(by['week-0'].label, 'Fri, Dec 18', 'single day beyond a week uses a short date')
-assert.equal(by['month-2027-02'].label, 'Fri, Feb 5')
-assert.equal(ids(by.more), 'qr', 'only two month tabs, the rest fold into More')
+assert.equal(by['month-2026-12'].label, 'December', 'beyond Next Weekend: the month name, not a date')
+assert.equal(ids(by['month-2026-12']), 'n')
+assert.equal(by['month-2027-02'].label, 'February', 'next year within 12 months: bare month name')
+assert.equal(by['month-2027-03'].label, 'March')
+assert.equal(ids(by['month-2027-08']) + ids(by['month-2027-09']), 'qr', 'every later month is named (no More fold)')
+assert.equal(by.more, undefined)
 // "Then" ends where the swiper opens
 const home = initialIndex(ev, now)
 assert.equal(ev[home].id, 'g')
@@ -50,7 +53,7 @@ assert.equal(formatTabDateRange(['2026-12-14']), 'Dec 14')
 assert.deepEqual(sortChronological([E('late', '2026-12-04', '23:00'), E('early', '2026-12-04', '18:00')]).map(e => e.id), ['early', 'late'])
 
 
-// ---- Equivalence with the original: a literal port of dynamicTabs (events-page.tsx 1921-2223) over local Dates ----
+// ---- Equivalence with the original (grouping up to Next Weekend; later events now group by month / holiday): a literal port of dynamicTabs (events-page.tsx 1921-2223) over local Dates ----
 function refTabs(allEvents, todayStr) {
   const parse = (str) => { const [y, m, d] = String(str).split('T')[0].split('-').map(Number); return new Date(y, m - 1, d) }
   const [ty, tm, td] = todayStr.split('-').map(Number)
@@ -148,44 +151,85 @@ for (let dayN = 0; dayN < 7; dayN++) {
   const norm = (rows) => rows.map(([id, label, ids]) => [id, label, ids.split(',').sort().join(',')])
   const want = refTabs(sorted, todayStr)
   const sum = (rows) => norm(rows).map(([id, , ids]) => `${id}|${ids.split(',').length}`)
-  assert.deepEqual(sum(got), sum(want), `tab ids/counts differ from the original on ${todayStr}`)
+  // Tabs up to and including Next Weekend keep the original buckets; everything after is regrouped by month / holiday.
+  const isLater = ([id]) => /^(week-|month-|holiday-|more)/.test(id)
+  // gap-month tabs fill days the original strip left without a heading (after Tomorrow, before This Weekend)
+  const upTo = (rows) => { const i = rows.findIndex(isLater); return (i < 0 ? rows : rows.slice(0, i)).filter(([id]) => !id.startsWith('gap-month-')) }
+  const later = (rows) => { const i = rows.findIndex(isLater); return i < 0 ? [] : rows.slice(i) }
+  assert.deepEqual(sum(upTo(got)), sum(upTo(want)), `tab ids/counts differ from the original on ${todayStr}`)
   const members = (rows) => norm(rows).map(([id, , ids]) => [id, ids])
-  assert.deepEqual(members(got), members(want), `tab members differ from the original on ${todayStr}`)
+  assert.deepEqual(members(upTo(got)), members(upTo(want)), `tab members differ from the original on ${todayStr}`)
+  const flat = (rows) => later(rows).flatMap(([, , ids]) => ids.split(',').filter(Boolean)).sort()
+  assert.deepEqual(flat(got), flat(want), `later events lost or duplicated on ${todayStr}`)
+  for (const [id, label] of later(got)) {
+    assert.ok(/^(month-|holiday-)/.test(id), `later tab ${id} on ${todayStr}`)
+    assert.ok(!/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), /.test(label) && !/–/.test(label) && label !== 'More', `later label ${label}`)
+  }
+  const laterIds = later(got).map(([id]) => id)
+  assert.equal(new Set(laterIds).size, laterIds.length, `duplicate later ids on ${todayStr}`)
+  const pos = new Map(sorted.map((e, i) => [e.id, i]))
+  let prevLast = -1
+  for (const [, , ids] of later(got)) { const ps = ids.split(',').map(x => pos.get(x)); assert.ok(Math.min(...ps) > prevLast, `later tabs out of order on ${todayStr}`); prevLast = Math.max(...ps) }
   checked++
 }
 assert.equal(checked, 7)
-console.log('timelineTabs ok (matches the original dynamicTabs on all 7 days of the week)')
+console.log('timelineTabs ok (matches the original dynamicTabs up to Next Weekend on all 7 days of the week)')
 
-// ---- Single-day heading labels (a change from the original strip) ----
-assert.equal(dayHeadingLabel('2026-12-07', '2026-12-05'), 'Monday')
-assert.equal(dayHeadingLabel('2026-12-06', '2026-12-05'), 'Tomorrow')
-assert.equal(dayHeadingLabel('2026-12-05', '2026-12-05'), 'Today')
-assert.equal(dayHeadingLabel('2026-12-04', '2026-12-05'), 'Yesterday')
-assert.equal(dayHeadingLabel('2026-12-12', '2026-12-05'), 'Saturday') // 7 days
-assert.equal(dayHeadingLabel('2026-12-13', '2026-12-05'), 'Sun, Dec 13') // 8 days
-assert.equal(dayHeadingLabel('2026-12-14', '2026-12-03'), 'Mon, Dec 14')
-assert.equal(refineTabLabel('next-week', 'Next Week', ['2026-12-07'], '2026-12-05'), 'Monday')
-assert.equal(refineTabLabel('next-week', 'Next Week', ['2026-12-07', '2026-12-09'], '2026-12-05'), 'Next Week')
-assert.equal(refineTabLabel('next-weekend', 'Next Weekend', ['2026-12-12'], '2026-12-05'), 'Next Weekend')
-assert.equal(refineTabLabel('weekend', 'This Weekend', ['2026-12-11', '2026-12-12'], '2026-12-09'), 'This Weekend')
-assert.equal(refineTabLabel('week-0', 'Dec 18', ['2026-12-18'], '2026-12-05'), 'Fri, Dec 18')
+// ---- Broad heading labels (user, 2026-12-19): holidays by name, later events by month, never single dates or week ranges ----
+const labelOf = (tabs, id) => tabs.find(t => t.items.some(i => ev2[i].id === id))?.label
+const idOf = (tabs, id) => tabs.find(t => t.items.some(i => ev2[i].id === id))?.id
+let ev2 = []
+const build = (list, at) => { ev2 = sortChronological(list); return buildTabs(ev2, at) }
+const labels = (tabs) => tabs.filter(t => t.id !== 'upcoming').map(t => t.label)
 
-// Live-like fixture: Saturday 5 Dec 2026, one Monday event and a Saturday-only next weekend.
-const sat = new Date('2026-12-06T03:00:00Z') // Sat 10pm Detroit
-const satEv = sortChronological([
-  E('mon', '2026-12-07', '14:00', '18:00'),
-  E('sat1', '2026-12-12', '21:00'),
-  E('sat2', '2026-12-12', '22:00'),
-])
-const satTabs = Object.fromEntries(buildTabs(satEv, sat).map(t => [t.id, t]))
-assert.equal(satTabs['next-week']?.label, 'Monday')
-assert.equal(satTabs['next-week'].items.map(i => satEv[i].id).join(''), 'mon')
-assert.equal(satTabs['next-weekend']?.label, 'Next Weekend')
-assert.equal(satTabs['next-weekend'].items.map(i => satEv[i].id).join(''), 'sat1sat2')
-// Arrows walk Monday then Next Weekend (and not a combined week heading).
-const order = buildTabs(satEv, sat).filter(t => t.section === 'now').map(t => t.id)
-const iMon = order.indexOf('next-week')
-const iWe = order.indexOf('next-weekend')
-assert.ok(iMon >= 0 && iWe === iMon + 1, `Monday sits just before Next Weekend: ${order}`)
+assert.equal(holidayHeadingName('2026-12-25'), 'Christmas')
+assert.equal(holidayHeadingName('2026-12-31'), "New Year's Eve")
+assert.equal(holidayHeadingName('2027-01-01'), "New Year's Day")
+assert.equal(holidayHeadingName('2026-10-31'), 'Halloween')
+assert.equal(holidayHeadingName('2026-06-19'), 'Juneteenth')
+assert.equal(holidayHeadingName('2026-12-30'), '')
 
-console.log('timelineTabs single-day heading labels ok')
+// Saturday 19 Dec 2026 (the approved mockups' day): Tonight, then Christmas, New Year's Eve (3 events, one heading), January, March.
+const dec19 = new Date('2026-12-19T22:00:00Z') // Sat 5 PM Detroit
+let t = build([
+  E('tonight', '2026-12-19', '21:00'),
+  E('xmas', '2026-12-25', '21:00'),
+  E('nye1', '2026-12-31', '21:00'), E('nye2', '2026-12-31', '22:00'), E('nye3', '2026-12-31', '23:00'),
+  E('jan7', '2027-01-07'), E('jan16', '2027-01-16'),
+  E('mar20', '2027-03-20'),
+], dec19)
+assert.deepEqual(labels(t), ['Tonight', 'Christmas', "New Year's Eve", 'January', 'March'], labels(t).join(' | '))
+const nye = t.find(x => x.label === "New Year's Eve")
+assert.equal(nye.count, 3, 'three Dec 31 events share one New Year\'s Eve heading')
+assert.equal(t.find(x => x.label === 'January').count, 2, 'Jan 7 and Jan 16 group under January')
+for (const l of labels(t)) assert.ok(!/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), /.test(l) && !/\d/.test(l.replace(/ \d{4}$/, '')), `no single-day or range label: ${l}`)
+
+// Near buckets keep their broad names.
+const thu = new Date('2026-12-03T17:00:00Z') // Thu 12 PM Detroit
+t = build([E('td', '2026-12-03', '12:00', '13:00'), E('tn', '2026-12-03', '22:00'), E('tm', '2026-12-04'), E('wk', '2026-12-05'), E('nw', '2026-12-09'), E('nwe', '2026-12-12')], thu)
+assert.deepEqual(labels(t), ['Today', 'Tonight', 'Tomorrow', 'Saturday', 'Next Week', 'Next Weekend'], labels(t).join(' | '))
+
+// Holiday inside Next Weekend / Next Week splits out; the rest of the bucket keeps its name.
+const dec21 = new Date('2026-12-14T17:00:00Z') // Mon Dec 14
+t = build([E('a', '2026-12-24'), E('b', '2026-12-25'), E('c', '2026-12-26'), E('d', '2026-12-27')], dec21)
+assert.deepEqual(labels(t), ['Next Week', 'Christmas', 'Next Weekend'], labels(t).join(' | '))
+assert.equal(t.find(x => x.label === 'Next Weekend').count, 2)
+// Today / Tomorrow on a holiday keep Tonight / Tomorrow.
+t = build([E('a', '2026-12-25', '22:00')], new Date('2026-12-25T17:00:00Z'))
+assert.deepEqual(labels(t), ['Tonight'])
+t = build([E('a', '2026-12-31', '22:00'), E('b', '2027-01-01', '22:00')], new Date('2026-12-29T17:00:00Z'))
+assert.deepEqual(labels(t), ["New Year's Eve", "New Year's Day"], labels(t).join(' | '))
+
+// A holiday in the middle of a month splits the month into two headings with distinct ids.
+t = build([E('a', '2027-02-10'), E('b', '2027-02-14'), E('c', '2027-02-20')], dec19)
+assert.deepEqual(labels(t), ['February', "Valentine's Day", 'February'], labels(t).join(' | '))
+assert.equal(new Set(t.map(x => x.id)).size, t.length, 'tab ids are unique')
+
+// Year only when needed: next year's months get the year; this year's do not.
+t = build([E('a', '2027-12-10'), E('b', '2028-01-10')], dec19)
+assert.deepEqual(labels(t), ['December 2027', 'January 2028'], labels(t).join(' | '))
+
+// Every event lands in exactly one shown heading.
+const all = t.filter(x => x.id !== 'upcoming').flatMap(x => x.items)
+assert.equal(new Set(all).size, all.length)
+console.log('timelineTabs broad heading labels ok')

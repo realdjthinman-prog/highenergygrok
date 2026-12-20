@@ -47,6 +47,7 @@ import StickyHeadingBar from './StickyHeadingBar'
 import { buildTabs } from '../lib/timelineTabs'
 import { openingIndex, realIndexOf, slideKey, tabsWithPins } from '../lib/featured'
 import { FEED_SNAP_DURATION as SNAP_DURATION, FEED_RELEASE_DURATION as RELEASE_DURATION } from '../lib/swipeFeel'
+import { positionFromProgress } from '../lib/headingFlow'
 
 // One chronological timeline (oldest -> newest). Opens on the live / next event; swipe right for the past.
 // Same setup as the original highenergy.app carousel (Embla, no loop, align start, trimSnaps, one full-width
@@ -199,7 +200,21 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     embla.on('scroll', onScroll)
     embla.on('pointerUp', onRelease)
     applySelect()
+    // Heading flow: every scroll frame (finger drag, release spring, arrow / heading jumps) moves the heading with the cards.
+    // Direct DOM writes on the heading bar, no React state, so the swipe never waits on a render.
+    const paintHeading = () => {
+      const paint = headingRef.current?.__headingPaint
+      if (!paint) return
+      const snaps = embla.scrollSnapList()
+      const slidesOfSnap = engine.slideRegistry?.length === snaps.length ? engine.slideRegistry.map(g => g[0]) : null
+      paint(positionFromProgress(embla.scrollProgress(), snaps, slidesOfSnap))
+    }
+    embla.on('scroll', paintHeading)
+    embla.on('reInit', paintHeading)
+    paintHeading()
     return () => {
+      embla.off('scroll', paintHeading)
+      embla.off('reInit', paintHeading)
       clearTimeout(tail)
       embla.off('pointerDown', onDown)
       embla.off('select', onSelect)
@@ -480,6 +495,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
         ref={headingRef}
         ev={actEv}
         now={now}
+        events={events}
         tabs={tabs}
         selectedIndex={selected}
         onPrev={(t) => embla?.scrollTo(t.first)}
