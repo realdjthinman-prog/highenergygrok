@@ -12,7 +12,7 @@ import { formatDateRange, formatTimeRange, todayKey, addDays } from './src/lib/e
 import { eventTitle } from './src/lib/text.js'
 import { entertainersOf } from './src/lib/entertainers.js'
 import { flyerAbsolute, flyerOgImage, ogImageSize } from './src/lib/flyer.js'
-import { ogVideoUrl } from './src/lib/flyerMedia.js'
+import { ogVideoUrl, resolveOgVideo } from './src/lib/flyerMedia.js'
 import { withPrimaryMedia } from './src/lib/primaryMedia.js'
 import { SITE_ORIGIN, absoluteHttps, eventJsonLd, isIndexableEvent, isPastEvent, safeJsonLd, seoDescription, sharePreviewDescription, seoTitle, EVENT_PUBLIC_COLUMNS } from './src/lib/eventSeo.js'
 import { eventSlugOf, isActiveShareableEvent, matchEventByRootSlug } from './src/lib/eventSlug.js'
@@ -121,7 +121,7 @@ export const isSearchEngine = (ua) => SEARCH_ENGINE.test(ua || '')
 
 // override (a Birthday Package page or an invite): { title, description, path, open } replaces the event's own title / description / address;
 // such a page is never indexed and carries no structured data.
-export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect = true, links = null, override = null, pagePath = '', video = true }) {
+export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect = true, links = null, override = null, pagePath = '', video = true, videoUrl: chosenVideo }) {
   const found = !!ev
   const title = found ? override?.title || eventTitle(ev) || SITE : SITE
   const description = found ? override?.description || describeEvent(ev, now) || TAGLINE : TAGLINE
@@ -139,9 +139,9 @@ export function renderPreviewHtml({ ev, id, origin, now = new Date(), redirect =
   const isOurs = !!proxied && proxied.startsWith(`${origin}/api/flyer`)
   const imgSize = isOurs ? ogImageSize(ev.flyer_width, ev.flyer_height) : (proxied ? null : { width: 1200, height: 630 })
   const imgType = isOurs ? 'image/jpeg' : (proxied ? '' : 'image/png')
-  // video=false: chat link previews (profile invites, passes, sent tickets) show the still picture only. Messages downloads an
-  // og:video MP4 while it builds the preview (the NYE flyer video is ~7 MB), which can leave the preview spinning.
-  const videoUrl = found && video ? ogVideoUrl(ev) : ''
+  // videoUrl (from previewVideo): the compact <stem>-og.mp4 when one is stored, else the original MP4 under the size rules.
+  // video=false: no og:video at all (still picture only).
+  const videoUrl = !found || !video ? '' : (chosenVideo !== undefined ? chosenVideo : ogVideoUrl(ev))
   // canonical / og:url always name the production site, whichever host (www, *.vercel.app) answered
   const url = found ? (override?.path ? canonicalUrl(override.path) : canonicalUrl(`/e/${encodeURIComponent(id)}`)) : SITE_ORIGIN + '/'
   const ogUrl = found ? (override?.path ? canonicalUrl(override.path) : pagePath ? canonicalUrl(pagePath) : url) : SITE_ORIGIN + '/'
@@ -189,6 +189,10 @@ ${seo.body}<p><a href="${esc(open)}" style="color:#e6a817">Open in ${SITE}</a> �
 // Search engines (Googlebot, Bingbot) get this same page, so a public event carries schema.org Event JSON-LD and its
 // readable details (flyer, when, where, the lineup, the description).
 //
+// og:video address for a preview page. chat = true for chat link previews (/i/, /p/, /claim/, ticket links): compact copy, or a
+// small original, else none. chat = false for event pages: compact copy, else the original.
+export const previewVideo = (ev, chat, fetchImpl = fetch) => ev ? resolveOgVideo(ev, { chat, fetchImpl }) : Promise.resolve('')
+
 // The automatic script redirect to the app (location.replace('/?focus=<id>&app=1')) stays for link-preview fetchers, because
 // some people open shared links in an in-app browser whose user agent carries a bot token and land on this page. It is left
 // out for search engines: Google renders JavaScript and would follow the redirect to /?focus=<id>, away from /e/<id>.
@@ -380,7 +384,7 @@ export async function invitePage(token, origin, fetchImpl = fetch) {
   const ev = await fetchEvent(info.event_id, fetchImpl)
   if (!ev) return null
   const over = invitePreview(info, ev, token)
-  const page = renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: false, video: false, override: over.override })
+  const page = renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: false, videoUrl: await previewVideo(over.ev, true, fetchImpl), override: over.override })
   return html(page, 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
 // A birthday package's personal event share link (/<share_slug>, e.g. /miracles-birthday): previews the approved birthday flyer.
@@ -390,7 +394,7 @@ export async function packageSharePage(slug, origin, fetchImpl = fetch) {
   const ev = await fetchEvent(info.event_id, fetchImpl)
   const over = ev ? packageSharePreview(info, ev, slug) : null
   if (!over) return null
-  return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+  return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, videoUrl: await previewVideo(over.ev, false, fetchImpl), override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
 // A ticket link (/t/<view_id>) shared into a chat: shows the birthday flyer when tied to a live birthday package, else the event's cover/flyer.
 export async function ticketViewPage(viewId, origin, fetchImpl = fetch) {
@@ -401,7 +405,7 @@ export async function ticketViewPage(viewId, origin, fetchImpl = fetch) {
   const ev = info.flyer_url ? rawEv : await applyCover(rawEv, fetchImpl)
   const over = ticketViewPreview(info, ev, viewId)
   if (!over) return null
-  return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+  return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, videoUrl: await previewVideo(over.ev, true, fetchImpl), override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
 // A promoter pass link (/p/<name>) shared into a chat: pass_link_preview(slug) (anon; only an OPEN named link) + the event row for its flyer. A name that is
 // not a pass (a promoter's landing page, or a link that closed) returns null and the normal /p/<slug> handling runs. -> a Response, or null
@@ -416,7 +420,7 @@ export async function passPage(slug, origin, fetchImpl = fetch, { root = false }
   const over = ev ? passPreview(info, ev, slug) : null
   if (!over) return null
   if (root) over.override = { ...over.override, path: '/' + slug, open: '/' + slug + '?app=1' }
-  return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: false, video: false, override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+  return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: false, videoUrl: await previewVideo(over.ev, true, fetchImpl), override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
 export const passFullRedirect = (eventId) => new Response(null, { status: 302, headers: { location: SITE_ORIGIN + '/e/' + encodeURIComponent(eventId) + '?from=pass-full', 'cache-control': 'private, no-store' } })
 // GET /api/rsvp/pass-where?key=<name> (api/_lib/passActions.js): { open, event_id } for a named link, 404 for anything else. Fails open (null).
@@ -459,7 +463,7 @@ export async function profileInvitePage(code, origin, fetchImpl = fetch) {
   const card = invitePreviewCard(info, code) || { title: 'Thinman invited you to High Energy', description: 'Claim your profile on High Energy.', path: '/i/' + encodeURIComponent(code), open: '/i/' + encodeURIComponent(code) + '?app=1' }
   let ev = { title: card.title, flyer_url: null }
   if (info?.event_id && UUID.test(info.event_id)) ev = (await fetchEvent(info.event_id, fetchImpl)) || ev
-  const page = renderPreviewHtml({ ev, id: info?.event_id || '', origin, redirect: false, video: false, override: card })
+  const page = renderPreviewHtml({ ev, id: info?.event_id || '', origin, redirect: false, videoUrl: await previewVideo(ev, true, fetchImpl), override: card })
   return html(page, 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer' })
 }
 
@@ -490,7 +494,7 @@ export async function ticketClaimPage(token, origin, fetchImpl = fetch) {
   const free = p.status === 'free' || p.status === 'comp'
   const title = fitTitleSafe(claimWords(p.recipient_name, free ? 'free' : 'ticket') + ' · ', eventTitle(ev))
   const description = [p.from_short ? 'From ' + p.from_short : '', shortWhenSafe(ev), ev.venue].filter(Boolean).join(' · ')
-  return html(renderPreviewHtml({ ev, id: ev.id, origin, redirect: false, video: false, override: { title, description, path: '/claim/' + token, open: '/claim/' + token + '?app=1' } }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+  return html(renderPreviewHtml({ ev, id: ev.id, origin, redirect: false, videoUrl: await previewVideo(ev, true, fetchImpl), override: { title, description, path: '/claim/' + token, open: '/claim/' + token + '?app=1' } }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
 export async function passTokenPage(key, origin, path, fetchImpl = fetch) {
   const info = await apiJson('/api/rsvp/pass-link?key=' + encodeURIComponent(key), origin, fetchImpl)
@@ -504,7 +508,7 @@ export async function passTokenPage(key, origin, path, fetchImpl = fetch) {
   const title = open ? fitTitleSafe(claimWords(info.recipient_name, deal) + ' · ', eventTitle(ev)) : eventTitle(ev)
   const description = [info.from_short ? 'From ' + info.from_short : '', shortWhenSafe(ev), ev.venue].filter(Boolean).join(' · ')
   const at = path.startsWith('/p/') ? '/p/' + key : '/' + key
-  return html(renderPreviewHtml({ ev, id: ev.id, origin, redirect: false, video: false, override: { title, description, path: at, open: at + '?app=1' } }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
+  return html(renderPreviewHtml({ ev, id: ev.id, origin, redirect: false, videoUrl: await previewVideo(ev, true, fetchImpl), override: { title, description, path: at, open: at + '?app=1' } }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
 }
 
 export default async function middleware(request) {
@@ -572,9 +576,9 @@ export default async function middleware(request) {
     const pev = ID.test(pid) ? await applyLineup(await applyCover(await fetchEvent(pid))) : null
     const over = pev ? packagePreview(pev, pk[2], origin) : null
     const noindex = { 'x-robots-tag': 'noindex' }
-    if (over) return html(renderPreviewHtml({ ev: pev, id: pid, origin, redirect: !searchEngine, override: over }), 200, { 'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600', ...noindex })
+    if (over) return html(renderPreviewHtml({ ev: pev, id: pid, origin, redirect: !searchEngine, videoUrl: await previewVideo(pev, false), override: over }), 200, { 'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600', ...noindex })
     // not a package of this event: the event's own page (or the generic card)
-    return html(renderPreviewHtml({ ev: pev, id: pid, origin, redirect: !searchEngine, links: pev ? await eventLinks(pev) : null }), 200, { 'cache-control': pev ? 'public, max-age=0, s-maxage=300' : 'public, max-age=0, s-maxage=60', ...(robotsTag(pev) ? { 'x-robots-tag': robotsTag(pev) } : {}) })
+    return html(renderPreviewHtml({ ev: pev, id: pid, origin, redirect: !searchEngine, videoUrl: await previewVideo(pev, false), links: pev ? await eventLinks(pev) : null }), 200, { 'cache-control': pev ? 'public, max-age=0, s-maxage=300' : 'public, max-age=0, s-maxage=60', ...(robotsTag(pev) ? { 'x-robots-tag': robotsTag(pev) } : {}) })
   }
 
   const m = path.match(/^\/e\/([^/]+)\/?$/)
@@ -587,7 +591,7 @@ export default async function middleware(request) {
       if (to !== id) return new Response(null, { status: 301, headers: { location: `${origin}/e/${encodeURIComponent(to)}`, 'cache-control': 'public, max-age=0, s-maxage=3600' } })
     }
     const ev = ID.test(id) ? await applyLineup(await applyCover(await fetchEvent(id))) : null
-    const page = renderPreviewHtml({ ev, id, origin, redirect: !searchEngine, links: ev ? await eventLinks(ev) : null })
+    const page = renderPreviewHtml({ ev, id, origin, redirect: !searchEngine, videoUrl: await previewVideo(ev, false), links: ev ? await eventLinks(ev) : null })
     return html(page, 200, {
       // Edge-cache briefly (events rarely change; a fix to the flyer shows up within minutes).
       'cache-control': ev ? 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' : 'public, max-age=0, s-maxage=60',
@@ -606,7 +610,7 @@ export default async function middleware(request) {
       const to = await resolveMergedId(eid)
       const ev = ID.test(to) ? await applyLineup(await applyCover(await fetchEvent(to))) : null
       if (ev) {
-        const page = renderPreviewHtml({ ev, id: to, origin, redirect: !searchEngine, links: await eventLinks(ev), pagePath: '/' + es })
+        const page = renderPreviewHtml({ ev, id: to, origin, redirect: !searchEngine, videoUrl: await previewVideo(ev, false), links: await eventLinks(ev), pagePath: '/' + es })
         return html(page, 200, {
           'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600',
           ...(robotsTag(ev) ? { 'x-robots-tag': robotsTag(ev) } : {}),

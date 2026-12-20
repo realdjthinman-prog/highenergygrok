@@ -169,3 +169,55 @@ console.log('flyerMedia tests passed')
   assert.equal(heicJpegName('IMG_1.HEIC'), 'IMG_1.jpg')
   console.log('heic helpers passed')
 }
+
+// ---- compact link-preview video: <stem>-og.mp4 ----
+{
+  const R2 = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/me/'
+  assert.equal(M.compactOgVideoUrl(R2 + '1797605731081-o6igiwdk.mp4'), R2 + '1797605731081-o6igiwdk-og.mp4')
+  assert.equal(M.compactOgVideoUrl(SB + '1-x.mp4'), '', 'not R2: no compact copy')
+  assert.equal(M.compactOgVideoUrl(R2 + 'a-og.mp4'), '', 'already compact')
+  const vid = (url) => ({ flyer_url: R2 + 'p-poster.jpg', flyer_media_type: 'video', flyer_media_url: url })
+  const fake = (table) => { const calls = []; const f = async (url, opts) => { calls.push([url, opts?.method]); const r = table[url]; if (!r) return { ok: false, status: 404, headers: new Headers() }; return { ok: true, status: 200, headers: new Headers(r) } }; f.calls = calls; return f }
+  const OG = R2 + 'big-og.mp4'
+  // compact copy exists -> used on event pages and chat pages
+  M.clearOgVideoCache()
+  let f = fake({ [OG]: { 'content-type': 'video/mp4', 'content-length': '811177' } })
+  assert.equal(await M.resolveOgVideo(vid(R2 + 'big.mp4'), { chat: true, fetchImpl: f }), OG)
+  assert.equal(await M.resolveOgVideo(vid(R2 + 'big.mp4'), { chat: false, fetchImpl: f }), OG)
+  assert.ok(f.calls.every(c => c[1] === 'HEAD'))
+  // no compact copy: event page keeps the original; chat page omits a big original
+  M.clearOgVideoCache()
+  f = fake({ [R2 + 'big.mp4']: { 'content-type': 'video/mp4', 'content-length': '7194393' } })
+  assert.equal(await M.resolveOgVideo(vid(R2 + 'big.mp4'), { chat: false, fetchImpl: f }), R2 + 'big.mp4')
+  assert.equal(await M.resolveOgVideo(vid(R2 + 'big.mp4'), { chat: true, fetchImpl: f }), '')
+  // no compact copy, small original (<= 2 MB): chat page may embed it
+  M.clearOgVideoCache()
+  f = fake({ [R2 + 'small.mp4']: { 'content-type': 'video/mp4', 'content-length': '1500000' } })
+  assert.equal(await M.resolveOgVideo(vid(R2 + 'small.mp4'), { chat: true, fetchImpl: f }), R2 + 'small.mp4')
+  M.clearOgVideoCache()
+  f = fake({ [R2 + 'edge.mp4']: { 'content-type': 'video/mp4', 'content-length': String(M.OG_CHAT_VIDEO_MAX_BYTES + 1) } })
+  assert.equal(await M.resolveOgVideo(vid(R2 + 'edge.mp4'), { chat: true, fetchImpl: f }), '')
+  // network failure: event page falls back to the original, chat page omits og:video
+  M.clearOgVideoCache()
+  const boom = async () => { throw new Error('offline') }
+  assert.equal(await M.resolveOgVideo(vid(R2 + 'big.mp4'), { chat: false, fetchImpl: boom }), R2 + 'big.mp4')
+  assert.equal(await M.resolveOgVideo(vid(R2 + 'big.mp4'), { chat: true, fetchImpl: boom }), '')
+  // non-R2 (Supabase) video: no compact lookup; chat size guard still applies
+  M.clearOgVideoCache()
+  f = fake({ [SB + '1-x.mp4']: { 'content-type': 'video/mp4', 'content-length': '900000' } })
+  assert.equal(await M.resolveOgVideo({ flyer_media_type: 'video', flyer_media_url: SB + '1-x.mp4' }, { chat: true, fetchImpl: f }), SB + '1-x.mp4')
+  assert.deepEqual(f.calls.map(c => c[0]), [SB + '1-x.mp4'])
+  // image flyer: nothing, no requests
+  f = fake({})
+  assert.equal(await M.resolveOgVideo({ flyer_url: R2 + 'a.jpg' }, { chat: true, fetchImpl: f }), '')
+  assert.equal(f.calls.length, 0)
+  // renderPreviewHtml uses the resolved videoUrl, and an empty one means no og:video
+  const { renderPreviewHtml } = await import('../../middleware.js')
+  const ev = { ...base, flyer_media_type: 'video', flyer_media_url: R2 + 'big.mp4' }
+  let out = renderPreviewHtml({ ev, id: 'abc', origin: 'https://app.example', redirect: false, videoUrl: OG })
+  assert.ok(out.includes(`<meta property="og:video" content="${OG}">`) && out.includes('og:video:type" content="video/mp4"'))
+  assert.ok(!out.includes('location.replace'), 'chat preview: no script redirect')
+  out = renderPreviewHtml({ ev, id: 'abc', origin: 'https://app.example', redirect: false, videoUrl: '' })
+  assert.ok(!out.includes('og:video'))
+  console.log('compact og video: ok')
+}
