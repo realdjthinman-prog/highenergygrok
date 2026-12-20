@@ -2,18 +2,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { pt } from '../../lib/pointerCopy'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { cancelSeats, getMine, ticketErrorText } from '../../lib/ticketApi'
+import { cancelSeats, getMine, getMyPasses, ticketErrorText } from '../../lib/ticketApi'
 import FloatSheet from '../FloatSheet'
 import { showToast } from '../../lib/toast'
 import { seatView } from '../../lib/ticketEngine'
-import { splitNextUp, filterSeats, sortByDate, bucketOf } from '../../lib/mySeatsList'
+import { splitNextUp, filterSeats, sortByDate, bucketOf, groupByEvent } from '../../lib/mySeatsList'
 import { Chip, evWhen } from './TixUi'
 import { SendSheet } from './SendSheets'
 import LiveQr from './LiveQr'
 import { usePayAtDoor, withDoor } from '../../lib/usePayAtDoor'
 import FlyerImage from '../FlyerImage'
 import MyPackages from './PackageParts'
-import MyPassesBanner from './PassParts'
+import { BatchPassCard } from '../../pages/passes/MyPasses'
 import { flyerSrc } from '../../lib/flyer'
 import { TicketIcon, QrIcon, ShareIcon, CheckIcon, HandIcon, ClockIcon, CardIcon, ChevronDownIcon, CloseIcon } from '../Icons'
 import { seatNumberLabel } from '../../lib/passes'
@@ -27,23 +27,35 @@ const titleOf = (s) => s.event?.title || s.link?.title || 'Ticket'
 
 export default function MySeats() {
   const [data, setData] = useState(null)
+  const [batches, setBatches] = useState([])
   const [error, setError] = useState('')
   const [filter, setFilter] = useState('all')
   const [sheet, setSheet] = useState(null)   // { kind: 'send' | 'cancel', seat }
   const [pastOpen, setPastOpen] = useState(false)
   const [past, setPast] = useState(null)
   const [pastError, setPastError] = useState('')
-  const load = useCallback(() => { setError(''); return getMine('upcoming').then(setData, e => { setData({ seats: [] }); setError(ticketErrorText(e)) }) }, [])
+  const load = useCallback(() => {
+    setError('')
+    return Promise.all([
+      getMine('upcoming').catch(e => { setError(ticketErrorText(e)); return { seats: [] } }),
+      getMyPasses().catch(() => ({ batches: [] })),
+    ]).then(([mineRes, passRes]) => {
+      setData(mineRes || { seats: [] })
+      setBatches(Array.isArray(passRes?.batches) ? passRes.batches : [])
+    })
+  }, [])
   useEffect(() => { load() }, [load])
   const loadPast = useCallback(() => { setPastError(''); return getMine('past').then(setPast, e => { setPast({ seats: [] }); setPastError(ticketErrorText(e)) }) }, [])
   const togglePast = () => { const open = !pastOpen; setPastOpen(open); if (open && past === null) loadPast() }
   const reloadAll = () => { load(); if (past !== null) loadPast() }
-  const { next, rest } = useMemo(() => splitNextUp(data?.seats || []), [data])
+  const seats = data?.seats || []
+  const { next, rest } = useMemo(() => splitNextUp(seats), [seats])
   const shown = useMemo(() => filterSeats(rest, filter), [rest, filter])
+  const groups = useMemo(() => groupByEvent(next ? shown : seats, batches), [next, shown, seats, batches])
   const pastSeats = useMemo(() => sortByDate(past?.seats || []).reverse(), [past])
   const onShare = (s, v) => { if (v.shareMode === 'send') setSheet({ kind: 'send', seat: s }) }
   const onCancel = (seat) => setSheet({ kind: 'cancel', seat })
-  const seats = data?.seats || []
+  const hasAny = seats.length > 0 || batches.length > 0
   return (
     <div className="mx-auto max-w-md pb-8" data-testid="my-seats">
       <div className="mb-4 flex items-center gap-3">
@@ -51,29 +63,62 @@ export default function MySeats() {
         <h1 className="font-display text-[26px] font-semibold">My Tickets</h1>
       </div>
       <MyPackages className="mb-4" />
-      <MyPassesBanner className="mb-4" />
       {data === null && <div className="space-y-3" aria-busy="true">{[0, 1].map(i => <div key={i} className="skeleton h-24" />)}</div>}
       {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
-      {data && !error && !seats.length && <p className="py-8 text-center text-white/55" data-testid="my-seats-empty">No tickets yet</p>}
+      {data && !error && !hasAny && <p className="py-8 text-center text-white/55" data-testid="my-seats-empty">No tickets yet</p>}
       {next && <NextUp seat={next} onShare={onShare} onCancel={onCancel} />}
-      {!next && seats.length > 0 && (
-        <ul className="space-y-2">{sortByDate(seats).map(s => <SeatRow key={s.seat_id} seat={s} onShare={onShare} onCancel={onCancel} />)}</ul>
-      )}
       {next && rest.length > 0 && (
-        <>
-          <Segmented value={filter} onChange={setFilter} counts={{ all: rest.length, paid: filterSeats(rest, 'paid').length, reserved: filterSeats(rest, 'reserved').length }} />
-          {shown.length
-            ? <ul className="mt-3 space-y-2" data-testid="my-seats-list">{shown.map(s => <SeatRow key={s.seat_id} seat={s} onShare={onShare} onCancel={onCancel} />)}</ul>
-            : <p className="mt-6 text-center text-[13px] text-white/45" data-testid="my-seats-filter-empty">{filter === 'paid' ? 'No paid tickets' : 'No reserved tickets'}</p>}
-        </>
+        <Segmented value={filter} onChange={setFilter} counts={{ all: rest.length, paid: filterSeats(rest, 'paid').length, reserved: filterSeats(rest, 'reserved').length }} />
       )}
-      {next && rest.length === 0 && <p className="mt-6 text-center text-[13px] text-white/40" data-testid="my-seats-single">Your other tickets will show here</p>}
+      {groups.length > 0 && (
+        <div className={next ? 'mt-4 space-y-4' : 'space-y-4'} data-testid="my-seats-list">
+          {groups.map(g => (
+            <EventGroup key={g.key} group={g} onShare={onShare} onCancel={onCancel} onReload={reloadAll} />
+          ))}
+        </div>
+      )}
+      {next && rest.length > 0 && shown.length === 0 && batches.length === 0 && (
+        <p className="mt-6 text-center text-[13px] text-white/45" data-testid="my-seats-filter-empty">{filter === 'paid' ? 'No paid tickets' : 'No reserved tickets'}</p>
+      )}
+      {next && rest.length === 0 && batches.length === 0 && <p className="mt-6 text-center text-[13px] text-white/40" data-testid="my-seats-single">Your other tickets will show here</p>}
       {data && !error && (
         <PastSection open={pastOpen} onToggle={togglePast} seats={pastSeats} loading={pastOpen && past === null} error={pastError} />
       )}
       {sheet?.kind === 'send' && <SendSheet seat={sheet.seat} onClose={() => setSheet(null)} onSent={() => reloadAll()} />}
       {sheet?.kind === 'cancel' && <CancelSeatSheet seat={sheet.seat} onClose={() => setSheet(null)} onDone={() => { setSheet(null); reloadAll() }} />}
     </div>
+  )
+}
+
+function EventGroup({ group, onShare, onCancel, onReload }) {
+  const ev = group.event || {}
+  const title = ev.title || group.seats[0]?.link?.title || 'Event'
+  const showHeader = group.batches.length > 0 || group.seats.length > 1
+  if (!showHeader && group.seats.length === 1) {
+    return <ul className="space-y-2"><SeatRow seat={group.seats[0]} onShare={onShare} onCancel={onCancel} /></ul>
+  }
+  return (
+    <section className="rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/10" data-testid="my-event-group">
+      <div className="mb-2.5 flex items-center gap-2.5">
+        {ev.flyer_url && <span className="block h-14 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-800"><FlyerImage src={flyerSrc(ev.flyer_url, { w: 140 })} alt="" className="h-full w-full object-cover" /></span>}
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-display text-[16px] font-semibold uppercase leading-tight">{title}</p>
+          {ev.event_date && <p className="truncate text-[12.5px] text-brand">{evWhen(ev)}</p>}
+          {ev.venue && <p className="truncate text-[12px] text-white/50">{ev.venue}</p>}
+        </div>
+      </div>
+      {group.seats.length > 0 && (
+        <div className={group.batches.length > 0 ? 'mb-3' : ''}>
+          {group.batches.length > 0 && <p className="mb-1.5 px-0.5 text-[12px] font-semibold uppercase tracking-wide text-white/55">Your tickets</p>}
+          <ul className="space-y-2">{group.seats.map(s => <SeatRow key={s.seat_id} seat={s} onShare={onShare} onCancel={onCancel} />)}</ul>
+        </div>
+      )}
+      {group.batches.length > 0 && (
+        <div className="space-y-2.5">
+          {group.batches.map(b => <BatchPassCard key={b.pass.id} batch={b} onChange={onReload} embedded />)}
+        </div>
+      )}
+    </section>
   )
 }
 

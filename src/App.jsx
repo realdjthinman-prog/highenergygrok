@@ -58,7 +58,6 @@ import PassLink from './pages/passes/PassLink'
 import PassNew from './pages/passes/PassNew'
 import EventPasses from './pages/passes/EventPasses'
 import PassStats, { PassPartner } from './pages/passes/PassStats'
-import MyPasses from './pages/passes/MyPasses'
 import PassAdmin from './pages/passes/PassAdmin'
 import { showToast } from './lib/toast'
 import { getQuote } from './lib/ticketApi'
@@ -172,7 +171,7 @@ export default function App() {
         <Route path="/pass-stats" element={<PassPartner />} />
         <Route path="/me/events/:id/passes" element={<RequireAuth title="Sign in" blurb=""><EventPasses /></RequireAuth>} />
         <Route path="/me/events/:id/passes/new" element={<RequireAuth title="Sign in" blurb=""><PassNew /></RequireAuth>} />
-        <Route path="/me/passes" element={<RequireAuth title="Sign in" blurb=""><MyPasses /></RequireAuth>} />
+        <Route path="/me/passes" element={<Navigate to="/tickets" replace />} />
         <Route path="/me/passes/stats/:id" element={<RequireAuth title="Sign in" blurb=""><PassStats /></RequireAuth>} />
         <Route path="/admin/passes" element={<RequireAuth title="Sign in" blurb=""><PassAdmin /></RequireAuth>} />
         <Route path="/pay/:slug" element={<PayPage />} />

@@ -39,7 +39,12 @@ function Unit({ u, batch, onChange }) {
   const keep = async () => {
     if (!requireContact(user)) return
     setBusy('keep')
-    try { await passKeep({ seatId: u.seat_id, name: accountBookingName(user), email: accountPrefill(user).email }); onChange() } catch (e) { showToast({ text: ticketErrorText(e) }) }
+    try {
+      const r = await passKeep({ seatId: u.seat_id, name: accountBookingName(user), email: accountPrefill(user).email })
+      onChange()
+      if (r?.state === 'pay' && r.seat?.view_path) nav(r.seat.view_path)
+      else showToast({ text: 'Added to your tickets', ms: 2500 })
+    } catch (e) { showToast({ text: ticketErrorText(e) }) }
     setBusy('')
   }
   const btn = 'flex h-10 items-center justify-center gap-1.5 rounded-xl px-3.5 text-[14px] font-semibold disabled:opacity-50'
@@ -58,6 +63,31 @@ function Unit({ u, batch, onChange }) {
   )
 }
 
+export function BatchPassCard({ batch: b, onChange, embedded = false }) {
+  const c = countUnits(b.units)
+  const ev = b.event || {}
+  return (
+    <section className={embedded ? 'rounded-2xl bg-black/25 p-3 ring-1 ring-white/10' : 'mb-4 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10'} data-testid="my-batch">
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[13px] font-semibold text-white/80">Passes to hand out{b.pass.label ? ' · ' + b.pass.label : ''}</span>
+          <span className="flex flex-wrap gap-1.5"><Chip>{b.pass.tier_name || 'Ticket'}</Chip><Chip tone="green">{headline(b.pass)}</Chip></span>
+        </div>
+      ) : (
+        <div className="flex gap-3">
+          {ev.flyer_url && <span className="block h-16 w-12 shrink-0 overflow-hidden rounded-lg"><FlyerImage src={flyerSrc(ev.flyer_url, { w: 140 })} alt="" className="h-full w-full object-cover" /></span>}
+          <div className="min-w-0"><p className="truncate font-display text-[16px] font-semibold uppercase">{ev.title}</p><p className="text-[12.5px] text-brand">{evWhen(ev)}</p><p className="mt-1 flex flex-wrap gap-1.5"><Chip>{b.pass.tier_name || 'Ticket'}</Chip><Chip tone="green">{headline(b.pass)}</Chip></p></div>
+        </div>
+      )}
+      <div className="mt-3 grid grid-cols-4 gap-1.5 text-center">
+        {[['Passes', b.units.length], ['Not sent', c.held], ['Sent', c.sent], ['Claimed', c.claimedAll]].map(([k, v]) => <div key={k} className="rounded-xl bg-black/25 py-1.5"><p className="font-display text-[18px] font-bold leading-none">{v}</p><p className="mt-0.5 text-[10px] uppercase tracking-wide text-white/45">{k}</p></div>)}
+      </div>
+      <p className="mt-2.5 flex items-start gap-1.5 text-[12px] text-white/45"><TicketIcon width="13" height="13" className="mt-0.5 shrink-0" />Send each pass to one guest (single claim, can’t be reshared), or Keep passes on your phone to scan guests in with you at the door.</p>
+      <ul className="mt-1">{b.units.map((u) => <Unit key={u.seat_id} u={u} batch={b} onChange={onChange} />)}</ul>
+    </section>
+  )
+}
+
 export default function MyPasses() {
   const [d, setD] = useState(null)
   const [err, setErr] = useState('')
@@ -70,22 +100,7 @@ export default function MyPasses() {
   return (
     <div className="page-compact mx-auto pb-8" data-testid="my-passes">
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} /><h1 className="flex-1 font-display text-[22px] font-semibold">My passes</h1></div>
-      {batches.length === 0 ? <Empty title="No passes to give out">When a promoter hands you a batch of passes, they show up here.</Empty> : batches.map((b) => {
-        const c = countUnits(b.units); const ev = b.event || {}
-        return (
-          <section key={b.pass.id} className="mb-4 rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10" data-testid="my-batch">
-            <div className="flex gap-3">
-              {ev.flyer_url && <span className="block h-16 w-12 shrink-0 overflow-hidden rounded-lg"><FlyerImage src={flyerSrc(ev.flyer_url, { w: 140 })} alt="" className="h-full w-full object-cover" /></span>}
-              <div className="min-w-0"><p className="truncate font-display text-[16px] font-semibold uppercase">{ev.title}</p><p className="text-[12.5px] text-brand">{evWhen(ev)}</p><p className="mt-1 flex flex-wrap gap-1.5"><Chip>{b.pass.tier_name || 'Ticket'}</Chip><Chip tone="green">{headline(b.pass)}</Chip></p></div>
-            </div>
-            <div className="mt-3 grid grid-cols-4 gap-1.5 text-center">
-              {[['Passes', b.units.length], ['Not sent', c.held], ['Sent', c.sent], ['Claimed', c.claimedAll]].map(([k, v]) => <div key={k} className="rounded-xl bg-black/25 py-1.5"><p className="font-display text-[18px] font-bold leading-none">{v}</p><p className="mt-0.5 text-[10px] uppercase tracking-wide text-white/45">{k}</p></div>)}
-            </div>
-            <p className="mt-2.5 flex items-start gap-1.5 text-[12px] text-white/45"><TicketIcon width="13" height="13" className="mt-0.5 shrink-0" />Send each pass to one guest. They sign in to claim it. A claimed pass can’t be sent again.</p>
-            <ul className="mt-1">{b.units.map((u) => <Unit key={u.seat_id} u={u} batch={b} onChange={load} />)}</ul>
-          </section>
-        )
-      })}
+      {batches.length === 0 ? <Empty title="No passes to give out">When a promoter hands you a batch of passes, they show up here.</Empty> : batches.map((b) => <BatchPassCard key={b.pass.id} batch={b} onChange={load} />)}
     </div>
   )
 }

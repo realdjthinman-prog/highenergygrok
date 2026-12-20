@@ -30,3 +30,14 @@ console.log('pass helper tests passed')
   assert.equal(fullLinkTarget(i), '/e/e1?from=pass-full'); for (const st of ['full', 'closed', 'expired', 'paused']) assert.equal(fullLinkTarget({ ...i, state: st }), '/e/e1?from=pass-full')
   assert.equal(fullLinkTarget({ ...i, state: 'open' }), null); assert.equal(fullLinkTarget({ ...i, own: true }), null); assert.equal(fullLinkTarget({ ...i, left: 0 }), null)
   assert.equal(fullLinkTarget({ ...i, mine: { state: 'pay' } }), null); assert.equal(fullLinkTarget({ ...i, kind: 'seat', state: 'claimed' }), null); assert.equal(fullLinkTarget(null), null) }
+
+// multi-ticket 'person' recipient helpers
+{
+  const { personTotalTickets, personCreateLabel } = await import('./passes.js')
+  assert.equal(personTotalTickets([{ name: 'Jordan', qty: 1 }]), 1)
+  assert.equal(personTotalTickets([{ name: 'Jordan', qty: 2 }, { name: 'Sam', qty: 3 }]), 5)
+  assert.equal(personTotalTickets([{ name: 'Big', qty: 99 }]), 10, 'clamps per-recipient qty to 10')
+  assert.equal(personCreateLabel([{ name: '', qty: 1 }]), '1 link')
+  assert.equal(personCreateLabel([{ name: 'Jordan', qty: 2 }]), '1 link · 2 tickets')
+  assert.equal(personCreateLabel([{ name: 'Jordan', qty: 2 }, { name: 'Sam', qty: 3 }]), '2 links · 5 tickets')
+}

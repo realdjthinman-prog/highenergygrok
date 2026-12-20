@@ -57,3 +57,28 @@ assert.deepEqual(splitNextUp([]), { next: null, rest: [] })
 // one ticket
 assert.deepEqual(splitNextUp([a]), { next: a, rest: [] })
 console.log('mySeatsList: ok')
+
+// --- groupByEvent (unified My Tickets + DJ batches) ---
+{
+  const { groupByEvent } = await import('./mySeatsList.js')
+  const ev1 = { id: 'ev-1', title: 'NYE Ball', event_date: '2026-12-31', start_time: '21:00', venue: 'Marble Bar' }
+  const ev2 = { id: 'ev-2', title: 'Afro Night', event_date: '2026-12-26', start_time: '22:00', venue: 'Spot Lite' }
+  const sA = { seat_id: 's-a', status: 'comp', seat_no: 1, event: ev1 }
+  const sB = { seat_id: 's-b', status: 'paid', seat_no: 2, event: ev1 }
+  const b1 = { pass: { id: 'p-1', label: 'DJ Benga' }, event: ev1, units: [{ seat_id: 'u-1', state: 'held' }] }
+  const b2 = { pass: { id: 'p-2', label: 'DJ Stiflah' }, event: ev2, units: [{ seat_id: 'u-2', state: 'held' }] }
+  const gs = groupByEvent([sB, sA], [b1, b2])
+  assert.equal(gs.length, 2)
+  assert.equal(gs[0].key, 'ev:ev-2', 'batch-only earlier event sorts first')
+  assert.equal(gs[0].seats.length, 0)
+  assert.equal(gs[0].batches.length, 1)
+  assert.equal(gs[1].key, 'ev:ev-1', 'event with both seats and batch combines them')
+  assert.deepEqual(gs[1].seats.map(s => s.seat_id), ['s-a', 's-b'])
+  assert.equal(gs[1].batches.length, 1)
+  // pay-link seat with no event still groups cleanly
+  const payLinkSeat = { seat_id: 's-link', status: 'paid', seat_no: 1, link: { id: 'pl-1', title: 'VIP Table' } }
+  const gs2 = groupByEvent([payLinkSeat], [])
+  assert.equal(gs2.length, 1)
+  assert.equal(gs2[0].key, 'link:pl-1')
+  assert.equal(gs2[0].seats.length, 1)
+}

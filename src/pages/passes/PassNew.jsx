@@ -5,12 +5,12 @@ import { accountPrefill } from '../../lib/rsvp'
 import { requireContact } from '../../lib/phoneAuth'
 import { getQuote, getPassSettings, getEventPasses, passCreate, ticketErrorText } from '../../lib/ticketApi'
 import { Chip, GoldButton, RoundBtn, Empty, evWhen } from '../../components/tix/TixUi'
-import { BackIcon, LinkIcon, GiftIcon, UsersIcon, ShareIcon, CheckIcon, ClipboardIcon, ListIcon, TicketIcon } from '../../components/Icons'
+import { BackIcon, LinkIcon, GiftIcon, UsersIcon, ShareIcon, CheckIcon, ClipboardIcon, ListIcon, TicketIcon, CloseIcon } from '../../components/Icons'
 import { shareLink } from '../../lib/share'
 import { showToast } from '../../lib/toast'
 import { slugProblem } from '../../lib/passSlug'
 import { ticketSharePayload, passDeal, cleanRecipientName } from '../../lib/ticketShareText'
-import { KINDS, SNAPS, dollars, dueFor, dueFromText, pctOff, snapOf, slugify, slugOk, giveaway, capMessage } from '../../lib/passes'
+import { KINDS, SNAPS, MAX_PERSON_TOTAL, MAX_PER_RECIPIENT, dollars, dueFor, dueFromText, pctOff, snapOf, slugify, slugOk, giveaway, capMessage, personTotalTickets, personCreateLabel } from '../../lib/passes'
 
 // /me/events/<id>/passes/new: make a pass link (a price for anyone who opens it), a batch for one person to hand out, or one link per person.
 // The price is chosen here once and locked: every forward costs the same and the claimer pays it online. Nothing is charged to the maker.
@@ -19,25 +19,35 @@ const card = 'rounded-2xl bg-white/[0.04] p-3.5 ring-1 ring-white/10'
 
 function Ready({ made, ev, nav }) {
   const { pass, links } = made
-  const msg = (l) => ticketSharePayload({ name: l.recipient_name || (links.length === 1 ? made.recipient : '') || '', deal: passDeal(pass), url: l.url, title: ev.title })
+  const msg = (l) => {
+    const cnt = Number(l.seat_count) || 1
+    const baseDeal = passDeal(pass)
+    const deal = cnt > 1 ? cnt + ' tickets · ' + baseDeal : baseDeal
+    return ticketSharePayload({ name: l.recipient_name || (links.length === 1 ? made.recipient : '') || '', deal, url: l.url, title: ev.title })
+  }
   const share = async (l) => { const how = await shareLink(msg(l)); if (how === 'copied') showToast({ text: 'Message copied', ms: 2500 }) }
   const copy = async (l) => { try { await navigator.clipboard.writeText(msg(l).copyText); showToast({ text: 'Message copied', ms: 2500 }) } catch { showToast({ text: msg(l).copyText }) } }
   return (
     <div className="page-compact mx-auto pb-8" data-testid="pass-ready">
       <div className="mb-3 flex items-center gap-3"><RoundBtn icon={BackIcon} label="Back to passes" to={'/me/events/' + pass.event_id + '/passes'} /><h1 className="flex-1 font-display text-[22px] font-semibold">{pass.kind === 'link' ? (pass.label || 'Your') + '’s link is live' : pass.kind === 'bundle' ? 'Your batch is ready' : 'Your passes are ready'}</h1></div>
       <div className={card}>
-        <p className="text-[12.5px] text-white/55">{pass.kind === 'bundle' ? 'Send this one link to the person who hands them out' : pass.kind === 'person' ? 'One link for each guest' : 'Post this link anywhere'}</p>
+        <p className="text-[12.5px] text-white/55">{pass.kind === 'bundle' ? 'Send this one link to the person who hands them out' : pass.kind === 'person' ? 'One direct link per recipient · tickets drop straight into My Tickets' : 'Post this link anywhere'}</p>
         <ul className="mt-2 space-y-2">
-          {links.map((l, i) => (
-            <li key={l.token || i} className="rounded-xl bg-black/30 p-2.5 ring-1 ring-white/10" data-testid="pass-ready-link">
-              <p className="truncate font-mono text-[13px] text-brand" data-testid="pass-url">{l.url.replace(/^https?:\/\//, '')}</p>
-              {(l.recipient_name || (links.length === 1 && made.recipient)) && <p className="mt-1 truncate text-[12.5px] text-white/60" data-testid="pass-ready-recipient">For {l.recipient_name || made.recipient}</p>}
-              <div className="mt-2 flex gap-2">
-                <button type="button" onClick={() => share(l)} className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand text-[15px] font-bold text-brand-fg"><ShareIcon width="18" height="18" />Share link</button>
-                <button type="button" onClick={() => copy(l)} className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] text-[15px] font-semibold ring-1 ring-white/10"><ClipboardIcon width="18" height="18" />Copy</button>
-              </div>
-            </li>
-          ))}
+          {links.map((l, i) => {
+            const who = l.recipient_name || (links.length === 1 ? made.recipient : '')
+            const cnt = Number(l.seat_count) || 1
+            const meta = [who ? 'For ' + who : '', cnt > 1 ? cnt + ' tickets' : ''].filter(Boolean).join(' · ')
+            return (
+              <li key={l.token || i} className="rounded-xl bg-black/30 p-2.5 ring-1 ring-white/10" data-testid="pass-ready-link">
+                <p className="truncate font-mono text-[13px] text-brand" data-testid="pass-url">{l.url.replace(/^https?:\/\//, '')}</p>
+                {meta && <p className="mt-1 truncate text-[12.5px] text-white/60" data-testid="pass-ready-recipient">{meta}</p>}
+                <div className="mt-2 flex gap-2">
+                  <button type="button" onClick={() => share(l)} className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand text-[15px] font-bold text-brand-fg"><ShareIcon width="18" height="18" />Share link</button>
+                  <button type="button" onClick={() => copy(l)} className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] text-[15px] font-semibold ring-1 ring-white/10"><ClipboardIcon width="18" height="18" />Copy</button>
+                </div>
+              </li>
+            )
+          })}
         </ul>
       </div>
       <ul className="mt-3 space-y-1.5 text-[13.5px] text-white/70">
@@ -62,7 +72,7 @@ export default function PassNew() {
   const [kind, setKind] = useState('link')
   const [label, setLabel] = useState('')
   const [recipient, setRecipient] = useState('')
-  const [recipients, setRecipients] = useState([])   // one link per person, several links: a name for each
+  const [personRows, setPersonRows] = useState([{ name: '', qty: 1 }])   // one link per person: each row = 1 recipient link + ticket count
   const [slug, setSlug] = useState('')
   const [slugTouched, setSlugTouched] = useState(false)
   const [tierId, setTierId] = useState('')
@@ -84,7 +94,7 @@ export default function PassNew() {
     }, (e) => { if (live) setErr(e.status === 403 ? 'forbidden' : 'error') })
     return () => { live = false }
   }, [id])
-  useEffect(() => { setQty(kind === 'link' ? 50 : kind === 'bundle' ? 4 : 5) }, [kind])
+  useEffect(() => { if (kind === 'person') setPersonRows([{ name: '', qty: 1 }]); else setQty(kind === 'link' ? 50 : 4) }, [kind])
   useEffect(() => { if (!slugTouched) setSlug(slugify(label)) }, [label, slugTouched])
 
   const tier = (q?.tiers || []).find((t) => t.id === tierId) || null
@@ -93,7 +103,8 @@ export default function PassNew() {
     if (snap === 'custom') return dueFromText(face, custom)
     const s = SNAPS.find((x) => x.id === snap); return s ? dueFor(face, s.pct) : 0
   }, [snap, custom, face])
-  const give = due == null ? 0 : giveaway(qty, face, due)
+  const totalQty = kind === 'person' ? personTotalTickets(personRows) : qty
+  const give = due == null ? 0 : giveaway(totalQty, face, due)
   const capCents = settings?.cap_cents ?? 40000
   const cap = capMessage(committed, give, capCents)
   const paidOff = due > 0 && settings && settings.paid_ok === false
@@ -116,14 +127,39 @@ export default function PassNew() {
     setBusy(true); setError('')
     try {
       const nm = user?.user_metadata?.full_name || user?.user_metadata?.name || ''
-      const r = await passCreate({ eventId: id, kind, label: label.trim() || (kind === 'bundle' ? 'Batch' : 'Passes'), tierId, dueCents: due, qty, hold, slug: kind === 'link' && slug ? slug : undefined, expiresAt: expiresAt(), recipient_name: kind === 'person' && qty > 1 ? undefined : (cleanRecipientName(recipient) || undefined), recipient_names: kind === 'person' && qty > 1 ? Array.from({ length: qty }, (_, i) => cleanRecipientName(recipients[i])) : undefined, name: nm || undefined, email: accountPrefill(user).email || undefined })
-      const typed = kind === 'person' && qty > 1 ? recipients : []
-        // the typed names drive the share message even before the recipient-name table exists on the server
-        setMade({ ...r, links: (r.links || []).map((l, i) => ({ ...l, recipient_name: l.recipient_name || cleanRecipientName(typed[i]) || undefined })), recipient: kind === 'person' && qty > 1 ? '' : cleanRecipientName(recipient) })
+      const isPerson = kind === 'person'
+      const counts = isPerson ? personRows.map((row) => Math.max(1, Math.min(MAX_PER_RECIPIENT, Number(row.qty) || 1))) : undefined
+      const r = await passCreate({
+        eventId: id,
+        kind,
+        label: label.trim() || (kind === 'bundle' ? 'Batch' : 'Passes'),
+        tierId,
+        dueCents: due,
+        qty: totalQty,
+        link_counts: counts,
+        hold,
+        slug: kind === 'link' && slug ? slug : undefined,
+        expiresAt: expiresAt(),
+        recipient_name: isPerson ? undefined : (cleanRecipientName(recipient) || undefined),
+        recipient_names: isPerson ? personRows.map((row) => cleanRecipientName(row.name)) : undefined,
+        name: nm || undefined,
+        email: accountPrefill(user).email || undefined,
+      })
+      const typed = isPerson ? personRows.map((row) => row.name) : []
+      // the typed names & counts drive the share message even before the recipient-name table exists on the server
+      setMade({
+        ...r,
+        links: (r.links || []).map((l, i) => ({
+          ...l,
+          seat_count: l.seat_count || (isPerson ? counts[i] : 1) || 1,
+          recipient_name: l.recipient_name || cleanRecipientName(typed[i]) || undefined,
+        })),
+        recipient: isPerson ? '' : cleanRecipientName(recipient),
+      })
     } catch (e) { setError(e.code === 'over_cap' ? 'This is over the giveaway limit for the event. Lower the discount or the number of passes.' : ticketErrorText(e)) }
     setBusy(false)
   }
-  const canGo = due != null && qty >= 1 && cap.ok && !needLabel && !slugBad && !paidOff && (!!tierId || (noTier && due === 0))
+  const canGo = due != null && totalQty >= 1 && totalQty <= (kind === 'link' ? 500 : MAX_PERSON_TOTAL) && cap.ok && !needLabel && !slugBad && !paidOff && (!!tierId || (noTier && due === 0))
   const KindIcon = { link: LinkIcon, bundle: GiftIcon, person: UsersIcon }
 
   return (
@@ -183,8 +219,10 @@ export default function PassNew() {
       )}
 
       <div className={'mt-3 space-y-3 ' + card}>
-        <label className="flex items-center justify-between gap-3"><span className="text-[14px] font-semibold">{kind === 'link' ? 'How many people can claim' : kind === 'bundle' ? 'How many passes' : 'How many links'}</span>
-          <span className="flex items-center gap-2"><button type="button" aria-label="Fewer" onClick={() => setQty((n) => Math.max(1, n - (kind === 'link' ? 5 : 1)))} className="h-9 w-9 rounded-full bg-white/10 text-[20px]">−</button><input inputMode="numeric" value={qty} onChange={(e) => setQty(Math.min(kind === 'link' ? 500 : 50, Math.max(0, Number(e.target.value.replace(/\D/g, '')) || 0)))} aria-label="Quantity" data-testid="pass-qty" className="h-9 w-14 rounded-lg bg-white/[0.07] text-center text-[16px] outline-none ring-1 ring-white/10" /><button type="button" aria-label="More" onClick={() => setQty((n) => Math.min(kind === 'link' ? 500 : 50, n + (kind === 'link' ? 5 : 1)))} className="h-9 w-9 rounded-full bg-brand text-[20px] text-brand-fg">+</button></span></label>
+        {kind !== 'person' && (
+          <label className="flex items-center justify-between gap-3"><span className="text-[14px] font-semibold">{kind === 'link' ? 'How many people can claim' : 'How many passes'}</span>
+            <span className="flex items-center gap-2"><button type="button" aria-label="Fewer" onClick={() => setQty((n) => Math.max(1, n - (kind === 'link' ? 5 : 1)))} className="h-9 w-9 rounded-full bg-white/10 text-[20px]">−</button><input inputMode="numeric" value={qty} onChange={(e) => setQty(Math.min(kind === 'link' ? 500 : 50, Math.max(0, Number(e.target.value.replace(/\D/g, '')) || 0)))} aria-label="Quantity" data-testid="pass-qty" className="h-9 w-14 rounded-lg bg-white/[0.07] text-center text-[16px] outline-none ring-1 ring-white/10" /><button type="button" aria-label="More" onClick={() => setQty((n) => Math.min(kind === 'link' ? 500 : 50, n + (kind === 'link' ? 5 : 1)))} className="h-9 w-9 rounded-full bg-brand text-[20px] text-brand-fg">+</button></span></label>
+        )}
         <label className="flex items-center justify-between gap-3"><span className="text-[14px] font-semibold">Link ends</span>
           <select value={ends} onChange={(e) => setEnds(e.target.value)} aria-label="Link ends" className="h-10 rounded-lg bg-white/[0.07] px-2 text-[14px] outline-none ring-1 ring-white/10">{HOURS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
         <label className="flex items-start justify-between gap-3"><span><span className="block text-[14px] font-semibold">Hold spots now</span><span className="block text-[12px] text-white/50">{hold ? 'Sets these spots aside from capacity right away.' : 'Off: spots are taken from capacity only as people claim.'}</span></span>
@@ -202,7 +240,7 @@ export default function PassNew() {
 
       {paidOff && <p className="mt-3 rounded-2xl bg-amber-400/10 p-3 text-[13px] text-amber-200 ring-1 ring-amber-400/30" role="alert" data-testid="pass-paid-off">{settings.paid_message || 'Paid passes are not open yet.'} Pick Free to continue.</p>}
       {error && <p className="mt-3 text-center text-sm text-red-300" role="alert" data-testid="pass-create-error">{error}</p>}
-      <GoldButton icon={LinkIcon} busy={busy} disabled={!canGo} onClick={create} className="mt-4" data-testid="pass-create">{kind === 'link' ? 'Create link' : kind === 'bundle' ? 'Create ' + qty + ' passes' : 'Create ' + qty + ' links'}</GoldButton>
+      <GoldButton icon={LinkIcon} busy={busy} disabled={!canGo} onClick={create} className="mt-4" data-testid="pass-create">{kind === 'link' ? 'Create link' : kind === 'bundle' ? 'Create ' + qty + ' passes' : 'Create ' + personCreateLabel(personRows)}</GoldButton>
       <p className="mt-2 text-center text-[11.5px] text-white/40">{noTier ? 'You are never charged. Guests claim a spot and it shows in their tickets.' : 'You are never charged. Each guest pays the price above, online, when they claim.'}</p>
     </div>
   )

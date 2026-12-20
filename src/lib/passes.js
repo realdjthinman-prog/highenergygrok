@@ -7,7 +7,7 @@ export const SNAPS = [
 export const KINDS = [
   { id: 'link', title: 'A link anyone can use', blurb: 'Post it. Each person who opens it signs in and claims one.' },
   { id: 'bundle', title: 'A batch for one person to hand out', blurb: 'A DJ takes the batch, then sends each pass to one guest.' },
-  { id: 'person', title: 'One link per person', blurb: 'Each pass has its own link that only one person can claim.' },
+  { id: 'person', title: 'One link per person', blurb: 'One link per recipient—their tickets drop straight into My Tickets.' },
 ]
 export const dollars = (cents) => { const n = Number(cents) || 0; return '$' + (n % 100 === 0 ? String(n / 100) : (n / 100).toFixed(2)) }
 // what the claimer pays for a face price at a percent off, in cents. A charge under 50 cents is lifted to 50 (the card network's floor).
@@ -75,4 +75,15 @@ export function fullLinkTarget(info) {
   if (!info || info.kind !== 'multi' || info.own || info.mine || info.left != null) return null
   if (!FULL_LINK_STATES.includes(info.state) || !info.event?.id) return null
   return '/e/' + encodeURIComponent(info.event.id) + '?from=pass-full'
+}
+
+export const MAX_PERSON_TOTAL = 50
+export const MAX_PER_RECIPIENT = 10
+export const personTotalTickets = (rows) => (rows || []).reduce((sum, r) => sum + Math.max(1, Math.min(MAX_PER_RECIPIENT, Math.round(Number(r?.qty) || 1))), 0)
+export function personCreateLabel(rows) {
+  const links = Math.max(1, (rows || []).length)
+  const total = personTotalTickets(rows)
+  const linkWord = links === 1 ? '1 link' : links + ' links'
+  if (links === 1 && total === 1) return linkWord
+  return linkWord + ' · ' + total + ' ticket' + (total === 1 ? '' : 's')
 }

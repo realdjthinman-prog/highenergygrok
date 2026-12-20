@@ -93,7 +93,6 @@ export function AccountMenu() {
     { to: '/me/events', label: 'My events', id: 'my-events' },
     { to: '/tickets', label: 'My tickets', id: 'tickets' },
     { to: '/me/calendar', label: 'My calendar', id: 'my-calendar' },
-    { to: '/me/passes', label: 'My passes', id: 'my-passes' },
     ...(showDoorMenu({ user, isAdmin, owned, engine: engineOn() }) ? [{ to: '/door', label: 'Door', id: 'door' }] : []),
   ]
   return (

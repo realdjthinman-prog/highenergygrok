@@ -55,14 +55,16 @@ function Price({ pass }) {
   )
 }
 
-function Done({ seat, ev, pass, paid, nav }) {
-  const s = seat || {}
+function Done({ seat, seats, ev, pass, paid, nav }) {
+  const s = seat || (Array.isArray(seats) ? seats[0] : null) || {}
+  const count = Array.isArray(seats) && seats.length > 1 ? seats.length : 1
+  const totalDue = (pass?.due_cents || 0) * count
   return (
     <div className="mx-auto flex min-h-[70dvh] max-w-sm flex-col pb-6" data-testid="pass-done">
       <div className="flex flex-col items-center pt-10 text-center">
         <span className="flex h-24 w-24 items-center justify-center rounded-full bg-brand text-brand-fg shadow-[0_2px_4px_rgb(0_0_0/0.5)]"><CheckIcon width="40" height="40" /></span>
-        <h1 className="mt-5 font-display text-[30px] font-bold">You’re in</h1>
-        <p className="text-[13px] text-white/50">{paid ? 'Paid · added to My Tickets' : 'Added to My Tickets'}</p>
+        <h1 className="mt-5 font-display text-[30px] font-bold">{count > 1 ? 'You’re in · ' + count + ' tickets' : 'You’re in'}</h1>
+        <p className="text-[13px] text-white/50">{paid ? 'Paid · added to My Tickets' : count > 1 ? 'All ' + count + ' tickets added to My Tickets' : 'Added to My Tickets'}</p>
       </div>
       <div className="mt-7 rounded-[20px] border border-brand/25 bg-brand/[0.04] p-3">
         <div className="flex gap-3">
@@ -71,13 +73,13 @@ function Done({ seat, ev, pass, paid, nav }) {
             <p className="font-display text-[16px] font-semibold uppercase leading-tight">{ev.title}</p>
             <p className="text-[13px] text-brand">{evWhen(ev)}</p>
             <p className="text-[12px] text-white/50">{ev.venue}</p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">{(s.tier?.name || pass?.tier_name) && <Chip>{s.tier?.name || pass.tier_name}</Chip>}{pass && <Chip tone="green">{dollars(pass.due_cents) === '$0' ? 'Free' : (paid ? 'Paid ' : '') + dollars(pass.due_cents)}</Chip>}</div>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">{count > 1 && <Chip tone="gold">{count} tickets</Chip>}{(s.tier?.name || pass?.tier_name) && <Chip>{s.tier?.name || pass.tier_name}</Chip>}{pass && <Chip tone="green">{totalDue === 0 ? 'Free' : (paid ? 'Paid ' : '') + dollars(totalDue)}</Chip>}</div>
           </div>
         </div>
       </div>
       <FinishAccount />
       <div className="mt-auto space-y-2 pt-8">
-        <GoldButton icon={QrIcon} onClick={() => nav(s.view_path || '/tickets')} data-testid="pass-open">Open ticket</GoldButton>
+        <GoldButton icon={count > 1 ? TicketIcon : QrIcon} onClick={() => nav(count > 1 ? '/tickets' : (s.view_path || '/tickets'))} data-testid="pass-open">{count > 1 ? 'Open My Tickets' : 'Open ticket'}</GoldButton>
         <div className="flex gap-2">
           <button type="button" aria-label="Add to calendar" onClick={() => downloadIcs({ id: ev.id, title: ev.title, event_date: ev.event_date, start_time: ev.start_time, venue_name: ev.venue })} className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-white/[0.06] ring-1 ring-white/10"><CalendarPlusIcon width="20" height="20" /></button>
           <button type="button" aria-label="My Tickets" onClick={() => nav('/tickets')} className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-white/[0.06] ring-1 ring-white/10"><TicketIcon width="20" height="20" /></button>
@@ -158,7 +160,7 @@ export default function PassLink({ fallback = null }) {
     passClaim({ key, name: g.name || firstName(user) || ticketName, email: user.email || g.email })
       .then((r) => {
         if (r.pay?.mode === 'hosted' && r.pay.checkout_url) { window.location.assign(r.pay.checkout_url); return }
-        if (r.state === 'claimed' || r.state === 'already') setDone({ seat: r.seat, paid: false }); else load()
+        if (r.state === 'claimed' || r.state === 'already') setDone({ seat: r.seat, seats: r.seats, paid: false }); else load()
       }, (e) => setError(ticketErrorText(e)))
       .finally(() => setBusy(false))
   }, [user, info]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -170,10 +172,12 @@ export default function PassLink({ fallback = null }) {
   if (!info || !ready || fullTo) return <div className="mx-auto max-w-sm py-6" aria-busy="true"><div className="skeleton h-96" /></div>
   const { pass, event: ev, mine } = info
   const paid = pass.due_cents > 0
-  if (done) return <Done seat={done.seat} ev={ev} pass={pass} paid={done.paid && paid} nav={nav} />
-  if (mine && (mine.state === 'claimed' || mine.state === 'already')) return <Done seat={mine.seat} ev={ev} pass={pass} paid={paid} nav={nav} />
+  if (done) return <Done seat={done.seat} seats={done.seats} ev={ev} pass={pass} paid={done.paid && paid} nav={nav} />
+  if (mine && (mine.state === 'claimed' || mine.state === 'already')) return <Done seat={mine.seat} seats={mine.seats} ev={ev} pass={pass} paid={paid} nav={nav} />
   const bundle = info.kind === 'bundle'
-  const bundleCount = info.left || pass.qty || 0   // a bundle holder sees how many they were handed; a link recipient never gets a count
+  const bundleCount = info.left || pass.qty || 0
+  const seatCount = info.kind === 'seat' ? Math.max(1, Number(info.seat_count) || 1) : 1
+  const totalDue = pass.due_cents * seatCount   // a bundle holder sees how many they were handed; a link recipient never gets a count
   const open = info.state === 'open' || mine?.state === 'pay'
   const from = info.own ? 'your link' : info.from_short ? 'from ' + info.from_short : null
   // back here after sign-in: the address they opened (highenergy.app/<name> or /p/<name or token>)
@@ -185,7 +189,7 @@ export default function PassLink({ fallback = null }) {
     const r = mine?.state === 'pay' ? await passPay({ seatId: mine.seat_id, key }) : await passClaim({ key, name: fname, email: accountPrefill(user).email })
     opt.record(undefined, 'claim')
     if (r.pay?.mode === 'hosted') { window.location.assign(r.pay.checkout_url); return { redirect: true } }
-    if (r.state === 'claimed' || r.state === 'already') return { done: true, seat: r.seat }
+    if (r.state === 'claimed' || r.state === 'already') return { done: true, seat: r.seat, seats: r.seats }
     return { client_secret: r.pay?.client_secret, seat_id: r.seat_id || r.pay?.seat_id }
   }
   const claim = async () => {      // free pass, a batch, or the hosted fallback
@@ -194,22 +198,22 @@ export default function PassLink({ fallback = null }) {
     try {
       const r = await start()
       if (r.redirect) return
-      if (r.done) { setDone({ seat: r.seat, paid: false }); return }
+      if (r.done) { setDone({ seat: r.seat, seats: r.seats, paid: false }); return }
       setError('Could not start the payment. Try again.')
     } catch (e) { setError(ticketErrorText(e)) } finally { setBusy(false) }
   }
   const claimBundle = async () => {
     if (!requireContact(user)) return
     setBusy(true); setError('')
-    try { await passClaim({ key, name: fname, email: accountPrefill(user).email }); opt.record(undefined, 'claim'); nav('/me/passes') } catch (e) { setError(ticketErrorText(e)) }
+    try { await passClaim({ key, name: fname, email: accountPrefill(user).email }); opt.record(undefined, 'claim'); nav('/tickets') } catch (e) { setError(ticketErrorText(e)) }
     setBusy(false)
   }
   const afterPay = async (r) => {
     setBusy(true); setError('')
     try {
-      if (r.done) { setDone({ seat: r.seat, paid: true }); return }
+      if (r.done) { setDone({ seat: r.seat, seats: r.seats, paid: true }); return }
       const c = await passConfirm({ seatId: r.seatId, paymentIntent: r.paymentIntent })
-      if (c.state === 'claimed') setDone({ seat: c.seat, paid: true })
+      if (c.state === 'claimed') setDone({ seat: c.seat, seats: c.seats, paid: true })
       else setError('Your payment is processing. Your ticket will show in My Tickets in a minute.')
     } catch (e) { setError(ticketErrorText(e)) }
     setBusy(false)
@@ -232,8 +236,8 @@ export default function PassLink({ fallback = null }) {
             <span className="min-w-0 flex-1"><span className="block font-semibold">{bundleCount} × {pass.tier_name || 'Ticket'}</span><span className="block text-[12px] text-white/50">{headline(pass)} each. You send each one to one guest.</span></span></div>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-3"><Price pass={pass} /><span className="flex flex-col items-end gap-1">{pass.tier_name && <Chip>{pass.tier_name}</Chip>}{pass.label && <span className="max-w-[150px] truncate text-[11.5px] text-white/45">{pass.label}</span>}</span></div>
-            <p className="mt-2 flex items-center gap-1.5 text-[12px] text-white/45"><LockIcon width="12" height="12" />{paid ? 'This price is locked. Nothing to pay at the door.' : 'Free · one per account'}</p>
+            <div className="flex items-center justify-between gap-3"><Price pass={pass} /><span className="flex flex-col items-end gap-1">{seatCount > 1 && <Chip tone="gold">{seatCount} tickets</Chip>}{pass.tier_name && <Chip>{pass.tier_name}</Chip>}{pass.label && <span className="max-w-[150px] truncate text-[11.5px] text-white/45">{pass.label}</span>}</span></div>
+            <p className="mt-2 flex items-center gap-1.5 text-[12px] text-white/45"><LockIcon width="12" height="12" />{paid ? (seatCount > 1 ? seatCount + ' tickets · ' + dollars(totalDue) + ' total. Nothing to pay at the door.' : 'This price is locked. Nothing to pay at the door.') : (seatCount > 1 ? 'Free · ' + seatCount + ' tickets go straight to My Tickets' : 'Free · one per account')}</p>
           </>
         )}
         {info.state === 'open' && info.kind === 'multi' && (info.left != null
@@ -245,9 +249,9 @@ export default function PassLink({ fallback = null }) {
         {wait && <p className="text-center text-[14px] text-white/60" role="status" data-testid="pass-wait">Confirming your payment…</p>}
         {!open && !wait && (
           <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 text-center" data-testid="pass-closed">{(() => { const I = STATE_ICON[info.state] || CloseIcon; return <span className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white/80"><I width="22" height="22" /></span> })()}<p className="font-display text-[18px] font-semibold">{info.own ? 'You own this link' : STATE_TITLE[info.state] || 'Not available'}</p><p className="mt-1 text-[13.5px] text-white/55">{LINK_STATE_TEXT[info.state] || 'This pass is not available.'}</p>
-            {info.own && <Link to="/me/passes" className="mt-3 inline-block text-brand">Go to My passes</Link>}</div>
+            {info.own && <Link to="/tickets" className="mt-3 inline-block text-brand">Go to My Tickets</Link>}</div>
         )}
-        {open && !wait && !user && !moreWays && !bundle && <GuestEmailStep passKey={key} next={next} paid={paid} cta={paid ? 'Continue to pay ' + dollars(pass.due_cents) : 'Claim'} onMore={() => setMoreWays(true)} />}
+        {open && !wait && !user && !moreWays && !bundle && <GuestEmailStep passKey={key} next={next} paid={paid} cta={paid ? 'Continue to pay ' + dollars(totalDue) : (seatCount > 1 ? 'Claim ' + seatCount + ' tickets' : 'Claim')} onMore={() => setMoreWays(true)} />}
         {open && !wait && !user && (moreWays || bundle) && <ClaimSignIn next={next} title={bundle ? 'Sign in to take your passes' : 'Sign in to claim'} sub={paid ? 'Then pay in one tap' : bundle ? 'You send each pass to one guest' : 'Then this pass is yours'} />}
         {open && !wait && user && (
           <>
@@ -260,11 +264,11 @@ export default function PassLink({ fallback = null }) {
             {bundle
               ? <GoldButton icon={SendIcon} busy={busy} disabled={!fname} onClick={claimBundle} data-testid="pass-take">Take my {bundleCount} passes</GoldButton>
               : express
-                ? <div data-testid="pass-express"><PassPay publishableKey={info.pay.publishable_key} amount={pass.due_cents} start={start} onPaid={afterPay} onError={(e) => setError(ticketErrorText(e))} onUnavailable={() => setHosted(true)} returnUrl={(seatId) => window.location.origin + next + '?seat=' + seatId} /></div>
-                : <GoldButton icon={paid ? LockIcon : TicketIcon} busy={busy} disabled={!fname || (paid && !info.pay?.available)} onClick={claim} data-testid="pass-claim">{paid ? 'Claim and pay ' + dollars(pass.due_cents) : 'Claim my free pass'}</GoldButton>}
+                ? <div data-testid="pass-express"><PassPay publishableKey={info.pay.publishable_key} amount={totalDue} start={start} onPaid={afterPay} onError={(e) => setError(ticketErrorText(e))} onUnavailable={() => setHosted(true)} returnUrl={(seatId) => window.location.origin + next + '?seat=' + seatId} /></div>
+                : <GoldButton icon={paid ? LockIcon : TicketIcon} busy={busy} disabled={!fname || (paid && !info.pay?.available)} onClick={claim} data-testid="pass-claim">{paid ? (seatCount > 1 ? 'Claim ' + seatCount + ' tickets · ' + dollars(totalDue) : 'Claim and pay ' + dollars(pass.due_cents)) : (seatCount > 1 ? 'Claim my ' + seatCount + ' free tickets' : 'Claim my free pass')}</GoldButton>}
             {paid && !info.pay?.available && <p className="text-center text-[13px] text-amber-300" role="alert" data-testid="pass-payments-off">{info.pay?.message || 'Payments are not open yet.'}</p>}
             {error && <p className="text-center text-sm text-red-300" role="alert" data-testid="pass-error">{error}</p>}
-            <p className="px-2 text-center text-[11.5px] leading-snug text-white/40">By {paid ? 'paying' : 'claiming'} you agree to the <a href="/terms" className="underline">ticket terms</a>. {paid ? 'Your card is charged ' + dollars(pass.due_cents) + ' now.' : ''}</p>
+            <p className="px-2 text-center text-[11.5px] leading-snug text-white/40">By {paid ? 'paying' : 'claiming'} you agree to the <a href="/terms" className="underline">ticket terms</a>. {paid ? 'Your card is charged ' + dollars(totalDue) + ' now.' : ''}</p>
           </>
         )}
       </div>

@@ -56,3 +56,43 @@ export function splitNextUp(seats) {
   if (idx < 0) return { next: null, rest: sorted }
   return { next: sorted[idx], rest: sorted.filter((_, i) => i !== idx) }
 }
+
+export function eventStart(ev) {
+  const raw = ev?.event_date || ''
+  if (!raw) return Number.POSITIVE_INFINITY
+  const day = String(raw).slice(0, 10)
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!m) return Number.POSITIVE_INFINITY
+  const t = /^(\d{1,2}):(\d{2})/.exec(String(ev?.start_time || ''))
+  const d = t
+    ? new Date(+m[1], +m[2] - 1, +m[3], +t[1], +t[2])
+    : new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59, 999)
+  return d.getTime()
+}
+
+// Group upcoming seats and claimed promoter batches by event, sorted chronologically.
+// Events where the user ONLY holds a batch (no personal seats yet) still appear as a group.
+export function groupByEvent(seats, batches) {
+  const map = new Map()
+  const ensure = (key, ev, sortKey) => {
+    let g = map.get(key)
+    if (!g) {
+      g = { key, event: ev ? { ...ev } : null, seats: [], batches: [], sortKey }
+      map.set(key, g)
+    } else if (ev) {
+      g.event = { ...(g.event || {}), ...Object.fromEntries(Object.entries(ev).filter(([, v]) => v != null && v !== '')) }
+      if (sortKey < g.sortKey) g.sortKey = sortKey
+    }
+    return g
+  }
+  for (const s of sortByDate(seats || [])) {
+    const key = s?.event?.id ? 'ev:' + s.event.id : 'link:' + (s?.link?.id || s?.seat_id || 'other')
+    ensure(key, s?.event || null, seatStart(s)).seats.push(s)
+  }
+  for (const b of batches || []) {
+    const ev = b?.event || null
+    const key = ev?.id ? 'ev:' + ev.id : 'batch:' + (b?.pass?.id || 'other')
+    ensure(key, ev, eventStart(ev)).batches.push(b)
+  }
+  return [...map.values()].sort((a, b) => a.sortKey - b.sortKey)
+}
