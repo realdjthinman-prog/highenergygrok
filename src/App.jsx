@@ -46,6 +46,7 @@ import TicketView from './pages/tix/TicketView'
 import Claim from './pages/tix/Claim'
 import PayPage from './pages/tix/PayPage'
 import Door from './pages/tix/Door'
+import DoorHome from './pages/tix/DoorHome'
 import DoorJoin from './pages/tix/DoorJoin'
 import { PayLinkList, PayLinkNew, PayLinkDetail } from './pages/tix/PayLinks'
 import PartyRequests from './pages/tix/PartyRequests'
@@ -171,6 +172,8 @@ export default function App() {
         <Route path="/me/passes/stats/:id" element={<RequireAuth title="Sign in" blurb=""><PassStats /></RequireAuth>} />
         <Route path="/admin/passes" element={<RequireAuth title="Sign in" blurb=""><PassAdmin /></RequireAuth>} />
         <Route path="/pay/:slug" element={<PayPage />} />
+        {/* the Door hub from the main menu: pick an event, then /door/<id> */}
+        <Route path="/door" element={<RequireAuth title="Sign in" blurb=""><DoorHome /></RequireAuth>} />
         <Route path="/door/:id" element={<RequireAuth title="Sign in" blurb=""><Door /></RequireAuth>} />
         {/* a door-link phone: no account, a one-time code from the host (api/_lib/doorLinks.js) */}
         <Route path="/d/:token" element={<DoorJoin />} />
