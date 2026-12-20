@@ -7,6 +7,8 @@
 //   flyer_media_type  'image' (default) | 'gif' (animated GIF / animated WebP) | 'video'
 //   flyer_media_url   the original animated file (video, GIF or animated WebP) in the `flyers` bucket; null for images.
 
+import { R2_PUBLIC_HOST } from './mediaKeys.js'
+
 // ---- limits (change here) ----
 export const FLYER_MEDIA_MAX_BYTES = 50 * 1024 * 1024 // 50 MB, also Supabase's default per-file cap
 export const FLYER_VIDEO_MAX_SECONDS = 60
@@ -293,4 +295,55 @@ export function ogVideoUrl(ev) {
 export function posterKeyForVideo(key) {
   const m = String(key || '').match(/^(.*)\.(mp4|m4v|mov|webm)$/i)
   return m ? `${m[1]}-poster.jpg` : key
+}
+
+// ---- compact link-preview video (<stem>-og.mp4) ----
+// A video flyer can have a small fast-start copy stored beside it: "<stem>.mp4" -> "<stem>-og.mp4" (same R2 folder).
+// Chat apps (Messages) download og:video while building the preview, so a ~7 MB original can leave the preview spinning.
+
+export const OG_CHAT_VIDEO_MAX_BYTES = 2_000_000 // chat previews (/i/, /p/, /claim/) only embed an original MP4 this small or smaller
+export const OG_VIDEO_HEAD_TIMEOUT_MS = 800
+
+// The compact preview copy's address for an R2 MP4, or '' when the file is not one of our R2 MP4s.
+export function compactOgVideoUrl(mp4Url) {
+  const u = String(mp4Url || '').trim()
+  if (!R2_PUBLIC_HOST.test(u)) return ''
+  const m = u.match(/^(https:\/\/[^?#]+?)\.(mp4|m4v)([?#].*)?$/i)
+  if (!m || /-og$/i.test(m[1])) return ''
+  return `${m[1]}-og.mp4`
+}
+
+const ogHeadCache = new Map() // url -> { at, ok, bytes }
+const OG_HEAD_TTL_MS = 5 * 60 * 1000
+
+async function headVideo(url, fetchImpl, timeoutMs) {
+  const hit = ogHeadCache.get(url)
+  if (hit && Date.now() - hit.at < OG_HEAD_TTL_MS) return hit
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), timeoutMs)
+  let out
+  try {
+    const res = await fetchImpl(url, { method: 'HEAD', signal: ctl.signal })
+    const len = Number(res.headers?.get?.('content-length'))
+    const type = String(res.headers?.get?.('content-type') || '')
+    out = { at: Date.now(), ok: res.ok && (!type || /^video\//i.test(type)), bytes: Number.isFinite(len) && len > 0 ? len : null }
+  } catch { return { ok: false, bytes: null } } finally { clearTimeout(timer) }
+  ogHeadCache.set(url, out)
+  return out
+}
+export const clearOgVideoCache = () => ogHeadCache.clear()
+
+// og:video for a link preview.
+//   chat = false (/e/<id> and other event pages): the compact <stem>-og.mp4 when it exists, else the original MP4 (as before).
+//   chat = true  (/i/, /p/, /claim/ and other chat ticket links): the compact copy when it exists; otherwise the original only
+//                when a HEAD shows it is <= OG_CHAT_VIDEO_MAX_BYTES, so a huge video never stalls the preview.
+// Fails safe: any network error means "no compact copy" (event pages fall back to the original; chat pages omit og:video).
+export async function resolveOgVideo(ev, { chat = false, fetchImpl = fetch, timeoutMs = OG_VIDEO_HEAD_TIMEOUT_MS } = {}) {
+  const original = ogVideoUrl(ev)
+  if (!original) return ''
+  const compact = compactOgVideoUrl(original)
+  if (compact && (await headVideo(compact, fetchImpl, timeoutMs)).ok) return compact
+  if (!chat) return original
+  const h = await headVideo(original, fetchImpl, timeoutMs)
+  return h.ok && h.bytes != null && h.bytes <= OG_CHAT_VIDEO_MAX_BYTES ? original : ''
 }

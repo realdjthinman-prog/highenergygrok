@@ -68,7 +68,7 @@ assert.equal(sql, readFileSync(new URL('../../supabase/deploy/profile-invites/pr
     const start = mw.indexOf('export async function ' + fn + '(')
     assert.ok(start > 0, fn)
     const body = mw.slice(start, mw.indexOf('\n}', start))
-    assert.match(body, /redirect: false, video: false/, fn + ': preview page has no script redirect and no og:video')
+    assert.match(body, /redirect: false, videoUrl: await previewVideo\(/, fn + ': preview page has no script redirect and a resolved (compact / size-guarded) og:video')
   }
   const asrc = readFileSync(new URL('./adminInvites.js', import.meta.url), 'utf8')
   const fnSrc = asrc.slice(asrc.indexOf('export const inviteUrl'), asrc.indexOf('// Phone-specific Messages link'))
