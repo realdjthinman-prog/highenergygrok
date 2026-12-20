@@ -50,6 +50,7 @@ export function publicPassInfo(info, owner = false) {
   if (out.kind !== 'bundle') delete out.left
   if (out.mine?.pass) out.mine = { ...out.mine, pass: hidePassCounts(out.mine.pass) }
   if (out.mine?.seat) out.mine = { ...out.mine, seat: hideSeatCount(out.mine.seat) }
+  if (Array.isArray(out.mine?.seats)) out.mine = { ...out.mine, seats: out.mine.seats.map(hideSeatCount) }
   if (out.kind !== 'bundle') out.limited = out.state === 'open'
   return out
 }
@@ -60,7 +61,7 @@ export function hideSeatCount(seat) {
   return { ...rest, pass: hidePassCounts(rest.pass) }
 }
 // a claim's answer: never a pass count or batch seat number (the bundle holder's own "count" stays)
-const claimView = (out) => (!out || typeof out !== 'object' ? out : { ...out, ...(out.pass ? { pass: hidePassCounts(out.pass) } : {}), ...(out.seat ? { seat: hideSeatCount(out.seat) } : {}) })
+const claimView = (out) => (!out || typeof out !== 'object' ? out : { ...out, ...(out.pass ? { pass: hidePassCounts(out.pass) } : {}), ...(out.seat ? { seat: hideSeatCount(out.seat) } : {}), ...(Array.isArray(out.seats) ? { seats: out.seats.map(hideSeatCount) } : {}) })
 
 export function makePassActions(h, tix) {
   const { ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson } = h
@@ -95,30 +96,33 @@ export function makePassActions(h, tix) {
     if (off) throw new ApiError(503, 'payments_off', off)
     const svc = needSvc(ctx)
     const ps = await svcCall(ctx, 'tkt_pass_pay_start', { p_user_id: user.id, p_seat_id: seatId })
+    const seatIds = Array.isArray(ps.seat_ids) && ps.seat_ids.length ? ps.seat_ids.filter((x) => UUID.test(String(x))) : [seatId]
+    const seatCount = ps.seat_count || seatIds.length || 1
     const due = ps.amount_cents
-    const meta = seatMeta([seatId], { kind: 'pass', pass_id: ps.pass_id, order_id: ps.order_id, event_id: ps.event_id })
+    const unitCents = ps.unit_cents || Math.round(due / seatCount)
+    const meta = seatMeta(seatIds, { kind: 'pass', pass_id: ps.pass_id, order_id: ps.order_id, event_id: ps.event_id })
     const stripe = needStripe(ctx)
     const pk = publishableKey(ctx.env)
     if (pk) {
       let pi = null
       if (ps.payment_intent) {
         pi = await maybe(stripe.paymentIntents.retrieve(ps.payment_intent))
-        if (pi?.status === 'succeeded') { await applyIntent(ctx, svc, pi, null); return { done: true } }
+        if (pi?.status === 'succeeded') { await applyIntent(ctx, svc, pi, null); return { done: true, seat_ids: seatIds } }
         if (pi && (!['requires_payment_method', 'requires_confirmation', 'requires_action'].includes(pi.status) || pi.amount !== due)) pi = null
       }
       if (!pi) {
         const epoch = Math.floor(Date.parse(ps.hold_until) / 1000) || 0
         pi = await stripe.paymentIntents.create({ amount: due, currency: 'usd', automatic_payment_methods: { enabled: true }, receipt_email: ps.email || undefined,
           description: [ps.title, ps.label].filter(Boolean).join(' · ').slice(0, 300), metadata: meta }, { idempotencyKey: 'pass-pi-' + seatId + '-' + epoch })
-        await svcCall(ctx, 'tkt_pass_attach_pi', { p_user_id: user.id, p_seat_ids: [seatId], p_payment_intent: pi.id })
+        await svcCall(ctx, 'tkt_pass_attach_pi', { p_user_id: user.id, p_seat_ids: seatIds, p_payment_intent: pi.id })
       }
-      return { pay: { mode: 'express', client_secret: pi.client_secret, publishable_key: pk, payment_intent: pi.id, amount_cents: due, seat_id: seatId } }
+      return { pay: { mode: 'express', client_secret: pi.client_secret, publishable_key: pk, payment_intent: pi.id, amount_cents: due, seat_id: seatId, seat_ids: seatIds, seat_count: seatCount } }
     }
     const epoch = Math.floor(Date.parse(ps.hold_until) / 1000) || 0
-    const c = await checkoutFor(req, ctx, svc, { line_items: [{ name: [ps.label, ps.tier_name].filter(Boolean).join(' · ') || 'Pass', qty: 1, unit_cents: due }], title: ps.title, email: ps.email },
-      { ids: [seatId], meta, successPath: '/p/' + key + '?paid=1', cancelPath: '/p/' + key, idemKey: 'pass-' + seatId + '-' + epoch, releaseArgs: { p_user_id: user.id } })
-    if (c.paid) return { done: true }
-    return { pay: { mode: 'hosted', checkout_url: c.url, amount_cents: due, seat_id: seatId } }
+    const c = await checkoutFor(req, ctx, svc, { line_items: [{ name: [ps.label, ps.tier_name].filter(Boolean).join(' · ') || 'Pass', qty: seatCount, unit_cents: unitCents }], title: ps.title, email: ps.email },
+      { ids: seatIds, meta, successPath: '/p/' + key + '?paid=1', cancelPath: '/p/' + key, idemKey: 'pass-' + seatId + '-' + epoch, releaseArgs: { p_user_id: user.id } })
+    if (c.paid) return { done: true, seat_ids: seatIds }
+    return { pay: { mode: 'hosted', checkout_url: c.url, amount_cents: due, seat_id: seatId, seat_ids: seatIds, seat_count: seatCount } }
   }
 
   // A succeeded PaymentIntent -> the seat is paid (the same call for the page's confirm and for the webhook). Safe to run twice.
@@ -136,10 +140,14 @@ export function makePassActions(h, tix) {
     return out
   }
 
-  const seatNow = async (ctx, user, seatId) => {
-    const rows = await needSvc(ctx)('tkt_seats_json', { p_seat_ids: [seatId], p_viewer: user.id, p_as_holder: true })
-    return hideSeatCount(Array.isArray(rows) ? rows[0] || null : rows)   // the guest's own ticket: no batch seat number
+  const seatsNow = async (ctx, user, seatIds) => {
+    const ids = (Array.isArray(seatIds) ? seatIds : [seatIds]).filter((x) => UUID.test(String(x || '')))
+    if (!ids.length) return []
+    const rows = await needSvc(ctx)('tkt_seats_json', { p_seat_ids: ids, p_viewer: user.id, p_as_holder: true })
+    const list = Array.isArray(rows) ? rows : rows ? [rows] : []
+    return list.map(hideSeatCount)   // the guest's own ticket: no batch seat number
   }
+  const seatNow = async (ctx, user, seatId) => (await seatsNow(ctx, user, [seatId]))[0] || null
 
   const actions = {
     async 'pass-settings'(req, ctx) {
@@ -170,14 +178,24 @@ export function makePassActions(h, tix) {
       // a short link name (highenergy.app/<name>) must not be a page of the site or look official; the database also refuses lookalikes
       if (b.slug) { const bad = slugProblem(text(b.slug, 40)); if (bad) throw new ApiError(400, 'validation', bad) }
       const due = b.due_cents == null || b.due_cents === '' ? 0 : int(b.due_cents, 'The price')
-      const qty = int(b.qty, 'How many')
+      let linkCounts = null
+      if (b.link_counts != null) {
+        if (b.kind !== 'person') throw new ApiError(400, 'validation', 'Per-recipient counts are only for one link per person')
+        if (!Array.isArray(b.link_counts) || b.link_counts.length < 1 || b.link_counts.length > 50) throw new ApiError(400, 'validation', 'Add between 1 and 50 recipients')
+        linkCounts = b.link_counts.map((c) => { const n = int(c, 'Tickets per recipient'); if (n < 1 || n > 10) throw new ApiError(400, 'validation', 'Each recipient can receive between 1 and 10 tickets'); return n })
+        const sum = linkCounts.reduce((a, n) => a + n, 0)
+        if (sum < 1 || sum > 50) throw new ApiError(400, 'validation', 'Up to 50 total tickets at once')
+      }
+      const qty = linkCounts ? linkCounts.reduce((a, n) => a + n, 0) : int(b.qty, 'How many')
       const user = await requireManager(req, ctx, b.event_id)
       const admin = await isAdmin(req, ctx)
       if (due > 0) { const off = paidAllowed(ctx); if (off) throw new ApiError(503, 'payments_off', off) }       // 503 before anything is made
       let expires = null
       if (b.expires_at) { const d = new Date(String(b.expires_at)); if (Number.isNaN(d.getTime())) throw new ApiError(400, 'validation', 'That end time is not valid'); expires = d.toISOString() }
-      const out = await svcCall(ctx, 'tkt_pass_create', { p_event_id: b.event_id, p_user_id: user.id, p_is_admin: admin, p_kind: b.kind, p_label: text(b.label, 60), p_tier_id: b.tier_id ? String(b.tier_id) : null,
-        p_due_cents: due, p_qty: qty, p_hold: b.hold === true, p_slug: text(b.slug, 40) || null, p_expires_at: expires, p_name: text(b.name, 200), p_email: text(b.email, 300), p_livemode: stripeMode(ctx.env) === 'live' })
+      const createArgs = { p_event_id: b.event_id, p_user_id: user.id, p_is_admin: admin, p_kind: b.kind, p_label: text(b.label, 60), p_tier_id: b.tier_id ? String(b.tier_id) : null,
+        p_due_cents: due, p_qty: qty, p_hold: b.hold === true, p_slug: text(b.slug, 40) || null, p_expires_at: expires, p_name: text(b.name, 200), p_email: text(b.email, 300), p_livemode: stripeMode(ctx.env) === 'live' }
+      if (linkCounts) createArgs.p_link_counts = linkCounts
+      const out = await svcCall(ctx, 'tkt_pass_create', createArgs)
       const origin = siteOrigin(req, ctx.env)
       const links = withUrls(origin, out.pass, out.links)
       // optional recipient names: one for the whole deal (recipient_name) or one per link (recipient_names, same order as links)
@@ -314,10 +332,14 @@ export function makePassActions(h, tix) {
       if (info.pass?.due_cents > 0 && !info.mine) { const off = paidAllowed(ctx); if (off) throw new ApiError(503, 'payments_off', off) }
       const out = await svcCall(ctx, 'tkt_pass_claim', { p_user_id: user.id, p_key: key, p_name: name, p_email: email, p_livemode: stripeMode(ctx.env) === 'live' })
       // a free pass is a ticket now: it is in My Tickets, and the e-mail goes to the account's address (a batch is not a ticket yet)
-      if (out.state === 'claimed' && out.seat_id) queueTicketEmail(ctx, { seatIds: [out.seat_id], to: user.email || email, name })
+      const claimedIds = Array.isArray(out.seat_ids) && out.seat_ids.length ? out.seat_ids : (out.seat_id ? [out.seat_id] : [])
+      if (out.state === 'claimed' && claimedIds.length) queueTicketEmail(ctx, { seatIds: claimedIds, to: user.email || email, name })
       if (out.state !== 'pay') return { ok: true, ...claimView(out) }
       const p = await startPay(req, ctx, user, out.seat_id, key)
-      if (p.done) return { ok: true, ...claimView(out), state: 'claimed', seat: await seatNow(ctx, user, out.seat_id) }
+      if (p.done) {
+        const fresh = await seatsNow(ctx, user, p.seat_ids || claimedIds)
+        return { ok: true, ...claimView(out), state: 'claimed', seat: fresh[0] || null, seats: fresh }
+      }
       return { ok: true, ...claimView(out), ...p }
     },
 
@@ -328,7 +350,10 @@ export function makePassActions(h, tix) {
       if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'Bad seat')
       const key = KEY.test(String(b.key || '')) ? String(b.key) : 'x'.repeat(2)
       const p = await startPay(req, ctx, user, String(b.seat_id), key)
-      if (p.done) return { ok: true, state: 'claimed', seat: await seatNow(ctx, user, String(b.seat_id)) }
+      if (p.done) {
+        const fresh = await seatsNow(ctx, user, p.seat_ids || [String(b.seat_id)])
+        return { ok: true, state: 'claimed', seat: fresh[0] || null, seats: fresh }
+      }
       return { ok: true, state: 'pay', ...p }
     },
 
@@ -341,15 +366,21 @@ export function makePassActions(h, tix) {
       const svc = needSvc(ctx)
       const seat = await seatNow(ctx, user, b.seat_id)
       if (!seat || !seat.pass) throw new ApiError(404, 'not_found', 'Pass not found')
-      if (seat.status === 'paid') return { ok: true, state: 'claimed', seat }
+      if (seat.status === 'paid') return { ok: true, state: 'claimed', seat, seats: [seat] }
       let pi
       try { pi = await stripe.paymentIntents.retrieve(String(b.payment_intent)) } catch { throw new ApiError(502, 'stripe_error', 'Could not check the payment. Try again.') }
-      const ids = String(pi?.metadata?.seat_ids || '').split(',')
-      if (!ids.includes(b.seat_id) || pi.metadata?.kind !== 'pass' || pi.amount !== seat.due_cents) throw new ApiError(409, 'not_paid', 'That payment is not for this pass')
-      if (pi.status === 'processing') return { ok: true, state: 'processing', seat }
+      const ids = String(pi?.metadata?.seat_ids || '').split(',').map((x) => x.trim()).filter((x) => UUID.test(x))
+      const allSeats = ids.length > 1 ? await seatsNow(ctx, user, ids) : [seat]
+      const expectedDue = allSeats.reduce((sum, s) => sum + (Number(s?.due_cents) || 0), 0)
+      if (!ids.includes(b.seat_id) || allSeats.length !== ids.length || allSeats.some((s) => !s?.pass) || pi.metadata?.kind !== 'pass' || pi.amount !== expectedDue) {
+        throw new ApiError(409, 'not_paid', 'That payment is not for this pass')
+      }
+      if (allSeats.every((s) => s.status === 'paid')) return { ok: true, state: 'claimed', seat: allSeats[0], seats: allSeats }
+      if (pi.status === 'processing') return { ok: true, state: 'processing', seat: allSeats[0], seats: allSeats }
       if (pi.status !== 'succeeded') throw new ApiError(409, 'not_paid', 'The payment did not go through. Try again')
       await applyIntent(ctx, svc, pi, null)
-      return { ok: true, state: 'claimed', seat: await seatNow(ctx, user, b.seat_id) }
+      const fresh = await seatsNow(ctx, user, ids)
+      return { ok: true, state: 'claimed', seat: fresh[0] || null, seats: fresh }
     },
 
     async 'pass-mine'(req, ctx) {

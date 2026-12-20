@@ -217,3 +217,69 @@ console.log('pass action tests passed')
   assert.doesNotMatch(JSON.stringify(o), /left|qty|Benga|token/)
 }
 console.log('pass-where tests passed')
+
+// ── multi-ticket 'person' links: pass-create link_counts + multi-seat paid claim / confirm
+{
+  const SEAT2 = '33333333-3333-4333-8333-333333333334'
+  const TOKEN2 = 'b'.repeat(32)
+  const w = build({
+    manager: true,
+    svc: {
+      tkt_pass_create: async (a) => ({
+        pass: { ...PASS, kind: 'person', qty: a.p_qty, slug: null },
+        links: [
+          { token: TOKEN, kind: 'seat', seat_count: 2 },
+          { token: TOKEN2, kind: 'seat', seat_count: 3 },
+        ],
+        event: { id: EV, title: 'NYE Ball' },
+        giveaway: { used_cents: 0, cap_cents: 40000 },
+      }),
+    },
+  })
+  const created = await w.actions['pass-create'](req('POST', {
+    event_id: EV, kind: 'person', label: 'VIP', due_cents: 0, qty: 1,
+    link_counts: [2, 3], recipient_names: ['Jordan', 'Sam'], name: 'Host', email: 'h@example.test',
+  }), w.ctx)
+  assert.equal(created.ok, true)
+  const createCall = w.calls.find((c) => c.fn === 'tkt_pass_create')
+  assert.equal(createCall.args.p_qty, 5, 'qty is summed from link_counts')
+  assert.deepEqual(createCall.args.p_link_counts, [2, 3])
+  assert.equal(created.links.length, 2)
+  assert.equal(created.links[0].seat_count, 2)
+  assert.equal(created.links[1].seat_count, 3)
+
+  // rejects invalid link_counts
+  await rejects(w.actions['pass-create'](req('POST', { event_id: EV, kind: 'bundle', label: 'B', due_cents: 0, qty: 2, link_counts: [2] }), w.ctx), 400)
+  await rejects(w.actions['pass-create'](req('POST', { event_id: EV, kind: 'person', label: 'P', due_cents: 0, qty: 11, link_counts: [11] }), w.ctx), 400)
+  await rejects(w.actions['pass-create'](req('POST', { event_id: EV, kind: 'person', label: 'P', due_cents: 0, qty: 60, link_counts: [10, 10, 10, 10, 10, 10] }), w.ctx), 400)
+
+  // paid multi-seat claim + confirm: charges 2 * 1600 = 3200 in one PaymentIntent & attaches to both seats
+  let createdPiArgs = null
+  const paidMulti = build({
+    env: { STRIPE_PUBLISHABLE_KEY: 'pk_test_1234567890' },
+    stripe: {
+      paymentIntents: {
+        create: async (args) => { createdPiArgs = args; return { id: 'pi_multi_123', client_secret: 'cs_multi_123', status: 'requires_payment_method', amount: args.amount } },
+        retrieve: async () => ({ id: 'pi_multi_123', status: 'succeeded', amount: 3200, metadata: { kind: 'pass', seat_ids: SEAT + ',' + SEAT2 } }),
+      },
+    },
+    svc: {
+      tkt_pass_info: async () => ({ kind: 'seat', state: 'open', seat_count: 2, pass: { ...PASS, kind: 'person', due_cents: 1600 }, event: { id: EV }, mine: null }),
+      tkt_pass_claim: async () => ({ state: 'pay', seat_id: SEAT, seat_ids: [SEAT, SEAT2], seat_count: 2, amount_cents: 3200, pass: PASS }),
+      tkt_pass_pay_start: async () => ({ seat_id: SEAT, seat_ids: [SEAT, SEAT2], seat_count: 2, unit_cents: 1600, amount_cents: 3200, order_id: 'o1', event_id: EV, title: 'NYE Ball', label: 'VIP', tier_name: 'GA', email: 'g@example.test', hold_until: '2026-12-31T23:00:00Z', pass_id: PID }),
+      tkt_pass_attach_pi: async () => 2,
+      tkt_seats_json: async (a) => a.p_seat_ids.map((id) => ({ seat_id: id, status: 'pending', due_cents: 1600, pass: { id: PID, label: 'VIP' } })),
+      tkt_stripe_apply: async () => ({ status: 'applied' }),
+    },
+  })
+  const claimed = await paidMulti.actions['pass-claim'](req('POST', { key: TOKEN, name: 'Jordan', email: 'j@example.test' }), paidMulti.ctx)
+  assert.equal(claimed.state, 'pay')
+  assert.equal(createdPiArgs.amount, 3200)
+  assert.equal(createdPiArgs.metadata.seat_ids, SEAT + ',' + SEAT2)
+  const attachCall = paidMulti.calls.find((c) => c.fn === 'tkt_pass_attach_pi')
+  assert.deepEqual(attachCall.args.p_seat_ids, [SEAT, SEAT2])
+  const confirmed = await paidMulti.actions['pass-confirm'](req('POST', { seat_id: SEAT, payment_intent: 'pi_multi_123' }), paidMulti.ctx)
+  assert.equal(confirmed.state, 'claimed')
+  assert.equal(confirmed.seats.length, 2)
+}
+console.log('multi-ticket pass action tests passed')
