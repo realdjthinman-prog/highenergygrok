@@ -3,19 +3,30 @@
 // Ported from events-page.tsx (dynamicTabs, formatTabDateRange, isBeforeEveningCutoff) onto our day-key helpers,
 // so it is Detroit-calendar based and has no UTC off-by-one. "Past" is date-only (an event stays current until
 // midnight Detroit), matching the original and eventStatus. Buckets match the original (Last Week, Last Weekend, This Weekend, Next Week, Next Weekend, every past month);
-// `maxPastMonths` is an opt-in cap only. A bucket whose events all fall on one calendar day is labelled with
-// that day ("Monday", or "Mon, Dec 14" beyond a week). Weekend buckets keep their group names.
+// `maxPastMonths` is an opt-in cap only.
+// Labels are broad on purpose (user, 2026-12-19): near buckets keep their names (Tonight, Today, Tomorrow, Saturday / Sunday,
+// This Weekend, Next Week, Next Weekend), a holiday date gets its holiday name (Christmas, New Year's Eve ...), and
+// everything beyond Next Weekend groups by month ("January", "March"). No single-day dates ("Thu, Dec 31") and no
+// week date ranges ("Jan 4–10"): users go to the calendar view for specific days or ranges.
 import { addDays, dateKey, eventStatus, isMultiDate, lastDay, nextDay, startOn, todayKey } from './eventTime.js'
+import { holidaysOn } from './holidays.js'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
 const split = (k) => k.split('-').map(Number)
 const dowOf = (k) => { const [y, m, d] = split(k); return new Date(Date.UTC(y, m - 1, d)).getUTCDay() }
 const diff = (a, b) => { const [ay, am, ad] = split(a), [by, bm, bd] = split(b); return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000) }
+// Later months: the bare name ("January"), plus the year only once it is 12+ months ahead ("December 2027" from Dec 2026).
+const futureMonthLabel = (ym, today) => {
+  const [y, m] = ym.split('-').map(Number), [ty, tm] = today.split('-').map(Number)
+  return (y - ty) * 12 + (m - tm) >= 12 ? `${MONTHS[m - 1]} ${y}` : MONTHS[m - 1]
+}
 const monthLabel = (ym, thisYear) => { const [y, m] = ym.split('-').map(Number); return y === thisYear ? MONTHS[m - 1] : `${MONTHS[m - 1]} ${y}` }
 
+// Day labels used by the calendar (lib/calendarLabels relDay). The carousel headings no longer use them.
 // Weekend group names stay even if every event in the bucket happens to fall on one day.
 const WEEKEND_TAB = new Set(['weekend', 'next-weekend', 'past-last-weekend'])
 // These already name a single day (or a fold / placeholder) and should not be rewritten.
@@ -44,6 +55,24 @@ export function refineTabLabel(id, label, dateKeys, today) {
   return dayHeadingLabel(keys[0], today) || label
 }
 
+// Holiday headings: US federal / cultural holidays from lib/holidays (not multi-day seasons such as Kwanzaa, and not the
+// country-specific independence days, which would crowd out the month name). Names kept short and natural.
+const HOLIDAY_SHORT = { 'Christmas Day': 'Christmas' }
+const HOLIDAY_RANK = { 'us-federal': 0, 'us-cultural': 1 }
+const holidayCache = new Map()
+// The heading name for a holiday date ("Christmas", "New Year's Eve", "New Year's Day"), or '' for an ordinary day.
+export function holidayHeadingName(date) {
+  const k = String(date || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) return ''
+  if (holidayCache.has(k)) return holidayCache.get(k)
+  const hits = holidaysOn(k)
+    .filter(h => !h.season && h.start === h.end && h.category in HOLIDAY_RANK)
+    .sort((a, b) => HOLIDAY_RANK[a.category] - HOLIDAY_RANK[b.category] || a.name.localeCompare(b.name))
+  const name = hits.length ? (HOLIDAY_SHORT[hits[0].name] || hits[0].name) : ''
+  holidayCache.set(k, name)
+  return name
+}
+
 // 'Dec 14–20', 'Dec 28 – Jan 3', or a single 'Dec 14'.
 export function formatTabDateRange(keys) {
   if (!keys.length) return ''
@@ -52,6 +81,9 @@ export function formatTabDateRange(keys) {
   if (sorted[0] === sorted[sorted.length - 1]) return `${SHORT[m1 - 1]} ${d1}`
   return m1 === m2 ? `${SHORT[m1 - 1]} ${d1}–${d2}` : `${SHORT[m1 - 1]} ${d1} – ${SHORT[m2 - 1]} ${d2}`
 }
+
+// Today / Tonight / Tomorrow keep their relative names even on a holiday; the lone "Upcoming" placeholder is never shown.
+const NO_HOLIDAY_SPLIT = new Set(['today', 'tonight', 'tomorrow', 'upcoming'])
 
 // Tonight starts at 8 PM; no start time (or "TBD") counts as tonight, as in the original (isBeforeEveningCutoff).
 // Accepts 24h "19:30[:00]" and 12h "7:30 PM".
@@ -87,9 +119,30 @@ export function buildTabs(events, now = new Date(), { tz = 'America/Detroit', ma
   const past = rows.filter(r => r.past)
   const up = rows.filter(r => !r.past)
   const tabs = []
+  const push = (id, label, section, list) => {
+    if (!list.length) return
+    tabs.push({ id, label, section, count: list.length, first: list[0].i, items: list.map(r => r.i) })
+  }
+  // Upcoming buckets keep their broad name, except events on a holiday date (after tomorrow), which get their own heading
+  // named for the holiday. Runs stay chronological, so the arrows still walk left to right in date order.
   const add = (id, label, section, list) => {
     if (!list.length) return
-    tabs.push({ id, label: refineTabLabel(id, label, list.map(r => r.k), today), section, count: list.length, first: list[0].i, items: list.map(r => r.i) })
+    if (section !== 'now' || NO_HOLIDAY_SPLIT.has(id)) { push(id, label, section, list); return }
+    const runs = []
+    list.forEach(r => {
+      const hol = holidayHeadingName(r.k)
+      const key = hol ? `hol-${r.k}` : id
+      const last = runs[runs.length - 1]
+      if (last && last.key === key) last.rows.push(r)
+      else runs.push({ key, hol, rows: [r] })
+    })
+    const used = new Set()
+    runs.forEach(run => {
+      let rid = run.hol ? `holiday-${run.rows[0].k}` : id
+      if (used.has(rid)) rid = `${rid}-${run.rows[0].k}`
+      used.add(rid)
+      push(rid, run.hol || label, section, run.rows)
+    })
   }
   const inRange = (r, a, b) => r.k >= a && r.k <= b
 
@@ -149,19 +202,49 @@ export function buildTabs(events, now = new Date(), { tz = 'America/Detroit', ma
   const nextWeekend = up.filter(r => inRange(r, off(nextMon + 4), off(nextMon + 6)))
   add('next-weekend', 'Next Weekend', 'now', nextWeekend); claim(nextWeekend)
 
-  const remaining = up.filter(r => !claimedUp.has(r.i))
   const base = off(nextMon + 7)           // the Monday after next weekend
-  const fourWeeks = addDays(base, 28)
-  const near = remaining.filter(r => r.k >= base && r.k < fourWeeks)
-  const far = remaining.filter(r => r.k >= fourWeeks)
-  const weeks = new Map()
-  near.forEach(r => { const w = Math.floor(diff(base, r.k) / 7); if (!weeks.has(w)) weeks.set(w, []); weeks.get(w).push(r) })
-  ;[...weeks.keys()].sort((a, b) => a - b).forEach(w => add(`week-${w}`, formatTabDateRange(weeks.get(w).map(r => r.k)), 'now', weeks.get(w)))
-  const fm = new Map()
-  far.forEach(r => { const ym = r.k.slice(0, 7); if (!fm.has(ym)) fm.set(ym, []); fm.get(ym).push(r) })
-  const fmKeys = [...fm.keys()].sort()
-  fmKeys.slice(0, 2).forEach(ym => add(`month-${ym}`, monthLabel(ym, thisYear), 'now', fm.get(ym)))
-  add('more', 'More', 'now', fmKeys.slice(2).flatMap(ym => fm.get(ym)))
+  // Days after Tomorrow but before This Weekend (Wed / Thu when today is Mon / Tue) never had a bucket in the original
+  // strip, so they showed no heading. Give them one: the holiday name, else the month name. They sit before This Weekend.
+  const gap = up.filter(r => !claimedUp.has(r.i) && r.k > tomorrow && r.k < base).sort((a, b) => a.k.localeCompare(b.k))
+  if (gap.length) {
+    const gapTabs = []
+    const runs = []
+    gap.forEach(r => {
+      const hol = holidayHeadingName(r.k)
+      const key = hol ? `hol-${r.k}` : `month-${r.k.slice(0, 7)}`
+      const last = runs[runs.length - 1]
+      if (last && last.key === key) last.rows.push(r)
+      else runs.push({ key, hol, rows: [r] })
+    })
+    runs.forEach(run => gapTabs.push({
+      id: run.hol ? `holiday-${run.rows[0].k}` : `gap-month-${run.rows[0].k.slice(0, 7)}`,
+      label: run.hol || monthLabel(run.rows[0].k.slice(0, 7), thisYear),
+      section: 'now', count: run.rows.length, first: run.rows[0].i, items: run.rows.map(r => r.i),
+    }))
+    const at = tabs.findIndex(t => t.section === 'now' && t.id !== 'upcoming' && t.first > gapTabs[0].first)
+    if (at < 0) tabs.push(...gapTabs); else tabs.splice(at, 0, ...gapTabs)
+  }
+
+  // Beyond Next Weekend: one heading per month ("December", "January", "January 2028"), with holiday dates split out
+  // under their own name. Every later month is named (no "More" fold, which hid the month).
+  // (as before, an unclaimed day between Tomorrow and This Weekend gets no heading of its own)
+  const remaining = up.filter(r => !claimedUp.has(r.i) && r.k >= base).sort((a, b) => a.k.localeCompare(b.k))
+  const runs = []
+  remaining.forEach(r => {
+    const hol = holidayHeadingName(r.k)
+    const ym = r.k.slice(0, 7)
+    const key = hol ? `hol-${r.k}` : `month-${ym}`
+    const last = runs[runs.length - 1]
+    if (last && last.key === key) last.rows.push(r)
+    else runs.push({ key, hol, ym, rows: [r] })
+  })
+  const used = new Set(tabs.map(t => t.id))
+  runs.forEach(run => {
+    let id = run.hol ? `holiday-${run.rows[0].k}` : `month-${run.ym}`
+    if (used.has(id)) id = `${id}-${run.rows[0].k}`
+    used.add(id)
+    push(id, run.hol || futureMonthLabel(run.ym, today), 'now', run.rows)
+  })
   return tabs
 }
 

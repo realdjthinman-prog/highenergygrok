@@ -354,6 +354,79 @@
 }
 .sticky-heading-arrow:not(:disabled):active { transform: scale(0.94); }
 
+/* Heading flow (user approved, 2026-12-19): labels glide between the chevrons with the swipe; a multi-event heading shows
+   a smoked-chrome dot pill just under the text (mockups 02 / 03). */
+.heading-stage {
+  isolation: isolate;
+  /* Clip a gliding label before it reaches the chevrons, fading it out at the stage edges. */
+  /* Reach 16px into the chevrons' empty inner side (the glyph is centred in a 40-44px button) for a little more room. */
+  margin: 0 -16px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+}
+.heading-flow-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin-top: -10.5px;
+  height: 21px;
+  line-height: 21px;
+  white-space: nowrap;
+  max-width: 100%;
+  transform: translateX(-50%);
+  will-change: transform, opacity;
+}
+.heading-flow-label[data-kind="featured"] { animation: none; display: inline-flex; align-items: center; }
+.heading-featured-pill {
+  background: hsl(var(--brand));
+  color: hsl(var(--brand-fg));
+  text-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 3px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  line-height: 16px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+}
+.heading-dots {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 29.5px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  height: 10px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgb(14 14 16 / 0.72);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 1px 3px rgb(0 0 0 / 0.6), 0 0 0 0.5px rgb(255 255 255 / 0.18);
+  pointer-events: none;
+  transition: opacity 80ms linear;
+}
+.heading-dots[data-count="0"] { visibility: hidden; }
+.heading-dots i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.42);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.9);
+}
+.heading-dots i.edge { width: 3px; height: 3px; opacity: 0.7; }
+.heading-dots i.on {
+  background: #fff;
+  box-shadow: 0 0 4px rgb(0 0 0 / 0.9), 0 1px 2px rgb(0 0 0 / 0.9);
+}
+@media (min-width: 768px) {
+  .heading-dots { top: 33px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sticky-day-label { animation: none !important; }
 }
