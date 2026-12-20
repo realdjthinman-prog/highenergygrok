@@ -39,6 +39,7 @@
 // No secret is logged or returned.
 import sharp from 'sharp'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
+import { listSignups } from '../_lib/adminSignups.js'
 import { computePatterns, localDate, LEAD_DAYS } from '../_lib/eventIdeas.js'
 import { generateSeeded, generateBatchWeb, normalizeSeed, horizonFor } from '../_lib/ideaSeed.js'
 import { makeGrok, grokKey, grokModel } from '../_lib/grok.js'
@@ -180,6 +181,23 @@ async function refStyles(rpc, ideaId, refs) {
 const label = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 20)
 
 const actions = {
+  // GET (or POST) ?action=signups  admin  [&provider=google|email|phone|...&q=search]
+  //   -> { total, loaded, truncated, provider_counts: { google, email, ... }, matched, users: [{ id, email, phone, name, providers, primary_provider, created_at, last_sign_in_at, confirmed }], generated_at }
+  //   Recent Supabase Auth sign-ups, newest first, read with the server-only service role key (GoTrue admin API). Safe fields only.
+  async signups(req, ctx) {
+    if (req.method !== 'GET' && req.method !== 'POST') throw new ApiError(405, 'method', 'GET or POST only')
+    await requireAdmin(req, ctx)
+    const key = ctx.env.SUPABASE_SERVICE_ROLE_KEY
+    if (!key) throw new ApiError(503, 'not_configured', 'Sign-ups are not available: the server is missing its Supabase service key.')
+    const url = new URL(req.url || '/', 'http://local')
+    const param = (k) => String(req.query?.[k] ?? url.searchParams.get(k) ?? '')
+    try {
+      return await listSignups({ url: SUPABASE_URL, key, fetchImpl: ctx.fetch, provider: param('provider'), q: param('q') })
+    } catch (e) {
+      if (e?.status) throw new ApiError(502, 'auth_admin_error', 'Could not load users from Supabase Auth (' + e.status + ').')
+      throw e
+    }
+  },
   // GET-ish helper for the concept form: the lineup people's saved photo / logo + the venue logo, and whether this user may overwrite them.
   // POST { ids: [person uuid], venue_id? } -> { available, people: [{ id, name, image_url, logo_url, can_edit }], venue }  (available: false before SQL 20270102000000)
   async people_media(req, ctx) {
