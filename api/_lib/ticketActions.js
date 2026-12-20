@@ -55,7 +55,9 @@ export function makeTicketActions(h) {
   }
 
   // The quote's top level as guests see it: no capacity, spots left or any other count, whatever the database sends.
-  const COUNT_KEY = /capacity|spots|left|taken|remaining|claimed|count|sold$|quantity/i
+  // 'count' / 'counts' only as a whole word (count, rsvp_count, counts, guest_counts_by_tier): a bare 'count' also matched 'discount' and
+  // stripped signup_discount_cents, the member price the picker shows.
+  const COUNT_KEY = /capacity|spots|left|taken|remaining|claimed|(?:^|_)counts?(?:$|_)|sold$|quantity/i
   const guestQuote = (out) => Object.fromEntries(Object.entries(out || {}).filter(([k]) => !COUNT_KEY.test(k)))
   // One order's ceiling (ORDER_MAX, or 0 once sold out) and the sold-out flag, for everyone (the picker caps its steppers with max_order).
   const ORDER_MAX = 10
