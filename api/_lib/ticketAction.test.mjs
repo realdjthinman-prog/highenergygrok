@@ -75,6 +75,16 @@ let w = world({ tkt_quote: () => ({ event: { id: EV }, tiers: [{ id: 'ga', price
 let r = await call(w, 'GET', 'quote', { query: `?event_id=${EV}` })
 assert.equal(r.statusCode, 200); assert.equal(r.json().payments, true); assert.equal(r.json().tiers[0].due_cents, 1500)
 r = await call(w, 'GET', 'quote', { query: '?event_id=nope' }); assert.equal(r.statusCode, 400)
+// the member (sign-up) discount is a price and must reach guests even though 'discount' contains 'count'; every count / capacity key stays hidden
+{
+  const counts = { capacity: 30, spots_left: 23, rsvp_count: 7, attendee_count: 7, guest_count: 2, seat_count: 5, count: 1, counts: { in: 1 }, taken: 7, remaining: 23, claimed: 1, sold: 2, quantity: 9 }
+  w = world({ tkt_quote: () => ({ event: { id: EV }, rsvp_enabled: true, sell_tickets: true, signup_discount_cents: 500, ...counts, tiers: [{ id: 'ga', name: 'ADM', price_cents: 2000, discount_cents: 0, due_cents: 2000, sold_out: false }] }) })
+  r = await call(w, 'GET', 'quote', { query: `?event_id=${EV}` })
+  const g = r.json()
+  assert.equal(r.statusCode, 200); assert.equal(g.signup_discount_cents, 500, 'guests get the member discount')
+  for (const k of Object.keys(counts)) assert.equal(g[k], undefined, `guest quote hides ${k}`)
+  assert.equal(g.tiers[0].discount_cents, 0); assert.equal(g.sold_out, false); assert.equal(g.max_order, 10)
+}
 
 // --- book: validation never reaches the database ---
 w = world({ tkt_book: (b) => bookAns(b.p_mode), tkt_seats_lookup: () => [], tkt_attach_session: () => null, tkt_release: () => ({ seats: [] }), tkt_book_answer: () => bookAns('reserve') })
