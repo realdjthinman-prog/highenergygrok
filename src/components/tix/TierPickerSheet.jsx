@@ -9,7 +9,7 @@ import { saveOnReserve } from '../../lib/reserveCalendar'
 import { useSaved } from '../../lib/savedStore'
 import PartyRequest from './PartyRequest'
 import SoldOutChip from '../SoldOutChip'
-import { book, cancelSeats, getQuote, getMine, ticketErrorText, cachedQuote, prefetchQuote, rememberQuote } from '../../lib/ticketApi'
+import { book, guestBook, cancelSeats, getQuote, getMine, ticketErrorText, cachedQuote, prefetchQuote, rememberQuote } from '../../lib/ticketApi'
 import { myTicketsStore } from '../../lib/myTicketsStore'
 import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap, moreTicketsState } from '../../lib/pickerQty'
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
@@ -26,6 +26,16 @@ import MarketingOptIn from '../MarketingOptIn'
 import { tierDisplayName, tierZeroIsFree, rsvpTierIsFreeEntry, freeTierLabel } from '../../lib/tiers'
 import { packageOf, PACKAGE_TYPES, bookingsClosed, packageCutoff, dayLabel } from '../../lib/partyPackage'
 import { GiftIcon } from '../Icons'
+import GuestEmailStep from './GuestEmailStep'
+
+// Guest checkout + member price (user, 2026-12-19): signed-out guests can pay for tickets with a name and an email; signed-in accounts
+// get events.signup_discount_cents off each ticket on Pay now. The picks survive the email-code sign-in (sessionStorage, this tab only).
+const PICK_KEY = (id) => 'he_guest_pick_' + id
+function readPick(id) {
+  try { const v = JSON.parse(sessionStorage.getItem(PICK_KEY(id)) || 'null'); return v && Date.now() - Number(v.at || 0) < 30 * 60e3 ? v : null } catch { return null }
+}
+function savePick(id, v) { try { sessionStorage.setItem(PICK_KEY(id), JSON.stringify({ ...v, at: Date.now() })) } catch { /* private mode */ } }
+function clearPick(id) { try { sessionStorage.removeItem(PICK_KEY(id)) } catch { /* private mode */ } }
 
 // "Already have n" for a tier: the booked mint (same as the card's booked pill and the old reserve sheet's ✓ chip), check + count.
 function HeldBadge({ n, className = '' }) {
@@ -111,9 +121,9 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const opt = useMarketingOptIn(user, 'rsvp')   // unchecked by default; separate from the booking
   const [q, setQ] = useState(() => cachedQuote(ev.id))   // the prefetched / last quote at once; refreshed below
   const [error, setError] = useState('')
-  const [qty, setQty] = useState({})
+  const [qty, setQty] = useState(() => (user ? null : readPick(ev.id)?.qty) || {})
   const [busy, setBusy] = useState('')
-  const [sel, setSel] = useState(null)   // step 2: the tier (its key) the guest tapped in the list; its confirm screen replaces the list inside the same sheet
+  const [sel, setSel] = useState(() => (user ? null : readPick(ev.id)?.sel ?? null))   // step 2: the tier (its key) the guest tapped in the list; its confirm screen replaces the list inside the same sheet
   const [pkgOpen, setPkgOpen] = useState(null)   // the Birthday Package form (a package tier's id) replaces the picker inside the same sheet
   const [party, setParty] = useState(false)   // the party request (5+ guests) replaces the picker inside the same sheet
   // What the account already holds, from the event screen's /api/rsvp/mine (myTicketsStore) at once; refreshed below.
@@ -211,7 +221,44 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const selFound = sel ? tiers.find(x => x.key === sel) || null : null
   const selTier = selFound ? (tierSoldOut(selFound.stock) ? null : selFound) : soloTier
   const confirmView = started && !nothingOffered && !soldOutAll && (plain || !!selTier)
+  // ── guest checkout / member price ──
+  const memberOff = Math.max(0, Number(q?.signup_discount_cents) || 0)   // cents off each paid ticket, Pay now, signed-in accounts only
+  const paidUnits = cart.lines.reduce((n, l) => n + (l.unit.net > 0 ? l.qty : 0), 0)
+  const memberSave = cart.lines.reduce((n, l) => n + (l.unit.net > 0 ? Math.min(l.unit.net, memberOff) * l.qty : 0), 0)
+  const memberNet = Math.max(0, cart.net - memberSave)
+  const guest = !user
+  const [guestOpen, setGuestOpen] = useState(false)       // signed out: the name + email form for paying as a guest
+  const [signInStep, setSignInStep] = useState(false)     // signed out: the email-code sign-in step inside this sheet
+  const [gName, setGName] = useState('')
+  const [gEmail, setGEmail] = useState('')
+  useEffect(() => { if (user) clearPick(ev.id) }, [user, ev.id])
+  const keepPicks = () => savePick(ev.id, { sel, qty })
+  const guestPay = async () => {
+    const name = gName.trim(), email = gEmail.trim()
+    if (!name) { setError('Enter your name.'); return }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { setError('Enter a valid email.'); return }
+    setBusy('guest'); setError('')
+    try {
+      const items = cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
+      const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: cart.net, count, kind: 'ticket' })
+      const out = await guestBook({ eventId: ev.id, items, name, email, attr })
+      if (out.checkout_url) {
+        await Promise.race([opt.record(email, 'checkout'), new Promise((r) => setTimeout(r, 1500))])
+        window.location.assign(out.checkout_url)
+        return
+      }
+      nav(out.ticket_path || '/')
+    } catch (e) {
+      if (e?.code === 'tier_sold_out') { showToast({ text: 'That ticket just sold out. Pick another.', ms: 3500 }); getQuote(ev.id).then(r => { rememberQuote(ev.id, r); setQ(r) }, () => {}) }
+      else setError(ticketErrorText(e))
+    }
+    setBusy('')
+  }
   const go = async (mode) => {
+    if (!user) {   // signed out: Pay now asks guest details (or sign in); Reserve still needs an account
+      if (mode === 'pay' && canPay) { setGuestOpen(true); setError('') } else setSignInStep(true)
+      return
+    }
     if (!requireContact(user)) return   // phone-only account with no email yet: the details sheet opens
     setBusy(mode); setError('')
     const who = accountPrefill(user)
@@ -293,17 +340,52 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
                   <div className="flex min-h-[64px] items-center justify-between gap-3 border-t border-white/[0.08] px-4 py-3">
                     <span className="flex items-center gap-2 text-[17px] font-semibold"><TicketIcon width="20" height="20" className="text-[#F2C744]" />Total</span>
                     <span className="text-right leading-tight">
-                      <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{cart.net <= 0 ? (cart.lines.some(l => l.net === 0 && Number(l.unit?.price) > 0) ? 'Free' : freeTierLabel(ev)) : usd(cart.net)}</span>
-                      {cart.off > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(cart.full)}</s> · {usd(cart.off)} off</span>}
+                      {user && memberSave > 0 && canPay && cart.net > 0 ? (
+                        <>
+                          <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{usd(memberNet)}</span>
+                          <span className="block text-[11.5px] text-white/45" data-testid="picker-member-off"><s>{usd(cart.net)}</s> · member price, {usd(memberOff)} off per ticket</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{cart.net <= 0 ? (cart.lines.some(l => l.net === 0 && Number(l.unit?.price) > 0) ? 'Free' : freeTierLabel(ev)) : usd(cart.net)}</span>
+                          {cart.off > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(cart.full)}</s> · {usd(cart.off)} off</span>}
+                        </>
+                      )}
                     </span>
                   </div>
                 </div>
               )
             })()}
+            {guest && signInStep ? (
+              <div data-testid="picker-signin">
+                <p className="mt-3 text-center text-[14px] text-white/70">{memberOff > 0 && canPay ? `Sign up or sign in to save ${usd(memberOff)} per ticket on Pay now.` : 'Sign in to continue.'}</p>
+                <GuestEmailStep passKey={'book:' + ev.id} next={typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/'} paid cta="Email me a code" />
+                <button type="button" onClick={() => setSignInStep(false)} className="mx-auto mt-2 flex h-10 items-center rounded-full px-4 text-[13px] text-white/60" data-testid="picker-signin-back">Back</button>
+                {error && <p className="mt-2 text-center text-sm text-red-300" role="alert">{error}</p>}
+              </div>
+            ) : guest && guestOpen && canPay ? (
+              <div className="mt-3 space-y-2.5" data-testid="picker-guest">
+                {memberSave > 0 && <p className="rounded-2xl border border-brand/35 bg-brand/[0.07] px-3.5 py-2.5 text-center text-[13.5px] font-semibold text-brand" data-testid="picker-member-hint">Sign up or sign in and save {usd(memberOff)} per ticket: pay {usd(memberNet)} instead of {usd(cart.net)}.</p>}
+                <input value={gName} onChange={e => setGName(e.target.value.slice(0, 120))} placeholder="Your name" aria-label="Your name" autoComplete="name"
+                  className="h-12 w-full rounded-2xl bg-white/[0.07] px-4 text-base outline-none ring-1 ring-white/10 placeholder:text-white/40 focus:ring-brand/60" data-testid="picker-guest-name" />
+                <input value={gEmail} onChange={e => setGEmail(e.target.value.slice(0, 254))} placeholder="Email for your tickets" aria-label="Email for your tickets" autoComplete="email" inputMode="email" type="email"
+                  className="h-12 w-full rounded-2xl bg-white/[0.07] px-4 text-base outline-none ring-1 ring-white/10 placeholder:text-white/40 focus:ring-brand/60" data-testid="picker-guest-email" />
+                {error && <p className="text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
+                <MarketingOptIn opt={opt} tone="sheet" />
+                <GoldButton icon={CardIcon} busy={busy === 'guest'} disabled={!count || !!busy} onClick={guestPay} data-testid="picker-guest-pay" className="!text-[16px]">Pay {usd(cart.net)} as guest</GoldButton>
+                <GhostButton disabled={!!busy} onClick={() => { keepPicks(); setGuestOpen(false); setSignInStep(true); setError('') }} data-testid="picker-guest-signin" className="!text-[15px]">
+                  {memberSave > 0 ? `Sign up / sign in & save ${usd(memberSave)}` : 'Sign up / sign in instead'}
+                </GhostButton>
+                <button type="button" onClick={() => { setGuestOpen(false); setError('') }} className="mx-auto flex h-10 items-center rounded-full px-4 text-[13px] text-white/60" data-testid="picker-guest-back">Back</button>
+                <p className="text-center text-[11.5px] leading-snug text-white/40">No account needed. Your tickets are emailed to you.</p>
+              </div>
+            ) : (
+            <>
+            {guest && memberSave > 0 && canPay && <p className="mt-3 rounded-2xl border border-brand/35 bg-brand/[0.07] px-3.5 py-2.5 text-center text-[13.5px] font-semibold text-brand" data-testid="picker-member-hint">Sign up or sign in and save {usd(memberOff)} per ticket on Pay now.</p>}
             {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
             <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />
             <div className="mt-3 flex gap-2.5">
-              {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">Pay now</GoldButton>}
+              {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">{user && memberSave > 0 ? `Pay now · ${usd(memberNet)}` : 'Pay now'}</GoldButton>}
               {canReserve && (door || !canPay
                 ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
                 : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
@@ -311,6 +393,8 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
             {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />{usd(cart.net)} at the door</p>}
             {door && canReserve && <p className="mt-3 text-center text-[11px] leading-snug text-white/35" data-testid="picker-fine">No obligation to buy.</p>}
             {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
+            </>
+            )}
           </div>
         ) : (
           <>

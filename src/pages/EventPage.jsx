@@ -180,9 +180,10 @@ function Loaded({ ev, pkg, onChanged }) {
   const openReserve = useCallback(() => {
     setShareOpen(false); setTicketOpen(false)
     trackAction('reserve_tap', { eventId: ev.id, channel: 'card' })
-    if (!user) { setSignInOpen(true); return }
+    // paid tickets: a signed-out guest opens the picker too (guest checkout, or sign in for the member price)
+    if (!user && !(engineOn() && ev?.sell_tickets === true)) { setSignInOpen(true); return }
     setReserveOpen(true)
-  }, [user, ev.id])
+  }, [user, ev.id, ev?.sell_tickets])
   const closeReserve = useCallback(() => {
     setReserveOpen(false)
     if (params.get('reserve')) { const next = new URLSearchParams(params); next.delete('reserve'); setParams(next, { replace: true }) }
@@ -193,7 +194,7 @@ function Loaded({ ev, pkg, onChanged }) {
     if (autoOpened.current || !act.rsvp || !upcoming) return
     if (params.get('reserve') === '1' || pkg) {
       autoOpened.current = true
-      if (user) setReserveOpen(true); else if (pkg) setSignInOpen(true)
+      if (user || (!pkg && params.get('reserve') === '1' && engineOn() && ev?.sell_tickets === true)) setReserveOpen(true); else if (pkg) setSignInOpen(true)
     }
   }, [params, pkg, user, act.rsvp, upcoming])
 
@@ -377,7 +378,7 @@ function Loaded({ ev, pkg, onChanged }) {
           onSocial={null} onStory={ev.id ? () => setStoryOpen(true) : null} onQr={null} onClose={() => setShareOpen(false)} returnFocusRef={shareBtn} />
       )}
       {storyOpen && <StoryShareSheet ev={ev} onClose={() => setStoryOpen(false)} />}
-      {reserveOpen && user && (engineOn() ? <TierPickerSheet ev={ev} onClose={closeReserve} initialPackage={pkg} /> : <ReserveSheet ev={ev} onClose={closeReserve} />)}
+      {reserveOpen && (user || (engineOn() && ev?.sell_tickets === true)) && (engineOn() ? <TierPickerSheet ev={ev} onClose={closeReserve} initialPackage={pkg} /> : <ReserveSheet ev={ev} onClose={closeReserve} />)}
       {signInOpen && !user && <SignInSheet onClose={() => setSignInOpen(false)} />}
       {editing && <EventEditSheet ev={ev} initialRow={editRow} onClose={() => { setEditing(false); setEditRow('') }} onChanged={(next) => { onChanged(next); }} />}
       {creatorTicketsOpen && (

@@ -68,6 +68,8 @@ export const getQuote = (eventId) => call('quote', { query: { event_id: eventId 
 // items: [{ tier_id, qty }]; mode 'pay' | 'reserve'. -> { order_id, seats, total_due_cents, checkout_url, ticket_path }
 // attr (optional): Meta Pixel attribution from src/lib/metaPixel.js beginCheckout(); undefined when the Pixel is off (then nothing extra is sent)
 export const book = ({ eventId, mode, items, name, email, attr }) => call('book', { method: 'POST', body: { event_id: eventId, mode, items, name, email, idempotency_key: idem(), ...(attr ? { attr } : {}) } })
+// guest checkout: a signed-out guest pays for tickets with a name and an email (no account). -> { order_id, checkout_url, amount_cents, ticket_path }
+export const guestBook = ({ eventId, items, name, email, attr }) => call('guest-book', { method: 'POST', auth: false, body: { event_id: eventId, items, name, email, idempotency_key: idem(), ...(attr ? { attr } : {}) } })
 export const paySeats = (seatIds, attr) => call('pay', { method: 'POST', body: { seat_ids: seatIds, idempotency_key: idem(), ...(attr ? { attr } : {}) } })
 export const cancelHold = (body) => call('cancel', { method: 'POST', body })
 // Cancel unpaid seats (reserved / pending / free; §6.4a, v1.1): they become void and the spots go back on sale. Shown only when
