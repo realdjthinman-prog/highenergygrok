@@ -30,3 +30,38 @@ for (const impl of [reply([]), reply(null, false), reply({ message: 'boom' }), a
   assert.match(renderPreviewHtml({ ev: r, id: ev.id, origin: 'https://app.test' }), /og:image" content="[^"]*main\.jpg&amp;og=1"/)
 }
 console.log('ogCover tests passed')
+
+// /i/<code> profile invites and named pass links (/p/<name>, /<name>) show the chosen cover too (AFRO Plus: the animated video
+// flyer is its cover while the main flyer is a still picture).
+{
+  const { profileInvitePage, passPage } = await import('../../middleware.js')
+  const { clearOgVideoCache } = await import('./flyerMedia.js')
+  const R2 = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/me/'
+  const row = { id: ev.id, title: 'Afro Plus Dancehall', event_date: '2027-01-07', status: 'active', flyer_url: R2 + 'still.jpg', flyer_media_type: 'image', primary_media_id: 'm2' }
+  const cover = { event_id: ev.id, media_id: 'm2', media_type: 'video', url: R2 + 'anim.mp4', poster_url: R2 + 'anim-poster.jpg', status: 'approved' }
+  const fake = async (url, init = {}) => {
+    const u = new URL(String(url))
+    if (init.method === 'HEAD') return u.pathname.endsWith('-og.mp4') ? new Response(null, { status: 200, headers: { 'content-type': 'video/mp4', 'content-length': '170000' } }) : new Response(null, { status: 404 })
+    if (u.pathname.endsWith('/rpc/get_profile_invite_preview')) return Response.json({ display_name: 'Miracle', inviter_name: 'Thinman', vip_badge: true, event_id: ev.id })
+    if (u.pathname.endsWith('/rpc/pass_link_preview')) return Response.json({ event_id: ev.id, label: 'Thinman' })
+    if (u.pathname.endsWith('/rpc/event_primary_media')) return Response.json([cover])
+    if (u.pathname.endsWith('/rest/v1/events')) return Response.json([row])
+    if (u.pathname.endsWith('/api/rsvp/pass-where')) return Response.json({ open: true, event_id: ev.id })
+    return Response.json([])
+  }
+  clearOgVideoCache()
+  const ib = await (await profileInvitePage('pAXQLqQ9iU', 'https://highenergy.app', fake)).text()
+  assert.match(ib, /og:image" content="[^"]*anim-poster\.jpg&amp;og=1"/, '/i/ uses the cover poster')
+  assert.match(ib, /og:video" content="[^"]*anim-og\.mp4"/, '/i/ emits the compact cover video')
+  assert.ok(!ib.includes('still.jpg'))
+  const real = globalThis.fetch
+  globalThis.fetch = fake
+  try {
+    for (const root of [false, true]) {
+      const pb = await (await passPage('afro-jan7', 'https://highenergy.app', fake, { root })).text()
+      assert.match(pb, /og:image" content="[^"]*anim-poster\.jpg&amp;og=1"/, 'named pass link uses the cover poster')
+      assert.match(pb, /og:video" content="[^"]*anim-og\.mp4"/, 'named pass link emits the compact cover video')
+    }
+  } finally { globalThis.fetch = real }
+  console.log('ogCover invite/pass tests passed')
+}

@@ -381,8 +381,9 @@ async function landingPage(path, { origin, searchEngine }) {
 export async function invitePage(token, origin, fetchImpl = fetch) {
   const info = await rpcPreview(token, fetchImpl)
   if (!info?.event_id || !ID.test(info.event_id)) return null
-  const ev = await fetchEvent(info.event_id, fetchImpl)
-  if (!ev) return null
+  const rawEv = await fetchEvent(info.event_id, fetchImpl)
+  if (!rawEv) return null
+  const ev = info.flyer_url ? rawEv : await applyCover(rawEv, fetchImpl)
   const over = invitePreview(info, ev, token)
   const page = renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: false, videoUrl: await previewVideo(over.ev, true, fetchImpl), override: over.override })
   return html(page, 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
@@ -391,7 +392,8 @@ export async function invitePage(token, origin, fetchImpl = fetch) {
 export async function packageSharePage(slug, origin, fetchImpl = fetch) {
   const info = await rpcJson('package_share_preview', { p_slug: slug }, fetchImpl)
   if (!info?.event_id || !ID.test(info.event_id)) return null
-  const ev = await fetchEvent(info.event_id, fetchImpl)
+  const rawEv = await fetchEvent(info.event_id, fetchImpl)
+  const ev = rawEv && !info.flyer_url ? await applyCover(rawEv, fetchImpl) : rawEv
   const over = ev ? packageSharePreview(info, ev, slug) : null
   if (!over) return null
   return html(renderPreviewHtml({ ev: over.ev, id: ev.id, origin, redirect: true, videoUrl: await previewVideo(over.ev, false, fetchImpl), override: over.override }), 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' })
@@ -416,7 +418,7 @@ export async function passPage(slug, origin, fetchImpl = fetch, { root = false }
   // full / closed / expired / paused (or no spots left on the event): the event's own page and its regular share card. 302: a link can reopen.
   if (where && where.open === false && UUID.test(String(where.event_id || ''))) return passFullRedirect(where.event_id)
   if (!info?.event_id || !ID.test(info.event_id)) return null
-  const ev = await fetchEvent(info.event_id, fetchImpl)
+  const ev = await applyCover(await fetchEvent(info.event_id, fetchImpl), fetchImpl)
   const over = ev ? passPreview(info, ev, slug) : null
   if (!over) return null
   if (root) over.override = { ...over.override, path: '/' + slug, open: '/' + slug + '?app=1' }
@@ -462,7 +464,8 @@ export async function profileInvitePage(code, origin, fetchImpl = fetch) {
   const info = /^[0-9A-Za-z]{8,16}$/.test(code) ? await rpcJson('get_profile_invite_preview', { p_code: code }, fetchImpl) : null
   const card = invitePreviewCard(info, code) || { title: 'Thinman invited you to High Energy', description: 'Claim your profile on High Energy.', path: '/i/' + encodeURIComponent(code), open: '/i/' + encodeURIComponent(code) + '?app=1' }
   let ev = { title: card.title, flyer_url: null }
-  if (info?.event_id && UUID.test(info.event_id)) ev = (await fetchEvent(info.event_id, fetchImpl)) || ev
+  // the owner-chosen cover (e.g. an animated video flyer) is what the event's own shares show
+  if (info?.event_id && UUID.test(info.event_id)) ev = (await applyCover(await fetchEvent(info.event_id, fetchImpl), fetchImpl)) || ev
   const page = renderPreviewHtml({ ev, id: info?.event_id || '', origin, redirect: false, videoUrl: await previewVideo(ev, true, fetchImpl), override: card })
   return html(page, 200, { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow', 'referrer-policy': 'no-referrer' })
 }
