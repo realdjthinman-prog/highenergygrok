@@ -59,4 +59,27 @@ assert.ok(!/phone/.test(preview.replace(/--.*$/gm, '')), 'preview leaks phone')
 assert.match(sql, /revoke all on public\.profile_invites from public, anon, authenticated/)
 assert.match(sql, /ph := public\.he_my_phone\(\)/)
 assert.equal(sql, readFileSync(new URL('../../supabase/deploy/profile-invites/profile_invites.sql', import.meta.url), 'utf8'))
+
+// SMS link previews (user, 2026-12-19: "No share preview on ticket and invite and vip text message"):
+// chat preview pages for /i/, /p/ and /claim/ carry no script redirect, and the invite text ends with the bare link on its own line.
+{
+  const mw = readFileSync(new URL('../../middleware.js', import.meta.url), 'utf8')
+  for (const fn of ['profileInvitePage', 'passPage', 'passTokenPage', 'ticketClaimPage', 'invitePage']) {
+    const start = mw.indexOf('export async function ' + fn + '(')
+    assert.ok(start > 0, fn)
+    const body = mw.slice(start, mw.indexOf('\n}', start))
+    assert.match(body, /redirect: false, video: false/, fn + ': preview page has no script redirect and no og:video')
+  }
+  const asrc = readFileSync(new URL('./adminInvites.js', import.meta.url), 'utf8')
+  const fnSrc = asrc.slice(asrc.indexOf('export const inviteUrl'), asrc.indexOf('// Phone-specific Messages link'))
+  const inviteMessage = new Function('INVITE_ORIGIN', fnSrc.replace(/export /g, '') + '; return inviteMessage')('https://highenergy.app')
+  const m1 = inviteMessage({ display_name: 'Aaliyah', code: 'Ab3dE6gH9j', vip_badge: true, phone_e164: '+13135550101' })
+  assert.equal(m1, 'Hey Aaliyah, Thinman invited you to claim your VIP profile on High Energy\nhttps://highenergy.app/i/Ab3dE6gH9j')
+  const m2 = inviteMessage({ display_name: 'Aaliyah', code: 'Ab3dE6gH9j', vip_badge: false, free_event_id: 'x' }, "New Year's Eve Ball")
+  assert.ok(m2.endsWith("\nhttps://highenergy.app/i/Ab3dE6gH9j"), 'free-ticket invite: link last, nothing after it')
+  assert.match(m2, /free ticket for New Year's Eve Ball is waiting too\.\n/)
+  const ui = readFileSync(new URL('../pages/AdminInvites.jsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(ui, /navigator\.share\(/, 'Text / Share opens Messages directly (sms:), not the share sheet')
+  assert.match(ui, /window\.location\.href = smsToHref\(inv\.phone_e164, msg\)/)
+}
 console.log('profileInvites tests passed')

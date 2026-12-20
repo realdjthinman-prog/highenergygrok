@@ -27,7 +27,7 @@ export default function ShareLinkRow({ path, text = '', campaign = 'link', event
   // WhatsApp, Text and the phone's share sheet send only the pass link, without tracking tags (user, 2026-12-18: "link only, short link").
   // Facebook, X and Copy link keep their tagged links.
   const plain = linkOnlyUrl(String(origin || SITE_ORIGIN).replace(/\/+$/, '') + path)
-  const withWords = message ? message + ' ' + plain : plain
+  const withWords = message ? message + '\n' + plain : plain
   const items = [
     { key: 'whatsapp', label: 'WhatsApp', Icon: WhatsAppIcon, run: () => { if (openWhatsAppText(withWords) === 'opened') count('whatsapp'); else showToast({ text: 'Couldn’t open WhatsApp. Allow pop-ups and try again', ms: 2600 }) } },
     { key: 'facebook', label: 'Facebook', Icon: FacebookIcon, run: () => open('facebook', facebookShareUrl(urlFor('facebook'))) },

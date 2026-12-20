@@ -30,7 +30,8 @@ export function ticketShareLine({ name, deal = 'ticket' } = {}) {
 // The whole message: "Jordan, claim your free ticket https://highenergy.app/p/abc"
 export function ticketShareMessage({ name, deal = 'ticket', url } = {}) {
   const link = linkOnlyUrl(url)
-  return [ticketShareLine({ name, deal }), link].filter(Boolean).join(' ')
+  // The link goes last, on its own line, with nothing after it, so Messages always detects it and builds the preview.
+  return [ticketShareLine({ name, deal }), link].filter(Boolean).join('\n')
 }
 
 // What the phone's share sheet gets: the words as text, the bare link as url (apps join them).
