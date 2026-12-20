@@ -73,3 +73,13 @@ export function smsToHref(phone, body, ua = typeof navigator !== 'undefined' ? n
   const sep = /iPhone|iPad|iPod|Macintosh/i.test(ua) ? '&' : '?'
   return 'sms:' + encodeURIComponent(String(phone || '')).replace(/%2B/g, '+') + sep + 'body=' + encodeURIComponent(body)
 }
+
+// Admins: find a DJ / promoter / venue page to attach to an invite. -> [{ page_id, page_kind, name, ig_handle, image_url, city, events }]
+// Empty until the verified promoter / VIP page migration is applied.
+export async function adminInvitePageSearch(kind, q) {
+  const t = String(q || '').trim()
+  if (t.length < 2) return []
+  const { data, error } = await supabase.rpc('admin_invite_page_search', { p_kind: kind, p_query: t })
+  if (error) { if (error.code === 'PGRST202' || error.code === '42883') return []; throw new Error(friendly(error)) }
+  return Array.isArray(data) ? data : []
+}

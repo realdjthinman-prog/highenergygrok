@@ -306,6 +306,8 @@ export function rowsToUpsert(rows) {
     if (ph) seen.add(ph)
     const item = { phone: ph, display_name: nm, vip_badge: r.vip !== false }
     if (r.freeEventId) item.free_event_id = r.freeEventId
+    // attached page: only sent when this row's page was picked or removed here, so re-saving never drops a page set earlier
+    if (r.pageTouched) { item.page_kind = r.page?.kind || null; item.page_id = r.page?.id || null }
     else if (r.hadFreeEvent) item.free_event_id = null // was attached before and is switched off now (unclaimed invites only)
     payload.push(item)
   }

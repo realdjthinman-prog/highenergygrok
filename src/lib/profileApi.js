@@ -48,6 +48,17 @@ export function useProfile() {
   return useSyncExternalStore(profileStore.subscribe, profileStore.get, profileStore.get)
 }
 
+// Same as rpc, but a missing function never marks profiles themselves as unavailable (newer, optional migrations).
+async function rpcOptional(name, args) {
+  let res
+  try { res = await supabase.rpc(name, args) } catch (e) { throw new ProfileError('network', e?.message) }
+  if (res.error) {
+    if (isMissing(res.error)) throw new ProfileError('not_deployed', res.error.message)
+    throw new ProfileError(parseErrorCode(res.error) || 'error', res.error.message)
+  }
+  return res.data
+}
+
 async function rpc(name, args) {
   let res
   try { res = await supabase.rpc(name, args) } catch (e) { throw new ProfileError('network', e?.message) }
@@ -85,7 +96,7 @@ export async function getMyProfile() {
 export async function saveMyProfile(patch) {
   if (PROFILES_MOCK) {
     const p = { ...mockProfile, exists: true }
-    for (const k of ['display_name', 'city', 'region', 'country', 'city_source', 'genres', 'intent']) if (k in patch) p[k] = patch[k] || (k === 'genres' ? [] : null)
+    for (const k of ['display_name', 'city', 'region', 'country', 'city_source', 'genres', 'intent', 'instagram', 'facebook', 'tiktok']) if (k in patch) p[k] = patch[k] || (k === 'genres' ? [] : null)
     if (patch.age_confirmed) p.age_confirmed = true
     if (patch.onboarded) p.onboarded = true
     if (patch.skip_welcome) { p.welcome_skips = (p.welcome_skips || 0) + 1; if (p.welcome_skips >= 2) p.onboarded = true }
@@ -202,3 +213,30 @@ setBookingGate((user) => {
   const s = profileStore.get()
   return !!(user && s.available === true && s.uid === user.id && s.profile && !s.profile.age_confirmed)
 })
+
+// ── verified promoter (migration 20270127000000) ──
+export async function promoterPageSearch(q) {
+  const t = String(q || '').trim()
+  if (t.length < 2) return []
+  if (PROFILES_MOCK) { const k = t.toLowerCase().replace(/^@/, ''); return wait(MOCK_PEOPLE.filter(p => p.name.toLowerCase().includes(k)).map(p => ({ ...p, primary_type: 'promoter' }))) }
+  return (await rpcOptional('promoter_page_search', { p_query: t })) || []
+}
+
+// { personId?, newName?, igHandle?, facebook?, tiktok?, homeCity?, note? } -> the request json
+export async function requestPromoterRole({ personId = null, newName = null, igHandle = null, facebook = null, tiktok = null, homeCity = null, note = null }) {
+  if (PROFILES_MOCK) return wait({ id: 'r-promoter', role: 'promoter', status: 'pending', person_id: personId, new_name: newName, ig_handle: igHandle })
+  return rpcOptional('request_promoter_role', { p_person_id: personId, p_new_name: newName, p_ig_handle: igHandle || null, p_facebook: facebook || null,
+    p_tiktok: tiktok || null, p_home_city: homeCity || null, p_note: note || null })
+}
+
+// { request, is_promoter, page } or null when the migration isn't applied yet
+export async function myPromoterRequest() {
+  if (PROFILES_MOCK) return wait({ request: null, is_promoter: false, page: null })
+  try { return await rpcOptional('my_promoter_request', {}) } catch (e) { if (e.code === 'not_deployed' || isMissing(e)) return null; throw e }
+}
+
+// Create Event defaults: { roles, promoter_page, venues, recent_venues } or null when not applied
+export async function myCreatorPages() {
+  if (PROFILES_MOCK) return null
+  try { return await rpcOptional('my_creator_pages', {}) } catch { return null }
+}

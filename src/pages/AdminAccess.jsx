@@ -7,17 +7,21 @@ import { CheckIcon, CloseIcon } from '../components/Icons'
 import VerifiedMark from '../components/VerifiedMark'
 import Avatar from '../components/Avatar'
 import { useProfile } from '../lib/profileApi'
-import { djPath, venuePath } from '../lib/pageUrls'
+import { djPath, venuePath, promoterPath } from '../lib/pageUrls'
+import { socialUrl } from '../lib/socialHandles'
 import { usePhase2 } from '../lib/accountApi'
 
-const TABS = [['pending', 'Pending'], ['dj', 'DJs'], ['venue', 'Venues'], ['approved', 'Approved'], ['denied', 'Denied']]
+const TABS = [['pending', 'Pending'], ['dj', 'DJs'], ['promoter', 'Promoters'], ['venue', 'Venues'], ['approved', 'Approved'], ['denied', 'Denied']]
 // The DJ tab (user profiles phase 1) lists pending DJ claims; the Venues tab (phase 2) lists pending venue-page claims; Pending keeps
 // promoter / venue posting-access requests. Each shows once its migration is live.
 const isVenueClaim = (r) => r.role === 'venue' && (!!r.venue_id || !!r.new_venue)
-const statusOf = (tab) => (tab === 'dj' || tab === 'venue' ? 'pending' : tab)
+// verified promoter page requests (from /profile/promoter) carry the claimed page or the new page name
+const isPromoterClaim = (r) => r.role === 'promoter' && (!!r.person_id || !!r.new_name)
+const statusOf = (tab) => (tab === 'dj' || tab === 'venue' || tab === 'promoter' ? 'pending' : tab)
 const forTab = (tab, rows) => (tab === 'dj' ? rows.filter(r => r.role === 'dj') : tab === 'venue' ? rows.filter(isVenueClaim)
+  : tab === 'promoter' ? rows.filter(isPromoterClaim)
   : tab === 'pending' ? rows.filter(r => r.role !== 'dj' && !isVenueClaim(r)) : rows)
-const tabCounts = (all) => ({ pending: forTab('pending', all).length, dj: forTab('dj', all).length, venue: forTab('venue', all).length })
+const tabCounts = (all) => ({ pending: forTab('pending', all).length, dj: forTab('dj', all).length, venue: forTab('venue', all).length, promoter: forTab('promoter', all).length })
 
 // Admin "Access requests": promoter / venue requests from request_role. Approve grants the role in the same
 // transaction (admin_review_role_request); the role toggles call admin_set_user_role with a reason. Admins only
@@ -30,7 +34,7 @@ export default function AdminAccess() {
   const [counts, setCounts] = useState({})
   const djLive = useProfile().available === true
   const venueLive = usePhase2() === true
-  const tabs = TABS.filter(([k]) => (k !== 'dj' || djLive) && (k !== 'venue' || venueLive))
+  const tabs = TABS.filter(([k]) => (k !== 'dj' || djLive) && (k !== 'venue' || venueLive) && (k !== 'promoter' || djLive))
   const load = useCallback(async () => {
     setError('')
     try {
@@ -52,12 +56,12 @@ export default function AdminAccess() {
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
         <div className="mt-1 flex items-center justify-between gap-3"><h1 className="text-2xl font-semibold tracking-tight">Access requests</h1>
           <Link to="/admin/flags" className="touch rounded-control bg-raised px-3 text-sm" data-testid="flags-link">Flags</Link></div>
-        <p className="text-sm text-gray-400">{tab === 'dj' ? 'DJs claiming their page. Approve adds the DJ mark and links the page.' : tab === 'venue' ? 'Venues claiming their page. Approve makes them its manager (and adds the venue if it’s new).' : 'Promoters and venues asking to post events.'}</p>
+        <p className="text-sm text-gray-400">{tab === 'dj' ? 'DJs claiming their page. Approve adds the DJ mark and links the page.' : tab === 'venue' ? 'Venues claiming their page. Approve makes them its manager (and adds the venue if it’s new).' : tab === 'promoter' ? 'Promoters claiming their page. Approve adds the promoter mark and links the page.' : 'Promoters and venues asking to post events.'}</p>
       </div>
-      <div className="flex gap-1 rounded-full bg-raised p-1" role="tablist">
+      <div className="flex gap-1 overflow-x-auto rounded-full bg-raised p-1" role="tablist">
         {tabs.map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-colors ${tab === k ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`}>
+            className={`flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 text-sm font-semibold transition-colors ${tab === k ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`}>
             {label}
             {statusOf(k) === 'pending' && counts[k] > 0 && <span className={`min-w-[20px] rounded-full px-1.5 text-[11px] leading-5 ${tab === k ? 'bg-black/20' : 'bg-primary/20 text-primary'}`}>{counts[k]}</span>}
           </button>
@@ -65,7 +69,7 @@ export default function AdminAccess() {
       </div>
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
       {rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
-        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'pending' ? 'All caught up. No requests waiting.' : tab === 'dj' ? 'No DJ claims waiting.' : tab === 'venue' ? 'No venue claims waiting.' : `No ${tab} requests yet.`}</div>
+        : rows.length === 0 ? <div className="card p-5 text-center text-sm text-gray-400">{tab === 'pending' ? 'All caught up. No requests waiting.' : tab === 'dj' ? 'No DJ claims waiting.' : tab === 'venue' ? 'No venue claims waiting.' : tab === 'promoter' ? 'No promoter claims waiting.' : `No ${tab} requests yet.`}</div>
         : <ul className="space-y-3 xl:grid xl:grid-cols-2 xl:items-start xl:gap-3 xl:space-y-0">{rows.map(r => <RequestCard key={r.id} r={r} onDone={load} djLive={djLive} />)}</ul>}
       {isMockMode() && <p className="text-center text-[11px] text-gray-500">Preview data. Nothing is saved.</p>}
     </div>
@@ -103,7 +107,10 @@ function RequestCard({ r, onDone, djLive }) {
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-        <a href={igUrl(r.ig_handle)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[32px] items-center font-semibold text-primary">@{r.ig_handle}</a>
+        {r.ig_handle && <a href={igUrl(r.ig_handle)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[32px] items-center font-semibold text-primary">@{r.ig_handle}</a>}
+        {r.facebook && <a href={socialUrl('facebook', r.facebook)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[32px] items-center font-semibold text-primary">FB {r.facebook}</a>}
+        {r.tiktok && <a href={socialUrl('tiktok', r.tiktok)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[32px] items-center font-semibold text-primary">TikTok @{r.tiktok}</a>}
+        {r.home_city && <span className="text-gray-400">{r.home_city}</span>}
         <span className="text-gray-400">{r.events_posted || 0} event{r.events_posted === 1 ? '' : 's'} posted</span>
         {r.earlier_requests > 0 && <span className="text-gray-400">{r.earlier_requests} earlier request{r.earlier_requests === 1 ? '' : 's'}</span>}
         <span className="text-gray-500">{when(r.created_at)}</span>
@@ -114,6 +121,14 @@ function RequestCard({ r, onDone, djLive }) {
             ? <p>Claims <Link to={djPath(r.person_name || '')} className="font-semibold text-primary">{r.person_name || 'a page'}</Link> <span className="text-gray-400">· {r.person_events || 0} event{r.person_events === 1 ? '' : 's'}</span></p>
             : <p>New page: <span className="font-semibold">{r.new_name || '(no name)'}</span></p>}
           {r.person_taken && <p className="mt-1 text-[12px] text-amber-300" data-testid="dj-taken">Another account already manages this page. Approving will be refused until that’s sorted.</p>}
+        </div>
+      )}
+      {isPromoterClaim(r) && (
+        <div className="mt-2 rounded-control bg-raised/60 px-3 py-2 text-sm" data-testid="promoter-claim-card">
+          {r.person_id
+            ? <p>Claims <Link to={promoterPath(r.person_name || '')} className="font-semibold text-primary">{r.person_name || 'a page'}</Link> <span className="text-gray-400">· {r.person_events || 0} event{r.person_events === 1 ? '' : 's'}</span></p>
+            : <p>New page: <span className="font-semibold">{r.new_name || '(no name)'}</span></p>}
+          {r.person_taken && <p className="mt-1 text-[12px] text-amber-300">Another account already manages this page. Approving adds this person as a manager.</p>}
         </div>
       )}
       {isVenueClaim(r) && (
@@ -148,7 +163,7 @@ function RequestCard({ r, onDone, djLive }) {
               <CloseIcon width="16" height="16" /> {busy === 'denied' ? 'Denying…' : 'Deny'}
             </button>
             <button type="button" onClick={() => decide('approved')} disabled={!!busy} className="flex min-h-[48px] flex-[1.4] items-center justify-center gap-1.5 rounded-control bg-brand font-bold text-brand-fg disabled:opacity-50" data-testid="approve">
-              <CheckIcon width="16" height="16" /> {busy === 'approved' ? 'Approving…' : r.role === 'dj' || isVenueClaim(r) ? 'Approve and link' : 'Approve'}
+              <CheckIcon width="16" height="16" /> {busy === 'approved' ? 'Approving…' : r.role === 'dj' || isVenueClaim(r) || isPromoterClaim(r) ? 'Approve and link' : 'Approve'}
             </button>
           </div>
         </div>

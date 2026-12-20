@@ -57,3 +57,34 @@ export function invitePreviewCard(preview, code) {
 
 // Which welcome to show a signed-in person: the invited one while their invite is unclaimed.
 export const invitePending = (invite) => !!invite && !invite.claimed
+
+// ── attached page (DJ / promoter / venue) ──
+export const PAGE_KINDS = ['dj', 'promoter', 'venue']
+export const pageKindLabel = (k) => (k === 'dj' ? 'DJ' : k === 'promoter' ? 'Promoter' : k === 'venue' ? 'Venue' : '')
+
+// The attached page preview from get_profile_invite_preview / get_my_pending_invite, cleaned. Null when none.
+export function invitePage(invite) {
+  const pg = invite?.page
+  if (!pg || typeof pg !== 'object' || !PAGE_KINDS.includes(pg.page_kind) || !clean(pg.name)) return null
+  const flyers = (Array.isArray(pg.flyers) ? pg.flyers : [])
+    .filter(f => f && typeof f === 'object' && typeof f.flyer_url === 'string' && f.flyer_url)
+    .slice(0, 6)
+    .map(f => ({ id: f.id, title: clean(f.title), date: f.date || null, venue: clean(f.venue), flyer_url: f.flyer_url }))
+  const events = Math.max(0, Number(pg.event_count) || 0)
+  return {
+    kind: pg.page_kind, id: pg.page_id || null, name: clean(pg.name), avatar: typeof pg.avatar_url === 'string' ? pg.avatar_url : '',
+    events, venues: Math.max(0, Number(pg.venue_count) || 0), flyers, more: Math.max(0, events - flyers.length),
+  }
+}
+
+// "Thinman invites you to claim your promoter page"
+export const invitePageLine = (invite) => {
+  const pg = invitePage(invite)
+  return (clean(invite?.inviter_name) || 'Thinman') + ' invites you to claim your ' + (pg ? (pg.kind === 'dj' ? 'DJ' : pg.kind) + ' page' : 'profile')
+}
+
+// "21 events · 6 venues"
+export function pageCountsLine(pg) {
+  if (!pg) return ''
+  return [pg.events + ' event' + (pg.events === 1 ? '' : 's'), pg.venues ? pg.venues + ' venue' + (pg.venues === 1 ? '' : 's') : ''].filter(Boolean).join(' · ')
+}

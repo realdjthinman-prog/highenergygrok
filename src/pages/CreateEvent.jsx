@@ -13,6 +13,9 @@ import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, s
 import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MAX_SECONDS, buildAnalyseRequest, formatBytes, formatDuration, validateFlyerFile } from '../lib/flyerMedia'
 import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
 import { useAuth } from '../lib/auth'
+import { myCreatorPages } from '../lib/profileApi'
+import { creatorKind, creatorDefaults, isOwnVenue } from '../lib/creatorDefaults'
+import CreatorPostingBanner, { YourVenueTag } from '../components/CreatorPostingBanner'
 import SubmitResult from '../components/SubmitResult'
 import { describeResult, discardsUpload, reactivatedText } from '../lib/submitResult'
 import { showToast } from '../lib/toast'
@@ -251,6 +254,16 @@ export default function CreateEvent() {
   const [importErr, setImportErr] = useState('')
   const [fpState, setFpState] = useState('idle') // imported flyer duplicate check: idle | checking | ok | unchecked
   const [step, setStep] = useState(importId ? 2 : 1)
+  // verified promoter / verified venue defaults (my_creator_pages; null until that migration is applied -> no change)
+  const [creatorPages, setCreatorPages] = useState(null)
+  const creatorDefaultsDone = useRef(false)
+  useEffect(() => {
+    if (!auth.user || targetId) return
+    let on = true
+    myCreatorPages().then(p => { if (on) setCreatorPages(p) })
+    return () => { on = false }
+  }, [auth.user?.id, targetId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const creator = creatorKind(creatorPages, auth.roles)
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(importId ? (loc.state?.cover || null) : null) // the item's cover while /draft runs
   const [previewIsVideo, setPreviewIsVideo] = useState(false)
@@ -678,6 +691,15 @@ export default function CreateEvent() {
   const checks = checkTags({ dateMeta, lowConf })
 
   function updateField(key, value) { setForm(prev => ({ ...prev, [key]: value })) }
+  // Once the details are on screen, fill an empty Promoter (verified promoter) or empty Venue (verified venue) from their page.
+  // Only empty fields, and only once per flyer, so clearing a field on purpose is never undone.
+  useEffect(() => {
+    if (!creator || targetId || step !== 4 || creatorDefaultsDone.current) return
+    creatorDefaultsDone.current = true
+    const { patch } = creatorDefaults(creator, creatorPages, form)
+    if (Object.keys(patch).length) setForm(f => ({ ...f, ...patch }))
+  }, [creator, creatorPages, step, targetId]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (step !== 4) creatorDefaultsDone.current = false }, [step])
 
   // Review rows: one open at a time. ✕ puts the fields back as they were; ✓ keeps them (the venue is matched again).
   function openRow(key) {
@@ -1442,6 +1464,7 @@ export default function CreateEvent() {
         return (
           <div className="pb-28" data-testid="review">
             {importCtx && <div className="mb-3"><ImportSourceBanner source={importCtx.source} /></div>}
+            {creator && !targetId && <CreatorPostingBanner kind={creator} pages={creatorPages} form={form} onPickVenue={(patch) => { setForm(f => ({ ...f, ...patch })); setSelections(sx => ({ ...sx, venue: null })) }} />}
           <div className={FORM_GRID}>
             <div className={FORM_MEDIA}>
             {/* the flyer: about 42% of the screen height, never cropped; tap = full screen; the round button picks another flyer */}
@@ -1512,6 +1535,7 @@ export default function CreateEvent() {
                 view={<>
                   <span className="flex items-center gap-2">
                     <span className={`truncate text-[15px] font-semibold ${form.venue ? 'text-white' : 'text-white/35'}`}>{form.venue || '—'}</span>
+                    <YourVenueTag show={creator === 'venue' && isOwnVenue(creatorPages, form)} />
                     {venueTag === 'saved' && <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-brand/15 px-2 text-[11px] text-brand" data-testid="venue-tag"><CheckIcon width="11" height="11" />Saved</span>}
                     {venueTag === 'new' && <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 text-[11px] text-white/70" data-testid="venue-tag"><PlusIcon width="11" height="11" />New</span>}
                   </span>

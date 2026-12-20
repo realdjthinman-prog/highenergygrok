@@ -10,6 +10,7 @@ import { profileErrorCode, profileErrorText, DJ_NOTE_MAX } from '../../lib/profi
 import { normalizeIgHandle, when } from '../../lib/roles'
 import { venuePath } from '../../lib/pageUrls'
 import { fieldCls } from './ProfileFields'
+import ExtraSocials, { saveExtraSocials, useProfileSocials } from './ExtraSocials'
 import VenueFields from './VenueFields'
 
 const errText = (e) => { const c = profileErrorCode(e) || e?.code; return VENUE_COPY[c] || profileErrorText(e) }
@@ -48,6 +49,8 @@ function ClaimForm({ denied, onSent }) {
   const [problems, setProblems] = useState({})
   const [ig, setIg] = useState(denied?.ig_handle ? '@' + denied.ig_handle : '')
   const [note, setNote] = useState('')
+  const prof = useProfileSocials()
+  const [extra, setExtra] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const seq = useRef(0)
@@ -68,6 +71,7 @@ function ClaimForm({ denied, onSent }) {
     if (pick === 'new') { const p = venueProblems(form); setProblems(p); if (Object.keys(p).length) return setError('Check the venue details above.') }
     if (!handle) return setError(VENUE_COPY.bad_ig_handle)
     setBusy(true); setError('')
+    try { await saveExtraSocials(prof, extra) } catch { /* optional socials never block the request */ }
     try { await requestVenueClaim({ venueId: pick === 'new' ? null : pick.venue_id, newVenue: pick === 'new' ? form : null, igHandle: handle, note: note.trim() || null }); onSent?.() }
     catch (err) {
       const c = profileErrorCode(err) || err?.code
@@ -134,6 +138,7 @@ function ClaimForm({ denied, onSent }) {
         </div>
         <p className="text-[12px] text-gray-500">We may DM it to check you work there.</p>
       </div>}
+      <ExtraSocials profile={prof} value={extra} onChange={setExtra} idPrefix="venue-social" />
       <div className="space-y-1">
         <label className="block text-sm text-gray-300" htmlFor="venue-note">Note (optional)</label>
         <textarea id="venue-note" value={note} onChange={e => setNote(e.target.value.slice(0, DJ_NOTE_MAX))} rows={2} className={fieldCls + ' py-2'} placeholder="Your role at the venue, anything that helps us check" />
