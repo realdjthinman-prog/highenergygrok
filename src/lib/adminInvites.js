@@ -62,9 +62,10 @@ export function inviteMessage(inv, eventTitle = '') {
   const name = String(inv?.display_name || '').trim()
   const inviter = String(inv?.inviter_name || '').trim() || 'Thinman'
   const vip = inv?.vip_badge !== false ? 'VIP ' : ''
-  let s = (name ? 'Hey ' + name + ', ' : 'Hey, ') + inviter + ' invited you to claim your ' + vip + 'profile on High Energy ' + inviteUrl(inv)
-  if (inv?.free_event_id) s += ' Your free ticket' + (eventTitle ? ' for ' + eventTitle : '') + ' is waiting too.'
-  return s
+  let s = (name ? 'Hey ' + name + ', ' : 'Hey, ') + inviter + ' invited you to claim your ' + vip + 'profile on High Energy'
+  if (inv?.free_event_id) s += '. Your free ticket' + (eventTitle ? ' for ' + eventTitle : '') + ' is waiting too.'
+  // The link goes last, on its own line, with nothing after it, so Messages always detects it and builds the preview.
+  return s + '\n' + inviteUrl(inv)
 }
 
 // Phone-specific Messages link: iOS wants "sms:+1…&body=", Android "sms:+1…?body=".

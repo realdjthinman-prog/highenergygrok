@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth'
 import { copyText } from '../lib/clipboard'
 import { showToast } from '../lib/toast'
 import { canOpenSms } from '../lib/shareIntents'
+import { noteOutbound } from '../lib/updateGuard'
 import { formatDay } from '../lib/eventTime'
 import {
   parseVCards, parsePastedContacts, fromPickerContacts, canPickContacts, contactsToRows, mergeRows, rowsToUpsert,
@@ -173,12 +174,12 @@ export default function AdminInvites() {
 
   const copy = async (text, ok) => showToast({ text: (await copyText(text)) ? ok : 'Couldn’t copy', ms: 2200 })
 
+  // Open Messages straight to this person, inside the tap. This used to open the phone's share sheet first (navigator.share),
+  // which builds its own link preview before Messages opens and left the share stuck on "creating preview". sms: keeps the tap's
+  // user gesture, addresses the invited phone, and Messages builds the /i/ link preview itself.
   async function textInvite(inv) {
     const msg = inviteMessage(inv, eventTitle(inv.free_event_id))
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && canOpenSms()) {
-      try { await navigator.share({ text: msg }); return } catch (e) { if (e?.name === 'AbortError') return }
-    }
-    if (canOpenSms()) { window.location.href = smsToHref(inv.phone_e164, msg); return }
+    if (canOpenSms()) { noteOutbound(); window.location.href = smsToHref(inv.phone_e164, msg); return }
     showToast({ text: (await copyText(msg)) ? 'Message copied. Paste it into a text' : 'Couldn’t copy the message', ms: 3000 })
   }
 

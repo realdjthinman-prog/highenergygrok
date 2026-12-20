@@ -173,7 +173,7 @@ const rejects = async (p, status, re) => { try { await p } catch (e) { assert.eq
   const res = await passPage('afro-jan7', 'https://highenergy.app', fake, { root: true })
   assert.ok(res, 'a card'); const html = await res.text()
   assert.match(html, /og:url" content="https:\/\/highenergy\.app\/afro-jan7"/)
-  assert.match(html, /location\.replace\("\/afro-jan7\?app=1"\)/)
+  assert.doesNotMatch(html, /location\.replace/); assert.match(html, /href="\/afro-jan7\?app=1"/)
   assert.match(html, /AFRO Plus Dancehall/i)
   const old = await passPage('afro-jan7', 'https://highenergy.app', fake)
   assert.match(await old.text(), /og:url" content="https:\/\/highenergy\.app\/p\/afro-jan7"/)

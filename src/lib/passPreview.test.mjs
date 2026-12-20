@@ -45,7 +45,7 @@ let r = await ask('/p/benga', FB); let body = await r.text()
 assert.equal(r.status, 200); assert.match(body, /og:title" content="🎟 Claim your ticket · Afro Plus Dancehall"/); assert.match(body, /og:description" content="Benga sent you a ticket · \$16 entry \(20% off\) · Thu Jan 7 · 9PM · The Office Ultra Lounge, Detroit"/)
 assert.match(body, /twitter:title" content="🎟 Claim your ticket · Afro Plus Dancehall"/); assert.match(body, /og:url" content="https:\/\/highenergy.app\/p\/benga"/); assert.match(body, /og:type" content="website"/)
 for (const ua of ['Mozilla/5.0 (compatible; Applebot/0.1)', 'WhatsApp/2.23.20.0 A', 'Twitterbot/1.0', 'TelegramBot (like TwitterBot)']) { const b2 = await (await ask('/p/benga', ua)).text(); assert.match(b2, /og:title" content="🎟 Claim your ticket · Afro Plus Dancehall"/, ua) }
-assert.equal(r.headers.get('x-robots-tag'), 'noindex'); assert.equal(r.headers.get('cache-control'), 'private, no-store'); assert.match(body, /location\.replace\("\/p\/benga\?app=1"\)/)
+assert.equal(r.headers.get('x-robots-tag'), 'noindex'); assert.equal(r.headers.get('cache-control'), 'private, no-store'); assert.doesNotMatch(body, /location\.replace/, 'chat preview pages do not script-redirect (Messages preview)'); assert.match(body, /href="\/p\/benga\?app=1"/)
 let n = calls.length
 r = await ask('/p/benga', 'Mozilla/5.0 (iPhone) Safari/604.1'); assert.equal(calls.length, n, 'a person triggers no preview lookup')
 r = await ask('/p/benga?app=1', FB); assert.equal(calls.length, n, 'the app hop skips it')
