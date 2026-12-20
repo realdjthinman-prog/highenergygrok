@@ -26,7 +26,7 @@ export default function CalEventRow({ ev, day, saved, onToggleSave, onIcs, showD
               {featured && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-primary/15 px-1.5 py-px text-[10px] font-bold uppercase tracking-[0.06em] text-primary ring-1 ring-primary/40" data-testid="cal-featured"><span aria-hidden="true">★</span> Featured</span>}
             </span>
           )}
-          {ev.venue && <span className="block truncate text-[12px] text-white/70">{ev.venue}</span>}
+          {(ev.venue || ev.venue_address) && <span className="block truncate text-[12px] text-white/70">{ev.venue || ev.venue_address}</span>}
           {lineup && <span className="mt-1 line-clamp-2 text-[12px] leading-snug text-white/60">{lineup}</span>}
           {suggested && <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">With {suggested}</span>}
         </span>

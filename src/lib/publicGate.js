@@ -24,8 +24,10 @@ export function hasPublicDate(ev) {
   return true
 }
 
+// A venue counts when the event has a venue name OR a venue (street) address: a flyer that prints only the
+// address, or whose venue name the reader missed, still clearly has a venue.
 export function hasPublicVenue(ev) {
-  return trimmed(ev?.venue).length > 0
+  return trimmed(ev?.venue).length > 0 || trimmed(ev?.venue_address).length > 0
 }
 
 /** Ordered list of missing required public-listing fields: subset of ['title', 'date', 'venue']. */

@@ -26,6 +26,7 @@ export default function QuickPublishReview({
     event_date: form.event_date,
     start_time: form.start_time,
     venue: form.venue,
+    venue_address: form.venue_address, // a street address counts as a venue for the public gate
     ticket_pricing_tiers: cleanTiers(tiers),
     ticket_price_raw: form.ticket_price_raw || null,
   }
@@ -99,8 +100,8 @@ export default function QuickPublishReview({
         <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
           <span className="inline-flex min-w-0 items-center gap-1.5 text-[14px]" data-testid="quick-summary-venue">
             <MapPinIcon width="15" height="15" className="shrink-0 text-brand" />
-            <span className={`truncate ${form.venue?.trim() ? 'text-white/85' : 'text-white/45'}`}>
-              {form.venue?.trim() || 'No venue detected'}
+            <span className={`truncate ${(form.venue?.trim() || form.venue_address?.trim()) ? 'text-white/85' : 'text-white/45'}`}>
+              {form.venue?.trim() || form.venue_address?.trim() || 'No venue detected'}
             </span>
           </span>
           {isLinkOnly && (
