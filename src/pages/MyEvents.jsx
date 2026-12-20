@@ -28,6 +28,8 @@ import MyPackages from '../components/tix/PackageParts'
 import ShareResults from '../components/ShareResults'
 import { packageTiers } from '../lib/partyPackage'
 import { usePassAccess } from '../components/tix/PassParts'
+import { engineOn } from '../lib/ticketApi'
+import { ScanIcon } from '../components/Icons'
 import CreatorStarter from '../components/CreatorStarter'
 import { useEventStats } from '../lib/creatorStatsApi'
 import { statChips } from '../lib/creatorPolish'
@@ -117,6 +119,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress
         {state !== 'removed' && <button type="button" onClick={() => toggle('flyers')} aria-expanded={panel === 'flyers'} className="touch rounded-control bg-raised px-3 text-sm">Flyers{ev.media_count > 0 ? ` (${ev.media_count + 1})` : ''}</button>}
         {state !== 'removed' && ev.flyer_url && <button type="button" onClick={() => toggle('reread')} aria-expanded={panel === 'reread'} className="touch rounded-control bg-raised px-3 text-sm">Re-read flyer</button>}
         {state === 'live' && canFeature(ev) && <button type="button" onClick={() => toggle('feature')} aria-expanded={panel === 'feature'} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="feature-open"><span className="text-primary" aria-hidden="true">★</span> Feature this event</button>}
+        {state !== 'removed' && engineOn() && <Link to={'/door/' + encodeURIComponent(ev.id)} className="touch gap-1 rounded-control border border-brand/50 bg-brand/15 px-3 text-sm text-brand" data-testid="my-event-door"><ScanIcon width="16" height="16" /> Door</Link>}
         {state !== 'removed' && packageTiers(rawTiers(ev.ticket_pricing_tiers)).length > 0 && <Link to={`/me/events/${encodeURIComponent(ev.id)}/packages`} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="packages-open">Birthday packages</Link>}
         {state !== 'removed' && canPasses && rawTiers(ev.ticket_pricing_tiers).length > 0 && <Link to={`/me/events/${encodeURIComponent(ev.id)}/passes`} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="passes-open">Passes</Link>}
         {state !== 'removed' && <button type="button" onClick={() => toggle('lineup')} aria-expanded={panel === 'lineup'} className="touch rounded-control bg-raised px-3 text-sm">Lineup</button>}

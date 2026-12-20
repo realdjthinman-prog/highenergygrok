@@ -57,7 +57,7 @@ const SIZES = '(max-width: 640px) calc(100vw - 24px), 528px'
 const DATE_LIST_MAX = 2   // a long multi-date list shows 2 dates and "+N"; tapping it opens the rest (the flyer shrinks, down to 40% of the card)
 function EventSlide({
   ev: baseEv, matchNote = null, now, index, total, eager, withImage, selected, follows, onToggleFollow, onToggleAll, onOpenFlyer, onActive, verified = null, userId = null, isAdmin = false, actions = null,
-  staticBooked = 0, staticPaid = false, staticDoor = false, onEdit = null, recapStat = null, goingCount = null,
+  staticBooked = 0, staticPaid = false, onEdit = null, recapStat = null, goingCount = null,
 }) {
   // A series card can step to its other occurrences; `ev` is whichever occurrence is on screen.
   const series = useSeriesOccurrence(baseEv, selected)
@@ -328,7 +328,7 @@ function EventSlide({
       {/* Phones: the leftover height goes here, after the details, so Share / Calendar / Tickets stay at the bottom. */}
       <div className="min-h-0 flex-1 sm:hidden" aria-hidden="true" data-testid="card-spacer" />
       <div className="mt-1.5 flex h-11 shrink-0 items-center px-1 sm:mt-2.5 sm:h-12" data-testid="card-bottom-row">
-        {actions || <CardActionsStatic ev={ev} now={now} booked={staticBooked} paid={staticPaid} door={staticDoor} />}
+        {actions || <CardActionsStatic ev={ev} now={now} booked={staticBooked} paid={staticPaid} />}
       </div>
       {moreOpen && (
         <EventMoreSheet title={title} entertainers={entertainers} follows={follows} verified={verified} onToggleFollow={onToggleFollow}

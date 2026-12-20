@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { SearchIcon, ChevronDownIcon, ShieldIcon } from './Icons'
 import { MENU_ITEMS, ADMIN_MENU_ITEMS } from './EventsTopControls'
+import { useOwnedIds } from '../lib/ownedEvents'
+import { showDoorMenu } from '../lib/doorHome'
 import { useAuth } from '../lib/auth'
 import { displayPhone, userPhone } from '../lib/phoneNumber'
 import { accountContactLine } from '../lib/phoneAuth'
@@ -54,6 +56,7 @@ export function AccountMenu() {
   const btn = useRef(null)
   const panel = useRef(null)
   const admin = isAdmin && engineOn()
+  const owned = useOwnedIds()   // Door in the menu: admins and event owners
 
   useEffect(() => { setOpen(false) }, [key])
   useEffect(() => {
@@ -91,6 +94,7 @@ export function AccountMenu() {
     { to: '/tickets', label: 'My tickets', id: 'tickets' },
     { to: '/me/calendar', label: 'My calendar', id: 'my-calendar' },
     { to: '/me/passes', label: 'My passes', id: 'my-passes' },
+    ...(showDoorMenu({ user, isAdmin, owned, engine: engineOn() }) ? [{ to: '/door', label: 'Door', id: 'door' }] : []),
   ]
   return (
     <div ref={root} className="relative ml-1">

@@ -3,13 +3,14 @@ import { Link, useLocation } from 'react-router-dom'
 import SearchSheet from './SearchSheet'
 import DateChips from './DateChips'
 import { closeSearch, openSearch, setQuery, showResults, useEventSearch } from '../lib/eventSearch'
-import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon, UsersIcon, CalendarCheckIcon, PencilIcon, GiftIcon } from './Icons'
+import { SearchIcon, CloseIcon, MenuIcon, EventsIcon, CalendarIcon, TicketIcon, UserIcon, PlusIcon, CoinIcon, ShieldIcon, UsersIcon, CalendarCheckIcon, PencilIcon, GiftIcon, ScanIcon } from './Icons'
 import { useAuth } from '../lib/auth'
 import { engineOn } from '../lib/ticketApi'
 import { useExit } from './FloatSheet'
 import { useCurrentEvent } from '../lib/currentEvent'
 import { useOwnedIds } from '../lib/ownedEvents'
 import { canManageEvent } from '../lib/eventPerms'
+import { showDoorMenu } from '../lib/doorHome'
 
 // Phones, main events screen: two small round glass buttons float over the flyer's top corners. Search (top-left) and Menu
 // (top-right). Each opens a panel that drops DOWN from its own button (top things float down; bottom sheets float up).
@@ -41,6 +42,7 @@ export function MenuPanel({ onClosed, buttonRef }) {
   const owned = useOwnedIds()
   const { ev: curEv, openEdit } = useCurrentEvent()
   const canEdit = !!curEv && !!openEdit && canManageEvent(curEv, { userId: user?.id || null, isAdmin, owned })
+  const showDoor = showDoorMenu({ user, isAdmin, owned, engine: engineOn() })
   useEffect(() => {
     const id = requestAnimationFrame(() => panel.current?.querySelector('a')?.focus({ preventScroll: true }))
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close() } }
@@ -64,6 +66,14 @@ export function MenuPanel({ onClosed, buttonRef }) {
             <span className="top-drop-ico"><PencilIcon width="20" height="20" /></span>
             <span className="text-[15px] font-semibold">Edit event</span>
           </button>
+        )}
+        {/* Door (scanner, paid / reserved counts, guest list): admins and event owners. The event feed cards no longer carry a Door pill. */}
+        {showDoor && (
+          <Link to="/door" onClick={close} data-testid="menu-door" style={{ '--i': MENU_ITEMS.length + 1 }}
+            aria-current={pathname === '/door' ? 'page' : undefined} className={'top-drop-row' + (pathname === '/door' ? ' is-current' : '')}>
+            <span className="top-drop-ico"><ScanIcon width="20" height="20" /></span>
+            <span className="text-[15px] font-semibold">Door</span>
+          </Link>
         )}
         {admin && (
           <>
