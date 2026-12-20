@@ -76,7 +76,6 @@ export default function Door({ staff = null, onSignOut = null }) {
         {staff ? <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand/15 text-brand ring-1 ring-brand/40" aria-hidden="true"><KeyIcon width="19" height="19" /></span>
           : <RoundBtn icon={BackIcon} label="Back" onClick={() => nav(-1)} />}
         <div className="min-w-0 flex-1"><p className="truncate font-display text-[16px] font-semibold uppercase leading-tight">{title}</p><p className="flex items-center gap-1 text-[11.5px] text-white/50"><ScanIcon width="12" height="12" />{staff ? `Door staff${staff.staff_name ? ` · ${staff.staff_name}` : ''}` : 'Door'}</p></div>
-        {!staff && <DoorStaffButton ctx={hostCtx} title={head?.title || ''} compact />}
         <RoundBtn icon={UsersIcon} label="Guest list" onClick={toList} testid="door-guests" className={!result ? '!border-brand/60 !text-brand' : ''} />
       </div>
       {staff ? (
@@ -95,6 +94,8 @@ export default function Door({ staff = null, onSignOut = null }) {
         ))}
       </div>
       )}
+      {/* Host only: the clear "Staff link & code" button (make / share the door link, e-mail staff their code). Hidden for door-link staff phones. */}
+      {!staff && <DoorStaffButton ctx={hostCtx} title={head?.title || ''} variant="labelled" className="mt-3" />}
       {gl.error && !gl.list?.length && gl.error.code !== 'door_signed_out' && <p className="mt-3 text-center text-sm text-red-300" role="alert">{gl.error.status === 403 ? 'You can’t scan for this event' : ticketErrorText(gl.error)}</p>}
       {!result ? (
         <>

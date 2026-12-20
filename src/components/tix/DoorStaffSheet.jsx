@@ -27,22 +27,23 @@ export function useDoorLinks(ctx, on = true) {
   return [st, setSt, reload]
 }
 
-// variant: '' the full "Door staff" button, 'compact' the key icon on /door/<id>, 'hub' the labelled "Staff link & code" button on /door.
+// variant: '' the full "Door staff" button, 'labelled' the clear "Staff link & code" button on /door/<id>, 'compact' the key icon.
 export function DoorStaffButton({ ctx, title, className = '', compact = false, variant = '' }) {
   const [st, setSt, reload] = useDoorLinks(ctx)
   const [open, setOpen] = useState(false)
   if (!st || st.pending || st.error) return null
   const phones = st.phones?.length || 0
+  const badge = phones ? <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[12px] text-emerald-300">{phones} phone{phones === 1 ? '' : 's'}</span> : null
   return (
     <>
-      {variant === 'hub'
-        ? <button type="button" onClick={() => setOpen(true)} aria-label={'Staff link & code for ' + (title || 'this event')} data-testid="door-home-staff" className={'flex min-h-[44px] w-full items-center justify-center gap-2 rounded-b-2xl border-t border-white/10 bg-white/[0.03] px-3 text-[13.5px] font-semibold text-white/85 hover:bg-white/[0.06] ' + className}>
-            <KeyIcon width="16" height="16" className="text-brand" />Staff link &amp; code{phones ? <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[12px] text-emerald-300">{phones} phone{phones === 1 ? '' : 's'}</span> : null}
+      {variant === 'labelled'
+        ? <button type="button" onClick={() => setOpen(true)} data-testid="door-staff-open" className={'flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-brand/10 px-4 text-[14.5px] font-semibold text-brand ring-1 ring-brand/40 hover:bg-brand/15 ' + className}>
+            <KeyIcon width="18" height="18" />Staff link &amp; code{badge}
           </button>
         : compact
         ? <button type="button" onClick={() => setOpen(true)} aria-label="Door staff" data-testid="door-staff-open" className={'flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.07] text-white/85 ring-1 ring-white/10 ' + className}><KeyIcon width="19" height="19" /></button>
         : <button type="button" onClick={() => setOpen(true)} data-testid="door-staff-open" className={'flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[15px] font-semibold ring-1 ring-white/10 ' + className}>
-            <KeyIcon width="19" height="19" className="text-brand" />Door staff{phones ? <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[12px] text-emerald-300">{phones} phone{phones === 1 ? '' : 's'}</span> : null}
+            <KeyIcon width="19" height="19" className="text-brand" />Door staff{badge}
           </button>}
       {open && <DoorStaffSheet ctx={ctx} title={title} state={st} setState={setSt} reload={reload} onClose={() => setOpen(false)} />}
     </>
