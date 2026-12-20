@@ -27,14 +27,19 @@ export function useDoorLinks(ctx, on = true) {
   return [st, setSt, reload]
 }
 
-export function DoorStaffButton({ ctx, title, className = '', compact = false }) {
+// variant: '' the full "Door staff" button, 'compact' the key icon on /door/<id>, 'hub' the labelled "Staff link & code" button on /door.
+export function DoorStaffButton({ ctx, title, className = '', compact = false, variant = '' }) {
   const [st, setSt, reload] = useDoorLinks(ctx)
   const [open, setOpen] = useState(false)
   if (!st || st.pending || st.error) return null
   const phones = st.phones?.length || 0
   return (
     <>
-      {compact
+      {variant === 'hub'
+        ? <button type="button" onClick={() => setOpen(true)} aria-label={'Staff link & code for ' + (title || 'this event')} data-testid="door-home-staff" className={'flex min-h-[44px] w-full items-center justify-center gap-2 rounded-b-2xl border-t border-white/10 bg-white/[0.03] px-3 text-[13.5px] font-semibold text-white/85 hover:bg-white/[0.06] ' + className}>
+            <KeyIcon width="16" height="16" className="text-brand" />Staff link &amp; code{phones ? <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[12px] text-emerald-300">{phones} phone{phones === 1 ? '' : 's'}</span> : null}
+          </button>
+        : compact
         ? <button type="button" onClick={() => setOpen(true)} aria-label="Door staff" data-testid="door-staff-open" className={'flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.07] text-white/85 ring-1 ring-white/10 ' + className}><KeyIcon width="19" height="19" /></button>
         : <button type="button" onClick={() => setOpen(true)} data-testid="door-staff-open" className={'flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.06] text-[15px] font-semibold ring-1 ring-white/10 ' + className}>
             <KeyIcon width="19" height="19" className="text-brand" />Door staff{phones ? <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[12px] text-emerald-300">{phones} phone{phones === 1 ? '' : 's'}</span> : null}
