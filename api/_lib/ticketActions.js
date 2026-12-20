@@ -356,6 +356,48 @@ export function makeTicketActions(h) {
       return { ok: true, order_id: ans.order_id, mode: b.mode, seats, total_due_cents: ans.total_due_cents, checkout_url: checkoutUrl, ticket_path: `/t/${ans.first_view_id}` }
     },
 
+    // guest checkout (user, 2026-12-19: "Users can purchase tickets without signing up"): a signed-out guest buys paid tickets with a name
+    // and an email, no account. Same pattern as link-pay: the browser keeps a random access key (only its sha256 is stored), and Stripe sends
+    // the guest back to /t/<view>?paid=1#a=<key>, which opens the ticket with its QR. Regular price: the member discount is for accounts.
+    async 'guest-book'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      if (text(b.website, 200)) throw new ApiError(400, 'validation', 'Could not reserve')
+      if (!UUID.test(String(b.event_id || ''))) throw new ApiError(400, 'validation', 'Unknown event')
+      const email = text(b.email, 300).toLowerCase()
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(email)) throw new ApiError(400, 'validation', 'Enter a valid email')
+      const name = text(b.name, 120)
+      if (!name) throw new ApiError(400, 'validation', 'Enter your name')
+      if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > 20) throw new ApiError(400, 'validation', 'Pick a ticket')
+      let total = 0
+      const items = b.items.map((it) => {
+        const qty = Number(it?.qty)
+        const tid = it?.tier_id == null || it.tier_id === '' ? null : String(it.tier_id)
+        if (!Number.isInteger(qty) || qty < 0 || qty > 10) throw new ApiError(400, 'validation', '1 to 10 tickets')
+        if (tid && !TIER_ID.test(tid)) throw new ApiError(400, 'validation', 'Pick a ticket')
+        total += qty
+        return { tier_id: tid, qty }
+      })
+      if (total < 1 || total > 10) throw new ApiError(400, 'validation', '1 to 10 tickets')
+      const key = idem(b)
+      const ip = clientIp(req)
+      if ((ip && !allow('guest-book-ip:' + ip, 20, 60e3, ctx.now?.())) || !allow('guest-book-email:' + email, 6, 60e3, ctx.now?.())) {
+        throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
+      }
+      needStripe(ctx)
+      const svc = needSvc(ctx)
+      const ak = newAccessKey()
+      const ans = await svc('tkt_guest_book', { p_event_id: b.event_id, p_items: items, p_name: name, p_email: email, p_access_hash: accessHash(ak), p_idem: key })
+      const ids = ans.pending_seat_ids || []
+      if (!ids.length) throw new ApiError(409, 'already_paid', 'Already paid')
+      const first = ans.first_view_id
+      const frag = `#a=${ak}`
+      const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', guest: '1', ...attrMeta(req, b, b.event_id) }),
+        successPath: `/t/${first}?paid=1${frag}`, cancelPath: `/t/${first}?checkout=cancel${frag}`, idemKey: null, releaseArgs: { p_access_hash: accessHash(ak) } })
+      if (c.paid) throw new ApiError(409, 'already_paid', 'Already paid')
+      return { ok: true, order_id: ans.order_id, checkout_url: c.url, amount_cents: ans.total_due_cents, ticket_path: `/t/${first}` }
+    },
+
     async pay(req, ctx) {
       post(req)
       const b = await body(req)
@@ -367,7 +409,7 @@ export function makeTicketActions(h) {
       const svc = needSvc(ctx)
       const seats = await svc('tkt_seats_lookup', { p_seat_ids: ids })
       if (!seats?.length) throw new ApiError(404, 'not_found', 'Ticket not found')
-      const mineAll = seats.every((s) => (user && s.holder_id === user.id) || (ak && s.kind === 'link' && s.access_key_hash === ak))
+      const mineAll = seats.every((s) => (user && s.holder_id === user.id) || (ak && !s.holder_id && s.access_key_hash === ak))
       if (!mineAll) throw new ApiError(403, 'forbidden', 'Not your ticket')
       // reserve-only, paid at the door (events.sell_tickets not true): no card payment. Refused before Stripe is touched (no open page is
       // expired, nothing is held); tkt_pay_start makes the same check in the database.

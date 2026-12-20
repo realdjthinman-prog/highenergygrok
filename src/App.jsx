@@ -157,7 +157,8 @@ export default function App() {
         <Route path="/me/events" element={<RequireAuth title="Sign in to see your events" blurb=""><MyEvents /></RequireAuth>} />
         <Route path="/calendar" element={<EventCalendar />} />
         <Route path="/me/calendar" element={<MyCalendar />} />
-        <Route path="/reserve/:id" element={<RequireAuth title="Sign in to reserve" blurb="Reservations are tied to your account, so you can find your ticket again under My Tickets."><Reserve /></RequireAuth>} />
+        {/* /reserve/:id only redirects to the event card with ?reserve=1; a signed-out guest may open the picker there on paid events (guest checkout) */}
+        <Route path="/reserve/:id" element={<Reserve />} />
         <Route path="/ticket/:token" element={<Ticket />} />
         {/* ticket engine (API_CONTRACT §5): the standalone seat page, the claim link, the payer's pay-link page, the door, admin pay links */}
         <Route path="/t/:id" element={<TicketView />} />

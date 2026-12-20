@@ -351,7 +351,8 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   const openReserve = useCallback(() => {
     setShareOpen(false); setTicketOpen(false)
     trackAction('reserve_tap', { eventId: actEv?.id, channel: 'card' })
-    if (!user) { setSignInOpen(true); return }
+    // paid tickets: a signed-out guest opens the picker too (guest checkout, or sign in for the member price)
+    if (!user && !(engineOn() && actEv?.sell_tickets === true)) { setSignInOpen(true); return }
     setReserveOpen(true)
   }, [user, actEv, navigate])
   // Signed-out tap on the deal pill: a sign-in bottom sheet over the card instead of the RequireAuth page; once signed in,
@@ -363,7 +364,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     if (searchParams.get('reserve') || searchParams.get('package')) { const next = new URLSearchParams(searchParams); next.delete('reserve'); next.delete('package'); setSearchParams(next, { replace: true }) }
   }, [searchParams, setSearchParams])
   useEffect(() => {
-    if (rsvpQuery && user && actEv && actTicket.rsvp) setReserveOpen(true)
+    if (rsvpQuery && (user || (engineOn() && actEv?.sell_tickets === true)) && actEv && actTicket.rsvp) setReserveOpen(true)
   }, [rsvpQuery, user, actEv, actTicket.rsvp])
   const packageAsked = useRef(false)
   useEffect(() => {
@@ -576,7 +577,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           onClose={() => setQrOpen(false)}
         />
       )}
-      {reserveOpen && actEv && user && (engineOn() ? <TierPickerSheet ev={actEv} onClose={closeReserve} initialPackage={packageQuery} /> : <ReserveSheet ev={actEv} onClose={closeReserve} />)}
+      {reserveOpen && actEv && (user || (engineOn() && actEv?.sell_tickets === true)) && (engineOn() ? <TierPickerSheet ev={actEv} onClose={closeReserve} initialPackage={packageQuery} /> : <ReserveSheet ev={actEv} onClose={closeReserve} />)}
       {signInOpen && !user && <SignInSheet onClose={closeSignIn} />}
     </section>
   )
