@@ -25,6 +25,8 @@ import NotificationSettings from '../components/NotificationSettings'
 import MarketingEmailSetting from '../components/MarketingEmailSetting'
 import Avatar from '../components/Avatar'
 import ProfileEditSheet from '../components/profile/ProfileEditSheet'
+import { SocialLinks } from '../components/profile/SocialFields'
+import { myPromoterRequest } from '../lib/profileApi'
 import { useProfile } from '../lib/profileApi'
 import { cityLabel, djRequestState } from '../lib/profile'
 import { useGenres } from '../components/profile/ProfileFields'
@@ -154,6 +156,15 @@ export default function Profile() {
   const [editing, setEditing] = useState(false)
   const creator = auth.canCreate || auth.isAdmin || ['promoter', 'venue', 'dj'].includes(p?.intent) || (auth.roles || []).length > 0
   const djState = djRequestState(p)
+  // verified promoter: undefined = still loading / not available, null = no migration, else { request, is_promoter, page }
+  const [promo, setPromo] = useState(undefined)
+  useEffect(() => {
+    if (!auth.user || !live) { setPromo(undefined); return }
+    let on = true
+    myPromoterRequest().then(r => { if (on) setPromo(r) }, () => { if (on) setPromo(null) })
+    return () => { on = false }
+  }, [auth.user?.id, live]) // eslint-disable-line react-hooks/exhaustive-deps
+  const promoState = promo?.is_promoter ? 'approved' : promo?.request?.status === 'pending' ? 'pending' : promo?.request?.status === 'denied' ? 'denied' : 'none'
 
   async function share() {
     const r = await shareLink({ title: 'High Energy Events', text: 'Detroit nightlife, past, now and next.', url: window.location.origin })
@@ -183,6 +194,7 @@ export default function Profile() {
         </div>
         {auth.user && <BadgeRow roles={auth.roles} />}
         {live && p.vip_badge && <div className="mt-2"><VipBadge /></div>}
+        {live && <SocialLinks profile={p} className="mt-3" />}
         {live && p.avatar_status === 'pending' && <p className="mt-2 text-[12px] text-gray-500">Your picture is being checked. Others see your initials for now.</p>}
       </section>
       {auth.user && <ApprovalCard />}
@@ -253,9 +265,15 @@ export default function Profile() {
           <Link to="/profile/dj" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{djState === 'pending' ? 'Pending' : djState === 'denied' ? 'Try again' : 'Start'}</Link>
         </Row>
         )}
+        {live && promo && promoState !== 'approved' && (
+        <Row data-testid="become-promoter-row">
+          <div className="min-w-0"><p className="font-medium">Become a verified promoter</p><p className="text-xs text-gray-400">Post events at any venue and get the verified mark</p></div>
+          <Link to="/profile/promoter" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{promoState === 'pending' ? 'Pending' : promoState === 'denied' ? 'Try again' : 'Start'}</Link>
+        </Row>
+        )}
         {phase2 && !venues?.venues?.length && (
         <Row data-testid="claim-venue-row">
-          <div className="min-w-0"><p className="font-medium">Run a venue?</p><p className="text-xs text-gray-400">Claim its page and keep the details right</p></div>
+          <div className="min-w-0"><p className="font-medium">Become a verified venue</p><p className="text-xs text-gray-400">Claim its page and keep the details right</p></div>
           <Link to="/profile/venue" className="touch shrink-0 rounded-control px-4 text-sm font-medium text-primary ring-1 ring-primary/40">{venueState === 'pending' ? 'Pending' : venueState === 'denied' ? 'Try again' : 'Claim'}</Link>
         </Row>
         )}

@@ -16,7 +16,7 @@ export default function VenueClaimPage() {
     <div className="page-content mx-auto max-w-lg space-y-4" data-testid="venue-claim-page">
       <div>
         <Link to="/profile" className="text-sm text-gray-400">← Profile</Link>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">Claim your venue</h1>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight">Become a verified venue</h1>
         <p className="text-sm text-gray-400">Keep your venue’s page right: address, phone, website, Instagram and About. We approve every request ourselves.</p>
       </div>
       {live === false

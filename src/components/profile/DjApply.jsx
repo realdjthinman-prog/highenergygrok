@@ -9,6 +9,7 @@ import { djRequestState, profileErrorText, DJ_NOTE_MAX } from '../../lib/profile
 import { normalizeIgHandle, igUrl, when } from '../../lib/roles'
 import { djPath } from '../../lib/pageUrls'
 import { fieldCls } from './ProfileFields'
+import ExtraSocials, { saveExtraSocials, useProfileSocials } from './ExtraSocials'
 
 export default function DjApply({ profile, compact = false }) {
   const st = djRequestState(profile)
@@ -41,6 +42,8 @@ function DjForm({ denied, compact }) {
   const [newName, setNewName] = useState('')
   const [ig, setIg] = useState(denied?.ig_handle || '')
   const [note, setNote] = useState('')
+  const prof = useProfileSocials()
+  const [extra, setExtra] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const seq = useRef(0)
@@ -60,6 +63,7 @@ function DjForm({ denied, compact }) {
     if (pick === 'new' && newName.trim().length < 2) return setError(profileErrorText({ code: 'bad_name' }))
     if (!handle) return setError(profileErrorText({ code: 'bad_ig_handle' }))
     setBusy(true); setError('')
+    try { await saveExtraSocials(prof, extra) } catch { /* optional socials never block the request */ }
     try { await requestDjRole({ igHandle: handle, personId: pick === 'new' ? null : pick.person_id, newName: pick === 'new' ? newName.trim() : null, note: note.trim() || null }) }
     catch (err) { setError(profileErrorText(err)) } finally { setBusy(false) }
   }
@@ -116,6 +120,7 @@ function DjForm({ denied, compact }) {
         </div>
         {normalizeIgHandle(ig) && <a href={igUrl(normalizeIgHandle(ig))} target="_blank" rel="noopener noreferrer" className="text-[12px] text-gray-400 underline-offset-2 hover:underline">Check it opens your account</a>}
       </div>
+      <ExtraSocials profile={prof} value={extra} onChange={setExtra} idPrefix="dj-social" />
       <div className="space-y-1">
         <label className="block text-sm text-gray-300" htmlFor="dj-note">Note (optional)</label>
         <textarea id="dj-note" value={note} onChange={e => setNote(e.target.value.slice(0, DJ_NOTE_MAX))} rows={2} className={fieldCls + ' py-2'} placeholder="Residencies, crews, anything that helps us match you" />

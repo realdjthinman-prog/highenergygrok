@@ -25,6 +25,7 @@ import Profile from './pages/Profile'
 import Welcome from './pages/Welcome'
 import DjApplyPage from './pages/DjApplyPage'
 import VenueClaimPage from './pages/VenueClaimPage'
+import PromoterApplyPage from './pages/PromoterApplyPage'
 import Unsubscribe from './pages/Unsubscribe'
 import EmailUnsubscribe from './pages/EmailUnsubscribe'
 import SignIn from './pages/SignIn'
@@ -185,6 +186,7 @@ export default function App() {
         <Route path="/tickets" element={<MyTickets />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/profile/dj" element={<RequireAuth title="Sign in to claim your DJ page" blurb="Find your page, add your Instagram and we’ll verify you."><DjApplyPage /></RequireAuth>} />
+        <Route path="/profile/promoter" element={<RequireAuth title="Sign in to claim your promoter page" blurb="Find your page, add your socials and we’ll verify you."><PromoterApplyPage /></RequireAuth>} />
         <Route path="/profile/venue" element={<RequireAuth title="Sign in to claim your venue" blurb="Find your venue, add its Instagram and we’ll verify you."><VenueClaimPage /></RequireAuth>} />
         <Route path="/welcome" element={<Welcome />} />
         {/* personal profile invites: highenergy.app/i/<code> */}

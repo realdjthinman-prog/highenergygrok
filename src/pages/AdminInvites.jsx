@@ -13,6 +13,7 @@ import {
 import {
   adminListProfileInvites, adminUpsertProfileInvites, loadInviteEvents, eventGiveaway, inviteMessage, inviteUrl, smsToHref, NYE_EVENT_ID,
 } from '../lib/adminInvites'
+import InvitePageAttach from '../components/InvitePageAttach'
 
 // /admin/invites : personal profile invites. Import contacts (Android picker, iPhone .vcf export, paste or one by one), review the
 // names, VIP badge and optional free ticket, create the /i/<code> links, then copy or text each person's link. Nothing is sent automatically.
@@ -158,7 +159,8 @@ export default function AdminInvites() {
 
   function editInvite(inv) {
     const row = { id: newRowId(), include: true, name: inv.display_name || '', phones: [{ raw: inv.phone_e164, e164: inv.phone_e164, label: '', types: [] }],
-      phone: inv.phone_e164, vip: inv.vip_badge !== false, freeEventId: inv.free_event_id || '', hadFreeEvent: !!inv.free_event_id && !inv.claimed }
+      phone: inv.phone_e164, vip: inv.vip_badge !== false, freeEventId: inv.free_event_id || '', hadFreeEvent: !!inv.free_event_id && !inv.claimed,
+      page: inv.page_kind && inv.page_id ? { kind: inv.page_kind, id: inv.page_id, name: inv.page?.name || '', info: inv.page || null } : null }
     const { rows: next } = mergeRows(rows.filter((r) => r.phone !== inv.phone_e164), [row])
     setRows(next)
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -258,6 +260,9 @@ export default function AdminInvites() {
                   </div>
                   {badPhone && <p className="pl-7 text-xs text-red-300">Check this phone number.</p>}
                   {ex && <p className="pl-7 text-xs text-amber-300" data-testid="stage-existing">Already invited{ex.claimed ? ' and claimed' : ''}: saving updates their name and VIP badge{ex.free_event_id ? ' (their free ticket stays unless you change it)' : ''}.</p>}
+                  <div className="pl-7">
+                    <InvitePageAttach page={r.page || null} onChange={(pg) => patch(r.id, { page: pg, pageTouched: true })} />
+                  </div>
                   <div className="flex flex-wrap items-center gap-3 pl-7">
                     <span className="flex items-center gap-2 text-sm"><Toggle on={r.vip} onChange={(v) => patch(r.id, { vip: v })} label="VIP badge" testid="stage-vip" /> VIP badge</span>
                     <select value={r.freeEventId} onChange={(e) => patch(r.id, { freeEventId: e.target.value })} aria-label="Free ticket event" className={input + ' min-w-0 flex-1'} data-testid="stage-event" disabled={!!ex?.claimed}>
@@ -304,7 +309,7 @@ export default function AdminInvites() {
                       {inv.vip_badge && <span className="rounded-full bg-brand/20 px-2 text-[11px] font-bold leading-5 text-brand" data-testid="vip-badge">VIP</span>}
                     </p>
                     <p className="text-xs text-gray-400">{prettyPhone(inv.phone_e164)}{inv.free_event_id ? ' · Free ticket: ' + (eventTitle(inv.free_event_id) || 'attached') + (inv.ticket_claimed ? ' (claimed)' : '') : ''}</p>
-                    <p className={'text-xs ' + (inv.claimed ? 'text-primary' : 'text-gray-400')}>{inv.claimed ? 'Claimed' + (inv.claimed_at ? ' ' + formatDay(String(inv.claimed_at).slice(0, 10)) : '') : 'Not claimed yet'}</p>
+                    <p className={'text-xs ' + (inv.claimed ? 'text-primary' : 'text-gray-400')}>{inv.page?.name ? 'Page: ' + inv.page.name + ' · ' : ''}{inv.claimed ? 'Claimed' + (inv.claimed_at ? ' ' + formatDay(String(inv.claimed_at).slice(0, 10)) : '') : 'Not claimed yet'}</p>
                     <a href={url} target="_blank" rel="noreferrer" className="block truncate text-xs text-primary underline">{url}</a>
                   </div>
                   <button type="button" onClick={() => editInvite(inv)} className="touch shrink-0 rounded-control bg-raised px-3 text-xs" data-testid="invite-edit">Edit</button>
