@@ -42,4 +42,22 @@ assert.deepEqual(missingPublicFields(empty), ['title', 'date', 'venue'])
 assert.equal(linkOnlyGateText(empty), 'Add title, date & venue to list publicly')
 assert.equal(firstMissingSection(empty), 'title')
 
+// Venue address alone counts as a venue (Ugly Sweater / Stushie's: venue name blank, street address saved)
+const addressOnly = { ...full, venue: '', venue_address: '4216 Airport Highway, Toledo, OH' }
+assert.equal(hasPublicVenue(addressOnly), true)
+assert.deepEqual(missingPublicFields(addressOnly), [])
+assert.equal(isPubliclyListable(addressOnly), true)
+assert.equal(linkOnlyGateText(addressOnly), '')
+assert.equal(hasPublicVenue({ ...full, venue: '   ', venue_address: '14057 Vaughan St' }), true)
+
+// Neither venue name nor address -> still missing the venue
+const noVenueOrAddress = { ...full, venue: '  ', venue_address: '   ' }
+assert.equal(hasPublicVenue(noVenueOrAddress), false)
+assert.deepEqual(missingPublicFields(noVenueOrAddress), ['venue'])
+assert.equal(isPubliclyListable(noVenueOrAddress), false)
+assert.equal(hasPublicVenue({ ...full, venue: null, venue_address: null }), false)
+// An address does not replace a missing title or date
+assert.deepEqual(missingPublicFields({ ...addressOnly, title: '' }), ['title'])
+assert.deepEqual(missingPublicFields({ ...addressOnly, event_date: null }), ['date'])
+
 console.log('publicGate tests passed')
