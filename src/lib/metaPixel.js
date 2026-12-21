@@ -3,7 +3,8 @@
 //
 // What fires, and where:
 //   PageView          on route changes of PUBLIC pages only (an allow-list: home, calendar, this-weekend, genre / dj / venue / promoter pages, recap,
-//                     privacy / terms). Never /admin, sign-in, tickets, claim / pay links, profile, create...
+//                     privacy / terms), plus event pages: /e/<id>[/<package>] and root event-name addresses (/nye-ball). On phones those event links redirect to
+//                     /?focus=<id>, so their PageView is skipped there and counted once on /. Never /admin, sign-in, tickets, claim / pay links, profile, create...
 //   ViewContent       when an event has been on screen in the events swiper for ~1.2 s (once per event per visit): content_ids = [event id]
 //   InitiateCheckout  when a ticket / reserve checkout starts (value + currency when it is a card payment). Its event id and the _fbp / _fbc
 //                     values go to the server in body.attr, which stores them in the Stripe session metadata (api/_lib/metaCapi.js attrMeta).
@@ -14,13 +15,30 @@
 // automatic history PageViews are off (disablePushState), so nothing fires from a page we did not choose. Events are sent only after the script
 // has loaded, with the page address we intend (a ticket link is sent as /t/:id, never with its id or token).
 import { isBotClient } from './trackAction.js'
+import { eventSlugOf } from './eventSlug.js'
 
 export const OPT_OUT_KEY = 'he-meta-optout'
 export const FBCLID_KEY = 'he-fbclid'
 const LIVE_HOSTS = ['highenergy.app', 'www.highenergy.app']
 const SRC = 'https://connect.facebook.net/en_US/fbevents.js'
 export const PUBLIC_PATHS = [/^\/$/, /^\/calendar\/?$/, /^\/this-weekend\/?$/, /^\/genre\/[^/]+\/?$/, /^\/(dj|venue|promoter|p)\/[^/]+\/?$/, /^\/events\/[^/]+\/recap\/?$/, /^\/(privacy|terms)(-policy|-of-service)?\/?$/]
-export const isPublicPath = (p) => PUBLIC_PATHS.some(re => re.test(String(p || '')))
+// Event share links: /e/<id> and /e/<id>/<package> (e.g. /e/<id>/birthday). On desktop (lg+) these render the event's own page
+// (EventPage); phones redirect to /?focus=<id>, which is counted there.
+export const EVENT_LINK_PATH = /^\/e\/[^/?#]+(\/[^/?#]+)?\/?$/
+// Root event-name addresses (highenergy.app/nye-ball): one segment in the event-slug shape that is not a reserved site page.
+// eventSlugOf uses the same RESERVED_SLUGS list as the router (admin, me, door, tickets, profile, signin, signup, welcome, import, shares,
+// unsubscribe, pass-stats, create, t, claim, ticket, reserve, pay, email, memorial, ...), so those pages are never event slugs.
+// These names are refused as event slugs too but are not in that list, so they are excluded here as well.
+const NEVER_EVENT_SLUGS = new Set(['edit', 'd', 'i', 'auth-callback', 'oauth', 'invite', 'invites', 'password', 'delete-account', 'data-deletion'])
+export const isEventPagePath = (p) => {
+  const path = String(p || '')
+  if (EVENT_LINK_PATH.test(path)) return true
+  const slug = eventSlugOf(path.split('?')[0].split('#')[0])
+  return !!slug && !NEVER_EVENT_SLUGS.has(slug)
+}
+export const isPublicPath = (p) => PUBLIC_PATHS.some(re => re.test(String(p || ''))) || isEventPagePath(p)
+// Same breakpoint as useDesktop (src/lib/useMedia.js): the desktop layouts start at 1024px.
+export const DESKTOP_QUERY = '(min-width: 1024px)'
 // the address a private page is reported as (nothing secret leaves the browser)
 export const SCRUB = [[/^\/ticket\/[^/]+/, '/ticket/:token'], [/^\/claim\/[^/]+/, '/claim/:token'], [/^\/t\/[^/]+/, '/t/:id'], [/^\/pay\/[^/]+/, '/pay/:slug'], [/^\/reserve\/[^/]+/, '/reserve/:id']]
 export const SESSION_ID = /^cs_(live|test)_[A-Za-z0-9]{8,200}$/
@@ -45,6 +63,7 @@ export function createMetaPixel(d = {}) {
   const session = () => { try { return d.session ?? w?.sessionStorage ?? null } catch { return null } }
   const nav = () => d.nav ?? (typeof navigator !== 'undefined' ? navigator : null)
   const hostOk = () => LIVE_HOSTS.includes(d.hostname ?? w?.location?.hostname ?? '')
+  const isDesktop = () => { try { const mm = d.matchMedia ?? w?.matchMedia?.bind(w); return !!mm && !!mm(DESKTOP_QUERY)?.matches } catch { return false } }
 
   const optedOut = () => {
     try {
@@ -128,6 +147,8 @@ export function createMetaPixel(d = {}) {
       if (!enabled()) return false
       rememberClick()
       if (!isPublicPath(pathname)) return false
+      // phones: /e/<id> and /<event-slug> redirect to the swiper (/?focus=...), whose PageView already counts the visit
+      if (isEventPagePath(pathname) && !isDesktop()) return false
       const key = String(pathname)
       if (st.lastPage === key) return false
       st.lastPage = key
