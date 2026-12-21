@@ -5,7 +5,7 @@ import { accountPrefill } from '../../lib/rsvp'
 import { requireContact } from '../../lib/phoneAuth'
 import { getQuote, getPassSettings, getEventPasses, passCreate, ticketErrorText } from '../../lib/ticketApi'
 import { Chip, GoldButton, RoundBtn, Empty, evWhen } from '../../components/tix/TixUi'
-import { BackIcon, LinkIcon, GiftIcon, UsersIcon, ShareIcon, CheckIcon, ClipboardIcon, ListIcon, TicketIcon, CloseIcon } from '../../components/Icons'
+import { BackIcon, LinkIcon, GiftIcon, UsersIcon, ShareIcon, CheckIcon, ClipboardIcon, ListIcon, TicketIcon, CloseIcon, PlusIcon } from '../../components/Icons'
 import { shareLink } from '../../lib/share'
 import { showToast } from '../../lib/toast'
 import { slugProblem } from '../../lib/passSlug'
@@ -179,14 +179,34 @@ export default function PassNew() {
       <div className={'mt-4 space-y-3 ' + card}>
         <label className="block"><span className="mb-1 block text-[12.5px] text-white/55">{kind === 'link' ? 'Whose link is it? (shown on the stats)' : kind === 'bundle' ? 'Who is it for?' : 'Label'}</span>
           <input value={label} onChange={(e) => setLabel(e.target.value.slice(0, 40))} placeholder={kind === 'link' ? 'Benga' : kind === 'bundle' ? 'DJ Benga' : 'Guest list'} aria-label="Label" data-testid="pass-label" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] outline-none ring-1 ring-white/10 focus:ring-brand/60" /></label>
-        {!(kind === 'person' && qty > 1) && (
+        {kind !== 'person' && (
           <label className="block"><span className="mb-1 block text-[12.5px] text-white/55">Recipient name (optional)</span>
             <input value={recipient} onChange={(e) => setRecipient(e.target.value.slice(0, 60))} placeholder="Who is this ticket for? e.g. Jordan" aria-label="Recipient name (optional)" data-testid="pass-recipient" className="h-12 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] outline-none ring-1 ring-white/10 focus:ring-brand/60" />
             <span className="mt-1 block text-[12px] text-white/45">Goes in the share message, like “Jordan, claim your free ticket”, and fills in their name when they claim.</span></label>
         )}
-        {kind === 'person' && qty > 1 && (
-          <div data-testid="pass-recipients"><span className="mb-1 block text-[12.5px] text-white/55">Recipient names (optional, one per link)</span>
-            <div className="space-y-1.5">{Array.from({ length: Math.min(qty, 50) }, (_, i) => <input key={i} value={recipients[i] || ''} onChange={(e) => setRecipients((r) => { const n = [...r]; n[i] = e.target.value.slice(0, 60); return n })} placeholder={'Link ' + (i + 1) + ' · name'} aria-label={'Recipient name for link ' + (i + 1)} className="h-11 w-full rounded-xl bg-white/[0.07] px-3.5 text-[16px] outline-none ring-1 ring-white/10 focus:ring-brand/60" />)}</div></div>
+        {kind === 'person' && (
+          <div data-testid="pass-person-rows">
+            <div className="mb-1 flex items-center justify-between gap-2"><span className="text-[12.5px] text-white/55">Recipients (names optional, one link each)</span><span className="text-[12px] text-white/45" data-testid="pass-person-total">{personRows.length} link{personRows.length === 1 ? '' : 's'} · {totalQty} ticket{totalQty === 1 ? '' : 's'}</span></div>
+            <div className="space-y-1.5">
+              {personRows.map((row, i) => {
+                const n = Math.max(1, Math.min(MAX_PER_RECIPIENT, Number(row.qty) || 1))
+                const setRow = (patch) => setPersonRows((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+                return (
+                  <div key={i} className="flex items-center gap-1.5" data-testid="pass-person-row">
+                    <input value={row.name} onChange={(e) => setRow({ name: e.target.value.slice(0, 60) })} placeholder={'Link ' + (i + 1) + ' · name'} aria-label={'Recipient name for link ' + (i + 1)} data-testid="pass-person-name" className="h-11 min-w-0 flex-1 rounded-xl bg-white/[0.07] px-3 text-[16px] outline-none ring-1 ring-white/10 focus:ring-brand/60" />
+                    <span className="flex shrink-0 items-center gap-1" role="group" aria-label={'Tickets for link ' + (i + 1)}>
+                      <button type="button" aria-label={'Fewer tickets for link ' + (i + 1)} disabled={n <= 1} onClick={() => setRow({ qty: Math.max(1, n - 1) })} className="h-9 w-9 rounded-full bg-white/10 text-[20px] disabled:opacity-35">−</button>
+                      <span className="w-6 text-center text-[15px] font-semibold tabular-nums" data-testid="pass-person-qty" aria-live="polite">{n}</span>
+                      <button type="button" aria-label={'More tickets for link ' + (i + 1)} disabled={n >= MAX_PER_RECIPIENT || totalQty >= MAX_PERSON_TOTAL} onClick={() => setRow({ qty: Math.min(MAX_PER_RECIPIENT, n + 1) })} className="h-9 w-9 rounded-full bg-brand text-[20px] text-brand-fg disabled:opacity-35">+</button>
+                    </span>
+                    {personRows.length > 1 && <button type="button" aria-label={'Remove link ' + (i + 1)} data-testid="pass-person-remove" onClick={() => setPersonRows((rows) => rows.filter((_, j) => j !== i))} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/55 hover:bg-white/10"><CloseIcon width="16" height="16" /></button>}
+                  </div>
+                )
+              })}
+            </div>
+            <button type="button" data-testid="pass-person-add" disabled={personRows.length >= MAX_PERSON_TOTAL || totalQty >= MAX_PERSON_TOTAL} onClick={() => setPersonRows((rows) => [...rows, { name: '', qty: 1 }])} className="mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] text-[14px] font-semibold ring-1 ring-white/10 disabled:opacity-35"><PlusIcon width="16" height="16" />Add another person</button>
+            <p className="mt-1.5 text-[12px] text-white/45">Each link goes to one person and can carry 1 to {MAX_PER_RECIPIENT} tickets. Up to {MAX_PERSON_TOTAL} tickets at once.</p>
+          </div>
         )}
         {kind === 'link' && (
           <label className="block"><span className="mb-1 block text-[12.5px] text-white/55">Link name (optional)</span>
