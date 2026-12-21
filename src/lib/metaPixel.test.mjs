@@ -34,7 +34,18 @@ x.px.setOptOut(false); assert.equal(x.px.enabled(), true)
 
 // --- public paths only ---
 for (const p of ['/', '/calendar', '/this-weekend', '/genre/soca', '/dj/high-energy-sound', '/venue/x', '/p/y', '/events/abc/recap', '/privacy', '/terms']) assert.equal(isPublicPath(p), true, p)
-for (const p of ['/admin/analytics', '/admin', '/signin', '/reset-password', '/ticket/abc', '/t/abc', '/claim/abc', '/pay/vip', '/reserve/abc', '/tickets', '/profile', '/me/calendar', '/me/events', '/create', '/import', '/shares', '/door/1', '/unsubscribe', '/e/abc', '/memorial/1', '/events/some-slug']) assert.equal(isPublicPath(p), false, p)
+for (const p of ['/admin/analytics', '/admin', '/signin', '/reset-password', '/ticket/abc', '/t/abc', '/claim/abc', '/pay/vip', '/reserve/abc', '/tickets', '/profile', '/me/calendar', '/me/events', '/create', '/import', '/shares', '/door/1', '/unsubscribe', '/memorial/1', '/events/some-slug']) assert.equal(isPublicPath(p), false, p)
+// event pages: /e/<id>[/<package>] and root event-name addresses
+for (const p of ['/e/abc', '/e/abc/', '/e/3f2a9c1e-1111-2222-3333-444455556666', '/e/abc/birthday', '/nye-ball', '/nye-ball/', '/afro-jan7', '/NYE-Ball', '/afroxmas-party-2026']) assert.equal(isPublicPath(p), true, p)
+// every private / account / admin / auth / door / ticket route stays excluded, including single-segment ones that share the root-slug shape
+const PRIVATE = ['/admin', '/admin/signups', '/admin/invites', '/me', '/me/events', '/me/passes', '/me/calendar', '/door', '/door/1', '/door/link/1', '/d/tok', '/tickets', '/ticket/tok',
+  '/t/abc', '/claim/tok', '/reserve/abc', '/pay/vip', '/profile', '/profile/dj', '/signin', '/signup', '/reset-password', '/welcome', '/import', '/shares', '/unsubscribe',
+  '/email/unsubscribe', '/pass-stats', '/create', '/edit', '/i/code', '/memorial/1', '/events', '/events/some-slug', '/about', '/help', '/account', '/settings', '/login',
+  '/rentals', '/auth', '/callback', '/dashboard', '/my-tickets', '/passes', '/pass', '/new', '/search', '/rsvp', '/support', '/users/x', '/e', '/e/', '/e/a/b/c',
+  '/nye-ball/extra', '/api/x', '/Not Found', '/-bad', '/a', '/nye--ball']
+for (const p of PRIVATE) assert.equal(isPublicPath(p), false, p)
+// every single-segment route in App.jsx is excluded
+for (const p of ['/create', '/import', '/shares', '/signin', '/reset-password', '/calendar-x', '/pass-stats', '/door', '/tickets', '/profile', '/welcome', '/unsubscribe']) if (p !== '/calendar-x') assert.equal(isPublicPath(p), false, p)
 assert.equal(publicUrl('/t/7Fq2Lm9xKp0Z?paid=1&sid=cs_live_x'), '/t/:id'); assert.equal(publicUrl('/ticket/a1b2?paid=1'), '/ticket/:token'); assert.equal(publicUrl('/pay/vip-table?x=1'), '/pay/:slug'); assert.equal(publicUrl('/profile?token=abc'), '/profile')
 
 // --- PageView: lazily loaded, once per public page, never on private pages ---
@@ -77,4 +88,30 @@ assert.equal(pu.url, '/t/:id', 'the ticket address is scrubbed while the event i
 x = world({ env: {}, path: '/t/abc' }); assert.equal(x.px.purchase({ sid: SID, cents: 3000 }), false)
 // script blocked: nothing throws
 x = world(); x.px.pageView('/'); x.scripts[0].onerror(); assert.equal(x.px.viewContent({ id: 'e9' }), true); assert.equal(tracks(x).length, 0)
+// --- desktop event pages fire PageView + ViewContent; phones skip the PageView there (the /?focus redirect counts it on /) ---
+const desktopMM = (q) => ({ matches: q === '(min-width: 1024px)' })
+const phoneMM = () => ({ matches: false })
+for (const path of ['/e/ev-1', '/e/ev-1/birthday', '/nye-ball']) {
+  x = world({ path }); x.w.matchMedia = desktopMM
+  assert.equal(x.px.pageView(path), true, 'desktop PageView ' + path); x.loadScript()
+  assert.deepEqual(tracks(x).map(c => c.args[0]), ['trackSingle'], 'one PageView ' + path); assert.equal(tracks(x)[0].url, path, 'sent with the event address')
+  assert.equal(x.px.viewContent({ id: 'ev-1', title: 'NYE Ball' }), true, 'desktop ViewContent ' + path)
+  assert.equal(x.px.viewContent({ id: 'ev-1', title: 'NYE Ball' }), false, 'ViewContent once per event')
+  assert.deepEqual(tracks(x).at(-1).args.slice(0, 2), ['track', 'ViewContent'])
+  // desktop checkout started on the event page: InitiateCheckout fires there too
+  assert.ok(x.px.beginCheckout({ eventId: 'ev-1', value: 20 }).eid); assert.equal(tracks(x).at(-1).args[1], 'InitiateCheckout', 'InitiateCheckout on desktop event page')
+
+  x = world({ path }); x.w.matchMedia = phoneMM
+  assert.equal(x.px.pageView(path), false, 'phone: event link PageView skipped ' + path); assert.equal(x.scripts.length, 0, 'phone: event link loads nothing by itself')
+  x.nav('/', '?focus=ev-1'); assert.equal(x.px.pageView('/'), true, 'phone: counted once on the swiper')
+  x = world({ path })   // no matchMedia at all: treated as phone
+  assert.equal(x.px.pageView(path), false, 'no matchMedia: treated as phone ' + path)
+}
+// phones keep the swiper ViewContent on /
+x = world({ path: '/', search: '?focus=ev-1' }); x.w.matchMedia = phoneMM; assert.equal(x.px.viewContent({ id: 'ev-1', title: 'NYE Ball' }), true)
+// private single-segment pages never fire, even on desktop
+x = world({ path: '/tickets' }); x.w.matchMedia = desktopMM
+for (const p of ['/tickets', '/admin', '/signin', '/door', '/profile', '/welcome', '/unsubscribe', '/pass-stats', '/create', '/edit']) assert.equal(x.px.pageView(p), false, p)
+assert.equal(x.scripts.length, 0)
 console.log('meta pixel tests PASSED')
+
