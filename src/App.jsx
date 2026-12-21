@@ -55,10 +55,11 @@ import PartyRequests from './pages/tix/PartyRequests'
 import PackagePage from './pages/tix/PackagePage'
 import EventPackages from './pages/tix/EventPackages'
 import PassLink from './pages/passes/PassLink'
-import PassNew from './pages/passes/PassNew'
-import EventPasses from './pages/passes/EventPasses'
-import PassStats, { PassPartner } from './pages/passes/PassStats'
-import PassAdmin from './pages/passes/PassAdmin'
+const PassNew = lazy(() => import('./pages/passes/PassNew'))
+const EventPasses = lazy(() => import('./pages/passes/EventPasses'))
+const PassStats = lazy(() => import('./pages/passes/PassStats'))
+const PassPartner = lazy(() => import('./pages/passes/PassStats').then((m) => ({ default: m.PassPartner })))
+const PassAdmin = lazy(() => import('./pages/passes/PassAdmin'))
 import { showToast } from './lib/toast'
 import { getQuote } from './lib/ticketApi'
 import { eventSoldOut } from './lib/tierStock'
@@ -168,12 +169,12 @@ export default function App() {
         <Route path="/me/packages/:id" element={<RequireAuth title="Sign in" blurb=""><PackagePage /></RequireAuth>} />
         <Route path="/me/events/:id/packages" element={<RequireAuth title="Sign in" blurb=""><EventPackages /></RequireAuth>} />
         {/* promoter passes: /p/<name> is the public link page; the rest need sign-in (the API decides who sees what) */}
-        <Route path="/pass-stats" element={<PassPartner />} />
-        <Route path="/me/events/:id/passes" element={<RequireAuth title="Sign in" blurb=""><EventPasses /></RequireAuth>} />
-        <Route path="/me/events/:id/passes/new" element={<RequireAuth title="Sign in" blurb=""><PassNew /></RequireAuth>} />
+        <Route path="/pass-stats" element={<Suspense fallback={null}><PassPartner /></Suspense>} />
+        <Route path="/me/events/:id/passes" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><EventPasses /></Suspense></RequireAuth>} />
+        <Route path="/me/events/:id/passes/new" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><PassNew /></Suspense></RequireAuth>} />
         <Route path="/me/passes" element={<Navigate to="/tickets" replace />} />
-        <Route path="/me/passes/stats/:id" element={<RequireAuth title="Sign in" blurb=""><PassStats /></RequireAuth>} />
-        <Route path="/admin/passes" element={<RequireAuth title="Sign in" blurb=""><PassAdmin /></RequireAuth>} />
+        <Route path="/me/passes/stats/:id" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><PassStats /></Suspense></RequireAuth>} />
+        <Route path="/admin/passes" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><PassAdmin /></Suspense></RequireAuth>} />
         <Route path="/pay/:slug" element={<PayPage />} />
         {/* the Door hub from the main menu: pick an event, then /door/<id> */}
         <Route path="/door" element={<RequireAuth title="Sign in" blurb=""><DoorHome /></RequireAuth>} />
