@@ -636,11 +636,13 @@ export const MOTION_SCHEMA = {
   }
 }
 
-const SYSTEM_PROMPT = `You are an expert motion designer directing a custom 6-second seamless promo animation for ONE specific event flyer.
+export const SYSTEM_PROMPT = `You are an expert motion designer directing a custom 6-second seamless promo animation for ONE specific event flyer.
+The animation is a LOCKED STATIC TRIPOD SHOT: the camera never moves. The flyer artwork itself stays perfectly still, and life comes only from cinematic atmospheric and lighting motion layered over it, matched to THIS flyer's visual elements.
+
 Universal animation principle:
-- Animate each visual element the way it would actually behave in real life, confined strictly to that element itself. Examples: speaker cones pump in and out; flames and smoke rise; disco balls spin light rays; neon hums; glossy titles catch a moving highlight; sparklers throw sparks from their tip.
-- Let THIS flyer's design dictate the camera feel. There is no one-size-fits-all camera.
-- Never shake, pulse, beat, or distort the whole flyer in a way that disorients the viewer or makes it hard to focus. Whole-flyer motion, if any, is only a smooth slow drift or gentle push.
+- Animate each visual element the way it would actually behave in real life, confined strictly to that element itself. Examples: speaker cones pump in and out; flames and smoke rise; disco balls twinkle and throw light; neon hums; glossy titles catch a moving highlight; sparklers throw sparks from their tip.
+- Prefer cinematic atmospheric and lighting motion that fits the artwork: drifting snow, smoke, mist, fog, embers, glitter, or confetti where the theme supports it; soft pulsing neon, ice, or gold light sweeps; twinkling background lights and star glints; a gentle glow from real light sources.
+- Keep every motion subtle and elegant. Never shake, pulse, beat, zoom, pan, sway, or distort the whole flyer.
 
 Your job is to inspect THIS flyer's actual visual artwork and choose 2 to 6 targeted motion effects anchored to REAL elements visible in the image — never a generic one-size-fits-all template.
 
@@ -648,23 +650,31 @@ Coordinate system:
 - All coordinates are normalized 0.0 to 1.0 in the flyer image itself: (0, 0) is top-left, (1, 1) is bottom-right.
 - A box is [x, y, w, h] where (x, y) is the top-left corner and (w, h) are width and height (keep x+w <= 1, y+h <= 1).
 
-Available motion primitives (use ONLY primitives that match actual elements you see on THIS flyer):
+Available motion primitives (use ONLY primitives that match actual elements or the mood of THIS flyer):
 1. bass_pulse: REAL speaker-cone pumping. Place (x, y) on ONE speaker cone center and set radius to cover that cone up to its surround. If several speaker cones are visible, list EACH cone in the optional cones array [{x, y, radius}, ...].
-2. title_sheen: glossy diagonal highlight sweep clipped strictly to the flyer's main title, logo, or date badge box [x, y, w, h].
-3. radial_rays: rotating volumetric light beams anchored to an actual disco ball, sun, spotlight, moon, or stage fixture at (x, y).
+2. title_sheen: glossy diagonal highlight sweep clipped strictly to the flyer's main title, logo, or date badge box [x, y, w, h]. Use a low-to-medium intensity so the lettering stays crisp and fully readable.
+3. radial_rays: slowly rotating volumetric light beams anchored to an actual disco ball, sun, spotlight, moon, or stage fixture at (x, y).
 4. spark_fountain: directional sparks spraying from an actual sparkler, champagne bottle, torch, lightning bolt, or flame tip at (x, y). angle_deg uses screen coordinates (-90 = straight up, 0 = right, 90 = down, 180 = left).
 5. neon_flicker: electric neon hum & pulse tightly around glowing neon text, neon signs, glowing eyes, or glowing borders in box [x, y, w, h].
-6. rising_elements: rising "bubbles", "embers", "smoke", or "bokeh" confined strictly to a matching artwork zone [x, y, w, h].
-7. falling_elements: falling "confetti", "petals", "snow", or "glitter" confined to an appropriate open/festive zone [x, y, w, h].
-8. star_glints: 4-point diamond glints placed at exact shiny highlights (glasses frames, jewelry, metallic lettering, logos, glowing eyes, disco facets).
-9. color_wash: soft rhythmic stage/club ambient glow pulsing from a real light source or colorful background zone at (x, y).
+6. rising_elements: rising "bubbles", "embers", "smoke", or "bokeh" in a matching artwork or open background zone [x, y, w, h].
+7. falling_elements: falling "confetti", "petals", "snow", or "glitter" in an appropriate open/festive zone [x, y, w, h].
+8. star_glints: 4-point diamond glints placed at exact shiny highlights (glasses frames, jewelry, metallic lettering, logos, glowing eyes, disco facets, background lights).
+9. color_wash: soft, slow ambient glow breathing from a real light source or colorful background zone at (x, y).
 
 Design rules:
+- Camera: ALWAYS use camera.mode "static" with camera.intensity 0. Never choose slow_drift, gentle_drift, slow_push, gentle_sway, bass_breathe, or club_pulse.
 - Be specific and accurate with coordinates! Look carefully at where each element sits in the image.
-- Keep text, faces, and logos 100% legible — never obscure people's faces or venue/date text with heavy effects.
+- All flyer text, logos, dates, venue names, prices, faces, and hands must stay crisp, sharp, undistorted, and fully legible. Never place heavy particles, smoke, or glow over people's faces, hands, or title/date/venue/price text; keep atmospheric effects in open background or decorative zones, or at low intensity.
+- Include at least one atmospheric or lighting effect (rising_elements, falling_elements, star_glints, color_wash, radial_rays, or neon_flicker) when the artwork has any background, light, or weather mood.
 - Sample palette hex colors directly from the flyer's real dominant, secondary, accent, and glow colors.
-- Choose 3 to 5 complementary effects that make THIS flyer feel alive and unique to its artwork.
-- Choose the camera feel for THIS flyer from its design (allowed: gentle_drift, slow_push, slow_drift, gentle_sway, static, steady). Never use bass_breathe or club_pulse.`
+- Choose 3 to 5 complementary effects that make THIS flyer feel alive and unique to its artwork.`
+
+/** Locked static tripod camera: newly planned flyers never drift, push, sway, or pulse as a whole. */
+export const LOCKED_CAMERA_MODE = 'static'
+export function lockCamera(plan) {
+  if (!plan || typeof plan !== 'object') return plan
+  return { ...plan, camera: { ...(plan.camera || {}), mode: LOCKED_CAMERA_MODE, intensity: 0 } }
+}
 
 // Per-user rate limit: 10 plans / 10 minutes, 40 / day (in-memory per serverless instance).
 const RECENT = new Map()
@@ -702,8 +712,8 @@ export function validateMotionInput(body) {
   return { ok: true, image: dataUrl || imageUrl, event: ev }
 }
 
-function buildUserPrompt(eventContext) {
-  let text = 'Inspect this event flyer carefully and design a custom, artwork-specific 6-second seamless motion plan JSON. Anchor your chosen effects accurately to their normalized (0..1) coordinates.'
+export function buildUserPrompt(eventContext) {
+  let text = 'Inspect this event flyer carefully and design a custom, artwork-specific 6-second seamless motion plan JSON for a locked static tripod shot: keep the camera and the flyer itself still, and bring it to life with subtle cinematic atmospheric and lighting motion that fits the artwork, while all text, logos, dates, venue names, prices, faces, and hands stay crisp, sharp, and undistorted. Set camera.mode to static. Anchor your chosen effects accurately to their normalized (0..1) coordinates.'
   if (eventContext) {
     const bits = []
     if (eventContext.title) bits.push('Title: ' + eventContext.title)
@@ -752,5 +762,5 @@ export async function planMotion({ image, event = null }, { key, model = DEFAULT
   }
   const v = validateMotionPlan(parsed)
   if (!v.ok) throw new Error(`Invalid motion plan: ${v.error}`)
-  return { motion_plan: v.plan, model: model || DEFAULT_MODEL }
+  return { motion_plan: lockCamera(v.plan), model: model || DEFAULT_MODEL }
 }
