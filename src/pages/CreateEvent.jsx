@@ -11,7 +11,8 @@ import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
 import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, seriesName } from '../lib/series'
 import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MAX_SECONDS, buildAnalyseRequest, formatBytes, formatDuration, validateFlyerFile } from '../lib/flyerMedia'
-import { prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
+import { attachFlyerMedia, prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
+import { flyerAbsolute } from '../lib/flyer'
 import { useAuth } from '../lib/auth'
 import { myCreatorPages } from '../lib/profileApi'
 import { creatorKind, creatorDefaults, isOwnVenue } from '../lib/creatorDefaults'
@@ -52,7 +53,7 @@ import MediaViewer from '../components/MediaViewer'
 import FlyerDesigner from '../components/FlyerDesigner'
 import { designContext } from '../lib/flyerDesignContext'
 import { aiMarkFromAnalysis, generatedMark, withAiFlyer } from '../lib/aiFlyer'
-import { requestMotionPlan, withMotionPlan } from '../lib/motionPlan'
+import { DEFAULT_ANIMATION_TIER, requestFlyerAnimation, withFlyerAnimation } from '../lib/flyerAnimation'
 import { DATE_MISSING_PLACEHOLDER } from '../lib/publicGate'
 import QuickPublishReview from '../components/QuickPublishReview'
 import { recurrenceFromText } from '../lib/recurrence'
@@ -334,10 +335,12 @@ export default function CreateEvent() {
   const [editing, setEditing] = useState('')
   const [showFullReview, setShowFullReview] = useState(false)
   const [animateOn, setAnimateOn] = useState(false)
-  const [motionPlan, setMotionPlan] = useState(null)
+  const [animatedVideoUrl, setAnimatedVideoUrl] = useState('')
+  const [animationMeta, setAnimationMeta] = useState(null)
   const [motionBusy, setMotionBusy] = useState(false)
   const [motionError, setMotionError] = useState('')
-  const motionPromiseRef = useRef(null)
+  const animationPromiseRef = useRef(null)
+  const uploadedMediaRef = useRef(null)
   const editSnap = useRef(null)
   const [sheet, setSheet] = useState('') // tickets | people | description
   const [viewer, setViewer] = useState(false)
@@ -377,7 +380,7 @@ export default function CreateEvent() {
     setFile(f)
     setPreview(url)
     setPreviewIsVideo(check.kind === 'video')
-    setShowFullReview(false); setAnimateOn(false); setMotionPlan(null); setMotionError(''); motionPromiseRef.current = null
+    setShowFullReview(false); setAnimateOn(false); setAnimatedVideoUrl(''); setAnimationMeta(null); setMotionError(''); animationPromiseRef.current = null; uploadedMediaRef.current = null
     setStep(2)
     setDupHits([])
     shaRef.current = null
@@ -781,42 +784,60 @@ export default function CreateEvent() {
     editSnap.current = blank; setEditing('title') // the title row opens first (cancel goes back to the empty form)
   }
 
+  async function ensureUploadedLocalFlyer() {
+    if (!file) return null
+    if (uploadedMediaRef.current?.file === file) return uploadedMediaRef.current.media
+    if (!auth.user) throw new Error('Sign in to animate')
+    let prepared = preparedRef.current?.file === file ? preparedRef.current.prepared : null
+    if (!prepared) {
+      prepared = await prepareFlyerMedia(file)
+      preparedRef.current = { file, prepared }
+    }
+    const uploadFile = prepared.uploadFile || file
+    const media = await uploadFlyerMedia(supabase, uploadFile, prepared, { userId: auth.user.id })
+    uploadedMediaRef.current = { file, media }
+    return media
+  }
+
   async function handleToggleAnimate(nextOn) {
     if (previewIsVideo) return
     setAnimateOn(nextOn)
     setMotionError('')
     if (!nextOn) return
-    if (motionPlan || motionPromiseRef.current) return
-    const imgSrc = importCtx?.flyer?.url || aiFlyer?.url || ''
+    if (animatedVideoUrl || animationPromiseRef.current) return
     setMotionBusy(true)
     const p = (async () => {
       try {
-        let imageDataUrl = ''
-        if (!imgSrc && file) {
-          imageDataUrl = await new Promise((resolve, reject) => {
-            const r = new FileReader()
-            r.onload = () => resolve(String(r.result || ''))
-            r.onerror = () => reject(new Error('Could not read flyer'))
-            r.readAsDataURL(file)
-          })
+        let publicUrl = importCtx?.flyer?.url || aiFlyer?.url || ''
+        if (!publicUrl && file) {
+          const uploaded = await ensureUploadedLocalFlyer()
+          publicUrl = uploaded?.flyer_url || ''
         }
-        const plan = await requestMotionPlan({
-          imageDataUrl: imageDataUrl || undefined,
-          imageUrl: imgSrc || undefined,
-          eventContext: { title: form.title, venue: form.venue, category: form.category },
+        if (!publicUrl) throw new Error('Add a flyer image first')
+        const res = await requestFlyerAnimation({
+          flyerUrl: flyerAbsolute(publicUrl),
+          eventContext: {
+            title: form.title,
+            venue: form.venue,
+            category: form.category,
+            event_date: form.event_date,
+          },
+          tier: DEFAULT_ANIMATION_TIER,
           accessToken: auth.accessToken || '',
         })
-        setMotionPlan(plan)
-        return plan
+        setAnimatedVideoUrl(res.video_url)
+        setAnimationMeta(res)
+        return res
       } catch (e) {
-        setMotionError('Could not plan custom motion right now — you can still publish and toggle it in Edit.')
+        setAnimateOn(false)
+        setMotionError(e?.message || 'Could not animate flyer right now — you can publish and try again in Edit.')
         return null
       } finally {
         setMotionBusy(false)
-        motionPromiseRef.current = null
+        animationPromiseRef.current = null
       }
     })()
-    motionPromiseRef.current = p
+    animationPromiseRef.current = p
   }
 
   async function publish({ quickPublish = false } = {}) {
@@ -865,7 +886,9 @@ export default function CreateEvent() {
           preparedRef.current = { file, prepared }
         }
         const uploadFile = prepared.uploadFile || file // HEIC is uploaded as the browser-made JPEG
-        media = await uploadFlyerMedia(supabase, uploadFile, prepared, { userId: auth.user.id })
+        media = uploadedMediaRef.current?.file === file
+          ? { ...uploadedMediaRef.current.media }
+          : await uploadFlyerMedia(supabase, uploadFile, prepared, { userId: auth.user.id })
         // fingerprint of the bytes as stored (signed by the server); if the function is unavailable, the browser SHA is
         // sent unverified and the event is still created
         const animated = media.flyer_media_type && media.flyer_media_type !== 'image'
@@ -925,17 +948,21 @@ export default function CreateEvent() {
         venue: selections.venue ? { ...selections.venue, choice: selections.venue.choice || 'new' } : null,
         people: (selections.people || []).map(p => ({ ...p, choice: p.choice || 'new' })),
       } : selections
-      let finalMotionPlan = animateOn ? motionPlan : null
-      if (animateOn && !finalMotionPlan) {
-        if (motionPromiseRef.current) {
-          finalMotionPlan = await motionPromiseRef.current.catch(() => null)
+      let finalAnim = animateOn && animatedVideoUrl ? { video_url: animatedVideoUrl, ...(animationMeta || {}) } : null
+      if (animateOn && !finalAnim && !previewIsVideo) {
+        if (animationPromiseRef.current) {
+          finalAnim = await animationPromiseRef.current.catch(() => null)
         } else if (media?.flyer_url) {
-          finalMotionPlan = await requestMotionPlan({
-            imageUrl: media.flyer_url,
-            eventContext: { title: eff.title, venue: eff.venue, category: form.category },
+          finalAnim = await requestFlyerAnimation({
+            flyerUrl: flyerAbsolute(media.flyer_url),
+            eventContext: { title: eff.title, venue: eff.venue, category: form.category, event_date: eff.event_date },
+            tier: DEFAULT_ANIMATION_TIER,
             accessToken: auth.accessToken || '',
           }).catch(() => null)
         }
+      }
+      if (finalAnim?.video_url) {
+        media = { ...media, flyer_media_type: 'video', flyer_media_url: finalAnim.video_url }
       }
       const dateMissing = !eff.event_date
       const args = publishPayload({ event: { ...event, title: eff.title || '', venue: eff.venue || '', event_date: eff.event_date || null }, form: eff, tz: dateMeta?.tz, selections: effSelections, people, original })
@@ -959,9 +986,15 @@ export default function CreateEvent() {
         args: { ...args, p_fp: importCtx && !serverFp ? null : fpForSubmit(media, serverFp, browserSha),
                 // ai_flyer: the AI tag travels with the flyer's own record (events.primary_extracted); a non-AI flyer carries none, which clears an old tag on replace
                 p_extracted: {
-                  ...withMotionPlan(
+                  ...withFlyerAnimation(
                     withAiFlyer(withAiMeta({ event: args.p_event, people: args.p_people, venue: args.p_venue, ai: original || null }, aiMetaRef.current), usingAi ? generatedMark(aiFlyer.preset) : aiDetectRef.current),
-                    finalMotionPlan,
+                    finalAnim?.video_url ? {
+                      enabled: true,
+                      tier: finalAnim.tier || DEFAULT_ANIMATION_TIER,
+                      duration: finalAnim.duration || 6,
+                      video_url: finalAnim.video_url,
+                      stage_used: finalAnim.stage_used || null,
+                    } : null,
                   ),
                   ...(dateMissing ? { date_missing: true } : {}),
                 } },
@@ -1009,6 +1042,10 @@ export default function CreateEvent() {
     if (d.navigate) {
       submitRef.current = null
       setResult(null)
+      // Ensure animated flyer video (Pro AI MP4 or uploaded video) is attached to events.flyer_media_type / flyer_media_url.
+      if (res?.action === 'created' && res.event_id && cur.media?.flyer_media_type && cur.media.flyer_media_type !== 'image' && cur.media.flyer_media_url && !(IMPORT_MOCK && cur.importItemId)) {
+        await attachFlyerMedia(supabase, res.event_id, cur.media).catch(() => {})
+      }
       // Tickets chosen in Create (Reserve / limit / code / Sell): applied now that the event exists. Empty plan (the default) = no call.
       if (res?.action === 'created' && res.event_id && !planIsEmpty(cur.tickets) && !(IMPORT_MOCK && cur.importItemId)) {
         const { failed } = await applyTicketsPlan({ rpc: (n, a) => supabase.rpc(n, a), setSell: setSellTickets }, res.event_id, cur.tickets)
@@ -1438,7 +1475,7 @@ export default function CreateEvent() {
           form={form}
           tiers={tiers}
           animateOn={animateOn}
-          motionPlan={motionPlan}
+          animatedVideoUrl={animatedVideoUrl}
           motionBusy={motionBusy}
           motionError={motionError}
           loading={loading}
@@ -1479,7 +1516,7 @@ export default function CreateEvent() {
             {preview && (
               <div className="relative mb-3 flex h-[42dvh] lg:h-[min(72dvh,46rem)] items-center justify-center overflow-hidden rounded-[1.4rem] bg-white/[0.035] ring-1 ring-white/10" data-testid="flyer-box">
                 <button type="button" onClick={() => setViewer(true)} aria-label="Flyer: view full screen" className="flex h-full w-full items-center justify-center" data-testid="flyer-open">
-                  <FlyerPreview src={preview} isVideo={previewIsVideo} className="max-h-full max-w-full object-contain" />
+                  <FlyerPreview src={(animateOn && animatedVideoUrl) ? animatedVideoUrl : preview} isVideo={previewIsVideo || Boolean(animateOn && animatedVideoUrl)} className="max-h-full max-w-full object-contain" />
                 </button>
                 {!importId && (
                   <button type="button" onClick={() => libraryRef.current?.click()} aria-label="Replace flyer" data-testid="replace-flyer"

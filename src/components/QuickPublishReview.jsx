@@ -1,9 +1,8 @@
-// Screen 1: Compact Analyse + Animate view with 1-tap Publish (matches Frame 1 mockup).
+// Screen 1: Compact Analyse + 1-tap Pro AI Animate view with 1-tap Publish (matches Frame 1 mockup).
 import { CalendarIcon, MapPinIcon, TicketIcon, LinkIcon } from './Icons'
 import { missingPublicFields } from '../lib/publicGate'
 import { cardDateLine, minPriceLabel } from '../lib/eventTime'
 import { cleanTiers } from '../lib/tiers'
-import FlyerCanvasMotion from './FlyerCanvasMotion'
 
 export default function QuickPublishReview({
   preview,
@@ -11,7 +10,7 @@ export default function QuickPublishReview({
   form,
   tiers = [],
   animateOn = false,
-  motionPlan = null,
+  animatedVideoUrl = '',
   motionBusy = false,
   motionError = '',
   loading = false,
@@ -36,13 +35,26 @@ export default function QuickPublishReview({
   // Verbatim gathered price/tier summary when printed; plain Reserve when no price was printed (never "Free RSVP").
   const gatheredPrice = minPriceLabel(previewEv) || (form.ticket_price_raw ? String(form.ticket_price_raw).trim() : '')
   const ticketLabel = gatheredPrice || 'Reserve'
+  const showAnimatedVideo = animateOn && Boolean(animatedVideoUrl) && !isVideo
 
   return (
     <div className="mx-auto max-w-md space-y-3.5 pb-6" data-testid="quick-publish-review">
-      {/* Flyer preview card with Analysed badge + Swap button + live Canvas motion preview */}
+      {/* Flyer preview card with Analysed badge + Swap button + live Pro AI MP4 preview */}
       <div className="relative mx-auto aspect-[4/5] w-full overflow-hidden rounded-[22px] border border-white/10 bg-black shadow-[0_18px_48px_rgb(0_0_0/0.6)]">
         {preview ? (
-          isVideo ? (
+          showAnimatedVideo ? (
+            <video
+              key={animatedVideoUrl}
+              src={animatedVideoUrl}
+              poster={preview}
+              muted
+              loop
+              playsInline
+              autoPlay
+              data-testid="animated-flyer-video"
+              className="h-full w-full object-contain"
+            />
+          ) : isVideo ? (
             <video src={preview} muted loop playsInline autoPlay className="h-full w-full object-contain" />
           ) : (
             <img src={preview} alt={form.title || 'Uploaded flyer'} className="h-full w-full object-contain" />
@@ -50,8 +62,10 @@ export default function QuickPublishReview({
         ) : (
           <div className="flex h-full w-full items-center justify-center text-sm text-white/40">No flyer</div>
         )}
-        {animateOn && motionPlan && !isVideo && (
-          <FlyerCanvasMotion plan={motionPlan} active className="absolute inset-0 h-full w-full" />
+        {motionBusy && !isVideo && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[1px]">
+            <span className="inline-block h-8 w-8 animate-spin rounded-full border-[2.5px] border-white/25 border-t-brand" aria-label="Animating" />
+          </div>
         )}
 
         {/* Top-left Analysed badge */}
@@ -116,39 +130,43 @@ export default function QuickPublishReview({
         </div>
       </div>
 
-      {/* Optional Animate flyer toggle card (static image flyers only; video flyers already animate) */}
+      {/* 1-tap Pro AI Animate flyer toggle card (lower tiers hidden in config) */}
       {!isVideo && (
-      <div className="flex items-center justify-between gap-3 rounded-[20px] border border-white/15 bg-white/[0.04] px-3.5 py-3" data-testid="animate-flyer-card">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/[0.07] text-brand ring-1 ring-white/15">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
-              <path d="M12 2l2.1 6.2L20.5 10l-6.4 1.8L12 18l-2.1-6.2L3.5 10l6.4-1.8L12 2z" />
-            </svg>
-          </span>
-          <div className="min-w-0">
-            <p className="text-[16px] font-bold text-white">Animate flyer</p>
-            <p className="truncate text-[13px] text-white/55">
-              {motionBusy
-                ? 'Planning custom motion…'
-                : animateOn && motionPlan
-                  ? 'Custom motion ready'
-                  : 'Custom motion for this flyer'}
-            </p>
+        <div className="flex items-center justify-between gap-3 rounded-[20px] border border-white/15 bg-white/[0.04] px-3.5 py-3" data-testid="animate-flyer-card">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/[0.07] text-brand ring-1 ring-white/15">
+              {motionBusy ? (
+                <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-brand/30 border-t-brand" aria-hidden="true" />
+              ) : (
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                  <path d="M12 2l2.1 6.2L20.5 10l-6.4 1.8L12 18l-2.1-6.2L3.5 10l6.4-1.8L12 2z" />
+                </svg>
+              )}
+            </span>
+            <div className="min-w-0">
+              <p className="text-[16px] font-bold text-white">Animate flyer</p>
+              <p className="truncate text-[13px] text-white/55">
+                {motionBusy
+                  ? 'Animating…'
+                  : animateOn && animatedVideoUrl
+                    ? '6s video ready'
+                    : '6s video'}
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={animateOn}
+            aria-label="Animate flyer"
+            disabled={loading || motionBusy}
+            onClick={() => onToggleAnimate?.(!animateOn)}
+            data-testid="animate-flyer-toggle"
+            className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition ${animateOn ? 'border-brand/60 bg-brand/20' : 'border-white/20 bg-white/10'} ${motionBusy ? 'opacity-60' : ''}`}
+          >
+            <span className={`inline-block h-6 w-6 rounded-full transition-transform ${animateOn ? 'translate-x-7 gold' : 'translate-x-1 bg-white/60'}`} />
+          </button>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={animateOn}
-          aria-label="Animate flyer"
-          disabled={loading}
-          onClick={() => onToggleAnimate?.(!animateOn)}
-          data-testid="animate-flyer-toggle"
-          className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition ${animateOn ? 'border-brand/60 bg-brand/20' : 'border-white/20 bg-white/10'}`}
-        >
-          <span className={`inline-block h-6 w-6 rounded-full transition-transform ${animateOn ? 'translate-x-7 gold' : 'translate-x-1 bg-white/60'}`} />
-        </button>
-      </div>
       )}
       {!isVideo && motionError && <p className="px-1 text-xs text-amber-300/90" role="status">{motionError}</p>}
 

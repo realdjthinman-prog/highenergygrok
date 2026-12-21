@@ -36,6 +36,7 @@ export default function FlyerMotion({ ev, active = true, near = false, className
   const shouldArm = want || ((active || near) && !reduce)
   const [armed, setArmed] = useState(() => !reduce && (active || near))
   const [playing, setPlaying] = useState(false)
+  useEffect(() => { setFailed(false); setPlaying(false) }, [media.mediaUrl])
 
   // Start loading immediately when active or near; a few seconds after it is no longer near/wanted (swiped away),
   // drop the <video> so a long swipe through the timeline never keeps dozens of buffered videos in memory.
@@ -63,6 +64,7 @@ export default function FlyerMotion({ ev, active = true, near = false, className
     <span ref={boxRef} className="pointer-events-none absolute inset-0 block" aria-hidden="true">
       {media.type === 'video' && armed && (
         <video
+          key={media.mediaUrl}
           ref={videoRef}
           src={media.mediaUrl}
           autoPlay={want}

@@ -8,7 +8,7 @@ import RsvpGuests from './RsvpGuests'
 import { PromoFlyersEditor } from './OwnerMedia'
 import EditFlyerDesigner from './EditFlyerDesigner'
 import EditAnimateFlyer from './EditAnimateFlyer'
-import { isMotionEnabled } from '../lib/motionPlan'
+import { isFlyerAnimated } from '../lib/flyerAnimation'
 import { eventMedia } from '../lib/flyerMedia'
 import { ImageIcon, UsersIcon, GiftIcon, LinkIcon, ListIcon as StatsIcon } from './Icons'
 import { showToast } from '../lib/toast'
@@ -32,7 +32,7 @@ export default function EventEditSheet({ ev, initialRow = '', onClose, onChanged
     { id: 'flyers', icon: ImageIcon, label: 'Flyers', value: ev.media_count > 1 ? `${ev.media_count} flyers` : 'Cover and extra flyers',
       render: () => <PromoFlyersEditor ev={ev} onCoverChange={(row) => onChanged?.({ ...withPrimaryMedia(ev, row), primary_media_id: row ? row.id : null })} onAdded={() => onChanged?.({ ...ev, media_count: (ev.media_count || 0) + 1 })} /> },
     // Animate flyer (Edit must match Create: only for static image flyers)
-    ...(eventMedia(ev).type === 'image' ? [{ id: 'animate-flyer', icon: ImageIcon, label: 'Animate flyer', value: isMotionEnabled(ev) ? 'On · Custom motion active' : 'Custom motion for this flyer', render: () => <EditAnimateFlyer ev={ev} onChanged={onChanged} /> }] : []),
+    ...(eventMedia(ev).type === 'image' ? [{ id: 'animate-flyer', icon: ImageIcon, label: 'Animate flyer', value: isFlyerAnimated(ev) ? 'On · 6s video' : '6s video', render: () => <EditAnimateFlyer ev={ev} onChanged={onChanged} /> }] : []),
     // the same AI designer as Create from details (Edit must match Create)
     { id: 'ai-flyer', icon: ImageIcon, label: 'Design a flyer with AI', value: 'A new main flyer from the event details', render: () => <EditFlyerDesigner ev={ev} onChanged={onChanged} /> },
     ...(isAdmin ? [{ id: 'listings', icon: ListIcon, label: 'Listing kit', value: 'Copy for outside event calendars', render: () => (
