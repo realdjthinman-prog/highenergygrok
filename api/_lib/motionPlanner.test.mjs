@@ -28,5 +28,6 @@ const out = await planMotion(
   },
 )
 assert.equal(out.motion_plan.effects.length, 2)
-assert.equal(out.motion_plan.camera.mode, 'gentle_drift')
+assert.equal(out.motion_plan.camera.mode, 'static')
+assert.equal(out.motion_plan.camera.intensity, 0)
 console.log('motionPlanner tests passed')
