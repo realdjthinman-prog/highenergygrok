@@ -42,6 +42,25 @@ export function validateAvatarFiles(files, userId) {
 
 // {"kind": "recap", "files": [1-2 files]}: past-event recap photos & videos (plus optional poster frame).
 // Any signed-in user (no posting access needed), only their own events/<event id>/recap/(photo|video)/<user id>-* keys.
+export const DJ_FLYER_MAX_FILES = 20
+export const DJ_FLYER_MAX_BYTES = 15 * 1024 * 1024
+export const DJ_FLYER_TYPES = { 'image/jpeg': 1, 'image/png': 1, 'image/webp': 1, 'image/gif': 1, 'image/heic': 1, 'image/heif': 1 }
+
+export function validateDjFlyerFiles(files, userId) {
+  if (!Array.isArray(files) || files.length < 1 || files.length > DJ_FLYER_MAX_FILES) {
+    return `Send between 1 and ${DJ_FLYER_MAX_FILES} flyer images`
+  }
+  for (const f of files) {
+    if (!f || typeof f !== 'object') return 'Bad file entry'
+    if (!isOwnUploadKey(f.path, userId)) return 'path must be a file in your own u/<user id>/ folder'
+    if (!DJ_FLYER_TYPES[f.contentType]) return `File type ${String(f.contentType).slice(0, 40)} is not allowed`
+    const n = Number(f.size)
+    if (!Number.isInteger(n) || n < 1) return 'size is required'
+    if (n > DJ_FLYER_MAX_BYTES) return 'Each flyer image can be up to 15 MB'
+  }
+  return null
+}
+
 export function validateRecapFiles(files, userId) {
   if (!Array.isArray(files) || files.length < 1 || files.length > 2) return 'Send one or two files'
   for (const f of files) {
@@ -68,6 +87,24 @@ export default async function handler(req, res, deps = {}) {
     const r2a = deps.r2 || makeR2(r2Config(env), deps.fetch || fetch)
     const f = body.files[0]
     return sendJson(res, 200, { files: [{ path: f.path, uploadUrl: await r2a.presignPut(f.path, { contentType: f.contentType, length: Number(f.size) }), publicUrl: r2a.publicUrl(f.path), headers: { 'content-type': f.contentType, 'if-none-match': '*' } }] })
+  }
+  if (body?.kind === 'dj_flyer') {
+    let mayDj = null
+    try {
+      mayDj = await (deps.canSubmitDj || (t => userRpc(t, 'he_can_submit_dj_flyer', {}, deps.fetch || fetch)))(user.token)
+    } catch {
+      try { mayDj = await (deps.canCreate || (t => userRpc(t, 'he_can_create', {}, deps.fetch || fetch)))(user.token) } catch { mayDj = null }
+    }
+    if (mayDj == null) return sendJson(res, 502, { code: 'gate_unavailable', error: "Posting access can't be checked right now" })
+    if (mayDj !== true) return sendJson(res, 403, { code: 'he_cannot_create', error: 'Only verified DJs, promoters, venues or admins can upload flyers.' })
+    const badDj = validateDjFlyerFiles(body.files, user.id)
+    if (badDj) return sendJson(res, 400, { error: badDj })
+    const r2d = deps.r2 || makeR2(r2Config(env), deps.fetch || fetch)
+    const files = []
+    for (const f of body.files) {
+      files.push({ path: f.path, uploadUrl: await r2d.presignPut(f.path, { contentType: f.contentType, length: Number(f.size) }), publicUrl: r2d.publicUrl(f.path), headers: { 'content-type': f.contentType, 'if-none-match': '*' } })
+    }
+    return sendJson(res, 200, { files })
   }
   if (body?.kind === 'recap') {
     const badRecap = validateRecapFiles(body.files, user.id)
