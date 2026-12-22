@@ -9,19 +9,22 @@
 --      and can claim the event later.
 --   2. public.dj_flyer_batches & public.dj_flyer_batch_items tables for single & bulk (up to 20) flyer uploads with
 --      background analysis, duplicate detection, DJ name-on-flyer check, and explicit review/confirm before publishing.
---   3. Access helpers:
+--   3. Access helpers & triggers:
 --        - he_can_submit_dj_flyer(p_uid): admin / promoter / venue OR active, non-suspended verified DJ.
 --        - he_may_analyse(p_event_id): updated to allow he_can_submit_dj_flyer() so analyse-flyer works for verified DJs
 --          with no edge function redeploy.
---        - he_events_require_creator(): allows verified DJs ONLY to insert unowned ('dj_submission') events.
+--        - he_events_default_owner(): leaves owner_id = null for DJ submissions while keeping live behavior for all other inserts.
+--        - he_events_require_creator(): allows verified DJs ONLY to insert unowned ('dj_submission') events, independent of trigger order.
+--        - he_events_abuse_insert(): keeps non-admin DJ submissions pending (even if the DJ holds user_roles / is a trusted poster)
+--          while still blocking banned/restricted accounts.
 --        - he_flyers_insert storage policy: allows verified DJs to upload flyers to their own u/<uid>/ folder.
---        - he_events_read_auth RLS policy: lets the submitting DJ read their own pending/rejected submissions.
+--        - he_events_read_auth RLS policy: preserves he_hidden_ok() and lets the submitting DJ read their own submissions.
 --        - my_access(): adds can_submit_dj_flyer and dj_person ({ id, name, handle }).
 --   4. RPCs:
 --        - dj_find_duplicate_events(p_flyer_hash, p_event_date, p_title, p_venue)
 --        - dj_confirm_flyer_item(p_item_id, p_action, p_fields)  -- 'create_event' | 'link_lineup' | 'skip'
 --        - claim_dj_submitted_event(p_event_id)                  -- verified promoter / venue / admin claims an unclaimed DJ event
---        - admin_list_pending_events / admin_review_event        -- surfaces DJ submission & name-not-on-flyer flags, notifies DJ
+--        - admin_list_pending_events / admin_review_event        -- keeps live signature & 'all' status, adds DJ metadata, notifies DJ
 
 begin;
 
@@ -121,7 +124,7 @@ create policy dj_flyer_batch_items_own_read on public.dj_flyer_batch_items
   for select to authenticated
   using (user_id = (select auth.uid()) or (select public.he_is_admin()));
 
--- ───────────── 3. access helpers, storage policy & events RLS ─────────────
+-- ───────────── 3. access helpers, triggers, storage policy & events RLS ─────────────
 create or replace function public.he_can_submit_dj_flyer(p_uid uuid default auth.uid()) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
   select case
@@ -145,22 +148,85 @@ language sql stable security definer set search_path = public, pg_temp as $$
   )
 $$;
 
--- Allow verified DJs ONLY to insert unowned ('dj_submission') events (always pending moderation unless admin).
+-- Keep DJ submissions unowned (owner_id = null) so promoters/venues can claim them later;
+-- every other insert keeps the exact live default-owner behavior.
+create or replace function public.he_events_default_owner() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if new.inserted_via = 'dj_submission' and new.submitted_by_dj_user_id is not null then
+    new.owner_id := null;
+    return new;
+  end if;
+  if new.owner_id is null and auth.uid() is not null then
+    new.owner_id := auth.uid();
+  end if;
+  return new;
+end $$;
+
+-- Allow verified DJs ONLY to insert unowned ('dj_submission') events (independent of trigger order).
+-- Ordinary DJs attempting a normal event insert still hit he_require_creator() and are rejected.
 create or replace function public.he_events_require_creator() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   if new.inserted_via = 'dj_submission'
-     and new.owner_id is null
      and new.submitted_by_dj_user_id is not null
      and (auth.uid() is null or new.submitted_by_dj_user_id = auth.uid() or public.he_session_is_admin())
      and (public.he_session_is_admin() or public.he_can_submit_dj_flyer(new.submitted_by_dj_user_id)) then
+    new.owner_id := null;
     return new;
   end if;
   perform public.he_require_creator();
   return new;
 end $$;
 
--- Storage bucket 'flyers': let verified DJs upload flyers into their own u/<uid>/ folder too.
+-- Keep live abuse/moderation rules for normal inserts, while ensuring non-admin DJ submissions
+-- always stay pending (even when the DJ holds user_roles or is a trusted poster) and are still
+-- blocked for banned/restricted accounts.
+create or replace function public.he_events_abuse_insert() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare uid uuid := auth.uid(); n integer;
+begin
+  if uid is null then return new; end if;                       -- SQL editor, service_role, importers: unchanged
+  if public.he_is_admin() then return new; end if;              -- admins: no status, no cap, always approved (or explicit)
+  perform pg_advisory_xact_lock(hashtext('he_post:' || uid::text));
+  perform public.he_require_can_post(uid);
+  if new.inserted_via = 'dj_submission' and new.submitted_by_dj_user_id is not null then
+    select count(*) into n
+      from public.events e
+     where e.submitted_by_dj_user_id = uid
+       and e.inserted_via = 'dj_submission'
+       and e.created_at > now() - interval '24 hours';
+    if n >= 50 then
+      raise exception 'You can submit up to 50 DJ flyers every 24 hours, and you have reached that. Try again later.'
+        using errcode = 'P0001', detail = 'he_post_cap';
+    end if;
+    new.moderation_status := 'pending';
+    new.moderation_reason := null;
+    new.moderated_by := null;
+    new.moderated_at := null;
+    return new;
+  end if;
+  select count(*) into n from public.events e where e.owner_id = uid and e.created_at > now() - interval '24 hours';
+  if n >= public.he_daily_event_cap() then
+    raise exception 'You can post up to % new events every 24 hours, and you have reached that. Try again later.', public.he_daily_event_cap()
+      using errcode = 'P0001', detail = 'he_post_cap';
+  end if;
+  if public.he_is_trusted_poster(uid) then
+    new.moderation_status := 'approved';
+  else
+    select count(*) into n from public.events e where e.owner_id = uid and e.moderation_status <> 'approved';
+    if n >= public.he_new_account_pending_limit() then
+      raise exception 'You already have % events waiting for an admin to approve them. You can post more once one is approved.', public.he_new_account_pending_limit()
+        using errcode = 'P0001', detail = 'he_pending_limit';
+    end if;
+    new.moderation_status := 'pending';
+  end if;
+  new.moderation_reason := null; new.moderated_by := null; new.moderated_at := null;
+  return new;
+end $$;
+
+-- Storage bucket 'flyers': let verified DJs upload flyers into their own u/<uid>/ folder too,
+-- preserving the live storage.foldername(name) path check.
 do $$
 begin
   if to_regclass('storage.objects') is not null then
@@ -168,13 +234,14 @@ begin
     create policy he_flyers_insert on storage.objects for insert to authenticated
       with check (
         bucket_id = 'flyers'
-        and name like 'u/' || (select auth.uid())::text || '/%'
+        and (storage.foldername(name))[1] = 'u'
+        and (storage.foldername(name))[2] = ((select auth.uid())::text)
         and (public.he_can_create((select auth.uid())) or public.he_can_submit_dj_flyer((select auth.uid())))
       );
   end if;
 end $$;
 
--- Let the submitting DJ view their own pending/rejected submissions (still hidden from everyone else until approved).
+-- Let the submitting DJ view their own pending/rejected submissions while keeping live he_hidden_ok() semantics.
 drop policy if exists he_events_read_auth on public.events;
 create policy he_events_read_auth on public.events for select to authenticated
   using (
@@ -182,10 +249,8 @@ create policy he_events_read_auth on public.events for select to authenticated
      or owner_id = (select auth.uid())
      or submitted_by_dj_user_id = (select auth.uid())
      or (select public.he_is_admin()))
-    and (not coalesce(is_hidden, false)
-         or owner_id = (select auth.uid())
-         or submitted_by_dj_user_id = (select auth.uid())
-         or (select public.he_is_admin()))
+    and (public.he_hidden_ok(is_hidden, owner_id)
+         or submitted_by_dj_user_id = (select auth.uid()))
   );
 
 -- Extend my_access() with can_submit_dj_flyer + dj_person while keeping all existing keys intact.
@@ -225,34 +290,42 @@ create or replace function public.dj_find_duplicate_events(
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
   v_hash text := nullif(btrim(coalesce(p_flyer_hash, '')), '');
-  v_day text := case when btrim(coalesce(p_event_date, '')) ~ '^d{4}-d{2}-d{2}' then left(btrim(p_event_date), 10) else null end;
-  v_title text := lower(regexp_replace(btrim(coalesce(p_title, '')), '[^a-z0-9]+', ' ', 'gi'));
-  v_venue text := lower(regexp_replace(btrim(coalesce(p_venue, '')), '[^a-z0-9]+', ' ', 'gi'));
+  v_day date := null;
+  v_title text := btrim(lower(regexp_replace(btrim(coalesce(p_title, '')), '[^a-z0-9]+', ' ', 'gi')));
+  v_venue text := btrim(lower(regexp_replace(btrim(coalesce(p_venue, '')), '[^a-z0-9]+', ' ', 'gi')));
   out_rows jsonb;
 begin
   if auth.uid() is not null and not public.he_session_is_admin() and not public.he_can_submit_dj_flyer(auth.uid()) then
     raise exception 'Verified DJs or creators only' using errcode = '42501', detail = 'he_cannot_create';
   end if;
 
+  if btrim(coalesce(p_event_date, '')) ~ '^\d{4}-\d{2}-\d{2}' then
+    begin
+      v_day := left(btrim(p_event_date), 10)::date;
+    exception when others then
+      v_day := null;
+    end;
+  end if;
+
   with candidates as (
     select
       e.id,
       e.title,
-      left(coalesce(e.event_date, ''), 10) as event_date,
+      to_char(public.he_event_day(e.event_date), 'YYYY-MM-DD') as event_date,
       e.venue,
       e.flyer_url,
       e.moderation_status,
       case
         when v_hash is not null and e.flyer_hash = v_hash then 100
-        when v_day is not null and left(coalesce(e.event_date, ''), 10) = v_day
-             and v_venue <> '' and lower(regexp_replace(coalesce(e.venue, ''), '[^a-z0-9]+', ' ', 'gi')) = v_venue then 90
-        when v_day is not null and left(coalesce(e.event_date, ''), 10) = v_day
-             and v_title <> '' and lower(regexp_replace(coalesce(e.title, ''), '[^a-z0-9]+', ' ', 'gi')) = v_title then 88
-        when v_day is not null and left(coalesce(e.event_date, ''), 10) = v_day
+        when v_day is not null and public.he_event_day(e.event_date) = v_day
+             and v_venue <> '' and btrim(lower(regexp_replace(coalesce(e.venue, ''), '[^a-z0-9]+', ' ', 'gi'))) = v_venue then 90
+        when v_day is not null and public.he_event_day(e.event_date) = v_day
+             and v_title <> '' and btrim(lower(regexp_replace(coalesce(e.title, ''), '[^a-z0-9]+', ' ', 'gi'))) = v_title then 88
+        when v_day is not null and public.he_event_day(e.event_date) = v_day
              and v_venue <> '' and length(v_venue) >= 4
              and (lower(coalesce(e.venue, '')) like '%' || v_venue || '%' or v_venue like '%' || lower(coalesce(e.venue, '')) || '%')
              and coalesce(e.venue, '') <> '' then 75
-        when v_day is not null and left(coalesce(e.event_date, ''), 10) = v_day
+        when v_day is not null and public.he_event_day(e.event_date) = v_day
              and v_title <> '' and length(v_title) >= 4
              and (lower(coalesce(e.title, '')) like '%' || v_title || '%' or v_title like '%' || lower(coalesce(e.title, '')) || '%')
              and coalesce(e.title, '') <> '' then 70
@@ -260,8 +333,8 @@ begin
       end as score,
       case
         when v_hash is not null and e.flyer_hash = v_hash then 'same_flyer'
-        when v_day is not null and left(coalesce(e.event_date, ''), 10) = v_day
-             and v_venue <> '' and lower(regexp_replace(coalesce(e.venue, ''), '[^a-z0-9]+', ' ', 'gi')) = v_venue then 'same_date_venue'
+        when v_day is not null and public.he_event_day(e.event_date) = v_day
+             and v_venue <> '' and btrim(lower(regexp_replace(coalesce(e.venue, ''), '[^a-z0-9]+', ' ', 'gi'))) = v_venue then 'same_date_venue'
         else 'same_date_similar'
       end as reason
     from public.events e
@@ -269,7 +342,7 @@ begin
       and coalesce(e.moderation_status, 'approved') in ('approved', 'pending')
       and (
         (v_hash is not null and e.flyer_hash = v_hash)
-        or (v_day is not null and left(coalesce(e.event_date, ''), 10) = v_day)
+        or (v_day is not null and public.he_event_day(e.event_date) = v_day)
       )
   )
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -304,6 +377,8 @@ declare
   v_dj_name text;
   v_title text;
   v_date text;
+  v_event_ts timestamptz;
+  v_flyer_hash text;
   v_start text;
   v_end text;
   v_venue text;
@@ -312,11 +387,13 @@ declare
   v_promoter text;
   v_desc text;
   v_price_raw text;
+  v_requested_event_id uuid;
   v_target_event_id uuid;
   v_target_event public.events;
   v_new_event_id uuid;
   v_mod_status text;
   v_is_admin boolean;
+  v_linked_existing boolean := false;
   v_remaining integer;
 begin
   if uid is null then
@@ -363,26 +440,44 @@ begin
        set status = 'skipped', action_taken = 'skip', updated_at = now()
      where id = item.id;
   elsif v_action = 'link_lineup' then
-    v_target_event_id := coalesce(
-      case when coalesce(p_fields->>'event_id', '') ~ '^[0-9a-f-]{36}$' then (p_fields->>'event_id')::uuid else null end,
-      item.duplicate_event_id
-    );
-    if v_target_event_id is null then
-      raise exception 'Pick an existing event to join its lineup' using errcode = '22023', detail = 'missing_event_id';
+    v_requested_event_id := case
+      when coalesce(p_fields->>'event_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      then (p_fields->>'event_id')::uuid
+      else null
+    end;
+
+    -- Restrict non-admins to the server-detected duplicate for this flyer item so a DJ cannot
+    -- add themselves as confirmed to an arbitrary existing event by passing any event_id.
+    if v_is_admin then
+      v_target_event_id := coalesce(v_requested_event_id, item.duplicate_event_id);
+      if v_target_event_id is null then
+        raise exception 'Pick an existing event to join its lineup' using errcode = '22023', detail = 'missing_event_id';
+      end if;
+    else
+      if item.duplicate_event_id is null then
+        raise exception 'No matching existing event was detected for this flyer'
+          using errcode = '42501', detail = 'no_detected_duplicate';
+      end if;
+      if v_requested_event_id is not null and v_requested_event_id <> item.duplicate_event_id then
+        raise exception 'You can only link to the detected duplicate event for this flyer'
+          using errcode = '42501', detail = 'duplicate_mismatch';
+      end if;
+      v_target_event_id := item.duplicate_event_id;
     end if;
-    select * into v_target_event from public.events where id = v_target_event_id and removed_at is null;
+
+    select * into v_target_event
+      from public.events
+     where id = v_target_event_id
+       and removed_at is null
+       and (v_is_admin or coalesce(moderation_status, 'approved') in ('approved', 'pending'));
     if not found then
       raise exception 'Existing event not found' using errcode = '22023', detail = 'event_not_found';
     end if;
 
     if v_dj_person_id is not null then
-      if not exists (
-        select 1 from public.event_people ep
-         where ep.event_id = v_target_event.id and ep.person_id = v_dj_person_id and ep.role = 'entertainer'
-      ) then
-        insert into public.event_people (event_id, person_id, role, status, raw_name)
-        values (v_target_event.id, v_dj_person_id, 'entertainer', 'confirmed', v_dj_name);
-      end if;
+      insert into public.event_people (event_id, person_id, role, status, raw_name)
+      values (v_target_event.id, v_dj_person_id, 'entertainer', 'confirmed', v_dj_name)
+      on conflict (event_id, person_id, role) where event_id is not null do nothing;
     end if;
 
     -- Notify the event owner (if owned) or admins when a DJ links themselves to an existing event's lineup.
@@ -414,6 +509,7 @@ begin
        set status = 'confirmed', action_taken = 'link_lineup', result_event_id = v_target_event.id, updated_at = now()
      where id = item.id;
     v_new_event_id := v_target_event.id;
+    v_mod_status := v_target_event.moderation_status;
 
   else
     -- v_action = 'create_event'
@@ -428,6 +524,26 @@ begin
     v_desc := nullif(btrim(coalesce(p_fields->>'description', item.description, '')), '');
     v_price_raw := nullif(btrim(coalesce(p_fields->>'ticket_price_raw', item.ticket_price_raw, '')), '');
 
+    -- Parse YYYY-MM-DD text into UTC-midnight timestamptz to match public.events.event_date.
+    v_event_ts := null;
+    if v_date is not null then
+      if v_date ~ '^\d{4}-\d{2}-\d{2}' then
+        begin
+          v_date := left(v_date, 10);
+          v_event_ts := (v_date::date::timestamp at time zone 'UTC');
+        exception when others then
+          raise exception 'Invalid event_date: expected YYYY-MM-DD' using errcode = '22007', detail = 'bad_event_date';
+        end;
+      else
+        raise exception 'Invalid event_date: expected YYYY-MM-DD' using errcode = '22007', detail = 'bad_event_date';
+      end if;
+    end if;
+
+    v_flyer_hash := case
+      when lower(btrim(coalesce(item.flyer_hash, ''))) ~ '^[0-9a-f]{64}$' then lower(btrim(item.flyer_hash))
+      else null
+    end;
+
     -- Ensure the DJ's verified stage name is included in performers text if not already present.
     if v_dj_name is not null then
       if v_performers is null then
@@ -437,65 +553,118 @@ begin
       end if;
     end if;
 
-    -- All DJ submissions go to the moderation queue first (admins may auto-approve).
+    -- All non-admin DJ submissions go to the moderation queue first (admins may auto-approve).
     v_mod_status := case when v_is_admin then 'approved' else 'pending' end;
 
     -- Never label a missing price as Free: ticket_price stays null; only ticket_price_raw keeps printed price text.
-    insert into public.events (
-      title, description, flyer_url, venue, venue_address,
-      event_date, start_time, end_time,
-      ticket_price, ticket_price_raw,
-      promoter, performers,
-      owner_id, submitted_by_dj_user_id, submitted_by_dj_person_id, dj_name_on_flyer,
-      moderation_status, inserted_via,
-      flyer_hash, primary_extracted,
-      rsvp_enabled, sell_tickets
-    ) values (
-      v_title, v_desc, item.flyer_url, v_venue, v_venue_addr,
-      v_date, v_start, v_end,
-      null, v_price_raw,
-      v_promoter, v_performers,
-      null, item.user_id, v_dj_person_id, item.dj_name_found,
-      v_mod_status, 'dj_submission',
-      item.flyer_hash, item.extracted_json,
-      false, false
-    ) returning id into v_new_event_id;
+    -- If the exact flyer hash + event day already exists (events_flyer_hash_day_uniq), link to that event instead of failing.
+    begin
+      insert into public.events (
+        title, description, flyer_url, venue, venue_address,
+        event_date, start_time, end_time,
+        ticket_price, ticket_price_raw,
+        promoter, performers,
+        owner_id, submitted_by_dj_user_id, submitted_by_dj_person_id, dj_name_on_flyer,
+        moderation_status, inserted_via,
+        flyer_hash, primary_extracted,
+        rsvp_enabled, sell_tickets
+      ) values (
+        v_title, v_desc, item.flyer_url, v_venue, v_venue_addr,
+        v_event_ts, v_start, v_end,
+        null, v_price_raw,
+        v_promoter, v_performers,
+        null, item.user_id, v_dj_person_id, item.dj_name_found,
+        v_mod_status, 'dj_submission',
+        v_flyer_hash, item.extracted_json,
+        false, false
+      ) returning id, moderation_status into v_new_event_id, v_mod_status;
+    exception when unique_violation then
+      if v_flyer_hash is not null then
+        select * into v_target_event
+          from public.events
+         where flyer_hash = v_flyer_hash
+           and public.he_event_day(event_date) is not distinct from public.he_event_day(v_event_ts)
+           and removed_at is null
+         limit 1;
+      end if;
+      if v_target_event.id is null then
+        raise;
+      end if;
+      v_linked_existing := true;
+      v_action := 'link_lineup';
+      v_new_event_id := v_target_event.id;
+      v_mod_status := v_target_event.moderation_status;
+    end;
 
     if v_dj_person_id is not null then
       insert into public.event_people (event_id, person_id, role, status, raw_name)
       values (v_new_event_id, v_dj_person_id, 'entertainer', 'confirmed', v_dj_name)
-      on conflict do nothing;
+      on conflict (event_id, person_id, role) where event_id is not null do nothing;
     end if;
 
-    -- Notify admins about pending DJ submission (with clear warning if DJ name wasn't found on flyer).
-    if v_mod_status = 'pending' and to_regclass('public.notifications') is not null then
-      begin
-        insert into public.notifications (user_id, kind, event_id, title, body)
-        select a.user_id, 'dj_submission_pending', v_new_event_id,
-               'DJ flyer waiting for approval',
-               coalesce(v_dj_name, 'DJ') || ' submitted ' || left(coalesce(v_title, 'Untitled event'), 90)
-                 || case when coalesce(item.dj_name_found, false) = false then ' · DJ name not detected on flyer' else '' end
-          from public.app_admins a;
-      exception when others then null;
-      end;
-    end if;
+    if v_linked_existing then
+      if to_regclass('public.notifications') is not null then
+        begin
+          if v_target_event.owner_id is not null and v_target_event.owner_id <> uid then
+            insert into public.notifications (user_id, kind, event_id, title, body)
+            values (
+              v_target_event.owner_id,
+              'dj_lineup_claim',
+              v_target_event.id,
+              coalesce(v_dj_name, 'A verified DJ') || ' joined your event lineup',
+              left(coalesce(v_target_event.title, 'Event'), 120)
+                || case when coalesce(item.dj_name_found, false) = false then ' (name not detected on flyer)' else '' end
+            );
+          else
+            insert into public.notifications (user_id, kind, event_id, title, body)
+            select a.user_id, 'dj_lineup_claim', v_target_event.id,
+                   coalesce(v_dj_name, 'A verified DJ') || ' added themselves to a lineup',
+                   left(coalesce(v_target_event.title, 'Event'), 120)
+                     || case when coalesce(item.dj_name_found, false) = false then ' (name not detected on flyer)' else '' end
+              from public.app_admins a where a.user_id <> uid;
+          end if;
+        exception when others then null;
+        end;
+      end if;
 
-    update public.dj_flyer_batch_items
-       set status = 'confirmed',
-           action_taken = 'create_event',
-           result_event_id = v_new_event_id,
-           title = v_title,
-           event_date = v_date,
-           start_time = v_start,
-           end_time = v_end,
-           venue = v_venue,
-           venue_address = v_venue_addr,
-           performers = v_performers,
-           promoter = v_promoter,
-           description = v_desc,
-           ticket_price_raw = v_price_raw,
-           updated_at = now()
-     where id = item.id;
+      update public.dj_flyer_batch_items
+         set status = 'confirmed',
+             action_taken = 'link_lineup',
+             duplicate_event_id = coalesce(item.duplicate_event_id, v_target_event.id),
+             result_event_id = v_target_event.id,
+             updated_at = now()
+       where id = item.id;
+    else
+      -- Notify admins about pending DJ submission (with clear warning if DJ name wasn't found on flyer).
+      if v_mod_status = 'pending' and to_regclass('public.notifications') is not null then
+        begin
+          insert into public.notifications (user_id, kind, event_id, title, body)
+          select a.user_id, 'dj_submission_pending', v_new_event_id,
+                 'DJ flyer waiting for approval',
+                 coalesce(v_dj_name, 'DJ') || ' submitted ' || left(coalesce(v_title, 'Untitled event'), 90)
+                   || case when coalesce(item.dj_name_found, false) = false then ' · DJ name not detected on flyer' else '' end
+            from public.app_admins a;
+        exception when others then null;
+        end;
+      end if;
+
+      update public.dj_flyer_batch_items
+         set status = 'confirmed',
+             action_taken = 'create_event',
+             result_event_id = v_new_event_id,
+             title = v_title,
+             event_date = v_date,
+             start_time = v_start,
+             end_time = v_end,
+             venue = v_venue,
+             venue_address = v_venue_addr,
+             performers = v_performers,
+             promoter = v_promoter,
+             description = v_desc,
+             ticket_price_raw = v_price_raw,
+             updated_at = now()
+       where id = item.id;
+    end if;
   end if;
 
   -- Recompute batch progress
@@ -517,7 +686,8 @@ begin
     'status', case when v_action = 'skip' then 'skipped' else 'confirmed' end,
     'action_taken', v_action,
     'result_event_id', v_new_event_id,
-    'moderation_status', v_mod_status
+    'moderation_status', v_mod_status,
+    'linked_existing', v_linked_existing
   );
 end $$;
 
@@ -590,7 +760,8 @@ begin
 end $$;
 
 -- ───────────── 7. admin moderation queue updates ─────────────
--- Drop and recreate admin_list_pending_events with DJ submission metadata columns.
+-- Drop and recreate admin_list_pending_events keeping the EXACT live return signature,
+-- column order, types, and 'all' status behavior, only appending DJ submission metadata columns.
 drop function if exists public.admin_list_pending_events(text, integer, integer);
 create or replace function public.admin_list_pending_events(
   p_status text default 'pending',
@@ -599,13 +770,14 @@ create or replace function public.admin_list_pending_events(
 ) returns table (
   event_id uuid,
   title text,
-  event_day text,
+  event_day date,
   venue text,
-  flyer_url text,
   description text,
-  created_at timestamptz,
+  flyer_url text,
+  flyer_media_type text,
   moderation_status text,
   moderation_reason text,
+  created_at timestamptz,
   owner_id uuid,
   owner_email text,
   owner_name text,
@@ -620,46 +792,48 @@ create or replace function public.admin_list_pending_events(
 )
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare
-  s text := lower(btrim(coalesce(p_status, 'pending')));
-  lim integer := greatest(1, least(coalesce(p_limit, 50), 200));
-  off integer := greatest(0, coalesce(p_offset, 0));
+  s text := lower(coalesce(nullif(btrim(p_status), ''), 'pending'));
 begin
   perform public.he_require_admin();
-  if s not in ('pending', 'rejected') then
-    raise exception 'Status must be pending or rejected' using errcode = '22023', detail = 'bad_status';
+  if s not in ('pending', 'rejected', 'all') then
+    raise exception 'status must be pending, rejected or all' using errcode = '22023', detail = 'bad_status';
   end if;
   return query
-  select
-    e.id,
-    e.title::text,
-    left(coalesce(e.event_date, ''), 10),
-    e.venue::text,
-    e.flyer_url::text,
-    left(coalesce(e.description, ''), 400),
-    e.created_at,
-    e.moderation_status,
-    e.moderation_reason,
-    coalesce(e.owner_id, e.submitted_by_dj_user_id) as owner_id,
-    public.he_user_contact(coalesce(e.owner_id, e.submitted_by_dj_user_id)),
-    public.he_user_display_name(coalesce(e.owner_id, e.submitted_by_dj_user_id)),
-    public.he_user_status(coalesce(e.owner_id, e.submitted_by_dj_user_id)),
-    (select count(*)::int from public.events x
-      where (x.owner_id = coalesce(e.owner_id, e.submitted_by_dj_user_id)
-             or x.submitted_by_dj_user_id = coalesce(e.owner_id, e.submitted_by_dj_user_id))
-        and x.removed_at is null),
-    (select count(*)::int from public.events x
-      where (x.owner_id = coalesce(e.owner_id, e.submitted_by_dj_user_id)
-             or x.submitted_by_dj_user_id = coalesce(e.owner_id, e.submitted_by_dj_user_id))
-        and x.moderation_status = 'approved' and x.removed_at is null),
-    e.submitted_by_dj_user_id,
-    e.submitted_by_dj_person_id,
-    (select p.name::text from public.people p where p.id = e.submitted_by_dj_person_id),
-    e.dj_name_on_flyer,
-    e.inserted_via::text
-  from public.events e
-  where e.moderation_status = s and e.removed_at is null
-  order by e.created_at asc
-  limit lim offset off;
+    select
+      e.id,
+      e.title::text,
+      public.he_event_day(e.event_date),
+      e.venue::text,
+      e.description::text,
+      e.flyer_url::text,
+      e.flyer_media_type::text,
+      e.moderation_status,
+      e.moderation_reason,
+      e.created_at,
+      e.owner_id,
+      public.he_user_contact(coalesce(e.owner_id, e.submitted_by_dj_user_id)),
+      public.he_user_display_name(coalesce(e.owner_id, e.submitted_by_dj_user_id)),
+      public.he_user_status(coalesce(e.owner_id, e.submitted_by_dj_user_id)),
+      (select count(*)::integer from public.events x
+        where (x.owner_id = coalesce(e.owner_id, e.submitted_by_dj_user_id)
+               or x.submitted_by_dj_user_id = coalesce(e.owner_id, e.submitted_by_dj_user_id))
+          and x.removed_at is null),
+      (select count(*)::integer from public.events x
+        where (x.owner_id = coalesce(e.owner_id, e.submitted_by_dj_user_id)
+               or x.submitted_by_dj_user_id = coalesce(e.owner_id, e.submitted_by_dj_user_id))
+          and x.moderation_status = 'approved'
+          and x.removed_at is null),
+      e.submitted_by_dj_user_id,
+      e.submitted_by_dj_person_id,
+      (select p.name::text from public.people p where p.id = e.submitted_by_dj_person_id),
+      e.dj_name_on_flyer,
+      e.inserted_via::text
+    from public.events e
+    where e.removed_at is null
+      and (case s when 'all' then e.moderation_status <> 'approved' else e.moderation_status = s end)
+    order by e.created_at, e.id
+    limit least(greatest(coalesce(p_limit, 50), 1), 200)
+    offset greatest(coalesce(p_offset, 0), 0);
 end $$;
 
 -- Update admin_review_event so approving/rejecting a DJ submission notifies submitted_by_dj_user_id when owner_id is null.
@@ -716,7 +890,12 @@ end $$;
 
 -- ───────────── 8. function privileges ─────────────
 revoke all on function
+  public.he_events_default_owner(),
+  public.he_events_require_creator(),
+  public.he_events_abuse_insert(),
   public.he_can_submit_dj_flyer(uuid),
+  public.he_may_analyse(uuid),
+  public.my_access(),
   public.dj_find_duplicate_events(text, text, text, text),
   public.dj_confirm_flyer_item(uuid, text, jsonb),
   public.claim_dj_submitted_event(uuid),
@@ -725,7 +904,15 @@ revoke all on function
 from public, anon, authenticated;
 
 grant execute on function
+  public.he_events_default_owner(),
+  public.he_events_require_creator(),
+  public.he_events_abuse_insert()
+to service_role;
+
+grant execute on function
   public.he_can_submit_dj_flyer(uuid),
+  public.he_may_analyse(uuid),
+  public.my_access(),
   public.dj_find_duplicate_events(text, text, text, text),
   public.dj_confirm_flyer_item(uuid, text, jsonb),
   public.claim_dj_submitted_event(uuid),
