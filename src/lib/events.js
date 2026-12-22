@@ -2,6 +2,18 @@ import { supabase } from './supabase'
 import { sortChronological, todayKey } from './eventTime'
 import { collapseSeries, visibilityFilters } from './feed'
 import { resolveEventId } from './eventMerge'
+
+// Session cache for resolve_event_id so /e/:id -> /?focus=:id -> focused load -> full feed never pays for the same RPC twice.
+const resolvedIdCache = new Map()
+export function resolveEventIdCached(askedId) {
+  const key = String(askedId || '').trim()
+  if (!key) return Promise.resolve(askedId)
+  const hit = resolvedIdCache.get(key)
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.promise
+  const promise = resolveEventId(key, (fn, args) => supabase.rpc(fn, args)).catch(() => key)
+  resolvedIdCache.set(key, { at: Date.now(), promise })
+  return promise
+}
 import { calmTitle } from './text'
 import { buildLineupMap, withLineup } from './lineup'
 import { splitMemorial, currentMemorials, sortParts, memorialPath } from './memorial'
@@ -46,7 +58,7 @@ const FEED_LIMIT = 5000
 
 export async function loadEvents({ focusId: askedId } = {}) {
   // an old link to a merged duplicate lands on the event it was merged into
-  const focusId = askedId ? await resolveEventId(askedId, (fn, args) => supabase.rpc(fn, args)) : askedId
+  const focusId = askedId ? await resolveEventIdCached(askedId) : askedId
   const f = visibilityFilters()
   const orgs = peopleMap()
   refreshOwnedIds() // which of these are mine (owner_id is private); the cards re-render when it lands
@@ -85,15 +97,20 @@ export async function loadEvents({ focusId: askedId } = {}) {
 // ONE event for the desktop event page (/e/:id at lg+), with the same people, cover and visibility rules the feed applies.
 // -> { ev } | { ev: null } (missing / removed / hidden from this viewer) | { redirect } (a memorial part) | { error }
 export async function loadEventById(askedId) {
-  const id = await resolveEventId(askedId, (fn, args) => supabase.rpc(fn, args))
   refreshOwnedIds()
-  const { data: one, error } = await withCategoryColumns(sel => supabase.from('events').select(sel).eq('id', id).maybeSingle(), EVENT_SELECT)
+  const fetchOne = (targetId) => withCategoryColumns(sel => supabase.from('events').select(sel).eq('id', targetId).maybeSingle(), EVENT_SELECT)
+  const [id, first] = await Promise.all([
+    resolveEventIdCached(askedId),
+    fetchOne(askedId),
+  ])
+  const { data: one, error } = id && id !== askedId ? await fetchOne(id) : first
   if (error) return { ev: null, error: error.message || 'Could not load this event' }
   if (!one || one.status === 'removed' || one.removed_at) return { ev: null }
   if (one.memorial_group_id) return { ev: null, redirect: memorialPath(one.memorial_group_id) }
   if (one.is_hidden === true && !(await canSeeHidden(supabase, one))) return { ev: null }
-  const [row] = withPeople(await applyPrimaryMedia(supabase, [one]), await peopleMap(one.id))
-  return { ev: row || null }
+  const [covered, orgs] = await Promise.all([applyPrimaryMedia(supabase, [one]), peopleMap(one.id)])
+  const [row] = withPeople(covered, orgs)
+  return { ev: row || null, focusId: id || one.id }
 }
 
 // Belt and braces for admin-hidden events, in case the database read policy is older: the owner and admins may see one, nobody else.

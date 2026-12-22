@@ -7,62 +7,66 @@ import AttributionTracker, { seenThisSession } from './components/AttributionTra
 import { supabase } from './lib/supabase'
 import { trackAction } from './lib/trackAction'
 import { metaPixel } from './lib/metaPixel'
-import { resolveEventId } from './lib/eventMerge'
 import { useCanonical } from './lib/canonical'
 import AppShell from './components/AppShell'
 import Events from './pages/Events'
-import Landing from './pages/Landing'
-import CreateGate from './pages/CreateGate'
-import AdminAccess from './pages/AdminAccess'
-import AdminModeration from './pages/AdminModeration'
-import AdminFlags from './pages/AdminFlags'
-import AdminIdeas from './pages/AdminIdeas'
-import AdminPosting from './pages/AdminPosting'
-import AdminFeatured from './pages/AdminFeatured'
-import AdminInvites from './pages/AdminInvites'
-import AdminSignups from './pages/AdminSignups'
-import MyTickets from './pages/MyTickets'
-import Profile from './pages/Profile'
-import Welcome from './pages/Welcome'
-import DjApplyPage from './pages/DjApplyPage'
-import VenueClaimPage from './pages/VenueClaimPage'
-import PromoterApplyPage from './pages/PromoterApplyPage'
-import Unsubscribe from './pages/Unsubscribe'
-import EmailUnsubscribe from './pages/EmailUnsubscribe'
-import SignIn from './pages/SignIn'
-import InviteLanding from './pages/InviteLanding'
-import ResetPassword from './pages/ResetPassword'
-import MyEvents from './pages/MyEvents'
 import RequireAuth from './components/RequireAuth'
-import EventRecap from './pages/EventRecap'
-import MemorialView from './pages/MemorialView'
-import NotFound from './pages/NotFound'
-import RootSlug from './pages/passes/RootSlug'
-import EventCalendar from './pages/EventCalendar'
-import MyCalendar from './pages/MyCalendar'
-import ImportFlyers from './pages/ImportFlyers'
-import ShareHistory from './pages/ShareHistory'
-import Reserve from './pages/Reserve'
-import Ticket from './pages/Ticket'
-import TicketView from './pages/tix/TicketView'
-import Claim from './pages/tix/Claim'
-import PayPage from './pages/tix/PayPage'
-import Door from './pages/tix/Door'
-import DoorHome from './pages/tix/DoorHome'
-import DoorJoin from './pages/tix/DoorJoin'
-import { PayLinkList, PayLinkNew, PayLinkDetail } from './pages/tix/PayLinks'
-import PartyRequests from './pages/tix/PartyRequests'
-import PackagePage from './pages/tix/PackagePage'
-import EventPackages from './pages/tix/EventPackages'
-import PassLink from './pages/passes/PassLink'
+import { showToast } from './lib/toast'
+import { getQuote } from './lib/ticketApi'
+import { eventSoldOut } from './lib/tierStock'
+import { resolveEventIdCached } from './lib/events'
+
+// Code-split every non-feed route so phone ad/share visitors never download admin, creator, door, import, or edit pages.
+const Landing = lazy(() => import('./pages/Landing'))
+const CreateGate = lazy(() => import('./pages/CreateGate'))
+const AdminAccess = lazy(() => import('./pages/AdminAccess'))
+const AdminModeration = lazy(() => import('./pages/AdminModeration'))
+const AdminFlags = lazy(() => import('./pages/AdminFlags'))
+const AdminIdeas = lazy(() => import('./pages/AdminIdeas'))
+const AdminPosting = lazy(() => import('./pages/AdminPosting'))
+const AdminFeatured = lazy(() => import('./pages/AdminFeatured'))
+const AdminInvites = lazy(() => import('./pages/AdminInvites'))
+const AdminSignups = lazy(() => import('./pages/AdminSignups'))
+const MyTickets = lazy(() => import('./pages/MyTickets'))
+const Profile = lazy(() => import('./pages/Profile'))
+const Welcome = lazy(() => import('./pages/Welcome'))
+const DjApplyPage = lazy(() => import('./pages/DjApplyPage'))
+const VenueClaimPage = lazy(() => import('./pages/VenueClaimPage'))
+const PromoterApplyPage = lazy(() => import('./pages/PromoterApplyPage'))
+const Unsubscribe = lazy(() => import('./pages/Unsubscribe'))
+const EmailUnsubscribe = lazy(() => import('./pages/EmailUnsubscribe'))
+const SignIn = lazy(() => import('./pages/SignIn'))
+const InviteLanding = lazy(() => import('./pages/InviteLanding'))
+const ResetPassword = lazy(() => import('./pages/ResetPassword'))
+const MyEvents = lazy(() => import('./pages/MyEvents'))
+const EventRecap = lazy(() => import('./pages/EventRecap'))
+const MemorialView = lazy(() => import('./pages/MemorialView'))
+const NotFound = lazy(() => import('./pages/NotFound'))
+const RootSlug = lazy(() => import('./pages/passes/RootSlug'))
+const EventCalendar = lazy(() => import('./pages/EventCalendar'))
+const MyCalendar = lazy(() => import('./pages/MyCalendar'))
+const ImportFlyers = lazy(() => import('./pages/ImportFlyers'))
+const ShareHistory = lazy(() => import('./pages/ShareHistory'))
+const Reserve = lazy(() => import('./pages/Reserve'))
+const Ticket = lazy(() => import('./pages/Ticket'))
+const TicketView = lazy(() => import('./pages/tix/TicketView'))
+const Claim = lazy(() => import('./pages/tix/Claim'))
+const PayPage = lazy(() => import('./pages/tix/PayPage'))
+const Door = lazy(() => import('./pages/tix/Door'))
+const DoorHome = lazy(() => import('./pages/tix/DoorHome'))
+const DoorJoin = lazy(() => import('./pages/tix/DoorJoin'))
+const PayLinkList = lazy(() => import('./pages/tix/PayLinks').then((m) => ({ default: m.PayLinkList })))
+const PayLinkNew = lazy(() => import('./pages/tix/PayLinks').then((m) => ({ default: m.PayLinkNew })))
+const PayLinkDetail = lazy(() => import('./pages/tix/PayLinks').then((m) => ({ default: m.PayLinkDetail })))
+const PartyRequests = lazy(() => import('./pages/tix/PartyRequests'))
+const PackagePage = lazy(() => import('./pages/tix/PackagePage'))
+const EventPackages = lazy(() => import('./pages/tix/EventPackages'))
+const PassLink = lazy(() => import('./pages/passes/PassLink'))
 const PassNew = lazy(() => import('./pages/passes/PassNew'))
 const EventPasses = lazy(() => import('./pages/passes/EventPasses'))
 const PassStats = lazy(() => import('./pages/passes/PassStats'))
 const PassPartner = lazy(() => import('./pages/passes/PassStats').then((m) => ({ default: m.PassPartner })))
 const PassAdmin = lazy(() => import('./pages/passes/PassAdmin'))
-import { showToast } from './lib/toast'
-import { getQuote } from './lib/ticketApi'
-import { eventSoldOut } from './lib/tierStock'
 const AdminShare = lazy(() => import('./pages/AdminShare'))
 const ListingKit = lazy(() => import('./pages/ListingKit'))
 const AdminAnalytics = lazy(() => import('./pages/AdminAnalytics'))
@@ -71,34 +75,44 @@ const AdminEmail = lazy(() => import('./pages/AdminEmail'))
 // Clean share link /e/<id> -> the swiper, opened on that event. On desktop (lg+) it is the event's own two-column page instead.
 const EventPage = lazy(() => import('./pages/EventPage'))
 const DjFlyerSubmit = lazy(() => import('./pages/DjFlyerSubmit'))
-function ShareRedirect() {
-  const { id, slug } = useParams()
-  const location = useLocation()
-  const desktop = useDesktop()
-  const [to, setTo] = useState(null)
-  // a merged duplicate's old link goes to the event it was merged into
-  useEffect(() => { let live = true; resolveEventId(id, (fn, args) => supabase.rpc(fn, args)).then(r => {
-    if (!live) return
+function noteShareArrival(id, search) {
+  return resolveEventIdCached(id).then((r) => {
     // a visit that came in through a tagged share link (?utm_source=...&ref=..., or the older ?src=wa | copy | share | story | qr): counted as 'share_open',
     // and remembered on this device so a later RSVP / ticket / pass is credited to the channel and the promoter (lib/shareAttribution.js)
-    const att = parseAttribution(location.search)
+    const att = parseAttribution(search)
     if (att) {
       if (!seenThisSession(r + '|' + att.source + '|' + att.ref)) trackAction('share_open', { eventId: r, channel: att.source, ref: att.ref })
       rememberTouch(r, att)
     }
     // arrived from an invite link that is full / closed (?from=pass-full): a small note, never a count
-    if (/[?&]from=pass-full\b/.test(location.search)) {
+    if (/[?&]from=pass-full\b/.test(search)) {
       const note = (sold) => showToast({ text: sold ? 'This event is sold out.' : 'That invite link is full, but you can still get in here.', ms: 6000 })
       getQuote(r).then((q) => note(eventSoldOut(q)), () => note(false))
     }
-    setTo(r)
-  }); return () => { live = false } }, [id])
+    return r
+  })
+}
+
+function ShareRedirect() {
+  const { id, slug } = useParams()
+  const location = useLocation()
+  const desktop = useDesktop()
+  const [to, setTo] = useState(null)
+  // Phones go straight into the swiper (/?focus=<id>) without blocking on resolve_event_id; Events.jsx resolves any merged
+  // duplicate in parallel with fetching the event itself, and attribution still records in the background.
+  useEffect(() => {
+    let live = true
+    noteShareArrival(id, location.search).then((r) => { if (live && desktop) setTo(r) })
+    return () => { live = false }
+  }, [id, desktop, location.search])
+  if (!desktop) {
+    // ?src=story / ?src=qr (Story cards, QR codes) rides along so the source can be counted later
+    // /e/<id>/<slug> (a package's share link, e.g. /e/<id>/birthday) opens the event with that package's form ready (EventSwiper reads ?package=)
+    const target = focusTarget(id, location.search)
+    return <Navigate to={slug ? `${target}${target.includes('?') ? '&' : '?'}package=${encodeURIComponent(slug.toLowerCase())}` : target} replace />
+  }
   if (to === null) return null
-  if (desktop) return <Suspense fallback={null}><EventPage id={to} pkg={slug ? slug.toLowerCase() : ''} /></Suspense>
-  // ?src=story / ?src=qr (Story cards, QR codes) rides along so the source can be counted later
-  // /e/<id>/<slug> (a package's share link, e.g. /e/<id>/birthday) opens the event with that package's form ready (EventSwiper reads ?package=)
-  const target = focusTarget(to, location.search)
-  return <Navigate to={slug ? `${target}${target.includes('?') ? '&' : '?'}package=${encodeURIComponent(slug.toLowerCase())}` : target} replace />
+  return <Suspense fallback={null}><EventPage id={to} pkg={slug ? slug.toLowerCase() : ''} /></Suspense>
 }
 
 // Old-site event address /events/<slug> (the server redirects it; this covers an installed app that answers offline-first).
@@ -140,7 +154,7 @@ export default function App() {
   return (
     <AppShell>
       <AttributionTracker />
-      <Routes>
+      <Suspense fallback={null}><Routes>
         <Route path="/" element={<Events />} />
         <Route path="/e/:id" element={<ShareRedirect />} />
         <Route path="/e/:id/:slug" element={<ShareRedirect />} />
@@ -213,7 +227,7 @@ export default function App() {
         {/* highenergy.app/<pass name>: a named pass link's short form (fixed routes above always win) */}
         <Route path="/:slug" element={<RootSlug />} />
         <Route path="*" element={<NotFound />} />
-      </Routes>
+      </Routes></Suspense>
     </AppShell>
   )
 }

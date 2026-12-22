@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useDesktop } from '../lib/useMedia'
-import { loadEvents } from '../lib/events'
+import { loadEventById, loadEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
 import MemorialBanner from '../components/MemorialBanner'
 import { closeSearch, openSearch, useEventSearch } from '../lib/eventSearch'
@@ -34,6 +34,7 @@ export default function Events() {
   const [memorials, setMemorials] = useState([])
   const navigate = useNavigate()
   const [loading, setLoading] = useState(true)
+  const [feedHydrating, setFeedHydrating] = useState(false)
   const [error, setError] = useState('')
   const [params, setParams] = useSearchParams()
   const desktop = useDesktop()
@@ -56,7 +57,7 @@ export default function Events() {
   // follow the real clock in America/Detroit.
   const fq = wide ? q : ''   // the text filter on the feed itself (desktop only)
   // Category chips (?g= ?t= ?o= ?th=): only once the categories SQL is live (catMeta.on); before that the params are ignored.
-  const catMeta = useCategoryMeta()
+  const catMeta = useCategoryMeta(!loading && !feedHydrating)
   const catF = catMeta.on ? readFilter(params) : EMPTY_FILTER
   const catOn = hasFilter(catF)
   const catK = filterKey(catF)
@@ -97,16 +98,53 @@ export default function Events() {
   // opens on the next upcoming event again.
   const [epoch, setEpoch] = useState(0)
   const loadedAt = useRef(Date.now())
+  const loadSeq = useRef(0)
+  const hydrateTimer = useRef(0)
+  useEffect(() => () => clearTimeout(hydrateTimer.current), [])
   const load = useCallback(async (focus = null, quiet = false) => {
+    const seq = ++loadSeq.current
+    clearTimeout(hydrateTimer.current)
     if (!quiet) { setLoading(true); setError('') }
+
+    // Focused phone link (/?focus=<id>, e.g. from /e/:id): show that event immediately in the swiper, then hydrate the
+    // full timeline in the background after the focused flyer/video gets the network pipe to itself.
+    if (!quiet && !desktop && focus) {
+      const one = await loadEventById(focus)
+      if (seq !== loadSeq.current) return
+      if (one.redirect) { navigate(one.redirect, { replace: true }); return }
+      if (one.ev) {
+        const resolvedId = one.focusId || one.ev.id
+        setEvents([one.ev])
+        if (resolvedId !== focus) setFocusId(resolvedId)
+        setLoading(false)
+        setFeedHydrating(true)
+        loadedAt.current = Date.now()
+        hydrateTimer.current = setTimeout(async () => {
+          const [r, f] = await Promise.all([loadEvents({ focusId: resolvedId }), loadFeatured({ fresh: false })])
+          if (seq !== loadSeq.current) return
+          setFeatured(f.ids)
+          if (!r.error && !r.redirect) {
+            setEvents(r.events)
+            setMemorials(r.memorials || [])
+            if (r.focusId && r.focusId !== resolvedId) setFocusId(r.focusId)
+          }
+          setFeedHydrating(false)
+          loadedAt.current = Date.now()
+        }, 1200)
+        return
+      }
+    }
+
     const [r, f] = await Promise.all([loadEvents({ focusId: focus }), loadFeatured({ fresh: quiet })])
+    if (seq !== loadSeq.current) return
     setFeatured(f.ids); if (quiet) setPinSeed(Math.random())
     if (r.error) { if (!quiet) setError(r.error) }
     else if (r.redirect && !quiet) { navigate(r.redirect, { replace: true }); return }
     else { setEvents(r.events); setMemorials(r.memorials || []); if (r.focusId && r.focusId !== focus) setFocusId(r.focusId); if (quiet) setEpoch(n => n + 1) }
     loadedAt.current = Date.now()
+    setFeedHydrating(false)
     if (!quiet) setLoading(false)
-  }, [])
+  }, [desktop, navigate])
 
   // lg+: a ?focus=<id> link is the event page (below), not a feed load.
   useEffect(() => { if (desktop && focusId) return; load(focusId) }, [load]) // eslint-disable-line react-hooks/exhaustive-deps

@@ -4,9 +4,14 @@ import { MAX_GENRES, OFF_META, autoTags, categoryMeta, normCategory, resetTags, 
 import { CalendarIcon, MusicIcon, SparkleIcon, TagIcon } from './Icons'
 
 // The lists (event types, genres, occasions, themes) and whether the categories SQL is applied. OFF_META until it loads.
-export function useCategoryMeta() {
+export function useCategoryMeta(enabled = true) {
   const [meta, setMeta] = useState(OFF_META)
-  useEffect(() => { let live = true; categoryMeta(supabase).then(m => { if (live) setMeta(m) }); return () => { live = false } }, [])
+  useEffect(() => {
+    if (!enabled) return undefined
+    let live = true
+    categoryMeta(supabase).then(m => { if (live) setMeta(m) })
+    return () => { live = false }
+  }, [enabled])
   return meta
 }
 
