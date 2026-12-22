@@ -107,23 +107,28 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   })
   const [selected, setSelected] = useState(home)
   const selectedIdRef = useRef(events[home]?.id || focusId || null)
-  const prevLenRef = useRef(events.length)
+  const prevEventsRef = useRef(events)
   useEffect(() => {
-    if (events[selected]?.id) selectedIdRef.current = events[selected].id
-  }, [events, selected])
-  useEffect(() => {
-    const prevLen = prevLenRef.current
-    prevLenRef.current = events.length
-    if (!embla || events.length === prevLen) return
-    const targetId = selectedIdRef.current
+    const prevEvents = prevEventsRef.current
+    prevEventsRef.current = events
+    // Same events array (normal swipe): remember which event the user is currently looking at.
+    if (events === prevEvents) {
+      if (events[selected]?.id) selectedIdRef.current = events[selected].id
+      return
+    }
+    // Events array hydrated (e.g. from [focusedEv] to the full timeline): keep the exact same event on screen.
+    const targetId = selectedIdRef.current || focusId
     if (!targetId) return
     const idx = realIndexOf(events, targetId)
     const nextIdx = idx >= 0 ? idx : events.findIndex(e => e.id === targetId)
-    if (nextIdx >= 0 && nextIdx !== selected) {
-      setSelected(nextIdx)
-      embla.reInit({ startIndex: nextIdx })
+    if (nextIdx >= 0) {
+      if (nextIdx !== selected) setSelected(nextIdx)
+      if (embla) {
+        embla.reInit({ startIndex: nextIdx })
+        embla.scrollTo(nextIdx, true)
+      }
     }
-  }, [events, embla, selected])
+  }, [events, embla, selected, focusId])
   const scrollRef = useRef(null)
   const trackRef = useRef(null)
   // Every slide is exactly the scroller's height (one full-screen card), so the viewport no longer follows each card's height.
@@ -542,7 +547,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
                     aria-label={`${i + 1} of ${events.length}`}
                   >
                     {Math.abs(i - selected) <= 2 ? (
-                      <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={i === selected || (neighborsReady && Math.abs(i - selected) <= 1)} withImage={i === selected || (neighborsReady && Math.abs(i - selected) <= 2)} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} actions={i === selected ? cardActions : null}
+                      <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={i === selected || (neighborsReady && Math.abs(i - selected) <= 1)} withImage={i === selected || (neighborsReady && Math.abs(i - selected) <= 1)} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} actions={i === selected ? cardActions : null}
                         staticBooked={user && Math.abs(i - selected) <= 2 ? heldFor(myTickets.list, ev.id) : 0} staticPaid={user && Math.abs(i - selected) <= 2 ? paidFor(myTickets.list, ev.id) : false}
                         recapStat={recapStats[ev.id] || null} goingCount={socialOn ? (goingCounts[ev.id] || 0) : null} />
                     ) : null}
