@@ -2,7 +2,7 @@ import { verifiedForCards } from '../lib/rolesApi'
 import { listEventRecapStats } from '../lib/recapApi'
 import { listEventGoingCounts } from '../lib/recapSocialApi'
 import { recapSocialOn } from '../lib/recapSocial'
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import useEmblaCarousel from 'embla-carousel-react'
@@ -15,32 +15,32 @@ import { eventTitle, calmTitle } from '../lib/text'
 import { ticketAction } from '../lib/ticketAction'
 import { useAuth } from '../lib/auth'
 import { headingFade } from '../lib/scrollFill'
-import ShareSheet from './ShareSheet'
-import StoryShareSheet from './StoryShareSheet'
-import QrCodeSheet from './QrCodeSheet'
+const ShareSheet = lazy(() => import('./ShareSheet'))
+const StoryShareSheet = lazy(() => import('./StoryShareSheet'))
+const QrCodeSheet = lazy(() => import('./QrCodeSheet'))
 import { canGetEventQr, eventLink } from '../lib/shareSource'
 import { slugTitle } from '../lib/shareFlyer'
 import { canManageEvent } from '../lib/eventPerms'
 import { useOwnedIds } from '../lib/ownedEvents'
 import { shareSelection, useShareStatus, toShareItem } from '../lib/shareStore'
 import { shareBlock } from '../lib/socialShare'
-import TicketSheet from './TicketSheet'
+const TicketSheet = lazy(() => import('./TicketSheet'))
 import TicketCodeChip from './TicketCodeChip'
-import ReserveSheet from './ReserveSheet'
-import TierPickerSheet from './tix/TierPickerSheet'
-import CreatorTicketsSheet from './tix/CreatorTicketsSheet'
+const ReserveSheet = lazy(() => import('./ReserveSheet'))
+const TierPickerSheet = lazy(() => import('./tix/TierPickerSheet'))
+const CreatorTicketsSheet = lazy(() => import('./tix/CreatorTicketsSheet'))
 import { engineOn } from '../lib/ticketApi'
 import { useMyTickets } from '../lib/myTicketsStore'
 import { prefetchQuote } from '../lib/ticketApi'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { pillAnimDisabled, pillAnimFor } from '../lib/dealPill'
-import SignInSheet from './SignInSheet'
+const SignInSheet = lazy(() => import('./SignInSheet'))
 import { ShareIcon, CalendarIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardIcon } from './Icons'
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { trackAction } from '../lib/trackAction'
 import { metaPixel } from '../lib/metaPixel'
-import MediaViewer from './MediaViewer'
-import EventEditSheet from './EventEditSheet'
+const MediaViewer = lazy(() => import('./MediaViewer'))
+const EventEditSheet = lazy(() => import('./EventEditSheet'))
 import { setCurrentEvent } from '../lib/currentEvent'
 import StickyHeadingBar from './StickyHeadingBar'
 import { buildTabs } from '../lib/timelineTabs'
@@ -76,12 +76,20 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     () => events.filter(e => e?.id && eventStatus(e, now) === 'past').map(e => e.id).slice(0, 200).join(','),
     [events, now],
   )
+  // Defer neighbouring slide images and past-event recap lookups briefly on focused initial loads so the focused
+  // flyer and compact video get the full network pipe first; flips immediately on any swipe/nav gesture.
+  const [neighborsReady, setNeighborsReady] = useState(() => !focusId)
+  useEffect(() => {
+    if (neighborsReady) return undefined
+    const t = setTimeout(() => setNeighborsReady(true), 1400)
+    return () => clearTimeout(t)
+  }, [neighborsReady])
   useEffect(() => {
     let live = true
-    if (!pastEventIdsKey) { setRecapStats({}); return }
+    if (!pastEventIdsKey || !neighborsReady) return undefined
     listEventRecapStats(pastEventIdsKey.split(',')).then(map => { if (live) setRecapStats(map) }, () => {})
     return () => { live = false }
-  }, [pastEventIdsKey])
+  }, [pastEventIdsKey, neighborsReady])
   // A shared link / search pick (focusId) opens that event's own card; else the first featured pin (Events.jsx adds them); else the
   // live / next event as before.
   const [home] = useState(() => openingIndex(events, { focusId }))
@@ -98,6 +106,29 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     startIndex: home,
   })
   const [selected, setSelected] = useState(home)
+  const selectedIdRef = useRef(events[home]?.id || focusId || null)
+  const prevEventsRef = useRef(events)
+  useEffect(() => {
+    const prevEvents = prevEventsRef.current
+    prevEventsRef.current = events
+    // Same events array (normal swipe): remember which event the user is currently looking at.
+    if (events === prevEvents) {
+      if (events[selected]?.id) selectedIdRef.current = events[selected].id
+      return
+    }
+    // Events array hydrated (e.g. from [focusedEv] to the full timeline): keep the exact same event on screen.
+    const targetId = selectedIdRef.current || focusId
+    if (!targetId) return
+    const idx = realIndexOf(events, targetId)
+    const nextIdx = idx >= 0 ? idx : events.findIndex(e => e.id === targetId)
+    if (nextIdx >= 0) {
+      if (nextIdx !== selected) setSelected(nextIdx)
+      if (embla) {
+        embla.reInit({ startIndex: nextIdx })
+        embla.scrollTo(nextIdx, true)
+      }
+    }
+  }, [events, embla, selected, focusId])
   const scrollRef = useRef(null)
   const trackRef = useRef(null)
   // Every slide is exactly the scroller's height (one full-screen card), so the viewport no longer follows each card's height.
@@ -171,7 +202,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     const toTop = () => { if (scrollRef.current) scrollRef.current.scrollTop = 0 } // the new card starts at its top, now, not at the end
     const onSelect = () => { dir = 0; if (!engine.dragHandler.pointerDown()) { pending = true; toTop() } }
     let tail = 0
-    const onDown = () => { clearTimeout(tail); dir = 0 }
+    const onDown = () => { clearTimeout(tail); dir = 0; setNeighborsReady(true) }
     const onSettle = () => { clearTimeout(tail); dir = 0; applySelect() }
     // Land exactly: finish the spring's sub-pixel tail in one step (no visible creep or blurry text on fractional offsets), and
     // if the spring ever crosses the snap (release speed, or a frame-drop catch-up) put it on the snap instead of bouncing back.
@@ -223,8 +254,8 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     }
   }, [embla, reduced])
 
-  const prev = useCallback(() => embla?.scrollPrev(), [embla])
-  const next = useCallback(() => embla?.scrollNext(), [embla])
+  const prev = useCallback(() => { setNeighborsReady(true); embla?.scrollPrev() }, [embla])
+  const next = useCallback(() => { setNeighborsReady(true); embla?.scrollNext() }, [embla])
 
   useEffect(() => {
     function onKey(e) {
@@ -515,9 +546,11 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
                     aria-roledescription="slide"
                     aria-label={`${i + 1} of ${events.length}`}
                   >
-                    <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={Math.abs(i - selected) <= 1} withImage={Math.abs(i - selected) <= 3} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} actions={i === selected ? cardActions : null}
-                      staticBooked={user && Math.abs(i - selected) <= 2 ? heldFor(myTickets.list, ev.id) : 0} staticPaid={user && Math.abs(i - selected) <= 2 ? paidFor(myTickets.list, ev.id) : false}
-                      recapStat={recapStats[ev.id] || null} goingCount={socialOn ? (goingCounts[ev.id] || 0) : null} />
+                    {Math.abs(i - selected) <= 2 ? (
+                      <EventSlide ev={ev} matchNote={matchNotes?.[ev.id] || null} now={now} index={i} total={events.length} eager={i === selected || (neighborsReady && Math.abs(i - selected) <= 1)} withImage={i === selected || (neighborsReady && Math.abs(i - selected) <= 1)} selected={i === selected} follows={follows} onToggleFollow={toggleOne} onToggleAll={toggleAll} onOpenFlyer={openFlyer} onActive={reportActive} verified={verified} userId={uid} isAdmin={isAdmin} actions={i === selected ? cardActions : null}
+                        staticBooked={user && Math.abs(i - selected) <= 2 ? heldFor(myTickets.list, ev.id) : 0} staticPaid={user && Math.abs(i - selected) <= 2 ? paidFor(myTickets.list, ev.id) : false}
+                        recapStat={recapStats[ev.id] || null} goingCount={socialOn ? (goingCounts[ev.id] || 0) : null} />
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -535,6 +568,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
 
       {/* One viewer for every flyer: the main flyer first, then the event's approved extra flyers and promo / live /
           recap media (swipe), each with one Save. */}
+      <Suspense fallback={null}>
       {flyer && <MediaViewer ev={flyer.ev} placeholder={flyer.placeholder} onClose={closeFlyer} />}
 
       {ticketOpen && actEv && actTicket.mode === 'sheet' && (
@@ -579,6 +613,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       )}
       {reserveOpen && actEv && (user || (engineOn() && actEv?.sell_tickets === true)) && (engineOn() ? <TierPickerSheet ev={actEv} onClose={closeReserve} initialPackage={packageQuery} /> : <ReserveSheet ev={actEv} onClose={closeReserve} />)}
       {signInOpen && !user && <SignInSheet onClose={closeSignIn} />}
+      </Suspense>
     </section>
   )
 }

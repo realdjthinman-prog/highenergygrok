@@ -347,3 +347,21 @@ export async function resolveOgVideo(ev, { chat = false, fetchImpl = fetch, time
   const h = await headVideo(original, fetchImpl, timeoutMs)
   return h.ok && h.bytes != null && h.bytes <= OG_CHAT_VIDEO_MAX_BYTES ? original : ''
 }
+
+// Playback candidates for an animated video flyer.
+// On phones (compact: true), try the compact <stem>-og.mp4 copy first (~811 KB, immutable-cached) and fall back
+// to the original URL if no compact copy exists. On desktop, play the original directly.
+export function videoPlaybackSources(mediaUrl, { compact = false } = {}) {
+  const original = String(mediaUrl || '').trim()
+  if (!original) return []
+  if (!compact) return [original]
+  const small = compactOgVideoUrl(original)
+  return small ? [small, original] : [original]
+}
+
+// Preload hint for <video> in FlyerMotion: never preload="auto" the full-size original on phones.
+export function videoPreloadMode({ want = false, desktop = false, usingCompact = false } = {}) {
+  if (desktop) return want ? 'auto' : 'metadata'
+  if (!want) return 'none'
+  return usingCompact ? 'auto' : 'metadata'
+}

@@ -12,6 +12,7 @@ import { formatRecapBadge } from '../lib/recap'
 import GoingCount from './GoingCount'
 import { recapSocialOn } from '../lib/recapSocial'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
+import { eventMedia } from '../lib/flyerMedia'
 import { entertainersOf, useFollows } from '../lib/follow'
 import { promoterPath } from '../lib/pageUrls'
 import { useFlyerAccent } from '../lib/useAccent'
@@ -104,6 +105,11 @@ function EventSlide({
     if (w > 0 && h > 0) { rememberFlyerSize(ev.flyer_url, w, h); setNatRatio(r => (r && Math.abs(r - w / h) < 0.002 ? r : w / h)) } // the viewer and the share images still use the remembered ratio
   }
   const [broken, setBroken] = useState(false)
+  const [fallbackPoster, setFallbackPoster] = useState(false)
+  useEffect(() => { setBroken(false); setFallbackPoster(false) }, [ev.flyer_url])
+  const directPoster = src.startsWith('/api/flyer?r=') ? eventMedia(ev).posterUrl : ''
+  const imgSrc = fallbackPoster && directPoster ? directPoster : src
+  const imgSrcSet = fallbackPoster ? '' : srcSet
   // Phones: the flyer box takes the picture's own aspect ratio, capped by the space left above the details, so the details sit
   // right under the visible flyer and any leftover height falls below the details (user, 2026-12-11). Ratio from the stored
   // flyer size, corrected from the loaded image.
@@ -184,16 +190,19 @@ function EventSlide({
             )}
             {withImage && (
               <img
-                src={src}
-                srcSet={srcSet || undefined}
-                sizes={srcSet ? SIZES : undefined}
+                src={imgSrc}
+                srcSet={imgSrcSet || undefined}
+                sizes={imgSrcSet ? SIZES : undefined}
                 alt={title}
                 loading={eager ? 'eager' : 'lazy'}
                 fetchpriority={eager ? 'high' : 'auto'}
                 decoding="async"
                 draggable="false"
                 onLoad={(e) => noteLoaded(e.currentTarget)}
-                onError={() => setBroken(true)}
+                onError={() => {
+                  if (!fallbackPoster && directPoster && directPoster !== src) setFallbackPoster(true)
+                  else setBroken(true)
+                }}
                 ref={(el) => { if (el?.complete && el.naturalWidth && !loaded) noteLoaded(el) }}
                 className={`h-full w-full rounded-xl object-contain object-top transition-opacity sm:object-center duration-300 ${loaded ? 'opacity-100' : 'opacity-0'} ${status === 'past' ? 'brightness-90' : ''}`}
               />

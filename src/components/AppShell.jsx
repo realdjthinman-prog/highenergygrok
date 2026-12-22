@@ -1,5 +1,5 @@
 import { NavLink, Link, useLocation } from 'react-router-dom'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { clearTicketKeys } from '../lib/ticketKeys'
 import { PlusIcon, UserIcon, CalendarCheckIcon, PencilIcon } from './Icons'
 import { supabase } from '../lib/supabase'
@@ -13,7 +13,9 @@ import Toaster from './Toaster'
 import ContactPrompt from './ContactPrompt'
 import ProfileGate from './profile/ProfileGate'
 import RolesMockBar from './RolesMockBar'
-import ShareOutSheet from './share/ShareSheet'
+import { useShareSelection } from '../lib/shareStore'
+const ShareOutSheet = lazy(() => import('./share/ShareSheet'))
+function LazyShareOutSheet() { const { open } = useShareSelection(); return open ? <Suspense fallback={null}><LazyShareOutSheet /></Suspense> : null }
 import ShareHost from './share/ShareHost'
 import { SearchField } from './HeaderSearch'
 import { SearchLauncher, AccountMenu } from './HeaderTools'

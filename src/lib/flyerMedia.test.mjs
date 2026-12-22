@@ -221,3 +221,24 @@ console.log('flyerMedia tests passed')
   assert.ok(!out.includes('og:video'))
   console.log('compact og video: ok')
 }
+
+// ---- phone compact video playback + preload mode ----
+{
+  const R2 = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/me/'
+  assert.deepEqual(M.videoPlaybackSources(R2 + '1797605731081-o6igiwdk.mp4', { compact: true }), [
+    R2 + '1797605731081-o6igiwdk-og.mp4',
+    R2 + '1797605731081-o6igiwdk.mp4',
+  ], 'phone tries compact -og.mp4 first, falls back to original')
+  assert.deepEqual(M.videoPlaybackSources(R2 + '1797605731081-o6igiwdk.mp4', { compact: false }), [
+    R2 + '1797605731081-o6igiwdk.mp4',
+  ], 'desktop plays original')
+  assert.deepEqual(M.videoPlaybackSources(SB + '1-x.mp4', { compact: true }), [SB + '1-x.mp4'], 'non-R2 falls back directly to original')
+  assert.deepEqual(M.videoPlaybackSources(R2 + 'a-og.mp4', { compact: true }), [R2 + 'a-og.mp4'], 'already compact')
+  assert.deepEqual(M.videoPlaybackSources('', { compact: true }), [])
+  assert.equal(M.videoPreloadMode({ want: true, desktop: false, usingCompact: true }), 'auto')
+  assert.equal(M.videoPreloadMode({ want: true, desktop: false, usingCompact: false }), 'metadata', 'never preload=auto of full original on phones')
+  assert.equal(M.videoPreloadMode({ want: false, desktop: false, usingCompact: true }), 'none', 'no preload on off-screen phone slides')
+  assert.equal(M.videoPreloadMode({ want: true, desktop: true, usingCompact: false }), 'auto')
+  assert.equal(M.videoPreloadMode({ want: false, desktop: true, usingCompact: false }), 'metadata')
+  console.log('phone compact playback: ok')
+}
