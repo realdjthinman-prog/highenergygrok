@@ -12,6 +12,7 @@ import ApprovalCard from '../components/ApprovalCard'
 import { PauseCircleIcon, RulesCheckbox } from '../components/FlagSheet'
 import { acceptRules, myStanding, isMissing } from '../lib/contentFlagsApi'
 import { sheetCopy } from '../lib/contentFlags'
+import { isVerifiedDjOnly } from '../lib/djFlyers'
 
 // my_content_standing (content flags): null until loaded, or when the SQL is not live yet (then nothing changes here).
 function useStanding(userId) {
@@ -63,7 +64,22 @@ function GateView({ view, auth, loc }) {
       </>
     )
   }
-  return <AccessScreen view={view} access={auth.access} refresh={auth.refreshAccess} check={auth.checkAccess} />
+  return (
+    <>
+      {isVerifiedDjOnly(auth) && (
+        <div className="mx-auto mb-5 max-w-md rounded-control border border-brand/40 bg-brand/10 p-4 space-y-2.5" data-testid="dj-flyer-cta">
+          <p className="font-display text-base font-bold text-foreground">Booked on an event? Share your flyer</p>
+          <p className="text-xs text-gray-300">
+            As a verified DJ, you can submit single flyers or bulk-upload past events (up to 20 at once) to link them to your DJ page.
+          </p>
+          <Link to="/dj/flyers" className="inline-flex min-h-[44px] w-full items-center justify-center rounded-control bg-brand px-4 text-sm font-bold text-brand-fg">
+            Share DJ flyers &amp; past events
+          </Link>
+        </div>
+      )}
+      <AccessScreen view={view} access={auth.access} refresh={auth.refreshAccess} check={auth.checkAccess} />
+    </>
+  )
 }
 
 function BlockedScreen({ notice }) {

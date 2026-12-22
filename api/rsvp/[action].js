@@ -43,6 +43,7 @@ import { makePartyActions } from '../_lib/partyPackages.js'
 import { makePassActions } from '../_lib/passActions.js'
 import { makeEmailActions } from '../_lib/emailMarketing.js'
 import { makeProfileActions } from '../_lib/profileActions.js'
+import { handleDjBatchStart, handleDjBatchGet, handleDjBatchConfirm, DjBatchError } from '../_lib/djFlyerBatch.js'
 import { queueTicketEmail } from '../_lib/ticketEmail.js'
 import { waitUntil } from '@vercel/functions'
 
@@ -449,6 +450,12 @@ Object.assign(actions, pass.actions)
 // E-mail reminders, marketing consent, unsubscribe and the admin campaign tool (api/_lib/emailMarketing.js): the email-* actions
 Object.assign(actions, Object.fromEntries(Object.entries(mail).filter(([k]) => k !== '_internal')))
 Object.assign(actions, prof)
+// DJ flyer submissions & bulk past-event upload (api/_lib/djFlyerBatch.js)
+Object.assign(actions, {
+  'dj-batch-start': handleDjBatchStart,
+  'dj-batch': handleDjBatchGet,
+  'dj-batch-confirm': handleDjBatchConfirm,
+})
 
 Object.assign(actions, {
   async checkin(req, ctx) {
@@ -517,6 +524,7 @@ export default async function handler(req, res, deps = {}) {
     return sendJson(res, 200, out)
   } catch (e) {
     if (e instanceof ApiError) return sendJson(res, e.status, { error: e.code, message: e.message, ...(e.extra || {}) })
+    if (e instanceof DjBatchError) return sendJson(res, e.status, { error: e.code, code: e.code, message: e.message })
     ctx.log({ action, error: String(e?.message || e).slice(0, 300) })
     return sendJson(res, 500, { error: 'server_error', message: 'Something went wrong' })
   }

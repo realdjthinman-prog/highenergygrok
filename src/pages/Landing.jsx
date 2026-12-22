@@ -214,7 +214,7 @@ export function EntityPage() {
   const kind = KIND_OF[kindSeg]
   const { data, error } = useData()
   const navigate = useNavigate()
-  const { isAdmin } = useAuth() || {}
+  const auth = useAuth(); const { isAdmin } = auth || {}
   const { has: isFollowing, follow, unfollow } = useFollows()
   const hit = useMemo(() => (data && kind ? findEntity(data.entities, kind, slug) : null), [data, kind, slug])
 
@@ -266,7 +266,16 @@ export function EntityPage() {
             <button type="button" onClick={() => copyText(SITE_ORIGIN + path, 'Page link copied: paste it in your bio')} className="shrink-0 rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-brand-fg">Copy your page link</button>
           </div>
         )}
-        {kind === 'venue' && <VenueManage venue={e.venue} />}
+        {kind === 'dj' && (isAdmin || (e.person?.auth_user_id && auth?.user?.id === e.person.auth_user_id)) && (
+          <div className="mt-3 flex w-full items-center justify-between gap-2 rounded-control border border-brand/30 bg-brand/5 px-3 py-2 text-left" data-testid="dj-landing-upload">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-foreground">Add flyers you’re booked on</p>
+              <p className="text-[11px] text-muted-foreground">Upload single flyers or bulk-add past events</p>
+            </div>
+            <Link to="/dj/flyers" className="shrink-0 rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-brand-fg">Share flyers</Link>
+          </div>
+        )}
+                {kind === 'venue' && <VenueManage venue={e.venue} />}
       </header>
       <EventSections upcoming={upcoming} past={past} emptyText={`No upcoming events yet. Follow ${e.name} to see new ones first.`} />
     </div>

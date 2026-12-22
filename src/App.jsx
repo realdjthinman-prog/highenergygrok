@@ -70,6 +70,7 @@ const AdminEmail = lazy(() => import('./pages/AdminEmail'))
 
 // Clean share link /e/<id> -> the swiper, opened on that event. On desktop (lg+) it is the event's own two-column page instead.
 const EventPage = lazy(() => import('./pages/EventPage'))
+const DjFlyerSubmit = lazy(() => import('./pages/DjFlyerSubmit'))
 function ShareRedirect() {
   const { id, slug } = useParams()
   const location = useLocation()
@@ -206,6 +207,7 @@ export default function App() {
         <Route path="/rentals" element={<Navigate to="/dj/high-energy-sound" replace />} />
         <Route path="/genre/:slug" element={<Landing />} />
         <Route path="/this-weekend" element={<Landing />} />
+        <Route path="/dj/flyers" element={<RequireAuth title="Sign in to share flyers" blurb="Verified DJs can share flyers they’re booked on or bulk-upload past flyers."><Suspense fallback={null}><DjFlyerSubmit /></Suspense></RequireAuth>} />
         <Route path="/:kindSeg/:slug" element={<LandingKind />} />
         {['/about', '/help', '/users/*', '/events'].map(p => <Route key={p} path={p} element={<Navigate to="/" replace />} />)}
         {/* highenergy.app/<pass name>: a named pass link's short form (fixed routes above always win) */}

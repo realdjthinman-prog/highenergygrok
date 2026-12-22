@@ -17,6 +17,8 @@ import BadgeRow from '../components/BadgeRow'
 import { VipBadge } from '../components/profile/InviteWelcome'
 import ApprovalCard from '../components/ApprovalCard'
 import { postingRow } from '../lib/creatorPolish'
+import { canAccessDjFlyers, parseBatchIdFromNotification, cleanNotificationBody } from '../lib/djFlyers'
+import { useNotifications } from '../components/OwnerMedia'
 import { listRoleRequests } from '../lib/rolesApi'
 import { adminModerationCounts } from '../lib/moderationApi'
 import { blockedNotice } from '../lib/moderation'
@@ -137,6 +139,8 @@ function usePendingCount(enabled) {
 export default function Profile() {
   const install = useInstallState()
   const auth = useAuth()
+  const { unread: djNotes, markRead: markDjNotesRead } = useNotifications(auth.user?.id)
+  const djBatchNotes = (djNotes || []).filter(n => n.kind === 'dj_batch_ready')
   const [note, setNote] = useState('')
   const pendingN = usePendingCount(auth.isAdmin)
   const [modN, setModN] = useState(0)   // events waiting for approval (admins)
@@ -258,6 +262,39 @@ export default function Profile() {
           <p className="font-medium">Post an event</p>
           <Link to="/create" className="touch rounded-control bg-raised px-4 text-sm">Create</Link>
         </Row>
+        )}
+        {canAccessDjFlyers(auth) && (
+        <>
+        {djBatchNotes.length > 0 && (
+        <div className="mx-4 my-2 rounded-control border border-brand/40 bg-brand/10 p-3 space-y-1.5" data-testid="dj-batch-notif-banner">
+          {djBatchNotes.slice(0, 2).map(n => {
+            const bid = parseBatchIdFromNotification(n.body)
+            return (
+              <div key={n.id} className="flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <p className="font-semibold text-foreground">{n.title}</p>
+                  <p className="text-gray-300">{cleanNotificationBody(n.body)}</p>
+                </div>
+                <Link
+                  to={bid ? `/dj/flyers?batch=${encodeURIComponent(bid)}` : '/dj/flyers'}
+                  onClick={() => markDjNotesRead()}
+                  className="shrink-0 rounded-full bg-brand px-3 py-1.5 font-bold text-brand-fg"
+                >
+                  Review
+                </Link>
+              </div>
+            )
+          })}
+        </div>
+        )}
+        <Row data-testid="dj-flyers-row">
+          <div className="min-w-0">
+            <p className="font-medium">Share DJ flyers &amp; past events</p>
+            <p className="text-xs text-gray-400">Submit flyers you’re booked on or bulk-upload past flyers</p>
+          </div>
+          <Link to="/dj/flyers" className="touch shrink-0 rounded-control bg-raised px-4 text-sm font-medium text-brand">Upload</Link>
+        </Row>
+        </>
         )}
         {live && djState !== 'approved' && (
         <Row data-testid="become-dj-row">

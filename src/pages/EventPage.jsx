@@ -22,6 +22,8 @@ import { verifiedForCards } from '../lib/rolesApi'
 import { useAuth } from '../lib/auth'
 import { useOwnedIds } from '../lib/ownedEvents'
 import { canManageEvent, isOwnEvent } from '../lib/eventPerms'
+import { claimDjSubmittedEvent } from '../lib/djFlyersApi'
+import { djFlyerErrorText } from '../lib/djFlyers'
 import { ticketAction } from '../lib/ticketAction'
 import { engineOn } from '../lib/ticketApi'
 import { useMyTickets } from '../lib/myTicketsStore'
@@ -99,7 +101,8 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').tr
 function Loaded({ ev, pkg, onChanged }) {
   const now = useMemo(() => new Date(), [])
   const [params, setParams] = useSearchParams()
-  const { user, isAdmin, canCreate } = useAuth()
+  const auth = useAuth()
+  const { user, isAdmin, canCreate } = auth
   const uid = user?.id || null
   const owned = useOwnedIds()
   const follows = useFollows()
@@ -113,6 +116,8 @@ function Loaded({ ev, pkg, onChanged }) {
   const [reserveOpen, setReserveOpen] = useState(false)
   const [signInOpen, setSignInOpen] = useState(false)
   const [viewer, setViewer] = useState(false)
+  const [claiming, setClaiming] = useState(false)
+  const [claimedHere, setClaimedHere] = useState(false)
   const [recapStat, setRecapStat] = useState(null)
   const socialOn = recapSocialOn()
   const [goingCount, setGoingCount] = useState(null)
@@ -246,6 +251,34 @@ function Loaded({ ev, pkg, onChanged }) {
         )}
       </div>
       <LinkOnlyGateBar ev={ev} canEdit={canEdit} onEdit={openEdit} className="mb-5" />
+      {ev.submitted_by_dj_person_id && !ev.owner_id && !claimedHere && (auth?.access?.can_create || isAdmin) && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-control border border-brand/35 bg-brand/10 px-4 py-3" data-testid="claim-dj-event-bar">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-foreground">Are you the promoter or venue for this event?</p>
+            <p className="text-xs text-muted-foreground">Claim it to manage tickets, prices, and edits. The DJ stays on the lineup.</p>
+          </div>
+          <button
+            type="button"
+            disabled={claiming}
+            onClick={async () => {
+              setClaiming(true)
+              try {
+                await claimDjSubmittedEvent(ev.id)
+                setClaimedHere(true)
+                showToast('Event claimed! Refreshing…')
+                window.location.reload()
+              } catch (e) {
+                showToast(djFlyerErrorText(e))
+              } finally {
+                setClaiming(false)
+              }
+            }}
+            className="min-h-[40px] shrink-0 rounded-full bg-brand px-4 text-xs font-bold text-brand-fg disabled:opacity-50"
+          >
+            {claiming ? 'Claiming…' : 'Claim this event'}
+          </button>
+        </div>
+      )}
       <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-14">
         <div className="lg:sticky lg:top-24">
           {src ? (

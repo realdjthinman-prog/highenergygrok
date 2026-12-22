@@ -82,6 +82,18 @@ function EventCard({ r, onDone }) {
         {r.flyer_url && <img src={flyerSrc(r.flyer_url, { w: 320 })} alt="" className="h-28 w-20 shrink-0 rounded-md object-cover" loading="lazy" />}
         <div className="min-w-0 flex-1">
           <p className="font-display text-base font-bold leading-snug">{eventTitle({ title: r.title })}</p>
+          {(r.submitted_by_dj_user_id || r.inserted_via === 'dj_submission') && (
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-semibold text-brand">
+                DJ submission{r.submitted_by_dj_name ? ` · ${r.submitted_by_dj_name}` : ''}
+              </span>
+              {r.dj_name_on_flyer === false && (
+                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300" data-testid="dj-name-missing-flag">
+                  DJ name not detected on flyer
+                </span>
+              )}
+            </div>
+          )}
           <p className="text-[13px] text-gray-400">{[r.event_day, r.venue].filter(Boolean).join(' · ')}</p>
           {r.description && <p className="mt-1 line-clamp-3 text-[13px] text-foreground/80">{r.description}</p>}
           <p className="mt-2 text-[12px] text-gray-400">
