@@ -26,6 +26,6 @@ The browser sends `attr.tt = 1`, `attr.ttclid`, `attr.ttp` with the checkout (`s
 `tt_on, tt_clid, tt_ttp, tt_ip, tt_ua, tt_ev` in the Stripe session metadata. `tt_on` makes the return link carry `sid` even when Meta is off.
 Opt-out: the /privacy switch (`he-meta-optout`), Global Privacy Control and Do Not Track turn TikTok off too; an opted-out checkout sends `attr.off = 1`.
 
-## Not changed yet
+## Privacy
 
-The /privacy "Advertising measurement" section still names only Meta. Update it before TikTok is switched on.
+The /privacy "Advertising measurement" section (and the Data Sharing list) names TikTok alongside Meta, and the opt-out button covers both.

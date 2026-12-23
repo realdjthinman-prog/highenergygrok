@@ -59,7 +59,7 @@
 
   <main>
     <h1>Privacy Policy</h1>
-    <p class="updated">Effective date: December 15, 2026</p>
+    <p class="updated">Effective date: December 23, 2026</p>
 
     <section>
       <h2>Introduction</h2>
@@ -95,10 +95,11 @@
       <h3>Technical information</h3>
       <p>Like most websites, our hosting and database providers (Vercel and Supabase) process technical information such as your IP address, browser and device type, and request logs when you use the platform, to deliver and secure the service. We also use Vercel Web Analytics to count page views (it sets no cookies, and ticket, account and admin addresses are removed before anything is recorded), and we keep our own counts of taps such as shares, ticket taps and calendar saves, tied to a random ID stored on your device (and to your account when you are signed in).</p>
 
-      <h3 id="ads">Advertising measurement (Meta Pixel and Conversions API)</h3>
+      <h3 id="ads">Advertising measurement (Meta Pixel, TikTok Pixel and their server APIs)</h3>
       <p>We promote events on Facebook and Instagram. To measure those ads, highenergy.app can use the Meta Pixel in your browser and Meta's Conversions API from our server. Meta may receive which public pages and events you view, when you start a checkout, and when a ticket purchase is completed (the event, amount and currency), together with technical identifiers such as your IP address, browser details, Meta cookies (<code>_fbp</code>, <code>_fbc</code>) and, for purchases, your email address as a one-way SHA-256 hash. We do not send card details (Stripe handles payment) and the Pixel is not used on sign-in, account, admin or ticket pages; the purchase confirmation is sent without your ticket link. Meta uses this information to measure and improve ads under <a href="https://www.facebook.com/privacy/policy/" rel="noopener">Meta's Privacy Policy</a>.</p>
-      <p><strong>Opt out:</strong> use the button below to turn off Meta ad measurement on this device (it stops the Pixel and the server purchase report for your checkouts). We also honour the Global Privacy Control and Do Not Track settings in your browser. You can manage the ads you see in <a href="https://www.facebook.com/adpreferences/ad_settings" rel="noopener">Meta's ad settings</a>.</p>
-      <p><button type="button" id="meta-optout" class="optout" aria-pressed="false">Turn off Meta ad measurement on this device</button> <span id="meta-optout-state" role="status" class="muted"></span></p>
+      <p>We may also promote events on TikTok. To measure those ads, highenergy.app can use the TikTok Pixel in your browser and TikTok's Events API from our server. Like Meta, TikTok may receive which public pages and events you view, when you start a checkout, and when a ticket purchase is completed (the event, amount and currency), together with technical identifiers such as your IP address and browser details, TikTok's cookie (<code>_ttp</code>), and the TikTok ad click ID (<code>ttclid</code>) if you arrived from a TikTok ad. For purchases, our server also sends TikTok your email address as a one-way SHA-256 hash, along with the IP address and browser details recorded when you started that checkout. We do not send TikTok your phone number or card details (Stripe handles payment), and the TikTok Pixel follows the same page rules as the Meta Pixel: it is not used on sign-in, account, admin or ticket pages, and the purchase confirmation is sent without your ticket link. TikTok uses this information to measure and improve ads under <a href="https://www.tiktok.com/legal/page/us/privacy-policy/en" rel="noopener">TikTok's Privacy Policy</a>.</p>
+      <p><strong>Opt out:</strong> use the button below to turn off Meta and TikTok ad measurement on this device (it stops both Pixels and the server purchase reports to Meta and TikTok for your checkouts). We also honour the Global Privacy Control and Do Not Track settings in your browser, which turn off both Meta and TikTok ad measurement. You can manage the ads you see in <a href="https://www.facebook.com/adpreferences/ad_settings" rel="noopener">Meta's ad settings</a>.</p>
+      <p><button type="button" id="meta-optout" class="optout" aria-pressed="false">Turn off Meta and TikTok ad measurement on this device</button> <span id="meta-optout-state" role="status" class="muted"></span></p>
     </section>
 
     <section>
@@ -193,6 +194,7 @@
         <li><strong>Cloudflare:</strong> file storage for flyer media (Cloudflare R2).</li>
         <li><strong>xAI:</strong> AI flyer analysis.</li>
         <li><strong>Meta (Facebook and Instagram):</strong> our own Page and Instagram posts, the optional connected-account import, and ad measurement (Meta Pixel and Conversions API, see <a href="#ads">Advertising measurement</a>).</li>
+        <li><strong>TikTok:</strong> ad measurement (TikTok Pixel and Events API, see <a href="#ads">Advertising measurement</a>).</li>
         <li><strong>Google Maps Platform and OpenStreetMap:</strong> looking up venue locations to set time zones. Map links on events open Google Maps.</li>
       </ul>
       <p>We may also disclose your information if required by law, to protect our rights, or in connection with a merger, acquisition, or sale of assets.</p>
@@ -244,12 +246,12 @@
     </div>
   </footer>
   <script>
-    // Per-device opt-out read by the site (src/lib/metaPixel.js): localStorage 'he-meta-optout' = '1'
+    // Per-device opt-out read by the site (src/lib/metaPixel.js and src/lib/tiktokPixel.js): localStorage 'he-meta-optout' = '1'
     (function () {
       var KEY = 'he-meta-optout', b = document.getElementById('meta-optout'), s = document.getElementById('meta-optout-state');
       if (!b) return;
       function get() { try { return localStorage.getItem(KEY) === '1'; } catch (e) { return false; } }
-      function show() { var off = get(); b.textContent = off ? 'Turn Meta ad measurement back on' : 'Turn off Meta ad measurement on this device'; b.setAttribute('aria-pressed', off ? 'true' : 'false'); s.textContent = off ? 'Off on this device.' : ''; }
+      function show() { var off = get(); b.textContent = off ? 'Turn Meta and TikTok ad measurement back on' : 'Turn off Meta and TikTok ad measurement on this device'; b.setAttribute('aria-pressed', off ? 'true' : 'false'); s.textContent = off ? 'Off on this device.' : ''; }
       b.addEventListener('click', function () { try { if (get()) localStorage.removeItem(KEY); else localStorage.setItem(KEY, '1'); } catch (e) { s.textContent = 'Your browser blocked saving this choice.'; return; } show(); });
       show();
     })();
