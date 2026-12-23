@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto'
 import { r2Config, makeR2 } from './r2.js'
 import { allow, clientIp } from './rateLimit.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
+import { tiktokAttrMeta } from './tiktokEvents.js'
 import { attrMeta } from './metaCapi.js'
 import { firstName, possessive, packageOccasion, cleanNote, noteLength, NOTE_MAX } from '../../src/lib/partyPackage.js'
 
@@ -136,7 +137,7 @@ export function makePartyActions(h, tix) {
       let checkoutUrl = null
       if (ids.length) {
         const first = ans.first_view_id
-        const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', party_id: ans.party_id, ...attrMeta(req, b, b.event_id) }),
+        const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', party_id: ans.party_id, ...attrMeta(req, b, b.event_id), ...tiktokAttrMeta(req, b, b.event_id) }),
           successPath: '/me/packages/' + ans.party_id + '?paid=1', cancelPath: '/t/' + first + '?checkout=cancel', idemKey: 'party-' + ans.order_id, releaseArgs: { p_user_id: user.id } })
         checkoutUrl = c.url
       }
