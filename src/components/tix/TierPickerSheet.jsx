@@ -227,26 +227,16 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const memberSave = cart.lines.reduce((n, l) => n + (l.unit.net > 0 ? Math.min(l.unit.net, memberOff) * l.qty : 0), 0)
   const memberNet = Math.max(0, cart.net - memberSave)
   const guest = !user
-  const [guestOpen, setGuestOpen] = useState(false)       // signed out: the name + email form for paying as a guest
   const [signInStep, setSignInStep] = useState(false)     // signed out: the email-code sign-in step inside this sheet
-  const [gName, setGName] = useState('')
-  const [gEmail, setGEmail] = useState('')
   useEffect(() => { if (user) clearPick(ev.id) }, [user, ev.id])
-  const keepPicks = () => savePick(ev.id, { sel, qty })
+  // Short checkout (user, 2026-12-23): Pay now goes straight to Stripe, which asks for the email (and payment type) on its own page.
   const guestPay = async () => {
-    const name = gName.trim(), email = gEmail.trim()
-    if (!name) { setError('Enter your name.'); return }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { setError('Enter a valid email.'); return }
     setBusy('guest'); setError('')
     try {
-      const items = cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
+      const items = plain ? [{ tier_id: null, qty: qty.plain || 1 }] : cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
       const attr = adBeginCheckout({ eventId: ev.id, title: ev.title, value: cart.net, count, kind: 'ticket' })
-      const out = await guestBook({ eventId: ev.id, items, name, email, attr })
-      if (out.checkout_url) {
-        await Promise.race([opt.record(email, 'checkout'), new Promise((r) => setTimeout(r, 1500))])
-        window.location.assign(out.checkout_url)
-        return
-      }
+      const out = await guestBook({ eventId: ev.id, items, attr })
+      if (out.checkout_url) { window.location.assign(out.checkout_url); return }
       nav(out.ticket_path || '/')
     } catch (e) {
       if (e?.code === 'tier_sold_out') { showToast({ text: 'That ticket just sold out. Pick another.', ms: 3500 }); getQuote(ev.id).then(r => { rememberQuote(ev.id, r); setQ(r) }, () => {}) }
@@ -256,7 +246,8 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   }
   const go = async (mode) => {
     if (!user) {   // signed out: Pay now asks guest details (or sign in); Reserve still needs an account
-      if (mode === 'pay' && canPay) { setGuestOpen(true); setError('') } else setSignInStep(true)
+      if (mode === 'pay' && canPay) { guestPay(); return }   // straight to Stripe: no name / email form before payment
+      setSignInStep(true)
       return
     }
     if (!requireContact(user)) return   // phone-only account with no email yet: the details sheet opens
@@ -358,34 +349,17 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
             })()}
             {guest && signInStep ? (
               <div data-testid="picker-signin">
-                <p className="mt-3 text-center text-[14px] text-white/70">{memberOff > 0 && canPay ? `Sign up or sign in to save ${usd(memberOff)} per ticket on Pay now.` : 'Sign in to continue.'}</p>
+                <p className="mt-3 text-center text-[14px] text-white/70">Sign in to continue.</p>
                 <GuestEmailStep passKey={'book:' + ev.id} next={typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/'} paid cta="Email me a code" />
                 <button type="button" onClick={() => setSignInStep(false)} className="mx-auto mt-2 flex h-10 items-center rounded-full px-4 text-[13px] text-white/60" data-testid="picker-signin-back">Back</button>
                 {error && <p className="mt-2 text-center text-sm text-red-300" role="alert">{error}</p>}
               </div>
-            ) : guest && guestOpen && canPay ? (
-              <div className="mt-3 space-y-2.5" data-testid="picker-guest">
-                {memberSave > 0 && <p className="rounded-2xl border border-brand/35 bg-brand/[0.07] px-3.5 py-2.5 text-center text-[13.5px] font-semibold text-brand" data-testid="picker-member-hint">Sign up or sign in and save {usd(memberOff)} per ticket: pay {usd(memberNet)} instead of {usd(cart.net)}.</p>}
-                <input value={gName} onChange={e => setGName(e.target.value.slice(0, 120))} placeholder="Your name" aria-label="Your name" autoComplete="name"
-                  className="h-12 w-full rounded-2xl bg-white/[0.07] px-4 text-base outline-none ring-1 ring-white/10 placeholder:text-white/40 focus:ring-brand/60" data-testid="picker-guest-name" />
-                <input value={gEmail} onChange={e => setGEmail(e.target.value.slice(0, 254))} placeholder="Email for your tickets" aria-label="Email for your tickets" autoComplete="email" inputMode="email" type="email"
-                  className="h-12 w-full rounded-2xl bg-white/[0.07] px-4 text-base outline-none ring-1 ring-white/10 placeholder:text-white/40 focus:ring-brand/60" data-testid="picker-guest-email" />
-                {error && <p className="text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
-                <MarketingOptIn opt={opt} tone="sheet" />
-                <GoldButton icon={CardIcon} busy={busy === 'guest'} disabled={!count || !!busy} onClick={guestPay} data-testid="picker-guest-pay" className="!text-[16px]">Pay {usd(cart.net)} as guest</GoldButton>
-                <GhostButton disabled={!!busy} onClick={() => { keepPicks(); setGuestOpen(false); setSignInStep(true); setError('') }} data-testid="picker-guest-signin" className="!text-[15px]">
-                  {memberSave > 0 ? `Sign up / sign in & save ${usd(memberSave)}` : 'Sign up / sign in instead'}
-                </GhostButton>
-                <button type="button" onClick={() => { setGuestOpen(false); setError('') }} className="mx-auto flex h-10 items-center rounded-full px-4 text-[13px] text-white/60" data-testid="picker-guest-back">Back</button>
-                <p className="text-center text-[11.5px] leading-snug text-white/40">No account needed. Your tickets are emailed to you.</p>
-              </div>
             ) : (
             <>
-            {guest && memberSave > 0 && canPay && <p className="mt-3 rounded-2xl border border-brand/35 bg-brand/[0.07] px-3.5 py-2.5 text-center text-[13.5px] font-semibold text-brand" data-testid="picker-member-hint">Sign up or sign in and save {usd(memberOff)} per ticket on Pay now.</p>}
             {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
-            <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />
+            {!(guest && canPay) && <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />}
             <div className="mt-3 flex gap-2.5">
-              {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">{user && memberSave > 0 ? `Pay now · ${usd(memberNet)}` : 'Pay now'}</GoldButton>}
+              {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay' || busy === 'guest'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">{user && memberSave > 0 ? `Pay now · ${usd(memberNet)}` : 'Pay now'}</GoldButton>}
               {canReserve && (door || !canPay
                 ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
                 : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}

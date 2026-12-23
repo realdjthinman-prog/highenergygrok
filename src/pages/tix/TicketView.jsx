@@ -5,6 +5,7 @@ import { getView, cancelHold, ticketErrorText } from '../../lib/ticketApi'
 import { getKv, setKv, accessKeyName } from '../../lib/ticketKeys'
 import { usd, VIEW_ID_RE } from '../../lib/ticketEngine'
 import SeatTicket from '../../components/tix/SeatTicket'
+import GuestAfterPay from '../../components/tix/GuestAfterPay'
 import { Chip, GhostButton, GoldButton, evWhen, whenPaid, Empty } from '../../components/tix/TixUi'
 import FlyerImage from '../../components/FlyerImage'
 import { CheckIcon, KeyIcon, LockIcon, ZapIcon, CardIcon, RefundIcon, CloseIcon, ClockIcon, RefreshIcon } from '../../components/Icons'
@@ -99,7 +100,7 @@ export default function TicketView() {
   const fromLink = loc.key === 'default'
   if (r.viewer === 'holder' && r.seat) {
     const seat = { ...r.seat, card: r.card, sold_by: r.sold_by, refunded_cents: r.refunded_cents, refunded_at: r.refunded_at, receipt_no: r.seat.receipt_no || r.receipt_no }
-    return <><PaidCalendarChip show={calSaved} /><SeatTicket seat={seat} access={access || ''} standalone={fromLink} onBack={() => nav(user ? '/tickets' : '/')} /></>
+    return <><PaidCalendarChip show={calSaved} /><GuestAfterPay viewId={id} access={access || ''} user={user} paid={paidState(seat) === 'paid' || seat.status === 'paid'} /><SeatTicket seat={seat} access={access || ''} standalone={fromLink} onBack={() => nav(user ? '/tickets' : '/')} /></>
   }
   return <><PaidCalendarChip show={calSaved} /><Receipt r={r} signedIn={!!user} next={loc.pathname} /></>
 }

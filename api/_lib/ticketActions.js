@@ -127,7 +127,73 @@ export function makeTicketActions(h) {
     }, idemKey ? { idempotencyKey: idemKey } : undefined)
     return { session, expiresAt }
   }
+  const guestOrderOf = async (req, ctx, viewId) => {
+    if (!VIEW_ID.test(String(viewId || ''))) throw new ApiError(404, 'not_found', 'Ticket not found')
+    const ak = access(req)
+    if (!ak) throw new ApiError(403, 'forbidden', 'Not your ticket')
+    const svc = needSvc(ctx)
+    const seats = await svc('tkt_seats_lookup', { p_view_id: viewId })
+    const seat = Array.isArray(seats) ? seats[0] : null
+    if (!seat?.order_id) throw new ApiError(404, 'not_found', 'Ticket not found')
+    if (seat.holder_id || seat.access_key_hash !== ak || seat.kind !== 'event') throw new ApiError(403, 'forbidden', 'Not your ticket')
+    const rows = await restRows(ctx, `reservations?id=eq.${seat.order_id}&select=id,email,user_id`)
+    const o = Array.isArray(rows) ? rows[0] : null
+    if (!o || o.user_id) throw new ApiError(403, 'forbidden', 'Not your ticket')
+    return { svc, seat, o }
+  }
+
   const seatMeta = (ids, extra = {}) => ({ seat_ids: ids.join(','), ...extra })
+
+  // ── short guest checkout (user, 2026-12-23): no name / email before Stripe ──
+  const PENDING_DOMAIN = 'guest.highenergy.invalid'
+  const pendingEmail = () => `pending-${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}@${PENDING_DOMAIN}`
+  const isPendingEmail = (e) => String(e || '').toLowerCase().endsWith('@' + PENDING_DOMAIN)
+  const EMAIL_OK = /^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]{2,}$/
+  async function restRows(ctx, path, init = {}) {
+    const key = ctx.env?.SUPABASE_SERVICE_ROLE_KEY
+    if (!key || !ctx.fetch) return null
+    const r = await ctx.fetch(`${SUPABASE_URL}/rest/v1/${path}`, { ...init, signal: AbortSignal.timeout(4000),
+      headers: { apikey: key, Authorization: `Bearer ${key}`, 'content-type': 'application/json', ...(init.headers || {}) } })
+    if (!r.ok) throw new Error(`rest ${r.status}`)
+    if (init.method === 'PATCH') return null
+    return r.json()
+  }
+  // A paid guest session -> the email and name Stripe collected, onto the order (reservations.email / name) and its seats (holder_name),
+  // BEFORE the ticket e-mail is queued. Only fills placeholders: an order that already has a real email keeps it. Never throws.
+  async function saveGuestContact(ctx, svc, s) {
+    try {
+      if (s?.metadata?.guest !== '1' || s.payment_status !== 'paid') return
+      const ids = seatIdsOf(s)
+      if (!ids.length) return
+      let email = String(s.customer_details?.email || s.customer_email || '').trim().toLowerCase()
+      let name = String(s.customer_details?.name || '').trim()
+      const pi = piOf(s)
+      if ((!EMAIL_OK.test(email) || !name) && pi && ctx.stripe()?.paymentIntents?.retrieve) {
+        const p = await maybe(ctx.stripe().paymentIntents.retrieve(pi, { expand: ['latest_charge'] }))
+        const bd = p?.latest_charge?.billing_details
+        if (!EMAIL_OK.test(email)) email = String(bd?.email || p?.receipt_email || '').trim().toLowerCase()
+        if (!name) name = String(bd?.name || '').trim()
+      }
+      if (!EMAIL_OK.test(email) || isPendingEmail(email)) email = ''
+      name = name.slice(0, 120)
+      const seats = await svc('tkt_seats_lookup', { p_seat_ids: ids })
+      const orders = [...new Set((Array.isArray(seats) ? seats : []).filter((x) => !x.holder_id && x.kind === 'event').map((x) => x.order_id).filter(Boolean))]
+      for (const oid of orders) {
+        const rows = await restRows(ctx, `reservations?id=eq.${oid}&select=id,email,name,user_id`)
+        const o = Array.isArray(rows) ? rows[0] : null
+        if (!o || o.user_id) continue
+        const patch = {}
+        if (email && isPendingEmail(o.email)) patch.email = email
+        // the name only while the order is still untouched (placeholder email, or name still 'Guest' and no email came back)
+        if (name && o.name === 'Guest' && (isPendingEmail(o.email) || !email)) patch.name = name
+        if (Object.keys(patch).length) await restRows(ctx, `reservations?id=eq.${oid}`, { method: 'PATCH', body: JSON.stringify(patch), headers: { Prefer: 'return=minimal' } })
+        if (patch.name) await restRows(ctx, `ticket_seats?order_id=eq.${oid}&holder_name=eq.Guest`, { method: 'PATCH', body: JSON.stringify({ holder_name: patch.name }), headers: { Prefer: 'return=minimal' } })
+      }
+    } catch (e) {
+      try { ctx.log({ action: 'guest_contact', error: String(e?.message || e).slice(0, 200) }) } catch { /* logging must not fail the payment */ }
+    }
+  }
+
 
   // Seats already on an open Stripe page (a retry / double tap): the same page. Paid meanwhile: recorded, and said so.
   async function openSessionFor(ctx, svc, ids) {
@@ -165,8 +231,18 @@ export function makeTicketActions(h) {
       if (card?.last4) await maybe(svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'card', p_session_id: s.id, p_card_brand: card.brand || null, p_card_last4: card.last4 }))
     }
     if (out?.status === 'applied' && s.payment_status === 'paid' && ids.length) await saveToCalendar(ctx, svc, ids)
+    // short guest checkout: Stripe's email / name onto the order first, so the ticket e-mail below goes to the address Stripe collected
+    if (s.payment_status === 'paid' && ids.length && s.metadata?.guest === '1') await saveGuestContact(ctx, svc, s)
     // paid: the ticket e-mail, to the address on the order (once: the key is the seat, so a webhook retry or the page's sync sends nothing new)
     if (out?.status === 'applied' && s.payment_status === 'paid' && ids.length) queueTicketEmail(ctx, { seatIds: ids })
+    // short guest checkout: an earlier try marked the seats paid but could not save Stripe's email (then the ticket e-mail was skipped).
+    // A retry (webhook retry, the page's sync) fills the email now and sends the ticket e-mail; the seat key keeps it to one e-mail.
+    else if (s.metadata?.short === '1' && s.payment_status === 'paid' && ids.length && ['duplicate', 'unchanged'].includes(out?.status)) {
+      const left = await restRows(ctx, `ticket_seats?id=in.(${ids.join(',')})&select=order_id`).catch(() => null)
+      const oid = Array.isArray(left) ? left[0]?.order_id : null
+      const rows = oid ? await restRows(ctx, `reservations?id=eq.${oid}&select=email`).catch(() => null) : null
+      if (Array.isArray(rows) && rows[0] && !isPendingEmail(rows[0].email)) queueTicketEmail(ctx, { seatIds: ids })
+    }
     return out
   }
   // A paid event ticket also goes into the signed-in buyer's My Calendar (user_calendar_entries), so it is there even if they never come
@@ -367,10 +443,20 @@ export function makeTicketActions(h) {
       const b = await body(req)
       if (text(b.website, 200)) throw new ApiError(400, 'validation', 'Could not reserve')
       if (!UUID.test(String(b.event_id || ''))) throw new ApiError(400, 'validation', 'Unknown event')
-      const email = text(b.email, 300).toLowerCase()
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(email)) throw new ApiError(400, 'validation', 'Enter a valid email')
-      const name = text(b.name, 120)
-      if (!name) throw new ApiError(400, 'validation', 'Enter your name')
+      // Short checkout (user, 2026-12-23): the guest sends no name or email before paying; Stripe Checkout asks for the email (and the
+      // billing name) on its own page, and saveGuestContact copies them onto the order when the payment completes. Until then the order
+      // holds placeholders that pass the NOT NULL checks: name 'Guest', email pending-<random>@guest.highenergy.invalid (never mailed).
+      // An older page that still sends a name + email keeps the earlier behaviour.
+      let email = text(b.email, 300).toLowerCase()
+      let name = text(b.name, 120)
+      const short = !email && !name
+      if (!short) {
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(email)) throw new ApiError(400, 'validation', 'Enter a valid email')
+        if (!name) throw new ApiError(400, 'validation', 'Enter your name')
+      } else {
+        email = pendingEmail()
+        name = 'Guest'
+      }
       if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > 20) throw new ApiError(400, 'validation', 'Pick a ticket')
       let total = 0
       const items = b.items.map((it) => {
@@ -384,7 +470,7 @@ export function makeTicketActions(h) {
       if (total < 1 || total > 10) throw new ApiError(400, 'validation', '1 to 10 tickets')
       const key = idem(b)
       const ip = clientIp(req)
-      if ((ip && !allow('guest-book-ip:' + ip, 20, 60e3, ctx.now?.())) || !allow('guest-book-email:' + email, 6, 60e3, ctx.now?.())) {
+      if ((ip && !allow('guest-book-ip:' + ip, 20, 60e3, ctx.now?.())) || (!short && !allow('guest-book-email:' + email, 6, 60e3, ctx.now?.()))) {
         throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
       }
       needStripe(ctx)
@@ -395,7 +481,7 @@ export function makeTicketActions(h) {
       if (!ids.length) throw new ApiError(409, 'already_paid', 'Already paid')
       const first = ans.first_view_id
       const frag = `#a=${ak}`
-      const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', guest: '1', ...attrMeta(req, b, b.event_id), ...tiktokAttrMeta(req, b, b.event_id) }),
+      const c = await checkoutFor(req, ctx, svc, short ? { ...ans, email: null } : ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', guest: '1', ...(short ? { short: '1' } : {}), ...attrMeta(req, b, b.event_id), ...tiktokAttrMeta(req, b, b.event_id) }),
         successPath: `/t/${first}?paid=1${frag}`, cancelPath: `/t/${first}?checkout=cancel${frag}`, idemKey: null, releaseArgs: { p_access_hash: accessHash(ak) } })
       if (c.paid) throw new ApiError(409, 'already_paid', 'Already paid')
       return { ok: true, order_id: ans.order_id, checkout_url: c.url, amount_cents: ans.total_due_cents, ticket_path: `/t/${first}` }
@@ -803,6 +889,30 @@ export function makeTicketActions(h) {
     },
 
     // used by the merged legacy actions in [action].js
+    async 'guest-after'(req, ctx) {
+      get(req)
+      const { seat, o } = await guestOrderOf(req, ctx, q(req).get('view_id'))
+      return { guest: true, paid: ['paid', 'free', 'comp'].includes(seat.status), needs_email: isPendingEmail(o.email) }
+    },
+
+    // Stripe returned no email: the guest adds one on the paid ticket page. Saved only while the order still has its placeholder address,
+    // then the ticket e-mail goes out.
+    async 'guest-email'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      const email = text(b.email, 254).toLowerCase()
+      if (!EMAIL_OK.test(email) || isPendingEmail(email)) throw new ApiError(400, 'validation', 'Enter a valid email')
+      const ip = clientIp(req)
+      if (ip && !allow('guest-email-ip:' + ip, 10, 60e3, ctx.now?.())) throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
+      const { seat, o } = await guestOrderOf(req, ctx, b.view_id)
+      if (!isPendingEmail(o.email)) return { ok: true, saved: false }
+      if (!['paid', 'free', 'comp'].includes(seat.status)) throw new ApiError(409, 'not_paid', 'Payment is not confirmed yet')
+      await restRows(ctx, `reservations?id=eq.${o.id}`, { method: 'PATCH', body: JSON.stringify({ email }), headers: { Prefer: 'return=minimal' } })
+      const all = await restRows(ctx, `ticket_seats?order_id=eq.${o.id}&select=id`)
+      queueTicketEmail(ctx, { seatIds: (Array.isArray(all) ? all : []).map((x) => x.id) })
+      return { ok: true, saved: true }
+    },
+
     _internal: { applyCompleted, seatIdsOf, piOf, maybe, isDbMissing, access, checkoutFor, seatMeta, canManage, eventTiers, text, UUID },
   }
 }

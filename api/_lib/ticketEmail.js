@@ -51,6 +51,9 @@ export async function sendTicketEmail(ctx, opts = {}) {
       to = String(c?.email || '').trim().toLowerCase(); if (!name) name = String(c?.name || '').trim()
     }
     if (!EMAIL_RE.test(to)) return { ok: false, skipped: 'no_address' }
+    // short guest checkout: the order still holds its placeholder address (Stripe's email was not saved yet). Never mail it, and do not
+    // use up the idempotency key, so a later try can still send the ticket once the real address is on the order.
+    if (to.endsWith('@guest.highenergy.invalid')) return { ok: false, skipped: 'no_address' }
     const key = seats.length ? 'ticket/' + (seats.map((s) => s.seat_id).filter(Boolean).sort()[0] || ids[0]) : (opts.token ? 'ticket/r-' + String(opts.token).slice(0, 40) : '')
     if (!key) return { ok: false, skipped: 'no_key' }
     const fullKey = opts.keySuffix && /^[A-Za-z0-9-]{1,20}$/.test(String(opts.keySuffix)) ? key + '/' + opts.keySuffix : key
