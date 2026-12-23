@@ -39,6 +39,7 @@ import { ShareIcon, CalendarIcon, ClapperboardIcon, TicketIcon, CheckIcon, CardI
 import { flyerSrc, viewerWidth, prefetchFlyer } from '../lib/flyer'
 import { trackAction } from '../lib/trackAction'
 import { metaPixel } from '../lib/metaPixel'
+import { tiktokPixel } from '../lib/tiktokPixel'
 const MediaViewer = lazy(() => import('./MediaViewer'))
 const EventEditSheet = lazy(() => import('./EventEditSheet'))
 import { setCurrentEvent } from '../lib/currentEvent'
@@ -359,7 +360,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // Meta Pixel ViewContent: the event has been on screen for a moment (not every card swiped past). No-op unless the Pixel is configured.
   useEffect(() => {
     if (!actEv?.id) return undefined
-    const t = setTimeout(() => metaPixel.viewContent({ id: actEv.id, title: actEv.title }), 1200)
+    const t = setTimeout(() => { metaPixel.viewContent({ id: actEv.id, title: actEv.title }); tiktokPixel.viewContent({ id: actEv.id, title: actEv.title }) }, 1200)
     return () => clearTimeout(t)
   }, [actEv?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const actUpcoming = actEv ? eventStatus(actEv, now) !== 'past' : false

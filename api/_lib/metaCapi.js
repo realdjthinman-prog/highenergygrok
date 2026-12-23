@@ -67,7 +67,7 @@ export function attrMeta(req, body, eventId = null) {
 // success_url for a checkout the browser Pixel is watching: the return page needs the session id (the Purchase event id, so the browser
 // and server events de-duplicate), the amount and the currency. Stripe fills {CHECKOUT_SESSION_ID}. Only added when attrMeta found an eid.
 export function purchaseReturnPath(path, meta, cents, currency = 'usd') {
-  if (!meta?.m_eid || !Number.isInteger(cents) || cents <= 0) return path
+  if (!(meta?.m_eid || meta?.tt_on === '1') || !Number.isInteger(cents) || cents <= 0) return path   // tt_on: the browser TikTok Pixel is watching too
   const [p, ...hash] = String(path).split('#')
   const sep = p.includes('?') ? '&' : '?'
   return `${p}${sep}sid={CHECKOUT_SESSION_ID}&pv=${cents}&pc=${String(currency || 'usd').toLowerCase().replace(/[^a-z]/g, '').slice(0, 3)}${hash.length ? '#' + hash.join('#') : ''}`

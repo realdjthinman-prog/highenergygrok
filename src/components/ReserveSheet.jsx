@@ -1,4 +1,4 @@
-import { metaPixel } from '../lib/metaPixel'
+import { beginCheckout as adBeginCheckout } from '../lib/adAttr'
 import { useFocusTrap } from '../lib/focusTrap'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -77,7 +77,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
     setBusy(true); setError('')
     if (pay) {
       try {
-        const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: (Number(tier.price) || 0) * party, count: party, kind: 'ticket' })   // no-op unless the Pixel is configured
+        const attr = adBeginCheckout({ eventId: ev.id, title: ev.title, value: (Number(tier.price) || 0) * party, count: party, kind: 'ticket' })   // no-op unless the Pixel is configured
         const out = await startCheckout({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', tier_id: tier.key, ...(attr ? { attr } : {}) })
         try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
         await Promise.race([opt.record(email.trim(), 'checkout'), new Promise((r) => setTimeout(r, 1500))])   // saved before we leave for Stripe (never longer than 1.5 s)
@@ -86,7 +86,7 @@ export default function ReserveSheet({ ev, onClose, initialDone = null }) {
       return
     }
     try {
-      metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, count: party, kind: 'reserve' })   // free reservation: no value; no-op unless the Pixel is configured
+      adBeginCheckout({ eventId: ev.id, title: ev.title, count: party, kind: 'reserve' })   // free reservation: no value; no-op unless the Pixel is configured
       const out = await reserve({ event_id: ev.id, name: name.trim(), email: email.trim(), party_size: party, website: '', ...(tier ? { tier_id: tier.key } : {}) })
       try { localStorage.setItem(mine(ev.id), out.token) } catch { /* private mode */ }
       opt.record(email.trim(), 'rsvp')   // only if the box is ticked; never blocks or fails the reservation

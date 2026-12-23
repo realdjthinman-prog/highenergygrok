@@ -34,6 +34,7 @@
 // with SUPABASE_SERVICE_ROLE_KEY, a server-only env var (the one the other API routes already use). A confirmed booking gets one "your ticket"
 // e-mail (api/_lib/ticketEmail.js: from notify@highenergy.app, after the answer, never blocking it).
 import Stripe from 'stripe'
+import { tiktokAttrMeta, sendPurchase as sendTikTokPurchase } from '../_lib/tiktokEvents.js'
 import { attrMeta, purchaseReturnPath, sendPurchase } from '../_lib/metaCapi.js'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } from '../_lib/supabaseAdmin.js'
 import { makeTicketActions } from '../_lib/ticketActions.js'
@@ -270,7 +271,7 @@ const actions = {
     const origin = siteOrigin(req, ctx.env)
     const expiresAt = Math.floor(ctx.now() / 1000) + 31 * 60   // Stripe's shortest: 30 minutes
     // Meta Pixel attribution from the browser (only when its Pixel is on): fbp / fbc / InitiateCheckout id + this request's IP and browser
-    const meta = { reservation_id: o.reservation_id, event_id: o.event_id, tier_id: o.tier_id || '', ...attrMeta(req, b, o.event_id) }
+    const meta = { reservation_id: o.reservation_id, event_id: o.event_id, tier_id: o.tier_id || '', ...attrMeta(req, b, o.event_id), ...tiktokAttrMeta(req, b, o.event_id) }
     let session
     try {
       session = await stripe.checkout.sessions.create({
@@ -366,7 +367,13 @@ const actions = {
     if (out?.late) ctx.log({ action: 'webhook', late_payment: out.reservation_id })
     // Meta Conversions API Purchase (off unless META_PIXEL_ID + META_CAPI_TOKEN are set). Never throws; at most ~3 s; the 2xx below does not depend on it.
     if (event.type === 'checkout.session.completed' && o.payment_status === 'paid' && out?.status !== 'ignored') {
-      await sendPurchase(o, { env: ctx.env, fetch: ctx.fetch, log: ctx.log, livemode: event.livemode !== false, origin: 'https://highenergy.app' })
+      // Both run side by side, so the webhook waits for the slower one (about 3 s at most), not both.
+      const adOpts = { env: ctx.env, fetch: ctx.fetch, log: ctx.log, livemode: event.livemode !== false, origin: 'https://highenergy.app' }
+      await Promise.all([
+        sendPurchase(o, adOpts),
+        // TikTok Events API Purchase (off unless TIKTOK_PIXEL_ID + TIKTOK_EVENTS_API_TOKEN are set). Same rules; never throws.
+        sendTikTokPurchase(o, adOpts),
+      ])
     }
     return { received: true, status: out?.status || 'ignored' }
   },

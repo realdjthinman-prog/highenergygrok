@@ -30,6 +30,7 @@ import { useMyTickets } from '../lib/myTicketsStore'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { trackAction } from '../lib/trackAction'
 import { metaPixel } from '../lib/metaPixel'
+import { tiktokPixel } from '../lib/tiktokPixel'
 import { useShareActions } from '../lib/useShareActions'
 import { saveFlyer } from '../lib/shareFlyer'
 import StoryShareSheet from '../components/StoryShareSheet'
@@ -178,7 +179,7 @@ function Loaded({ ev, pkg, onChanged }) {
   const openEdit = useCallback((_, row = '') => { setEditRow(row || ''); setEditing(true) }, [])
   useEffect(() => { setCurrentEvent(ev, openEdit); return () => setCurrentEvent(null, null) }, [ev, openEdit])
   useEffect(() => {
-    const t = setTimeout(() => metaPixel.viewContent({ id: ev.id, title: ev.title }), 1200)
+    const t = setTimeout(() => { metaPixel.viewContent({ id: ev.id, title: ev.title }); tiktokPixel.viewContent({ id: ev.id, title: ev.title }) }, 1200)
     return () => clearTimeout(t)
   }, [ev.id, ev.title])
 

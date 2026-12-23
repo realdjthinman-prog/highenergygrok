@@ -1,4 +1,4 @@
-import { metaPixel } from '../../lib/metaPixel'
+import { beginCheckout as adBeginCheckout } from '../../lib/adAttr'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import FloatSheet from '../FloatSheet'
@@ -240,7 +240,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
     setBusy('guest'); setError('')
     try {
       const items = cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
-      const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: cart.net, count, kind: 'ticket' })
+      const attr = adBeginCheckout({ eventId: ev.id, title: ev.title, value: cart.net, count, kind: 'ticket' })
       const out = await guestBook({ eventId: ev.id, items, name, email, attr })
       if (out.checkout_url) {
         await Promise.race([opt.record(email, 'checkout'), new Promise((r) => setTimeout(r, 1500))])
@@ -265,7 +265,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
     try {
       const items = plain ? [{ tier_id: null, qty: qty.plain || 1 }] : cart.lines.map(l => ({ tier_id: l.key, qty: l.qty }))
       // Meta Pixel: InitiateCheckout (a card payment carries its value; a free reservation does not). attr is undefined when the Pixel is off.
-      const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: mode === 'pay' ? cart.net : 0, count, kind: mode === 'pay' ? 'ticket' : 'reserve' })
+      const attr = adBeginCheckout({ eventId: ev.id, title: ev.title, value: mode === 'pay' ? cart.net : 0, count, kind: mode === 'pay' ? 'ticket' : 'reserve' })
       const out = await book({ eventId: ev.id, mode, items, name: accountBookingName(user) || undefined, email: who.email || undefined, attr })
       if (out.checkout_url) {
         await Promise.race([opt.record(who.email, 'checkout'), new Promise((r) => setTimeout(r, 1500))])   // saved before we leave for Stripe (never longer than 1.5 s)

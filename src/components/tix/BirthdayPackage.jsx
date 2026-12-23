@@ -8,7 +8,7 @@ import { packageCutoff, bookingsClosed, dayLabel, PACKAGE_TYPES, NOTE_MAX, clean
 import { accountBookingName, accountPrefill } from '../../lib/rsvp'
 import { requireContact } from '../../lib/phoneAuth'
 import { usd } from '../../lib/ticketEngine'
-import { metaPixel } from '../../lib/metaPixel'
+import { beginCheckout as adBeginCheckout } from '../../lib/adAttr'
 
 const field = 'h-[50px] w-full rounded-[14px] bg-white/[0.07] px-3.5 text-[16px] text-white outline-none ring-1 ring-white/10 placeholder:text-white/35 focus:ring-brand/60'
 // "Includes: Custom Flyer, Booth, 6 Passes" -> chips. Only what the host typed in the tier's notes; nothing is added.
@@ -56,7 +56,7 @@ export default function BirthdayPackage({ ev, tier, onBack, onClose }) {
         photo = sent.current.photo
       }
       const who = accountPrefill(user)
-      const attr = metaPixel.beginCheckout({ eventId: ev.id, title: ev.title, value: total / 100, count: pkg.seats, kind: 'ticket' })
+      const attr = adBeginCheckout({ eventId: ev.id, title: ev.title, value: total / 100, count: pkg.seats, kind: 'ticket' })
       const out = await partyBook({ eventId: ev.id, tierId: tier.id, key: sent.current.key, name: accountBookingName(user) || undefined, email: who.email || undefined,
         honoree_name: honoree.trim(), honoree_birthday: birthday || undefined, names: names.map((n) => n.trim()), note: noteCfg.on ? cleanNote(note) : '', consent: true, photo, attr })
       if (out.checkout_url) { window.location.assign(out.checkout_url); return }

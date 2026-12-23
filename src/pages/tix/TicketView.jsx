@@ -13,6 +13,7 @@ import { supabase } from '../../lib/supabase'
 import { useSaved } from '../../lib/savedStore'
 import { shouldSavePaid, viewEventId, ensureSaved, paidState } from '../../lib/paidCalendar'
 import { metaPixel } from '../../lib/metaPixel'
+import { tiktokPixel } from '../../lib/tiktokPixel'
 import { CalendarCheckIcon } from '../../components/Icons'
 import SiteMark from '../../components/SiteMark'
 
@@ -77,7 +78,7 @@ export default function TicketView() {
   // return link (&sid=), the same id the server's Conversions API Purchase uses, so Meta counts it once. No-op unless the Pixel is configured.
   useEffect(() => {
     if (state.status !== 'ok' || state.waiting || params.get('paid') !== '1' || paidState(state.r) !== 'paid') return
-    metaPixel.purchase({ sid: params.get('sid'), cents: params.get('pv'), currency: params.get('pc'), eventId: viewEventId(state.r), title: state.r?.event?.title || state.r?.seat?.event?.title })
+    { metaPixel.purchase({ sid: params.get('sid'), cents: params.get('pv'), currency: params.get('pc'), eventId: viewEventId(state.r), title: state.r?.event?.title || state.r?.seat?.event?.title }); tiktokPixel.purchase({ sid: params.get('sid'), cents: params.get('pv'), currency: params.get('pc'), eventId: viewEventId(state.r), title: state.r?.event?.title || state.r?.seat?.event?.title }) }
   }, [state]) // eslint-disable-line react-hooks/exhaustive-deps
   const calSaved = useSaved().ids.has(paidEvent) && !!paidEvent
 
