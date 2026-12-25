@@ -55,10 +55,55 @@ function looksLikeStreet(s) {
 }
 
 // "street, City, ST 48227" -> { street, city, state, zip }
+// Flyers separate address parts with bullets, pipes, middle dots and similar marks, not only commas.
+export function normalizeSeparators(address) {
+  return clean(address)
+    .replace(/\s*[•·∙⋅●▪|¦]+\s*/g, ', ')
+    .replace(/\s+[\/]\s+(?=[A-Za-z])/g, ', ')   // "Avenue / Redford": a spaced slash before a word
+    .replace(/\s*;\s*/g, ', ')
+    .replace(/(,\s*)+/g, ', ')
+    .replace(/^,\s*|,\s*$/g, '')
+}
+
+const cityKey = (c) => lower(c).replace(/\b(twp|township)\b\.?/g, '').replace(/[^a-z]/g, '')
+
+// "REDFORD TOWNSHIP MI 48240" / "Detroit Michigan" -> [city, "MI 48240"]
+function splitGluedCityState(seg) {
+  const m = clean(seg).match(/^(.+?)\s+([A-Za-z]{2}|[A-Za-z]+(?: [A-Za-z]+){0,2})(?:\s+(\d{5})(?:-\d{4})?)?$/)
+  if (!m) return null
+  const code = stateCode(m[2])
+  if (!code) return null
+  const city = m[1].trim()
+  if (!city || /^\d/.test(city) || looksLikeStreet(city)) return null
+  return [city, code + (m[3] ? ' ' + m[3] : '')]
+}
+
 export function parseAddress(address) {
-  const segs = clean(address).split(',').map(s => s.trim()).filter(s => s && !/^(usa|us|united states)$/i.test(s))
+  const segs = normalizeSeparators(address).split(',').map(s => s.trim()).filter(s => s && !/^(usa|us|united states)$/i.test(s))
   const out = { street: '', city: '', state: '', zip: '' }
   if (!segs.length) return out
+  // drop a repeated city / state at the end: "... Detroit, MI 48227, Detroit, MI"
+  for (let guard = 0; guard < 3 && segs.length >= 4; guard++) {
+    const tailState = stateCode(segs[segs.length - 1].replace(/\s+\d{5}(-\d{4})?$/, ''))
+    if (!tailState) break
+    const tailCity = segs[segs.length - 2]
+    const before = segs.slice(0, -2)
+    const idx = before.findIndex((s, i) => i > 0 && cityKey(s.replace(/\s+[A-Z]{2}(\s+\d{5})?$/, '')) === cityKey(tailCity) && cityKey(tailCity))
+    if (idx < 0) break
+    segs.splice(segs.length - 2, 2)
+  }
+  // a trailing "City ST 48240" with no comma between city and state
+  for (let i = segs.length - 1; i >= 1; i--) {
+    const parts = splitGluedCityState(segs[i])
+    if (parts) { segs.splice(i, 1, ...parts); break }
+    if (stateCode(segs[i].replace(/\s+\d{5}(-\d{4})?$/, '')) || /^\d{5}/.test(segs[i])) continue
+    break
+  }
+  // the city repeated right before the state: "..., Redford, Redford, MI"
+  if (segs.length >= 3 && stateCode(segs[segs.length - 1].replace(/\s+\d{5}(-\d{4})?$/, ''))
+      && cityKey(segs[segs.length - 2]) && cityKey(segs[segs.length - 2]) === cityKey(segs[segs.length - 3])) {
+    segs.splice(segs.length - 3, 1)
+  }
   const last = segs[segs.length - 1]
   const glued = last.match(/^(.+?)\s+([A-Za-z]{2})(?:\s+(\d{5})(?:-\d{4})?)?$/)
   if (segs.length >= 2 && glued && STATE_CODES.has(glued[2].toUpperCase()) && !/^\d/.test(glued[1])) {
@@ -148,6 +193,36 @@ function candidateParts(c) {
   return p
 }
 
+// A stored address is "proper" when it has a street number, a city and a state, and is written cleanly:
+// comma-separated, no bullet or pipe, no repeated city.
+export function isProperAddress(address) {
+  const a = clean(address)
+  if (!a || /[•·∙⋅●▪|¦;]/.test(a)) return false
+  if (normalizeSeparators(a) !== a) return false
+  const p = parseAddress(a)
+  if (!p.street || !streetKey(p.street).num || !p.city || !p.state) return false
+  if (!stateCode(p.state)) return false
+  // the street part must not still carry the city ("3800 Puritan St. Detroit, MI")
+  if (p.city && new RegExp('\b' + p.city.replace(/[^A-Za-z ]/g, '').trim().replace(/\s+/g, '\s+') + '\b', 'i').test(p.street)) return false
+  const parts = a.split(',').map(x => cityKey(x.replace(/\b[A-Z]{2}\b(\s+\d{5})?$/, ''))).filter(Boolean)
+  if (new Set(parts).size !== parts.length) return false
+  return sanitizeAddress(a).toLowerCase() === a.toLowerCase()
+}
+
+// One clean address from whatever was printed: commas between parts, no repeated city or state.
+export function sanitizeAddress(address) {
+  const a = clean(address)
+  if (!a) return ''
+  const p = parseAddress(a)
+  if (!p.street) return normalizeSeparators(a)
+  return formatAddress(p)
+}
+
+const messy = (a) => {
+  const s = clean(a)
+  return /[•·∙⋅●▪|¦;]/.test(s) || sanitizeAddress(s).toLowerCase() !== s.toLowerCase()
+}
+
 export function completeVenueAddress(input, candidates = []) {
   const orig = clean(input?.venue_address)
   const p = parseAddress(orig)
@@ -155,8 +230,6 @@ export function completeVenueAddress(input, candidates = []) {
   const flyerState = stateCode(input?.state) || ''
   const venueName = clean(input?.venue)
   const result = (addr, source) => ({ venue_address: addr || null, changed: clean(addr) !== orig, source })
-
-  if (p.street && p.city && p.state) return result(orig, 'kept')
 
   let city = p.city || flyerCity
   let state = p.state || flyerState
@@ -176,33 +249,64 @@ export function completeVenueAddress(input, candidates = []) {
   let matches
   if (p.street) {
     matches = pool.filter(c => streetHit(c) || venueNameIsStreet(c))
-    // street printed without a number and no street record: fall back to the venue name
     if (!matches.length && !streetKey(p.street).num) matches = pool.filter(nameHit)
-    // several places share this street (19960 and 15743 James Couzens): keep the ones with the same venue name
     if (matches.length && venueName && !streetKey(p.street).num) {
       const named = matches.filter(nameHit)
       if (named.length) matches = named
     }
+    // the flyer names the venue and the street matches: a same-name record is the venue's own stored address
   } else {
     matches = pool.filter(nameHit)
   }
 
-  const known = matches.map(candidateParts).filter(k => k.street || k.city || k.state)
+  const known = matches.map(c => ({ c, k: candidateParts(c) })).filter(x => x.k.street || x.k.city || x.k.state)
   let pick = null
+  let reliable = false
   if (known.length) {
-    const nums = new Set(known.map(k => streetKey(k.street).num).filter(Boolean))
-    const bases = new Set(known.map(k => streetKey(k.street).base).filter(Boolean))
-    const cityClash = city && known.some(k => k.city && !cityEq(k.city, city))
-    const stateClash = state && known.some(k => k.state && stateCode(k.state) && stateCode(state) && stateCode(k.state) !== stateCode(state))
-    // different street numbers, or streets that are not the same street, or cities that disagree: not reliable
+    const nums = new Set(known.map(x => streetKey(x.k.street).num).filter(Boolean))
+    const bases = [...new Set(known.map(x => streetKey(x.k.street).base).filter(Boolean))]
+    const cityClash = city && known.some(x => x.k.city && !cityEq(x.k.city, city))
+    const stateClash = state && known.some(x => x.k.state && stateCode(x.k.state) && stateCode(state) && stateCode(x.k.state) !== stateCode(state))
     let streetsDisagree = false
-    const bl = [...bases]
-    for (let i = 0; i < bl.length; i++) for (let j = i + 1; j < bl.length; j++) if (!sameStreet(bl[i], bl[j])) streetsDisagree = true
+    for (let i = 0; i < bases.length; i++) for (let j = i + 1; j < bases.length; j++) if (!sameStreet(bases[i], bases[j])) streetsDisagree = true
     if (nums.size <= 1 && !streetsDisagree && !cityClash && !stateClash) {
-      const score = (k) => completeness(k)
-      pick = [...known].sort((a, b) => score(b) - score(a))[0]
+      reliable = true
+      pick = [...known].sort((a, b) => completeness(b.k) - completeness(a.k))[0].k
     }
   }
+
+  // Always use the proper address already stored for this venue, when the match is reliable and the
+  // street number does not conflict with the one the flyer printed.
+  if (reliable) {
+    const flyerNum = streetKey(p.street).num
+    const proper = matches.filter(c => isProperAddress(c.address)).filter(c => {
+      const cp = candidateParts(c)
+      if (flyerNum && streetKey(cp.street).num && streetKey(cp.street).num !== flyerNum) return false
+      if (p.street && cp.street && !sameStreet(cp.street, p.street) && streetKey(p.street).num) return false
+      if (city && cp.city && !cityEq(cp.city, city)) return false
+      return true
+    })
+    if (proper.length) {
+      const venueFirst = proper.filter(c => c.source === 'venue')
+      const list = venueFirst.length ? venueFirst : proper
+      // prefer the stored form that keeps a zip when the others agree otherwise; otherwise the first venue record
+      const counts = new Map()
+      for (const c of list) counts.set(clean(c.address), (counts.get(clean(c.address)) || 0) + 1)
+      const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0]
+      const chosen = list.find(c => clean(c.address) === best)
+      const stored = clean(chosen.address)
+      const sp = parseAddress(stored)
+      // do not swap in a stored address that drops a city or state the flyer address already has cleanly
+      const flyerCleanComplete = p.street && p.city && p.state && !messy(orig)
+      if (!(flyerCleanComplete && (!sp.city || !sp.state))) {
+        return result(stored, 'stored')
+      }
+    }
+  }
+
+  // No stored proper address: clean up what the flyer printed and fill gaps.
+  const sanitized = orig ? sanitizeAddress(orig) : ''
+  if (p.street && p.city && p.state) return result(sanitized || orig, sanitized && sanitized !== orig ? 'sanitized' : 'kept')
 
   let street = p.street
   if (pick) {
@@ -217,7 +321,6 @@ export function completeVenueAddress(input, candidates = []) {
   if (!next || next.toLowerCase() === orig.toLowerCase()) return result(orig, 'kept')
   const np = parseAddress(next)
   if (completeness(np) < completeness(p)) return result(orig, 'kept')
-  // the street the flyer printed must survive
   if (p.street && np.street && !sameStreet(np.street, p.street)) return result(orig, 'kept')
   if (p.street && streetKey(p.street).num && streetKey(np.street).num && streetKey(p.street).num !== streetKey(np.street).num) return result(orig, 'kept')
   return result(next, pick ? 'known' : 'flyer')
@@ -261,8 +364,6 @@ export async function loadAddressCandidates(supabase, { venue, venue_address } =
 
 export async function completeWithKnownVenues(supabase, input) {
   try {
-    const p = parseAddress(input?.venue_address)
-    if (p.street && p.city && p.state) return { venue_address: clean(input.venue_address) || null, changed: false, source: 'kept' }
     const candidates = supabase ? await loadAddressCandidates(supabase, input || {}) : []
     return completeVenueAddress(input, candidates)
   } catch {
