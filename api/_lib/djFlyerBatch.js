@@ -1,6 +1,7 @@
 // DJ flyer submissions & bulk past-event upload (single or up to 20 flyers per batch).
 // Wired into api/rsvp/[action].js so we add 0 new Vercel Functions (Hobby plan 12-function limit).
 import { createHash } from 'node:crypto'
+import { completeVenueAddress } from '../../src/lib/venueAddress.js'
 import { waitUntil } from '@vercel/functions'
 import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, userRpc, readJson } from './supabaseAdmin.js'
 import { sendWebPush } from './webPush.js'
@@ -237,6 +238,22 @@ async function analyzeSingleItem(item, { userToken, djProfile, rest, fetchImpl }
   }
 
   const fields = sanitizeBatchFields(extracted)
+  // Partial flyer address -> full address from the printed city/state and venues / earlier events already saved.
+  try {
+    const cands = []
+    const num = String(fields.venue_address || '').trim().match(/^(\d+)/)?.[1]
+    const tok = String(fields.venue || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(t => t.length >= 3).sort((a, b) => b.length - a.length)[0]
+    if (num) {
+      cands.push(...(await rest.select('venues', `street_number=eq.${num}&select=name,address,city,state,aliases&limit=20`).catch(() => [])))
+      cands.push(...(await rest.select('events', `venue_address=ilike.${num}%20*&select=venue,venue_address&limit=60`).catch(() => [])).map(e => ({ name: e.venue, address: e.venue_address })))
+    }
+    if (tok) {
+      cands.push(...(await rest.select('venues', `name=ilike.*${encodeURIComponent(tok)}*&select=name,address,city,state,aliases&limit=30`).catch(() => [])))
+      cands.push(...(await rest.select('events', `venue=ilike.*${encodeURIComponent(tok)}*&venue_address=not.is.null&select=venue,venue_address&limit=60`).catch(() => [])).map(e => ({ name: e.venue, address: e.venue_address })))
+    }
+    const done = completeVenueAddress({ venue: fields.venue, venue_address: fields.venue_address, city: extracted?.city, state: extracted?.state }, cands)
+    if (done.changed && done.venue_address) fields.venue_address = done.venue_address
+  } catch { /* keep the address as read */ }
   const isPast = isPastEventDate(fields.event_date)
   const djNameFound = checkDjNameOnFlyer(extracted, djProfile)
 

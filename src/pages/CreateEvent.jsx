@@ -9,6 +9,7 @@ import { addDateRow, datesFromEvent, datesList, effectiveForm, removeDateRow } f
 import { cardDateLine, proximityTone } from '../lib/eventTime'
 import MatchPanel from '../components/EntityMatch'
 import { flyerPeople, initialSelections, publishPayload, unresolved } from '../lib/matching'
+import { completeWithKnownVenues } from '../lib/venueAddress'
 import { previewSeriesMatch, linkEventSeries, unlinkEventSeries, cadenceLabel, seriesName } from '../lib/series'
 import { FLYER_ACCEPT, FLYER_ACCEPT_LABEL, FLYER_MEDIA_MAX_BYTES, FLYER_VIDEO_MAX_SECONDS, buildAnalyseRequest, formatBytes, formatDuration, validateFlyerFile } from '../lib/flyerMedia'
 import { attachFlyerMedia, prepareFlyerMedia, uploadFlyerMedia } from '../lib/flyerMediaBrowser'
@@ -974,6 +975,19 @@ export default function CreateEvent() {
       args.p_event = withModeration(args.p_event, modRef.current) // content flags: the server checks this read
       // submit_flyer (signed-in only) decides: new event, already posted, promo flyer for an existing event, or a
       // question for you (with the diff). It also sets you as the owner and attaches the video / animated original.
+      // Partial flyer address -> full address, from the city/state the flyer printed and from venues / earlier events already saved.
+      try {
+        const done = await completeWithKnownVenues(supabase, {
+          venue: args.p_event?.venue || args.p_venue?.name || '',
+          venue_address: args.p_event?.venue_address || args.p_venue?.address || '',
+          city: args.p_event?.city || args.p_venue?.city || '',
+          state: args.p_event?.state || args.p_venue?.state || '',
+        })
+        if (done.changed && done.venue_address) {
+          args.p_event = { ...args.p_event, venue_address: done.venue_address }
+          if (args.p_venue) args.p_venue = { ...args.p_venue, address: done.venue_address }
+        }
+      } catch { /* keep the address as entered */ }
       submitRef.current = {
         media,
         importItemId: importCtx?.itemId || null,

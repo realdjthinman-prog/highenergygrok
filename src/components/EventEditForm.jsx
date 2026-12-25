@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useUpdateHold } from '../lib/useUpdateHold'
 import { supabase } from '../lib/supabase'
+import { completeWithKnownVenues, completeness, parseAddress } from '../lib/venueAddress'
 import { CalendarIcon, CloseIcon, FilterIcon, FlagIcon, ImageIcon, MapPinIcon, MusicIcon, NoteIcon, PencilIcon, TagIcon, TicketIcon, UsersIcon } from './Icons'
 import TicketsBody, { useSellTickets } from './EditTickets'
 import ReserveDefault from './ReserveDefault'
@@ -184,6 +185,25 @@ export function Form({ ev, people, onSaved, onCancel, onPatched, extras = [], in
     }
     setReasonErr(false)
     const req = editRequest(ev, form, people, catOpts)
+    // Venue address: fold the City / State fields into the saved address, and fill gaps from known venues.
+    // A fuller saved address is never replaced by a shorter one.
+    try {
+      const venueTouched = ['venue', 'venue_address', 'city', 'state'].some(k => k in req.patch) || ['venue', 'venue_address', 'city', 'state'].some(k => String(form?.[k] ?? '') !== String(ev?.[k] ?? ''))
+      const current = 'venue_address' in req.patch ? req.patch.venue_address : ev.venue_address
+      const done = await completeWithKnownVenues(supabase, {
+        venue: 'venue' in req.patch ? req.patch.venue : (form?.venue ?? ev.venue),
+        venue_address: current,
+        city: form?.city || '',
+        state: form?.state || '',
+      })
+      let nextAddr = done.changed && done.venue_address ? done.venue_address : current
+      const prev = parseAddress(ev.venue_address)
+      const nextP = parseAddress(nextAddr)
+      const shortened = completeness(nextP) < completeness(prev) && String(ev.venue_address || '').toLowerCase().includes(String(nextAddr || '').toLowerCase().split(',')[0])
+      if (shortened) nextAddr = ev.venue_address
+      if (nextAddr && nextAddr !== (ev.venue_address || null) && (venueTouched || done.changed)) req.patch.venue_address = nextAddr
+      if (shortened && 'venue_address' in req.patch) req.patch.venue_address = ev.venue_address
+    } catch { /* keep the address as entered */ }
     if (!hasChanges(req) && !sell.dirty) return onCancel()
     setBusy(true); setError('')
     let data = null
