@@ -144,7 +144,7 @@ function SavedSync() {
 }
 
 // Standalone ticket pages (shared links and the door) have their own header, like the mockups: no top bar or tab bar.
-export const BARE = /^\/(t|claim|pay|door)\//
+export const BARE = /^(\/(t|claim|pay|door)\/|\/e\/[^/]+\/pay(\/|$))/
 // Sign-out clears every cached live-QR secret on this device (API_CONTRACT §4.3).
 function TicketKeysSync() {
   const { ready, user } = useAuth()

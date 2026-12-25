@@ -53,6 +53,7 @@ const Ticket = lazy(() => import('./pages/Ticket'))
 const TicketView = lazy(() => import('./pages/tix/TicketView'))
 const Claim = lazy(() => import('./pages/tix/Claim'))
 const PayPage = lazy(() => import('./pages/tix/PayPage'))
+const EventPayPage = lazy(() => import('./pages/tix/EventPayPage'))
 const Door = lazy(() => import('./pages/tix/Door'))
 const DoorHome = lazy(() => import('./pages/tix/DoorHome'))
 const DoorJoin = lazy(() => import('./pages/tix/DoorJoin'))
@@ -158,6 +159,7 @@ export default function App() {
       <Suspense fallback={null}><Routes>
         <Route path="/" element={<Events />} />
         <Route path="/e/:id" element={<ShareRedirect />} />
+        <Route path="/e/:id/pay" element={<EventPayPage />} />
         <Route path="/e/:id/:slug" element={<ShareRedirect />} />
         <Route path="/create" element={<CreateGate />} />
         <Route path="/admin/access" element={<RequireAuth title="Sign in" blurb=""><AdminAccess /></RequireAuth>} />
