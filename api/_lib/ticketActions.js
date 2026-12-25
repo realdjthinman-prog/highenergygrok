@@ -10,7 +10,8 @@ import { splitRefund, capProblem, heldCounts } from './ticketMath.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
 import { tiktokAttrMeta } from './tiktokEvents.js'
 import { attrMeta, purchaseReturnPath } from './metaCapi.js'
-import { queueTicketEmail } from './ticketEmail.js'
+import { queueTicketEmail, sendTicketEmail } from './ticketEmail.js'
+import { smsConfigured, normalizePhone, sendTicketSms } from './ticketSms.js'
 import { allow, clientIp } from './rateLimit.js'
 import { readShareNames, writeShareName, cleanRecipientName, keyOfUrl } from './shareNames.js'
 import { isDoorReq, doorSession, staffScan, staffGuests, makeDoorActions } from './doorLinks.js'
@@ -20,6 +21,7 @@ const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
 const CLAIM = /^[0-9A-Za-z]{32}$/
 const SLUG = /^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/
 const IDEM = /^[\x21-\x7e]{8,64}$/
+const PI = /^pi_[A-Za-z0-9_]{6,200}$/
 
 export function makeTicketActions(h) {
   const { ApiError, needSvc, needStripe, paymentsOn, stripeMode, siteOrigin, requireSignedIn, requireManager, requireAdmin, optionalUser, isAdmin, readJson } = h
@@ -140,6 +142,54 @@ export function makeTicketActions(h) {
     const o = Array.isArray(rows) ? rows[0] : null
     if (!o || o.user_id) throw new ApiError(403, 'forbidden', 'Not your ticket')
     return { svc, seat, o }
+  }
+
+  // Publishable key matching the secret key's mode (same rule as passActions.js)
+  const publishableKey = (env) => {
+    const pk = String(env?.STRIPE_PUBLISHABLE_KEY || '').trim()
+    if (!/^pk_(test|live)_[A-Za-z0-9]{8,}$/.test(pk)) return null
+    return (stripeMode(env) === 'live') === pk.startsWith('pk_live_') ? pk : null
+  }
+
+  // Caller owns an order's seats either as the signed-in holder or with the guest access key.
+  async function orderOwnerOf(req, ctx, viewId) {
+    if (!VIEW_ID.test(String(viewId || ''))) throw new ApiError(404, 'not_found', 'Ticket not found')
+    const user = await optionalUser(req, ctx)
+    const rawAccess = String(req.headers?.['x-ticket-access'] || '').trim()
+    const ak = accessHash(rawAccess)
+    if (!user && !ak) throw new ApiError(403, 'forbidden', 'Not your ticket')
+    const svc = needSvc(ctx)
+    const seats = await svc('tkt_seats_lookup', { p_view_id: viewId })
+    const seat = Array.isArray(seats) ? seats[0] : null
+    if (!seat?.order_id) throw new ApiError(404, 'not_found', 'Ticket not found')
+    const ownsAsUser = !!user && seat.holder_id === user.id
+    const ownsAsGuest = !seat.holder_id && !!ak && seat.access_key_hash === ak && seat.kind === 'event'
+    if (!ownsAsUser && !ownsAsGuest) throw new ApiError(403, 'forbidden', 'Not your ticket')
+    return { svc, seat, user, rawAccess, isGuest: ownsAsGuest }
+  }
+
+  // Succeeded PaymentIntent for event tickets -> mark seats paid (safe to run from both tkt-confirm and the webhook).
+  async function applyTicketIntent(ctx, svc, pi, eventId) {
+    const ids = seatIdsOf(pi)
+    if (!ids.length || pi?.status !== 'succeeded') return { status: 'ignored' }
+    const out = await svc('tkt_stripe_apply', {
+      p_stripe_event: eventId || 'pi:' + pi.id,
+      p_type: 'checkout.session.completed',
+      p_session_id: null,
+      p_payment_intent: pi.id,
+      p_seat_ids: ids,
+      p_paid: true,
+    })
+    if (out?.status === 'applied' && ctx.stripe()?.paymentIntents?.retrieve) {
+      const full = await maybe(ctx.stripe().paymentIntents.retrieve(pi.id, { expand: ['latest_charge'] }))
+      const card = full?.latest_charge?.payment_method_details?.card
+      if (card?.last4) await maybe(svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'card', p_session_id: null, p_seat_ids: ids, p_card_brand: card.brand || null, p_card_last4: card.last4 }))
+    }
+    if (out?.status === 'applied') {
+      await saveToCalendar(ctx, svc, ids)
+      queueTicketEmail(ctx, { seatIds: ids })
+    }
+    return out
   }
 
   const seatMeta = (ids, extra = {}) => ({ seat_ids: ids.join(','), ...extra })
@@ -372,9 +422,11 @@ export function makeTicketActions(h) {
       const stock = manager ? await maybe(svc('tkt_tier_stock', { p_event_id: id })) : null
       if (Array.isArray(stock) && Array.isArray(tiers)) {
         const by = new Map(stock.map((x) => [x.id, x]))
-        return { ...pub, ...caps, tiers: tiers.map((t) => { const x = by.get(t.id); return x ? { ...t, quantity: x.quantity ?? null, remaining: x.left ?? null } : t }), payments: paymentsOn(ctx.env) }
+        const pk = paymentsOn(ctx.env) ? publishableKey(ctx.env) : null
+        return { ...pub, ...caps, tiers: tiers.map((t) => { const x = by.get(t.id); return x ? { ...t, quantity: x.quantity ?? null, remaining: x.left ?? null } : t }), payments: paymentsOn(ctx.env), express: !!pk, publishable_key: pk, sms_receipts: smsConfigured(ctx.env) }
       }
-      return { ...pub, ...caps, ...(tiers ? { tiers } : {}), payments: paymentsOn(ctx.env) }
+      const pk = paymentsOn(ctx.env) ? publishableKey(ctx.env) : null
+      return { ...pub, ...caps, ...(tiers ? { tiers } : {}), payments: paymentsOn(ctx.env), express: !!pk, publishable_key: pk, sms_receipts: smsConfigured(ctx.env) }
     },
 
     // Hosts: every tier with its quantity and what is taken (manager / admin). -> { tiers: [{ id, name, quantity, taken, remaining, sold_out }] }
@@ -913,6 +965,172 @@ export function makeTicketActions(h) {
       return { ok: true, saved: true }
     },
 
-    _internal: { applyCompleted, seatIdsOf, piOf, maybe, isDbMissing, access, checkoutFor, seatMeta, canManage, eventTiers, text, UUID },
+    // On-site Stripe Elements PaymentIntent for event tickets (no email or phone required before payment).
+    async 'tkt-intent'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      if (text(b.website, 200)) throw new ApiError(400, 'validation', 'Could not reserve')
+      if (!UUID.test(String(b.event_id || ''))) throw new ApiError(400, 'validation', 'Unknown event')
+      if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > 20) throw new ApiError(400, 'validation', 'Pick a ticket')
+      let total = 0
+      const items = b.items.map((it) => {
+        const qty = Number(it?.qty)
+        const tid = it?.tier_id == null || it.tier_id === '' ? null : String(it.tier_id)
+        if (!Number.isInteger(qty) || qty < 0 || qty > 10) throw new ApiError(400, 'validation', '1 to 10 tickets')
+        if (tid && !TIER_ID.test(tid)) throw new ApiError(400, 'validation', 'Pick a ticket')
+        total += qty
+        return { tier_id: tid, qty }
+      })
+      if (total < 1 || total > 10) throw new ApiError(400, 'validation', '1 to 10 tickets')
+      const key = idem(b)
+      const ip = clientIp(req)
+      if (ip && !allow('tkt-intent-ip:' + ip, 20, 60e3, ctx.now?.())) {
+        throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
+      }
+      const stripe = needStripe(ctx)
+      const pk = publishableKey(ctx.env)
+      if (!pk) throw new ApiError(503, 'payments_off', 'On-site card payment is not enabled yet')
+      const svc = needSvc(ctx)
+      const user = await optionalUser(req, ctx)
+      let ans = null
+      let ak = null
+      if (user) {
+        const [quote, mineAns, rawTiers] = await Promise.all([
+          maybe(svc('tkt_quote', { p_event_id: b.event_id })),
+          maybe(svc('tkt_mine', { p_user_id: user.id, p_when: null })),
+          maybe(eventTiers(ctx, b.event_id)),
+        ])
+        if (quote) {
+          const held = heldCounts(mineAns, b.event_id)
+          const over = capProblem({ quote, rawTiers, heldByTier: { ...held.byTier, plain: held.plain }, items })
+          if (over) throw new ApiError(409, 'over_limit', over.held ? `Up to ${over.cap} per person (you already have ${over.held})` : `Up to ${over.cap} per person`)
+        }
+        ans = await svc('tkt_book', {
+          p_event_id: b.event_id, p_user_id: user.id, p_mode: 'pay', p_items: items,
+          p_name: text(user.name || '', 200), p_email: text(user.email || '', 300), p_idem: key, p_legacy: false,
+        })
+      } else {
+        ak = newAccessKey()
+        ans = await svc('tkt_guest_book', {
+          p_event_id: b.event_id, p_items: items, p_name: 'Guest', p_email: pendingEmail(),
+          p_access_hash: accessHash(ak), p_idem: key,
+        })
+      }
+      const ids = ans.pending_seat_ids || []
+      if (!ids.length) throw new ApiError(409, 'already_paid', 'Already paid')
+      const due = Number(ans.total_due_cents) || 0
+      if (due <= 0) throw new ApiError(400, 'validation', 'No payment due for these tickets')
+      const meta = seatMeta(ids, {
+        order_id: ans.order_id,
+        event_id: b.event_id,
+        kind: 'event',
+        ...(user ? {} : { guest: '1', short: '1' }),
+        ...attrMeta(req, b, b.event_id),
+        ...tiktokAttrMeta(req, b, b.event_id),
+      })
+      let pi
+      try {
+        pi = await stripe.paymentIntents.create({
+          amount: due,
+          currency: 'usd',
+          automatic_payment_methods: { enabled: true },
+          description: String(ans.title || 'High Energy Tickets').slice(0, 300),
+          metadata: meta,
+        }, { idempotencyKey: 'tkt-pi-' + ans.order_id })
+      } catch (e) {
+        ctx.log({ action: 'tkt-intent', error: String(e?.message || e).slice(0, 300) })
+        await maybe(svc('tkt_release', { p_seat_ids: ids, ...(user ? { p_user_id: user.id } : { p_access_hash: accessHash(ak) }) }))
+        throw new ApiError(502, 'stripe_error', 'Could not start payment. Try again.')
+      }
+      return {
+        ok: true,
+        client_secret: pi.client_secret,
+        payment_intent: pi.id,
+        publishable_key: pk,
+        amount_cents: due,
+        order_id: ans.order_id,
+        seat_ids: ids,
+        view_id: ans.first_view_id,
+        ticket_path: `/t/${ans.first_view_id}`,
+        ...(ak ? { access: ak } : {}),
+      }
+    },
+
+    // Confirm an on-site PaymentIntent after stripe.confirmPayment succeeds on the browser.
+    async 'tkt-confirm'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      if (!VIEW_ID.test(String(b.view_id || '')) || !PI.test(String(b.payment_intent || ''))) {
+        throw new ApiError(400, 'validation', 'Bad payment')
+      }
+      const { svc, seat } = await orderOwnerOf(req, ctx, b.view_id)
+      if (seat.status === 'paid') return { ok: true, state: 'paid', view_id: b.view_id, ticket_path: `/t/${b.view_id}` }
+      const stripe = needStripe(ctx)
+      let pi
+      try { pi = await stripe.paymentIntents.retrieve(String(b.payment_intent)) } catch {
+        throw new ApiError(502, 'stripe_error', 'Could not verify the payment. Try again.')
+      }
+      const ids = seatIdsOf(pi)
+      if (!ids.includes(seat.id) || pi.metadata?.kind !== 'event') {
+        throw new ApiError(409, 'not_paid', 'That payment is not for these tickets')
+      }
+      const allSeats = await svc('tkt_seats_lookup', { p_seat_ids: ids })
+      const list = Array.isArray(allSeats) ? allSeats : []
+      const expectedDue = list.reduce((sum, s) => sum + Math.max(0, (Number(s?.price_cents) || 0) - (Number(s?.discount_cents) || 0)), 0)
+      if (list.length !== ids.length || list.some((s) => s.order_id !== seat.order_id) || pi.amount !== expectedDue) {
+        throw new ApiError(409, 'not_paid', 'That payment does not match these tickets')
+      }
+      if (pi.status === 'processing') return { ok: true, state: 'processing', view_id: b.view_id, ticket_path: `/t/${b.view_id}` }
+      if (pi.status !== 'succeeded') throw new ApiError(409, 'not_paid', 'The payment did not go through. Try again.')
+      await applyTicketIntent(ctx, svc, pi, null)
+      return { ok: true, state: 'paid', view_id: b.view_id, ticket_path: `/t/${b.view_id}` }
+    },
+
+    // After payment succeeds: send the buyer's receipt by email (Resend) or phone (Twilio SMS).
+    async 'guest-receipt'(req, ctx) {
+      post(req)
+      const b = await body(req)
+      const channel = b.channel === 'phone' ? 'phone' : 'email'
+      const ip = clientIp(req)
+      if (ip && !allow('guest-receipt-ip:' + ip, 10, 60e3, ctx.now?.())) {
+        throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a minute and try again')
+      }
+      const { seat, rawAccess, isGuest } = await orderOwnerOf(req, ctx, b.view_id)
+      if (!['paid', 'free', 'comp'].includes(seat.status)) throw new ApiError(409, 'not_paid', 'Payment is not confirmed yet')
+      const all = await restRows(ctx, `ticket_seats?order_id=eq.${seat.order_id}&select=id`)
+      const seatIds = (Array.isArray(all) ? all : []).map((x) => x.id).filter(Boolean)
+      const targetIds = seatIds.length ? seatIds : [seat.id]
+
+      if (channel === 'phone') {
+        const phone = normalizePhone(b.phone)
+        if (!phone) throw new ApiError(400, 'validation', 'Enter a valid phone number')
+        const res = await sendTicketSms(ctx, { seatIds: targetIds, to: phone, viewId: b.view_id, access: isGuest ? rawAccess : '' })
+        if (res?.skipped === 'no_twilio_config') {
+          throw new ApiError(503, 'sms_off', 'Phone receipts are not connected on the server yet. Choose Email for your receipt.')
+        }
+        if (!res?.ok) throw new ApiError(502, 'sms_error', 'Could not send the text receipt. Try again or choose Email.')
+        return { ok: true, channel: 'phone', sent: true, to: phone }
+      }
+
+      const email = text(b.email, 254).toLowerCase()
+      if (!EMAIL_OK.test(email) || isPendingEmail(email)) throw new ApiError(400, 'validation', 'Enter a valid email')
+      if (isGuest) {
+        const rows = await restRows(ctx, `reservations?id=eq.${seat.order_id}&select=id,email`)
+        const o = Array.isArray(rows) ? rows[0] : null
+        if (o && isPendingEmail(o.email)) {
+          await restRows(ctx, `reservations?id=eq.${o.id}`, { method: 'PATCH', body: JSON.stringify({ email }), headers: { Prefer: 'return=minimal' } })
+        }
+      }
+      const res = await sendTicketEmail(ctx, { seatIds: targetIds, to: email })
+      if (res?.skipped === 'no_resend_key') {
+        throw new ApiError(503, 'email_off', 'Email receipts are not set up on the server yet.')
+      }
+      if (!res?.ok && !res?.skipped) {
+        throw new ApiError(502, 'email_error', 'Could not send the email receipt. Try again.')
+      }
+      return { ok: true, channel: 'email', sent: true, to: email }
+    },
+
+    _internal: { applyCompleted, applyIntent: applyTicketIntent, seatIdsOf, piOf, maybe, isDbMissing, access, checkoutFor, seatMeta, canManage, eventTiers, text, UUID },
   }
 }

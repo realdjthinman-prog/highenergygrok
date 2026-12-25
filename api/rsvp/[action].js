@@ -350,6 +350,7 @@ const actions = {
       if (out?.status === 'no_seats') out = await applySession(svc, o, event.type, event.id)
     } else if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.expired') out = await applySession(svc, o, event.type, event.id)
     else if (event.type === 'payment_intent.succeeded' && o.metadata?.kind === 'pass') out = await pass.applyIntent(ctx, svc, o, event.id)       // a promoter pass paid with a wallet / card on our page
+    else if (event.type === 'payment_intent.succeeded' && o.metadata?.kind === 'event' && seatIdsOf(o).length) out = await tix._internal.applyIntent(ctx, svc, o, event.id)  // on-site ticket payment
     else if (event.type === 'charge.refunded') {
       // a refund made here or in the Stripe dashboard: onto the seats paid by that payment (cumulative amount); not ours -> the old path
       out = await svc('tkt_refund_apply', { p_stripe_event: event.id, p_refunds: null, p_payment_intent: piOf(o),
@@ -366,7 +367,7 @@ const actions = {
     }
     if (out?.late) ctx.log({ action: 'webhook', late_payment: out.reservation_id })
     // Meta Conversions API Purchase (off unless META_PIXEL_ID + META_CAPI_TOKEN are set). Never throws; at most ~3 s; the 2xx below does not depend on it.
-    if (event.type === 'checkout.session.completed' && o.payment_status === 'paid' && out?.status !== 'ignored') {
+    if (((event.type === 'checkout.session.completed' && o.payment_status === 'paid') || (event.type === 'payment_intent.succeeded' && o.metadata?.kind === 'event')) && out?.status !== 'ignored') {
       // Both run side by side, so the webhook waits for the slower one (about 3 s at most), not both.
       const adOpts = { env: ctx.env, fetch: ctx.fetch, log: ctx.log, livemode: event.livemode !== false, origin: 'https://highenergy.app' }
       await Promise.all([

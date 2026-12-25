@@ -73,6 +73,10 @@ export const guestBook = ({ eventId, items, attr }) => call('guest-book', { meth
 // short guest checkout: after payment, the paid ticket page asks the holder (access key) whether the order still has no email
 export const guestAfter = (viewId, access) => call('guest-after', { query: { view_id: viewId }, auth: false, access })
 export const guestEmail = (viewId, email, access) => call('guest-email', { method: 'POST', auth: false, access, body: { view_id: viewId, email } })
+// on-site Stripe Elements payment for event tickets (works signed-out or signed-in; no email/phone before paying)
+export const createTicketIntent = ({ eventId, items, attr }) => call('tkt-intent', { method: 'POST', auth: true, body: { event_id: eventId, items, idempotency_key: idem(), ...(attr ? { attr } : {}) } })
+export const confirmTicketIntent = ({ viewId, paymentIntent, access = '' }) => call('tkt-confirm', { method: 'POST', auth: true, access, body: { view_id: viewId, payment_intent: paymentIntent } })
+export const sendGuestReceipt = ({ viewId, channel, email, phone, access = '' }) => call('guest-receipt', { method: 'POST', auth: true, access, body: { view_id: viewId, channel, ...(email ? { email } : {}), ...(phone ? { phone } : {}) } })
 export const paySeats = (seatIds, attr) => call('pay', { method: 'POST', body: { seat_ids: seatIds, idempotency_key: idem(), ...(attr ? { attr } : {}) } })
 export const cancelHold = (body) => call('cancel', { method: 'POST', body })
 // Cancel unpaid seats (reserved / pending / free; §6.4a, v1.1): they become void and the spots go back on sale. Shown only when
