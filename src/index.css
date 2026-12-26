@@ -1102,6 +1102,7 @@
 .he-cat-card.past .he-cat-date { color: rgba(236, 174, 19, 0.78); }
 .he-cat-card.past.tuck { margin-right: -28px; }
 .he-cat-card.past.tuck .he-cat-title { max-width: 104px; }
+.he-cat-card.past.tuck .he-cat-date { max-width: 104px; }
 .he-cat-card.focus { width: 196px; flex: 0 0 196px; opacity: 1; z-index: 3; }
 .he-cat-card.focus .he-cat-thumb {
   width: 196px;
