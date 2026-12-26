@@ -11,9 +11,12 @@ import { CloseIcon } from './Icons'
 const CITY_STORAGE_KEY = 'he_landing_city_v1'
 const GAP = 12
 const PAST_W = 146
-const SIDE_W = 208
+const SIDE_W = 176
 const FOCUS_W = 232
 const TUCK_OVERLAP = 34
+// Upcoming neighbors are clearly smaller and a bit dimmer than the focused flyer, so only one reads as in focus.
+const SIDE_OPACITY = 0.8
+const SIDE_THUMB_OPACITY = 0.82
 // End-of-row cue that sits after the last flyer and peeks in from the right once the last flyer is focused.
 const END_W = 124
 // Left pull (px) on a gesture that starts at the end of a row before it opens the calendar.
@@ -43,7 +46,7 @@ function computeTrackShift(items, focusIdx, viewportW) {
 }
 
 const FOCUS_H = 290
-const SIDE_H = 260
+const SIDE_H = 220
 const PAST_H = 182
 
 // Resting layout for every focus index. A drag interpolates between two of these so card
@@ -62,8 +65,8 @@ function buildFocusLayouts(items, viewportW) {
       widths[i] = isFocus ? FOCUS_W : (past ? PAST_W : SIDE_W)
       heights[i] = isFocus ? FOCUS_H : (past ? PAST_H : SIDE_H)
       margins[i] = (i === focusIdx - 1 && past) ? -TUCK_OVERLAP : 0
-      opacities[i] = isFocus ? 1 : (past ? 0.78 : 0.92)
-      thumbOpacities[i] = isFocus ? 1 : (past ? 0.72 : 1)
+      opacities[i] = isFocus ? 1 : (past ? 0.78 : SIDE_OPACITY)
+      thumbOpacities[i] = isFocus ? 1 : (past ? 0.72 : SIDE_THUMB_OPACITY)
     }
     const lefts = new Array(n)
     let left = 0
