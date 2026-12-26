@@ -16,13 +16,13 @@ import { calmTitle } from './text.js'
 //   4. Dancehall (>= 3 upcoming)
 //   5. Venue (venues with >= 3 upcoming, with selectable venue sub-chips)
 //
-// Every row also carries past events (oldest -> most recent) so the focused first upcoming
-// card has a past event peeking on its left and scrolling back reveals past events.
+// Only the first row, This weekend, carries past events (oldest -> most recent), so scrolling back there
+// reveals last weekend. Every other category row shows only upcoming events (no past cards, no borrowed
+// past events), and its first upcoming flyer is focused and centered.
 
 export const MIN_CATEGORY_UPCOMING = 3
 export const MIN_NYE_UPCOMING = 4
 export const MAX_ROW_UPCOMING = 12
-export const MAX_ROW_PAST = 6
 export const MAX_WEEKEND_ROW = 30
 
 const DETROIT_METRO_CITIES = new Set([
@@ -270,11 +270,8 @@ function isWeekendDayKey(dk) {
   return d === 5 || d === 6 || d === 0
 }
 
-function pastForRow(catPast, allPast) {
-  if (catPast.length > 0) return catPast.slice(-MAX_ROW_PAST)
-  if (allPast.length > 0) return allPast.slice(-Math.min(3, MAX_ROW_PAST))
-  return []
-}
+// Category rows other than This weekend carry no past events.
+const NO_PAST = []
 
 function dayDiffSimple(fromKey, toKey) {
   if (!fromKey || !toKey) return 999
@@ -388,7 +385,7 @@ export function buildCategoryLandingRows({
         label: "New Year's Eve",
         seeAll: true,
         sortKey: soonest,
-        past: pastForRow(pastAll.filter(isNyeEvent), pastAll),
+        past: NO_PAST,
         upcoming: nyeUp,
       })
     }
@@ -404,7 +401,7 @@ export function buildCategoryLandingRows({
         label: "Valentine's Day",
         seeAll: true,
         sortKey: soonest,
-        past: pastForRow(pastAll.filter(isValentinesEvent), pastAll),
+        past: NO_PAST,
         upcoming: valUp,
       })
     }
@@ -426,7 +423,7 @@ export function buildCategoryLandingRows({
           label: occ.label || slug,
           seeAll: true,
           sortKey: soonest,
-          past: pastForRow(pastAll.filter(match), pastAll),
+          past: NO_PAST,
           upcoming: occUp,
         })
       }
@@ -451,7 +448,7 @@ export function buildCategoryLandingRows({
       kind: 'trending',
       label: 'Trending',
       seeAll: false,
-      past: pastForRow([], pastAll),
+      past: NO_PAST,
       upcoming: trendingUp,
     })
   }
@@ -459,13 +456,12 @@ export function buildCategoryLandingRows({
   // 4. Dancehall (>= 3 upcoming)
   const dancehallUp = upAll.filter(isDancehallEvent).slice(0, MAX_ROW_UPCOMING)
   if (dancehallUp.length >= MIN_CATEGORY_UPCOMING) {
-    const dancehallPast = pastAll.filter(isDancehallEvent)
     rows.push({
       id: 'dancehall',
       kind: 'dancehall',
       label: 'Dancehall',
       seeAll: true,
-      past: pastForRow(dancehallPast, pastAll),
+      past: NO_PAST,
       upcoming: dancehallUp,
     })
   }
@@ -483,13 +479,12 @@ export function buildCategoryLandingRows({
     .filter(v => v.upcoming.length >= MIN_CATEGORY_UPCOMING)
     .sort((a, b) => b.upcoming.length - a.upcoming.length || a.label.localeCompare(b.label))
     .map(v => {
-      const vPast = pastAll.filter(ev => venueKeyOf(ev) === v.key)
       return {
         key: v.key,
         label: v.label,
         count: v.upcoming.length,
         upcoming: v.upcoming.slice(0, MAX_ROW_UPCOMING),
-        past: pastForRow(vPast, pastAll),
+        past: NO_PAST,
       }
     })
   if (qualifyingVenues.length > 0) {
@@ -499,7 +494,7 @@ export function buildCategoryLandingRows({
       label: 'Venue',
       seeAll: true,
       venues: qualifyingVenues,
-      past: qualifyingVenues[0].past,
+      past: NO_PAST,
       upcoming: qualifyingVenues[0].upcoming,
     })
   }
@@ -511,7 +506,7 @@ export function buildCategoryLandingRows({
       kind: 'upcoming',
       label: 'Upcoming',
       seeAll: false,
-      past: pastForRow([], pastAll),
+      past: NO_PAST,
       upcoming: upAll.slice(0, MAX_ROW_UPCOMING),
     })
   }
