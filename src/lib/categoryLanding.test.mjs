@@ -76,14 +76,20 @@ assert.deepEqual(rows.map(r => r.label), ['This weekend', "New Year's Eve", 'Tre
 // Chicago event excluded from every Detroit row
 for (const r of rows) {
   assert.equal(r.upcoming.some(e => e.id === 'chi1'), false, 'Chicago event must not appear in Detroit')
-  assert.ok(r.past.length >= 1, r.label + ' should have at least one past event for left peek / scroll-back')
+  if (r.id === 'weekend') {
+    assert.ok(r.past.length >= 1, 'This weekend keeps past events so scrolling back shows last weekend')
+  } else {
+    assert.equal(r.past.length, 0, r.label + ' should show only upcoming events, no past events')
+    for (const v of r.venues || []) assert.equal(v.past.length, 0, v.label + ' venue chip should show only upcoming events')
+  }
 }
-// NYE past event is the previous NYE event
-const nyeRow = rows.find(r => r.label === "New Year's Eve")
-assert.equal(nyeRow.past.at(-1).id, 'p-nye25')
-// Dancehall past event is Bashment Party
-const dhRow = rows.find(r => r.label === 'Dancehall')
-assert.equal(dhRow.past.at(-1).id, 'p-bash')
+// Past events that used to lead the NYE and Dancehall rows are gone from those rows.
+const pastIds = new Set(['p-afrox', 'p-bash', 'p-nye25'])
+for (const r of rows.filter(r => r.id !== 'weekend')) {
+  assert.equal(r.upcoming.some(e => pastIds.has(e.id)), false, r.label + ' upcoming list has no past events')
+}
+const weekendRow = rows.find(r => r.id === 'weekend')
+assert.ok(weekendRow.past.some(e => e.id === 'p-afrox'), 'This weekend still carries last weekend')
 // Venue row has Club Caribbean with 4 upcoming events (w1, w3, n2, d2) and its past events
 const venueRow = rows.find(r => r.label === 'Venue')
 assert.equal(venueRow.venues.length, 1)
@@ -140,4 +146,15 @@ console.log('categoryLanding tests passed')
   const dh = { id: 'dancehall', kind: 'dancehall', label: 'Dancehall' }
   assert.equal(landingRowLabel(dh, { event_date: '2026-12-12' }, today, now), 'Dancehall')
   console.log('landing row label checks passed')
+}
+
+// Fallback Upcoming row (small city, fewer than 3 upcoming) also has no past events.
+{
+  const small = [
+    ev({ id: 'sp', title: 'Past Small', event_date: '2026-12-19', venue: 'Small Club', venue_address: '1 Main St, Toledo, OH 43604' }),
+    ev({ id: 'su', title: 'Next Small', event_date: '2026-12-30', venue: 'Small Club', venue_address: '1 Main St, Toledo, OH 43604' }),
+  ]
+  const sr = buildCategoryLandingRows({ events: small, now: NOW, today: TODAY, city: 'Toledo' })
+  for (const r of sr.filter(r => r.id !== 'weekend')) assert.equal(r.past.length, 0, r.label + ' fallback has no past events')
+  console.log('small-city fallback checks passed', sr.map(r => r.id + ':' + r.past.length).join(','))
 }
