@@ -11,6 +11,7 @@ import SearchResultsSheet from '../components/SearchResultsSheet'
 import { matches, matchNote } from '../lib/searchMatch'
 import { chipLabel, matchesChip } from '../lib/searchDates'
 import PullToRefresh from '../components/PullToRefresh'
+import SwipeDownHome from '../components/SwipeDownHome'
 import EventsTopControls from '../components/EventsTopControls'
 import { pullFocusId } from '../lib/pullRefresh'
 import { loadFeatured } from '../lib/featuredApi'
@@ -151,6 +152,8 @@ export default function Events() {
   // lg+: a ?focus=<id> link is the event page (below), not a feed load.
   useEffect(() => { if (desktop && focusId) return; load(focusId) }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = () => { setFocusId(null); load() }
+  const swipeHome = !wide && !!params.get('focus')
+  const goCategoryHome = useCallback(() => { closeSearch(); navigate('/') }, [navigate])
 
   // Pull-to-refresh: re-run the same fetch, then remount the swiper (bump `epoch`) with no focus, so it opens where the screen
   // opens by default: the event happening now, else the next upcoming one. It does NOT keep the card that was on screen.
@@ -235,7 +238,9 @@ export default function Events() {
 
   return (
     <div className={SHELL}>
-      <PullToRefresh onRefresh={pullRefresh} />
+      {/* Phone event screen opened from the landing / search (?focus=<id>): swipe down goes back to the category Home.
+          That screen gives up pull-to-refresh, which uses the same downward gesture; everywhere else keeps it. */}
+      {swipeHome ? <SwipeDownHome onHome={goCategoryHome} /> : <PullToRefresh onRefresh={pullRefresh} />}
       <h1 className="sr-only">Events</h1>
       {!active && memorials.length > 0 && (
         <div className="px-4 pt-2">{memorials.map(g => <MemorialBanner key={g.id} group={g} />)}</div>
@@ -243,7 +248,7 @@ export default function Events() {
       {/* Phones: the floating search + menu buttons live here, NOT inside EventSwiper. The swiper is remounted whenever the
           search query changes (key) and is not rendered at all when nothing matches, so controls inside it were destroyed
           mid-typing (keyboard drops) and vanished completely on "No events match", leaving no way to edit or clear the search. */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col" data-swipe-down-surface="">
         <EventsTopControls chips={catChips || feedRows.length ? <div className="max-h-[58vh] overflow-y-auto overscroll-contain px-3 pb-3">{catChips}{feedRows.length > 0 && <FeedCarousels rows={feedRows} onPick={pickRow} className="mt-3 border-t border-white/10 pt-3" />}</div> : null} />
         {!searchOpen && <ActiveFilterPill label={filterLabel(catF, catMeta)} onClear={clearCat} />}
         {shown.length === 0 ? (
