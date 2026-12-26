@@ -1070,8 +1070,8 @@
   transition: none;
 }
 .he-cat-card {
-  width: 176px;
-  flex: 0 0 176px;
+  width: 208px;
+  flex: 0 0 208px;
   opacity: 0.92;
   position: relative;
   z-index: 1;
@@ -1082,8 +1082,8 @@
   transition: width 220ms ease, flex-basis 220ms ease, opacity 220ms ease, margin-right 220ms ease;
 }
 .he-cat-thumb {
-  width: 176px;
-  height: 220px;
+  width: 208px;
+  height: 260px;
   border-radius: 13px;
   overflow: hidden;
   background: #18181b;
@@ -1096,18 +1096,19 @@
   object-position: top;
   display: block;
 }
-.he-cat-card.past { width: 124px; flex: 0 0 124px; opacity: 0.78; }
-.he-cat-card.past .he-cat-thumb { width: 124px; height: 155px; border-radius: 12px; opacity: 0.72; }
+.he-cat-card.past { width: 146px; flex: 0 0 146px; opacity: 0.78; }
+.he-cat-card.past .he-cat-thumb { width: 146px; height: 182px; border-radius: 12px; opacity: 0.72; }
 .he-cat-card.past .he-cat-title { color: rgba(255, 255, 255, 0.78); }
 .he-cat-card.past .he-cat-date { color: rgba(236, 174, 19, 0.78); }
-.he-cat-card.past.tuck { margin-right: -28px; }
-.he-cat-card.past.tuck .he-cat-title { max-width: 104px; }
-.he-cat-card.past.tuck .he-cat-date { max-width: 104px; }
-.he-cat-card.focus { width: 196px; flex: 0 0 196px; opacity: 1; z-index: 3; }
+.he-cat-card.past.tuck { margin-right: -34px; }
+.he-cat-card.past.tuck .he-cat-title { max-width: 120px; }
+.he-cat-card.past.tuck .he-cat-date { max-width: 120px; }
+.he-cat-card.past.tuck .he-cat-venue { max-width: 120px; }
+.he-cat-card.focus { width: 232px; flex: 0 0 232px; opacity: 1; z-index: 3; }
 .he-cat-card.focus .he-cat-thumb {
-  width: 196px;
-  height: 245px;
-  border-radius: 14px;
+  width: 232px;
+  height: 290px;
+  border-radius: 15px;
   box-shadow: 0 0 0 1.5px rgba(236, 174, 19, 0.55), 0 10px 24px rgb(0 0 0 / 0.45);
 }
 .he-cat-title {
@@ -1122,7 +1123,67 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.he-cat-card.focus .he-cat-title { font-size: 14px; }
+.he-cat-card.focus .he-cat-title { font-size: 15px; }
+.he-cat-venue {
+  margin: 2px 0 0;
+  min-height: 16px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: rgba(255, 255, 255, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.he-cat-card.past .he-cat-venue { color: rgba(255, 255, 255, 0.55); }
+.he-cat-card.focus .he-cat-venue { font-size: 12.5px; color: rgba(255, 255, 255, 0.78); }
+
+/* End-of-row cue: peeks in from the right once the last flyer of a category is focused. */
+.he-cat-end {
+  flex: 0 0 124px;
+  width: 124px;
+  align-self: flex-end;
+  padding: 0 0 56px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.he-cat-end-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  width: 124px;
+  height: 200px;
+  padding: 14px 12px;
+  border-radius: 14px;
+  color: rgb(236, 174, 19);
+  background: rgba(236, 174, 19, 0.08);
+  box-shadow: inset 0 0 0 1.5px rgba(236, 174, 19, 0.38);
+  transition: background 160ms ease, box-shadow 160ms ease;
+}
+.he-cat-end.ready .he-cat-end-card {
+  background: rgba(236, 174, 19, 0.2);
+  box-shadow: inset 0 0 0 1.5px rgba(236, 174, 19, 0.85);
+}
+.he-cat-end-title {
+  font-family: 'Outfit Variable', Outfit, Inter, sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 17px;
+  color: #fff;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.he-cat-end-hint {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 14px;
+  color: rgb(236, 174, 19);
+}
 .he-cat-date {
   margin: 0;
   font-size: 12px;

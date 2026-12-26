@@ -10,10 +10,14 @@ import { CloseIcon } from './Icons'
 
 const CITY_STORAGE_KEY = 'he_landing_city_v1'
 const GAP = 12
-const PAST_W = 124
-const SIDE_W = 176
-const FOCUS_W = 196
-const TUCK_OVERLAP = 28
+const PAST_W = 146
+const SIDE_W = 208
+const FOCUS_W = 232
+const TUCK_OVERLAP = 34
+// End-of-row cue that sits after the last flyer and peeks in from the right once the last flyer is focused.
+const END_W = 124
+// Left pull (px) on a gesture that starts at the end of a row before it opens the calendar.
+const END_PULL_COMMIT = 72
 
 function readStoredCity() {
   try { return sessionStorage.getItem(CITY_STORAGE_KEY) || 'Detroit' } catch { return 'Detroit' }
@@ -38,9 +42,9 @@ function computeTrackShift(items, focusIdx, viewportW) {
   return desired - left
 }
 
-const FOCUS_H = 245
-const SIDE_H = 220
-const PAST_H = 155
+const FOCUS_H = 290
+const SIDE_H = 260
+const PAST_H = 182
 
 // Resting layout for every focus index. A drag interpolates between two of these so card
 // sizes follow the finger instead of swapping only after release.
@@ -142,11 +146,19 @@ function easeOutCubic(t) {
   return 1 - Math.pow(1 - t, 3)
 }
 
+// Venue line for a category card: the event's own venue name, else its stored address line. Never invented.
+function cardVenueLine(ev) {
+  const name = String(ev?.venue || '').replace(/\s+/g, ' ').trim()
+  if (name) return name
+  return String(ev?.venue_address || '').replace(/\s+/g, ' ').trim()
+}
+
 const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, now, onTap, motion }) {
   // One image width for every card. Swapping 320/420 when focus changed reloaded the flyer and flashed.
   const src = flyerSrc(ev.flyer_url, { w: 420 })
   const title = eventTitle(ev)
   const date = cardDateLine(ev, now)
+  const venue = cardVenueLine(ev)
   const cls = [
     'he-cat-card',
     isPast ? 'past' : '',
@@ -171,12 +183,13 @@ const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, n
           : <div className="flex h-full items-center justify-center text-[11px] text-zinc-500">No flyer</div>}
       </div>
       <p className="he-cat-title">{title}</p>
+      <p className="he-cat-venue">{venue}</p>
       {date && <p className="he-cat-date">{date}</p>}
     </button>
   )
 })
 
-function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCalSwipeMove, onCalSwipeEnd }) {
+function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCalSwipeStart, onCalSwipeMove, onCalSwipeEnd }) {
   const [selectedVenueKey, setSelectedVenueKey] = useState(() => row.venues?.[0]?.key || '')
   useEffect(() => {
     if (row.venues?.length && !row.venues.some(v => v.key === selectedVenueKey)) {
@@ -195,10 +208,13 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
     ...upcoming.map(ev => ({ ev, past: false })),
   ], [past, upcoming])
 
-  const defaultFocus = Math.min(past.length, Math.max(0, items.length - 1))
+  const defaultFocus = !activeVenue && Number.isInteger(row.focusIndex)
+    ? Math.max(0, Math.min(items.length - 1, row.focusIndex))
+    : Math.min(past.length, Math.max(0, items.length - 1))
   const [focusIdx, setFocusIdx] = useState(defaultFocus)
   const [pos, setPos] = useState(defaultFocus)
   const [rubberX, setRubberX] = useState(0)
+  const [endPull, setEndPull] = useState(0)
   const [minH, setMinH] = useState(0)
   const [viewportW, setViewportW] = useState(() => (typeof window !== 'undefined' ? Math.min(window.innerWidth, 430) : 390))
   const viewportRef = useRef(null)
@@ -255,8 +271,9 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
     setFocusIdx(next)
     applyPos(next)
     setRubberX(0)
+    setEndPull(0)
     setMinH(0)
-  }, [past.length, items.length, selectedVenueKey, applyPos, stopAnim])
+  }, [past.length, items.length, selectedVenueKey, defaultFocus, applyPos, stopAnim])
 
   useEffect(() => () => stopAnim(), [stopAnim])
 
@@ -288,9 +305,14 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
 
   const onTouchStart = useCallback((e) => {
     if (e.touches.length !== 1) return
+    const wasAnimating = !!animRef.current
     stopAnim()
     const t = e.touches[0]
+    const lastIdx = items.length - 1
     gestureRef.current = {
+      // True only when this touch begins with the row already settled on its last flyer,
+      // so the swipe that arrives at the end can never also open the calendar.
+      settledAtEnd: !wasAnimating && lastIdx >= 0 && posRef.current >= lastIdx - 0.02,
       startX: t.clientX,
       startY: t.clientY,
       lastX: t.clientX,
@@ -322,22 +344,15 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
     }
     if (g.lock === 'v') return
 
-    // Continuing left after a row's last flyer slides the landing page to Calendar.
-    const atEnd = g.startIdx >= items.length - 1
-    if (atEnd && dx < -6) {
-      if (!g.calActive) {
-        g.calActive = true
-        onCalSwipeStart()
-      }
-      applyPos(g.startPos)
+    // At the end of the row, a new left swipe pulls the end cue further in (with resistance).
+    // The landing stays put; only a deliberate pull released past END_PULL_COMMIT opens Calendar.
+    if (g.settledAtEnd && dx < 0) {
+      applyPos(items.length - 1)
       setRubberX(0)
-      onCalSwipeMove(dx)
+      setEndPull(Math.min(96, -dx * 0.45))
       return
     }
-    if (g.calActive) {
-      onCalSwipeMove(Math.min(0, dx))
-      return
-    }
+    if (g.settledAtEnd) setEndPull(0)
 
     // Rubber-band slightly if pulling past the very first past card
     if (g.startPos <= 0.001 && dx > 0) {
@@ -347,7 +362,7 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
     }
     setRubberX(0)
     applyPos(posAfterDrag(layoutsRef.current, g.startPos, dx))
-  }, [items.length, onCalSwipeStart, onCalSwipeMove, applyPos])
+  }, [items.length, onCalSwipeStart, applyPos])
 
   const finishGesture = useCallback(() => {
     const g = gestureRef.current
@@ -363,12 +378,13 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
     const dt = Math.max(1, performance.now() - g.startT)
     const velocity = dx / dt // px/ms
 
-    if (g.calActive) {
-      setRubberX(0)
-      applyPos(g.startIdx)
-      onCalSwipeEnd(dx, velocity)
+    if (g.settledAtEnd && g.lock === 'h' && dx < 0) {
+      setEndPull(0)
+      applyPos(items.length - 1)
+      if (-dx >= END_PULL_COMMIT) onOpenCalendar()
       return
     }
+    setEndPull(0)
 
     let nextIdx = g.startIdx
     if (g.lock === 'h') {
@@ -383,7 +399,7 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
     setRubberX(0)
     setFocusIdx(nextIdx)
     animatePosTo(nextIdx)
-  }, [items.length, onCalSwipeEnd, applyPos, animatePosTo])
+  }, [items.length, onOpenCalendar, applyPos, animatePosTo])
 
   const handleTap = useCallback((id) => {
     if (suppressTapRef.current) return
@@ -391,6 +407,9 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
   }, [onPickEvent])
 
   const layout = layoutAt(layouts, pos)
+  // Near the end of the row, ease the track left so the whole end-of-row cue is readable beside the last flyer.
+  const endReveal = items.length > 0 ? Math.max(0, Math.min(1, pos - (items.length - 2))) : 0
+  const endShift = endReveal * Math.max(0, END_W + GAP - (viewportW - FOCUS_W) / 2 + 10)
   const seeAllLabel = activeVenue ? activeVenue.label : row.label
   const seeAllEvents = upcoming
 
@@ -444,7 +463,7 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
       >
         <div
           className="he-cat-track"
-          style={{ transform: `translate3d(${layout.shift + rubberX}px, 0, 0)`, transition: 'none' }}
+          style={{ transform: `translate3d(${layout.shift + rubberX - endShift - endPull}px, 0, 0)`, transition: 'none' }}
           data-focus={focusIdx}
           data-pos={pos.toFixed(3)}
         >
@@ -482,6 +501,25 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
               />
             )
           })}
+          {items.length > 0 && (
+            <button
+              type="button"
+              className={'he-cat-end' + (endPull > 0 ? ' pulling' : '') + (endPull >= END_PULL_COMMIT * 0.45 ? ' ready' : '')}
+              style={{ opacity: Math.max(0, Math.min(1, pos - (items.length - 2))) }}
+              onClick={() => { if (!suppressTapRef.current && posRef.current >= items.length - 1.02) onOpenCalendar() }}
+              data-testid="cat-row-end"
+              aria-label="End of this category. Swipe left again to open the calendar."
+            >
+              <span className="he-cat-end-card">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3.5" y="5" width="17" height="15" rx="3" />
+                  <path d="M8 3v4M16 3v4M3.5 10h17" />
+                </svg>
+                <span className="he-cat-end-title">End of<br />{row.label}</span>
+                <span className="he-cat-end-hint">{endPull >= END_PULL_COMMIT * 0.45 ? 'Release for Calendar' : <>Swipe again<br />for Calendar ›</>}</span>
+              </span>
+            </button>
+          )}
         </div>
       </div>
     </section>
@@ -604,6 +642,8 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
   }), [events, now, today, city, rpcData])
 
   // Calendar swipe handlers (shared by both off-row swipe and row-end handoff)
+  const openCalendar = useCallback(() => { navigate('/calendar') }, [navigate])
+
   const onCalSwipeStart = useCallback(() => {
     setCalSwiping(true)
     setCalSettling(false)
@@ -615,7 +655,8 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
 
   const onCalSwipeEnd = useCallback((dx, velocity) => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 390
-    const commit = dx < -(w * 0.24) || velocity < -0.45
+    // A flick alone no longer opens Calendar; the pull has to be deliberate.
+    const commit = dx < -(w * 0.32)
     setCalSwiping(false)
     setCalSettling(true)
     if (commit) {
@@ -785,6 +826,7 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
               now={now}
               onPickEvent={onPickEvent}
               onSeeAll={setSeeAll}
+              onOpenCalendar={openCalendar}
               onCalSwipeStart={onCalSwipeStart}
               onCalSwipeMove={onCalSwipeMove}
               onCalSwipeEnd={onCalSwipeEnd}
