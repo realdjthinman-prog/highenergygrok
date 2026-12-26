@@ -17,6 +17,13 @@ const TUCK_OVERLAP = 34
 // Upcoming neighbors are clearly smaller and a bit dimmer than the focused flyer, so only one reads as in focus.
 const SIDE_OPACITY = 0.8
 const SIDE_THUMB_OPACITY = 0.82
+// Focused flyer of a row that is not the top row on screen: smaller, so it does not compete with the top row's focused flyer.
+const LOWER_FOCUS_W = 196
+const LOWER_FOCUS_H = 245
+
+// Landing position memory: kept while the phone landing is unmounted (an event opened from it), so swipe down to Home
+// brings back the same vertical scroll and each row's horizontal position. Module scope survives the unmount.
+const landingMemory = { scrollTop: 0, rows: {}, restore: false }
 // End-of-row cue that sits after the last flyer and peeks in from the right once the last flyer is focused.
 const END_W = 124
 // Left pull (px) on a gesture that starts at the end of a row before it opens the calendar.
@@ -51,7 +58,7 @@ const PAST_H = 182
 
 // Resting layout for every focus index. A drag interpolates between two of these so card
 // sizes follow the finger instead of swapping only after release.
-function buildFocusLayouts(items, viewportW) {
+function buildFocusLayouts(items, viewportW, focusW = FOCUS_W, focusH = FOCUS_H) {
   return items.map((_, focusIdx) => {
     const n = items.length
     const widths = new Array(n)
@@ -62,8 +69,8 @@ function buildFocusLayouts(items, viewportW) {
     for (let i = 0; i < n; i++) {
       const past = items[i].past
       const isFocus = i === focusIdx
-      widths[i] = isFocus ? FOCUS_W : (past ? PAST_W : SIDE_W)
-      heights[i] = isFocus ? FOCUS_H : (past ? PAST_H : SIDE_H)
+      widths[i] = isFocus ? focusW : (past ? PAST_W : SIDE_W)
+      heights[i] = isFocus ? focusH : (past ? PAST_H : SIDE_H)
       margins[i] = (i === focusIdx - 1 && past) ? -TUCK_OVERLAP : 0
       opacities[i] = isFocus ? 1 : (past ? 0.78 : SIDE_OPACITY)
       thumbOpacities[i] = isFocus ? 1 : (past ? 0.72 : SIDE_THUMB_OPACITY)
@@ -192,8 +199,11 @@ const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, n
   )
 })
 
-function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCalSwipeStart, onCalSwipeMove, onCalSwipeEnd }) {
-  const [selectedVenueKey, setSelectedVenueKey] = useState(() => row.venues?.[0]?.key || '')
+function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCalSwipeStart, onCalSwipeMove, onCalSwipeEnd, prominence = 1, reserveH = 0, onReserveH }) {
+  const savedRow = landingMemory.restore ? landingMemory.rows[row.id] : null
+  const [selectedVenueKey, setSelectedVenueKey] = useState(() => (
+    savedRow?.venueKey && row.venues?.some(v => v.key === savedRow.venueKey) ? savedRow.venueKey : (row.venues?.[0]?.key || '')
+  ))
   useEffect(() => {
     if (row.venues?.length && !row.venues.some(v => v.key === selectedVenueKey)) {
       setSelectedVenueKey(row.venues[0].key)
@@ -214,8 +224,12 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCal
   const defaultFocus = !activeVenue && Number.isInteger(row.focusIndex)
     ? Math.max(0, Math.min(items.length - 1, row.focusIndex))
     : Math.min(past.length, Math.max(0, items.length - 1))
-  const [focusIdx, setFocusIdx] = useState(defaultFocus)
-  const [pos, setPos] = useState(defaultFocus)
+  const savedPos = savedRow && Number.isFinite(savedRow.pos) ? Math.max(0, Math.min(items.length - 1, Math.round(savedRow.pos))) : null
+  // While set, data refreshes keep the restored position instead of resetting to the default focus.
+  const restorePosRef = useRef(savedPos)
+  const initialFocus = savedPos ?? defaultFocus
+  const [focusIdx, setFocusIdx] = useState(initialFocus)
+  const [pos, setPos] = useState(initialFocus)
   const [rubberX, setRubberX] = useState(0)
   const [endPull, setEndPull] = useState(0)
   const [minH, setMinH] = useState(0)
@@ -223,11 +237,13 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCal
   const viewportRef = useRef(null)
   const gestureRef = useRef(null)
   const suppressTapRef = useRef(false)
-  const posRef = useRef(defaultFocus)
+  const posRef = useRef(initialFocus)
   const animRef = useRef(0)
   const layoutsRef = useRef([])
 
-  const layouts = useMemo(() => buildFocusLayouts(items, viewportW), [items, viewportW])
+  const focusW = LOWER_FOCUS_W + (FOCUS_W - LOWER_FOCUS_W) * prominence
+  const focusH = LOWER_FOCUS_H + (FOCUS_H - LOWER_FOCUS_H) * prominence
+  const layouts = useMemo(() => buildFocusLayouts(items, viewportW, focusW, focusH), [items, viewportW, focusW, focusH])
   layoutsRef.current = layouts
 
   const applyPos = useCallback((next) => {
@@ -268,7 +284,23 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCal
   }, [applyPos, stopAnim])
 
   // Reset focus to the first upcoming event when the row data or selected venue changes.
+  const resetMountedRef = useRef(false)
+  const venueKeyRef = useRef(selectedVenueKey)
   useEffect(() => {
+    const venueChanged = venueKeyRef.current !== selectedVenueKey
+    venueKeyRef.current = selectedVenueKey
+    if (!resetMountedRef.current) {
+      resetMountedRef.current = true
+      if (restorePosRef.current != null) return
+    } else if (venueChanged) {
+      restorePosRef.current = null
+    } else if (restorePosRef.current != null) {
+      const keep = Math.max(0, Math.min(items.length - 1, restorePosRef.current))
+      stopAnim()
+      setFocusIdx(keep)
+      applyPos(keep)
+      return
+    }
     const next = Math.min(past.length, Math.max(0, items.length - 1))
     stopAnim()
     setFocusIdx(next)
@@ -279,6 +311,10 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCal
   }, [past.length, items.length, selectedVenueKey, defaultFocus, applyPos, stopAnim])
 
   useEffect(() => () => stopAnim(), [stopAnim])
+
+  useEffect(() => {
+    landingMemory.rows[row.id] = { pos: Math.round(pos), venueKey: selectedVenueKey }
+  }, [pos, selectedVenueKey, row.id])
 
   useLayoutEffect(() => {
     const el = viewportRef.current
@@ -304,10 +340,13 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCal
     if (Math.abs(pos - Math.round(pos)) > 0.02) return
     const h = el.offsetHeight
     if (h > 0) setMinH(prev => (h > prev ? h : prev))
-  }, [pos, items, viewportW])
+    // A fully prominent row reports its resting height so lower rows can reserve the same height (no jump when prominence changes).
+    if (h > 0 && prominence > 0.999) onReserveH?.(h)
+  }, [pos, items, viewportW, prominence, focusH, onReserveH])
 
   const onTouchStart = useCallback((e) => {
     if (e.touches.length !== 1) return
+    restorePosRef.current = null
     const wasAnimating = !!animRef.current
     stopAnim()
     const t = e.touches[0]
@@ -325,6 +364,7 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCal
       lock: null, // 'h' | 'v' | 'cal'
       calActive: false,
       moved: false,
+      scrollTop0: viewportRef.current?.closest('[data-landing-scroll]')?.scrollTop ?? null,
     }
   }, [stopAnim])
 
@@ -409,15 +449,41 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCal
     onPickEvent(id)
   }, [onPickEvent])
 
+  // Vertical lock: once a gesture on this row is judged horizontal, stop the page from scrolling vertically with it.
+  // React's touch listeners are passive, so this needs a native non-passive listener.
+  useEffect(() => {
+    const el = viewportRef.current
+    if (!el) return undefined
+    const scroller = () => el.closest('[data-landing-scroll]')
+    const onMove = (e) => {
+      const g = gestureRef.current
+      if (!g || e.touches.length !== 1) return
+      const t = e.touches[0]
+      const dx = t.clientX - g.startX
+      const dy = t.clientY - g.startY
+      if (!g.lock && (Math.abs(dx) >= 8 || Math.abs(dy) >= 8)) {
+        g.lock = Math.abs(dy) > Math.abs(dx) * 1.15 ? 'v' : 'h'
+      }
+      if (g.lock !== 'h') return
+      if (e.cancelable) e.preventDefault()
+      const sc = scroller()
+      if (sc && g.scrollTop0 != null && sc.scrollTop !== g.scrollTop0) sc.scrollTop = g.scrollTop0
+    }
+    el.addEventListener('touchmove', onMove, { passive: false })
+    return () => {
+      el.removeEventListener('touchmove', onMove)
+    }
+  }, [])
+
   const layout = layoutAt(layouts, pos)
   // Near the end of the row, ease the track left so the whole end-of-row cue is readable beside the last flyer.
   const endReveal = items.length > 0 ? Math.max(0, Math.min(1, pos - (items.length - 2))) : 0
-  const endShift = endReveal * Math.max(0, END_W + GAP - (viewportW - FOCUS_W) / 2 + 10)
+  const endShift = endReveal * Math.max(0, END_W + GAP - (viewportW - focusW) / 2 + 10)
   const seeAllLabel = activeVenue ? activeVenue.label : row.label
   const seeAllEvents = upcoming
 
   return (
-    <section className="he-cat-row" data-row={row.label} data-testid={'cat-row-' + row.id} aria-label={row.label}>
+    <section className="he-cat-row" data-row={row.label} data-row-id={row.id} data-testid={'cat-row-' + row.id} aria-label={row.label}>
       <div className="he-cat-rowhead">
         <h3>{row.label}</h3>
         {row.seeAll && (
@@ -457,7 +523,7 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onOpenCalendar, onCal
       <div
         ref={viewportRef}
         className="he-cat-cards"
-        style={minH ? { minHeight: minH } : undefined}
+        style={(Math.max(minH, reserveH) > 0) ? { minHeight: Math.max(minH, reserveH) } : undefined}
         data-cat-row-track=""
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
@@ -578,6 +644,10 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
   const [calSwiping, setCalSwiping] = useState(false)
   const [calSettling, setCalSettling] = useState(false)
   const pageGestureRef = useRef(null)
+  const scrollRef = useRef(null)
+  const [prominence, setProminence] = useState({})
+  const [reserveH, setReserveH] = useState(0)
+  const onReserveH = useCallback((h) => { setReserveH(prev => (h > prev ? h : prev)) }, [])
 
   const now = useMemo(() => new Date(), [events]) // eslint-disable-line react-hooks/exhaustive-deps
   const today = detroitToday()
@@ -707,6 +777,68 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
     onCalSwipeEnd(dx, dx / dt)
   }, [onCalSwipeEnd])
 
+  // Remember vertical scroll when the landing unmounts. Restore is armed only when an event was opened from the landing.
+  useLayoutEffect(() => {
+    const sc = scrollRef.current
+    if (landingMemory.restore && sc) {
+      const top = landingMemory.scrollTop
+      sc.scrollTop = top
+      // Rows may settle a frame later; reapply once.
+      requestAnimationFrame(() => { if (scrollRef.current) scrollRef.current.scrollTop = top })
+    }
+    landingMemory.restore = false
+    return () => {
+      if (sc) landingMemory.scrollTop = sc.scrollTop
+    }
+  }, [])
+
+  const pickFromLanding = useCallback((id) => {
+    const sc = scrollRef.current
+    if (sc) landingMemory.scrollTop = sc.scrollTop
+    landingMemory.restore = true
+    onPickEvent(id)
+  }, [onPickEvent])
+
+  // The row at the top of the screen has the full-size focused flyer; the next row grows into it as it scrolls up to the top,
+  // and rows further below stay small. Continuous with scroll, and rows reserve the full-size height, so nothing jumps.
+  const updateProminence = useCallback(() => {
+    const sc = scrollRef.current
+    if (!sc) return
+    const rowEls = [...sc.querySelectorAll('.he-cat-row')]
+    if (!rowEls.length) return
+    const st = sc.scrollTop
+    const base = rowEls[0].offsetTop
+    const anchors = rowEls.map((el, i) => (i === 0 ? 0 : Math.max(0, el.offsetTop - base)))
+    const next = {}
+    // topIdx: last row whose anchor is at or above the scroll position.
+    let topIdx = 0
+    for (let i = 0; i < anchors.length; i++) if (st >= anchors[i] - 1) topIdx = i
+    rowEls.forEach((el, i) => {
+      const id = el.dataset.rowId
+      let p = 0
+      if (i === topIdx) {
+        if (i === rowEls.length - 1) p = 1
+        else {
+          const span = Math.max(1, anchors[i + 1] - anchors[i])
+          p = 1 - Math.min(1, Math.max(0, (st - anchors[i]) / span))
+        }
+      } else if (i === topIdx + 1) {
+        const span = Math.max(1, anchors[i] - anchors[topIdx])
+        p = Math.min(1, Math.max(0, (st - anchors[topIdx]) / span))
+      }
+      next[id] = p
+    })
+    setProminence(prev => {
+      const keys = Object.keys(next)
+      if (keys.length === Object.keys(prev).length && keys.every(k => Math.abs((prev[k] ?? -1) - next[k]) < 0.005)) return prev
+      return next
+    })
+  }, [])
+
+  useLayoutEffect(() => {
+    updateProminence()
+  })
+
   const cityLabel = city === 'all' ? 'All cities' : city
 
   return (
@@ -802,6 +934,8 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
 
       {/* Main vertical scrolling content, slides left when swiping to Calendar */}
       <div
+        ref={scrollRef}
+        onScroll={updateProminence}
         data-landing-scroll=""
         className={'he-cat-scroll' + (calSettling && !calSwiping ? ' is-settling' : '')}
         style={calDragX !== 0 ? { transform: `translate3d(${calDragX}px, 0, 0)` } : undefined}
@@ -827,7 +961,10 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
               key={r.id}
               row={r}
               now={now}
-              onPickEvent={onPickEvent}
+              prominence={prominence[r.id] ?? (r === rows[0] ? 1 : 0)}
+              reserveH={reserveH}
+              onReserveH={onReserveH}
+              onPickEvent={pickFromLanding}
               onSeeAll={setSeeAll}
               onOpenCalendar={openCalendar}
               onCalSwipeStart={onCalSwipeStart}
@@ -855,7 +992,7 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
         </div>
       )}
 
-      {seeAll && <SeeAllSheet sheet={seeAll} now={now} onPick={onPickEvent} onClose={() => setSeeAll(null)} />}
+      {seeAll && <SeeAllSheet sheet={seeAll} now={now} onPick={pickFromLanding} onClose={() => setSeeAll(null)} />}
     </div>
   )
 }

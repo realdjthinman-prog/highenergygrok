@@ -1055,6 +1055,7 @@
 
 .he-cat-cards {
   display: flex;
+  align-items: flex-start;
   overflow: hidden;
   padding: 4px 0 2px;
   touch-action: pan-y;
