@@ -102,3 +102,22 @@ assert.equal(cities[1].city, 'Chicago')
 assert.equal(cities[1].count, 1)
 
 console.log('categoryLanding tests passed')
+
+// This weekend stays even with fewer than 3 upcoming this weekend, leads the rows, spans last weekend -> next weekend,
+// and focuses the first this-weekend event.
+{
+  const few = [
+    ev({ id: 'lw', title: 'Last Weekend Party', event_date: '2026-12-19', venue: 'Club Caribbean' }),
+    ev({ id: 'tw', title: 'This Weekend Party', event_date: '2026-12-26', venue: 'Club Caribbean' }),
+    ev({ id: 'mid', title: 'NYE Party', event_date: '2026-12-31', venue: 'Club Caribbean' }),
+    ev({ id: 'nw', title: 'Next Weekend Party', event_date: '2027-01-02', venue: 'Club Caribbean' }),
+    ev({ id: 'later', title: 'Later Party', event_date: '2027-01-16', venue: 'Club Caribbean' }),
+  ]
+  const rr = buildCategoryLandingRows({ events: few, now: NOW, today: TODAY, city: 'Detroit' })
+  assert.equal(rr[0].label, 'This weekend', 'This weekend is the first row even with one upcoming this weekend')
+  const wk = rr[0]
+  assert.deepEqual(wk.past.map(e => e.id), ['lw'])
+  assert.deepEqual(wk.upcoming.map(e => e.id), ['tw', 'mid', 'nw'])
+  assert.equal(wk.past.length + 0, wk.focusIndex, 'focus is the first this-weekend event')
+  console.log('weekend all-carousel checks passed')
+}

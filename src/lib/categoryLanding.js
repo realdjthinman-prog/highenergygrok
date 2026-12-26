@@ -1,4 +1,4 @@
-import { dateKey, eventStatus, isMultiDate, nextDay } from './eventTime.js'
+import { dateKey, eventDays, eventStatus, isMultiDate, nextDay } from './eventTime.js'
 import { matchesChip } from './searchDates.js'
 import { isPubliclyListable } from './publicGate.js'
 import { stateCode } from './venueAddress.js'
@@ -8,7 +8,7 @@ import { calmTitle } from './text.js'
 // Pure module so it is unit-tested directly with node (src/lib/categoryLanding.test.mjs).
 //
 // Fixed row order (users cannot reorder):
-//   1. This weekend (>= 3 upcoming)
+//   1. This weekend (always shown; all events from last weekend through next weekend)
 //   2. Qualifying upcoming holiday rows near the top:
 //      - New Year's Eve (>= 4 upcoming)
 //      - Other upcoming holidays such as Valentine's Day (>= 3 upcoming)
@@ -23,6 +23,7 @@ export const MIN_CATEGORY_UPCOMING = 3
 export const MIN_NYE_UPCOMING = 4
 export const MAX_ROW_UPCOMING = 12
 export const MAX_ROW_PAST = 6
+export const MAX_WEEKEND_ROW = 30
 
 const DETROIT_METRO_CITIES = new Set([
   'detroit',
@@ -257,6 +258,12 @@ function isDancehallEvent(ev) {
   return /\b(dancehall|bashment)\b/i.test(textBlob(ev))
 }
 
+function addDaysKey(dk, n) {
+  const d = new Date(dk.slice(0, 10) + 'T00:00:00Z')
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
 function isWeekendDayKey(dk) {
   if (!dk || dk.length < 10) return false
   const d = new Date(dk.slice(0, 10) + 'T00:00:00Z').getUTCDay()
@@ -325,18 +332,46 @@ export function buildCategoryLandingRows({
 
   const rows = []
 
-  // 1. This weekend (>= 3 upcoming)
-  const weekendUp = upAll.filter(ev => matchesChip(ev, 'weekend', now)).slice(0, MAX_ROW_UPCOMING)
-  if (weekendUp.length >= MIN_CATEGORY_UPCOMING) {
-    const weekendPast = pastAll.filter(ev => isWeekendDayKey(dateKey(ev.event_date)))
-    rows.push({
-      id: 'weekend',
-      kind: 'weekend',
-      label: 'This weekend',
-      seeAll: true,
-      past: pastForRow(weekendPast, pastAll),
-      upcoming: weekendUp,
-    })
+  // 1. This weekend: the all-events carousel at the top. Always shown when the city has events.
+  //    Past cards run back through last weekend (Fri-Sun before this weekend); upcoming cards run forward
+  //    through next weekend (Fri-Sun after this weekend), including the weekdays in between.
+  //    Focus starts on the first event of this weekend (Fri-Sun of this week).
+  {
+    const dow = new Date(today.slice(0, 10) + 'T00:00:00Z').getUTCDay()
+    const monday = addDaysKey(today, -((dow + 6) % 7))
+    const lastFri = addDaysKey(monday, -3)
+    const thisFri = addDaysKey(monday, 4)
+    const thisSun = addDaysKey(monday, 6)
+    const nextSun = addDaysKey(monday, 13)
+    const inWindow = (ev, lo, hi) => {
+      const days = eventDays(ev)
+      if (days.length) return days.some(d => d >= lo && d <= hi)
+      const k = startKey(ev, today)
+      return k >= lo && k <= hi
+    }
+    const weekendPast = pastAll.filter(ev => inWindow(ev, lastFri, thisSun)).slice(-MAX_WEEKEND_ROW)
+    const weekendUp = upAll.filter(ev => inWindow(ev, lastFri, nextSun)).slice(0, MAX_WEEKEND_ROW)
+    if (weekendPast.length || weekendUp.length || upAll.length) {
+      // Index in the combined [past..., upcoming...] list of the first this-weekend event.
+      const combined = [...weekendPast, ...weekendUp]
+      let focusIndex = combined.findIndex(ev => inWindow(ev, thisFri, thisSun) && eventStatus(ev, now) !== 'past')
+      if (focusIndex < 0) {
+        // Nothing left this weekend: focus the last this-weekend event, else the first upcoming.
+        for (let i = combined.length - 1; i >= 0; i--) {
+          if (inWindow(combined[i], thisFri, thisSun)) { focusIndex = i; break }
+        }
+      }
+      if (focusIndex < 0) focusIndex = Math.min(weekendPast.length, Math.max(0, combined.length - 1))
+      rows.push({
+        id: 'weekend',
+        kind: 'weekend',
+        label: 'This weekend',
+        seeAll: true,
+        past: weekendPast,
+        upcoming: weekendUp.length ? weekendUp : upAll.slice(0, MAX_ROW_UPCOMING),
+        focusIndex,
+      })
+    }
   }
 
   // 2. Holiday rows near the top when they qualify:
