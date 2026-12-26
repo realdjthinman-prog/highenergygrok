@@ -22,6 +22,7 @@ import { SearchLauncher, AccountMenu } from './HeaderTools'
 import SearchSheet from './SearchSheet'
 import { openSearch, useEventSearch } from '../lib/eventSearch'
 import { PageTopControls } from './EventsTopControls'
+import PhoneBottomNav, { shouldShowPhoneBottomNav } from './PhoneBottomNav'
 import { useCurrentEvent } from '../lib/currentEvent'
 import { useOwnedIds } from '../lib/ownedEvents'
 import { canManageEvent } from '../lib/eventPerms'
@@ -158,13 +159,15 @@ function TicketKeysSync() {
 }
 
 export default function AppShell({ children }) {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const bare = BARE.test(pathname)
+  const hasBottomNav = !bare && shouldShowPhoneBottomNav(pathname, search)
   useEffect(() => {
     const root = document.documentElement
-    root.setAttribute('data-no-tabbar', '')
+    if (hasBottomNav) root.removeAttribute('data-no-tabbar')
+    else root.setAttribute('data-no-tabbar', '')
     return () => root.removeAttribute('data-no-tabbar')
-  }, [])
+  }, [hasBottomNav])
   return (
     <div className={pathname === '/' ? '' : 'min-h-[100dvh]'}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-control focus:bg-brand focus:px-4 focus:py-2 focus:text-brand-fg">Skip to content</a>
@@ -176,6 +179,7 @@ export default function AppShell({ children }) {
       <main id="main" key={pathname} className={`mx-auto ${pathname === '/' ? 'max-w-none' : bare ? 'animate-page-in max-w-5xl px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)]' : 'animate-page-in max-w-5xl lg:max-w-6xl px-4 pt-[calc(env(safe-area-inset-top)+3.5rem)] pb-[calc(var(--tabbar)+1.5rem)] sm:px-6 md:pt-6'}`}>
         {children}
       </main>
+      {!bare && <PhoneBottomNav />}
       <InstallPrompt />
       <UpdateToast />
       <Toaster />

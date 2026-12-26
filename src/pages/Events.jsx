@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useDesktop } from '../lib/useMedia'
 import { loadEventById, loadEvents } from '../lib/events'
 import EventSwiper from '../components/EventSwiper'
+import PhoneCategoryLanding from '../components/PhoneCategoryLanding'
 import MemorialBanner from '../components/MemorialBanner'
 import { closeSearch, openSearch, useEventSearch } from '../lib/eventSearch'
 import { sortSearchResults } from '../lib/searchSheetSort'
@@ -74,9 +75,10 @@ export default function Events() {
     : null
   const rq = query.trim().toLowerCase()
   const hits = useMemo(() => (results && rq ? sortSearchResults(events.filter(e => matches(e, rq) && (!chip || matchesChip(e, chip)) && matchesFilter(e, catF))) : []), [events, rq, chip, results, catK]) // eslint-disable-line react-hooks/exhaustive-deps
-  const pickResult = useCallback((id) => { closeSearch(); setJump({ id, n: Date.now() }) }, [])
+  const openPhoneEvent = useCallback((id) => { closeSearch(); navigate('/?focus=' + encodeURIComponent(id)) }, [navigate])
+  const pickResult = useCallback((id) => { if (!wide) { openPhoneEvent(id); return } closeSearch(); setJump({ id, n: Date.now() }) }, [wide, openPhoneEvent])
   // A carousel card on a phone: leave any category filter (the event may not be in it) and jump the swiper to it.
-  const pickRow = useCallback((id) => { closeSearch(); setParams(p => clearFilter(p), { replace: true }); setJump({ id, n: Date.now() }) }, [setParams])
+  const pickRow = useCallback((id) => { if (!wide) { openPhoneEvent(id); return } closeSearch(); setParams(p => clearFilter(p), { replace: true }); setJump({ id, n: Date.now() }) }, [wide, openPhoneEvent, setParams])
   // Why a result matched when the card does not show it (lineup / description): "Matched: Mixology Sound".
   const matchNotes = useMemo(() => {
     const m = {}
@@ -250,8 +252,10 @@ export default function Events() {
           </p>
         ) : desktop ? (
           <Suspense fallback={null}><EventGrid events={shown} now={gridNow} matchNotes={matchNotes} filtered={active} top={catChips ? <div className="mt-3">{catChips}</div> : null} after={!active && feedRows.length ? <FeedCarousels rows={feedRows} className="mt-10 border-t border-border pt-8" /> : null} /></Suspense>
+        ) : (!wide && !params.get('focus') && !active) ? (
+          <PhoneCategoryLanding events={events} catMeta={catMeta} onPickEvent={openPhoneEvent} />
         ) : (
-          <EventSwiper key={`${epoch}:${fq}:${chip || ''}:${catK}`} events={filtered} matchNotes={matchNotes} focusId={active ? null : (jump?.id || focusId)} jumpTo={jump} onEventChanged={onEventChanged} />
+          <EventSwiper key={`${epoch}:${fq}:${chip || ''}:${catK}:${params.get('focus') || ''}`} events={filtered} matchNotes={matchNotes} focusId={active ? null : (jump?.id || params.get('focus') || focusId)} jumpTo={jump} onEventChanged={onEventChanged} />
         )}
       </div>
       {results && !wide && <SearchResultsSheet query={query.trim()} hits={hits} onPick={pickResult} onEdit={openSearch} onClose={closeSearch} />}
