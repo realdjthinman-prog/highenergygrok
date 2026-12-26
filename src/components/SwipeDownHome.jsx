@@ -3,8 +3,10 @@ import { judgeSwipeDown, followShift, shouldGoHome, HOME_PX } from '../lib/swipe
 
 // Sheets, the menu / search dropdowns and the full-screen flyer viewer own the touch while they are open
 // (the viewer already closes on its own swipe down).
+// The dismissible install hint is also role="dialog", but it does not take over the screen,
+// so a swipe down should still return Home while that hint is showing.
 const overlayOpen = () => !!document.body.dataset.sheetOpen
-  || !!document.querySelector('[data-testid="menu-panel"], [data-testid="events-top-search"], [data-testid="media-viewer"], [role="dialog"]')
+  || !!document.querySelector('[data-testid="menu-panel"], [data-testid="events-top-search"], [data-testid="media-viewer"], [role="dialog"]:not([aria-label="Install High Energy"])')
 
 const reduced = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
