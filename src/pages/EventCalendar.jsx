@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useFocusTrap } from '../lib/focusTrap'
 import { loadCalendarEvents } from '../lib/events'
 import { todayKey } from '../lib/eventTime'
@@ -176,11 +177,59 @@ export default function EventCalendar() {
     if (key && view === 'month' && !range) { const d = firstUpcomingDay(all, next, today); if (d) setSelected(d) }
   }
 
+  // Phone swipe-right back to the category landing (from the left edge or outside the month/week carousels).
+  const navigate = useNavigate()
+  const [backDragX, setBackDragX] = useState(0)
+  const [backSettling, setBackSettling] = useState(false)
+  const backGestureRef = useRef(null)
+  const onCalTouchStart = useCallback((e) => {
+    if (sheet || e.touches.length !== 1) return
+    if (typeof window !== 'undefined' && window.innerWidth >= 768) return
+    const t = e.touches[0]
+    const inCarousel = !!e.target.closest?.('[data-cal-carousel]')
+    if (inCarousel && t.clientX > 44) return
+    backGestureRef.current = { startX: t.clientX, startY: t.clientY, lastX: t.clientX, startT: performance.now(), lock: null }
+  }, [sheet])
+  const onCalTouchMove = useCallback((e) => {
+    const g = backGestureRef.current
+    if (!g || e.touches.length !== 1) return
+    const t = e.touches[0]
+    const dx = t.clientX - g.startX
+    const dy = t.clientY - g.startY
+    g.lastX = t.clientX
+    if (!g.lock) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return
+      if (Math.abs(dy) > Math.abs(dx) || dx < 0) { g.lock = 'v'; return }
+      g.lock = 'back'
+      setBackSettling(false)
+    }
+    if (g.lock === 'back') setBackDragX(Math.max(0, dx))
+  }, [])
+  const onCalTouchEnd = useCallback(() => {
+    const g = backGestureRef.current
+    backGestureRef.current = null
+    if (!g || g.lock !== 'back') return
+    const dx = g.lastX - g.startX
+    const dt = Math.max(1, performance.now() - g.startT)
+    const velocity = dx / dt
+    const w = typeof window !== 'undefined' ? window.innerWidth : 390
+    setBackSettling(true)
+    if (dx > Math.min(100, w * 0.25) || velocity > 0.45) {
+      setBackDragX(w)
+      setTimeout(() => navigate('/'), 190)
+    } else {
+      setBackDragX(0)
+      setTimeout(() => setBackSettling(false), 220)
+    }
+  }, [navigate])
+
   const emptyWhen = scope?.kind === 'week' ? 'this week' : scope?.kind === 'day' ? 'this day' : scope?.end ? `on ${shortRange(scope.start, scope.end)}` : 'coming up'
   const emptyText = `${filterName ? filterName + ' has no events' : 'No events'} ${emptyWhen}`
 
   return (
-    <div className="mx-auto max-w-xl space-y-3" data-testid="event-calendar">
+    <div className="mx-auto max-w-xl space-y-3" data-testid="event-calendar"
+      onTouchStart={onCalTouchStart} onTouchMove={onCalTouchMove} onTouchEnd={onCalTouchEnd} onTouchCancel={onCalTouchEnd}
+      style={backDragX !== 0 ? { transform: `translate3d(${backDragX}px, 0, 0)`, transition: backSettling ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none', willChange: 'transform' } : undefined}>
       <h1 className="sr-only">Event calendar</h1>
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 scrollbar-hide" role="group" aria-label="Filters">
         {FILTER_KINDS.map(({ kind, label: l }) => {
@@ -203,7 +252,7 @@ export default function EventCalendar() {
       {picking && <RangeChips presets={presets} range={range} onPick={pickPreset} />}
 
       {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
-      {all === null ? <div className="skeleton h-[350px]" aria-label="Loading" /> : view === 'month' ? (
+      <div data-cal-carousel="">{all === null ? <div className="skeleton h-[350px]" aria-label="Loading" /> : view === 'month' ? (
         <MonthCarousel months={months} initial={monthOf(today)} value={monthOf(selected)} onChange={onMonth} label={label}
           renderMonth={(ym) => <MonthGrid ym={ym} today={today} selected={selected} onSelect={onDay} isHoliday={isHoliday} dayMark={dayMark} labelFor={label} range={range} />} />
       ) : view === 'week' ? (
@@ -213,7 +262,7 @@ export default function EventCalendar() {
       ) : (
         <PeriodCarousel items={dayItems} value={selected} onChange={setSelected} noun="day" ariaLabel="Days" placeholderHeight={68} title={longDay}
           renderItem={(d) => <WeekStrip days={weekOf(d)} today={today} selected={d} onSelect={onDay} dayMark={dayMark} />} />
-      )}
+      )}</div>
       {view === 'month' && !scope && (
         <div className="flex items-center justify-center gap-4 text-[11px] text-muted-foreground" aria-hidden="true">
           <span className="flex items-center gap-1.5"><i className="block h-[5px] w-[5px] rounded-full bg-primary/75" /> Events</span>

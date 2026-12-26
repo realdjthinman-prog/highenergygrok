@@ -1,0 +1,620 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
+import { availableCities, buildCategoryLandingRows } from '../lib/categoryLanding'
+import { cardDateLine } from '../lib/eventTime'
+import { detroitToday } from '../lib/featured'
+import { eventTitle } from '../lib/text'
+import { flyerSrc } from '../lib/flyer'
+import { CloseIcon } from './Icons'
+
+const CITY_STORAGE_KEY = 'he_landing_city_v1'
+const GAP = 12
+const PAST_W = 124
+const SIDE_W = 176
+const FOCUS_W = 196
+const TUCK_OVERLAP = 28
+
+function readStoredCity() {
+  try { return sessionStorage.getItem(CITY_STORAGE_KEY) || 'Detroit' } catch { return 'Detroit' }
+}
+
+function saveStoredCity(city) {
+  try { sessionStorage.setItem(CITY_STORAGE_KEY, city) } catch {}
+}
+
+// Compute the exact left offset (in px) of the focused card inside the track so it centers in the viewport.
+function computeTrackShift(items, focusIdx, viewportW) {
+  if (!items.length || viewportW <= 0) return 0
+  let left = 0
+  for (let i = 0; i < focusIdx; i++) {
+    const it = items[i]
+    const w = it.past ? PAST_W : SIDE_W
+    const isTucked = i === focusIdx - 1 && it.past
+    left += w + GAP - (isTucked ? TUCK_OVERLAP : 0)
+  }
+  const focusW = items[focusIdx]?.past ? PAST_W : FOCUS_W
+  const desired = (viewportW - focusW) / 2
+  return desired - left
+}
+
+const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, now, onTap }) {
+  const src = flyerSrc(ev.flyer_url, { w: isFocus ? 420 : 320 })
+  const title = eventTitle(ev)
+  const date = cardDateLine(ev, now)
+  const cls = [
+    'he-cat-card',
+    isPast ? 'past' : '',
+    isFocus ? 'focus' : '',
+    isTucked ? 'tuck' : '',
+  ].filter(Boolean).join(' ')
+
+  return (
+    <button
+      type="button"
+      className={cls}
+      onClick={() => onTap(ev.id)}
+      data-testid="cat-row-card"
+      data-event-id={ev.id}
+      data-past={isPast ? '1' : '0'}
+      data-focus={isFocus ? '1' : '0'}
+    >
+      <div className="he-cat-thumb">
+        {src
+          ? <img src={src} alt="" loading="lazy" decoding="async" draggable="false" />
+          : <div className="flex h-full items-center justify-center text-[11px] text-zinc-500">No flyer</div>}
+      </div>
+      <p className="he-cat-title">{title}</p>
+      {date && <p className="he-cat-date">{date}</p>}
+    </button>
+  )
+})
+
+function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCalSwipeMove, onCalSwipeEnd }) {
+  const [selectedVenueKey, setSelectedVenueKey] = useState(() => row.venues?.[0]?.key || '')
+  useEffect(() => {
+    if (row.venues?.length && !row.venues.some(v => v.key === selectedVenueKey)) {
+      setSelectedVenueKey(row.venues[0].key)
+    }
+  }, [row.venues, selectedVenueKey])
+
+  const activeVenue = row.venues?.length
+    ? (row.venues.find(v => v.key === selectedVenueKey) || row.venues[0])
+    : null
+  const past = activeVenue ? activeVenue.past : row.past
+  const upcoming = activeVenue ? activeVenue.upcoming : row.upcoming
+
+  const items = useMemo(() => [
+    ...past.map(ev => ({ ev, past: true })),
+    ...upcoming.map(ev => ({ ev, past: false })),
+  ], [past, upcoming])
+
+  const defaultFocus = Math.min(past.length, Math.max(0, items.length - 1))
+  const [focusIdx, setFocusIdx] = useState(defaultFocus)
+  const [dragX, setDragX] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const [viewportW, setViewportW] = useState(() => (typeof window !== 'undefined' ? Math.min(window.innerWidth, 430) : 390))
+  const viewportRef = useRef(null)
+  const gestureRef = useRef(null)
+  const suppressTapRef = useRef(false)
+
+  // Reset focus to the first upcoming event when the row data or selected venue changes.
+  useEffect(() => {
+    setFocusIdx(Math.min(past.length, Math.max(0, items.length - 1)))
+    setDragX(0)
+    setDragging(false)
+  }, [past.length, items.length, selectedVenueKey])
+
+  useLayoutEffect(() => {
+    const el = viewportRef.current
+    if (!el) return undefined
+    const measure = () => {
+      const w = el.getBoundingClientRect().width
+      if (w > 0) setViewportW(w)
+    }
+    measure()
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [])
+
+  const baseShift = computeTrackShift(items, focusIdx, viewportW)
+
+  const onTouchStart = useCallback((e) => {
+    if (e.touches.length !== 1) return
+    const t = e.touches[0]
+    gestureRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      lastX: t.clientX,
+      startT: performance.now(),
+      lock: null, // 'h' | 'v' | 'cal'
+      calActive: false,
+      moved: false,
+    }
+  }, [])
+
+  const onTouchMove = useCallback((e) => {
+    const g = gestureRef.current
+    if (!g || e.touches.length !== 1) return
+    const t = e.touches[0]
+    const dx = t.clientX - g.startX
+    const dy = t.clientY - g.startY
+    g.lastX = t.clientX
+
+    if (!g.lock) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
+      if (Math.abs(dy) > Math.abs(dx) * 1.15) {
+        g.lock = 'v'
+        return
+      }
+      g.lock = 'h'
+      g.moved = true
+      setDragging(true)
+    }
+    if (g.lock === 'v') return
+
+    // Continuing left after a row's last flyer slides the landing page to Calendar.
+    const atEnd = focusIdx >= items.length - 1
+    if (atEnd && dx < -6) {
+      if (!g.calActive) {
+        g.calActive = true
+        onCalSwipeStart()
+      }
+      setDragX(0)
+      onCalSwipeMove(dx)
+      return
+    }
+    if (g.calActive) {
+      onCalSwipeMove(Math.min(0, dx))
+      return
+    }
+
+    // Rubber-band slightly if pulling past the very first past card
+    const atStart = focusIdx === 0 && dx > 0
+    setDragX(atStart ? dx * 0.28 : dx)
+  }, [focusIdx, items.length, onCalSwipeStart, onCalSwipeMove])
+
+  const finishGesture = useCallback(() => {
+    const g = gestureRef.current
+    gestureRef.current = null
+    if (!g) return
+
+    if (g.moved) {
+      suppressTapRef.current = true
+      setTimeout(() => { suppressTapRef.current = false }, 220)
+    }
+
+    const dx = g.lastX - g.startX
+    const dt = Math.max(1, performance.now() - g.startT)
+    const velocity = dx / dt // px/ms
+
+    if (g.calActive) {
+      setDragging(false)
+      setDragX(0)
+      onCalSwipeEnd(dx, velocity)
+      return
+    }
+
+    if (g.lock === 'h') {
+      let nextIdx = focusIdx
+      if (dx < -34 || velocity < -0.32) {
+        const steps = dx < -220 ? 2 : 1
+        nextIdx = Math.min(items.length - 1, focusIdx + steps)
+      } else if (dx > 34 || velocity > 0.32) {
+        const steps = dx > 220 ? 2 : 1
+        nextIdx = Math.max(0, focusIdx - steps)
+      }
+      setFocusIdx(nextIdx)
+    }
+    setDragging(false)
+    setDragX(0)
+  }, [focusIdx, items.length, onCalSwipeEnd])
+
+  const handleTap = useCallback((id) => {
+    if (suppressTapRef.current) return
+    onPickEvent(id)
+  }, [onPickEvent])
+
+  const seeAllLabel = activeVenue ? activeVenue.label : row.label
+  const seeAllEvents = upcoming
+
+  return (
+    <section className="he-cat-row" data-row={row.label} data-testid={'cat-row-' + row.id} aria-label={row.label}>
+      <div className="he-cat-rowhead">
+        <h3>{row.label}</h3>
+        {row.seeAll && (
+          <button
+            type="button"
+            className="he-cat-see"
+            onClick={() => onSeeAll({ label: seeAllLabel, events: seeAllEvents })}
+            data-testid="cat-row-see-all"
+          >
+            See all
+          </button>
+        )}
+      </div>
+
+      {row.venues?.length > 0 && (
+        <div className="he-cat-subchips" role="tablist" aria-label="Venues">
+          {row.venues.map(v => {
+            const on = v.key === activeVenue?.key
+            return (
+              <button
+                key={v.key}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => setSelectedVenueKey(v.key)}
+                className={'he-cat-subchip' + (on ? ' on' : '')}
+                data-testid="venue-subchip"
+              >
+                <span>{v.label}</span>
+                <span className="n">{v.count}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      <div
+        ref={viewportRef}
+        className="he-cat-cards"
+        data-cat-row-track=""
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={finishGesture}
+        onTouchCancel={finishGesture}
+      >
+        <div
+          className={'he-cat-track' + (dragging ? ' is-dragging' : '')}
+          style={{ transform: `translate3d(${baseShift + dragX}px, 0, 0)` }}
+          data-focus={focusIdx}
+        >
+          {items.map((it, idx) => (
+            <LandingCard
+              key={it.ev.id}
+              ev={it.ev}
+              isPast={it.past}
+              isFocus={idx === focusIdx}
+              isTucked={idx === focusIdx - 1 && it.past}
+              now={now}
+              onTap={handleTap}
+            />
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function SeeAllSheet({ sheet, now, onPick, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#080808]" role="dialog" aria-modal="true" aria-label={sheet.label} data-testid="cat-see-all-sheet">
+      <div className="flex items-center justify-between border-b border-white/10 px-4 pb-3 pt-[calc(env(safe-area-inset-top)+12px)]">
+        <h2 className="font-display text-lg font-bold text-white">{sheet.label}</h2>
+        <button type="button" onClick={onClose} aria-label="Close" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white">
+          <CloseIcon width="18" height="18" />
+        </button>
+      </div>
+      <div className="grid flex-1 grid-cols-2 gap-3.5 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+24px)] pt-4">
+        {sheet.events.map(ev => {
+          const src = flyerSrc(ev.flyer_url, { w: 360 })
+          const date = cardDateLine(ev, now)
+          return (
+            <button key={ev.id} type="button" onClick={() => { onClose(); onPick(ev.id) }} className="flex flex-col text-left">
+              <div className="aspect-[4/5] w-full overflow-hidden rounded-xl bg-zinc-900">
+                {src
+                  ? <img src={src} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover object-top" />
+                  : <div className="flex h-full items-center justify-center text-xs text-zinc-500">No flyer</div>}
+              </div>
+              <p className="mt-1.5 line-clamp-2 text-[13px] font-semibold leading-snug text-white">{eventTitle(ev)}</p>
+              {date && <p className="mt-0.5 text-[12px] font-medium text-brand">{date}</p>}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
+  const navigate = useNavigate()
+  const [city, setCity] = useState(readStoredCity)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [locStatus, setLocStatus] = useState('')
+  const [seeAll, setSeeAll] = useState(null)
+  const [rpcData, setRpcData] = useState({ occasions: [], trending: [] })
+
+  // Swipe-to-calendar state (follows finger when swiping left off rows or past a row's last card)
+  const [calDragX, setCalDragX] = useState(0)
+  const [calSwiping, setCalSwiping] = useState(false)
+  const [calSettling, setCalSettling] = useState(false)
+  const pageGestureRef = useRef(null)
+
+  const now = useMemo(() => new Date(), [events]) // eslint-disable-line react-hooks/exhaustive-deps
+  const today = detroitToday()
+
+  useEffect(() => {
+    if (!catMeta?.on) return undefined
+    let live = true
+    const safe = (p) => Promise.resolve(p).then(r => (r && !r.error && Array.isArray(r.data) ? r.data : []), () => [])
+    Promise.all([
+      safe(supabase.rpc('upcoming_occasions', { p_day: today })),
+      safe(supabase.rpc('trending_events', { p_days: 14, p_limit: 24 })),
+    ]).then(([occasions, trending]) => {
+      if (live) setRpcData({ occasions, trending })
+    })
+    return () => { live = false }
+  }, [catMeta?.on, today])
+
+  const cities = useMemo(() => availableCities(events, now), [events, now])
+
+  // If stored city is no longer in availableCities (and not 'all'), fall back to Detroit.
+  useEffect(() => {
+    if (city !== 'all' && !cities.some(c => c.city.toLowerCase() === city.toLowerCase())) {
+      setCity('Detroit')
+      saveStoredCity('Detroit')
+    }
+  }, [cities, city])
+
+  const selectCity = useCallback((next) => {
+    setCity(next)
+    saveStoredCity(next)
+    setPickerOpen(false)
+    setLocStatus('')
+  }, [])
+
+  const useMyLocation = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocStatus('Location not available')
+      return
+    }
+    setLocStatus('Locating…')
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords
+        // Simple nearest-city check for Detroit vs Chicago (the primary markets); defaults to Detroit.
+        const distDetroit = Math.hypot(latitude - 42.3314, longitude - (-83.0458))
+        const distChicago = Math.hypot(latitude - 41.8781, longitude - (-87.6298))
+        if (distChicago < distDetroit && cities.some(c => c.city === 'Chicago')) {
+          selectCity('Chicago')
+        } else {
+          selectCity('Detroit')
+        }
+      },
+      () => setLocStatus('Could not read location'),
+      { timeout: 6000 }
+    )
+  }, [cities, selectCity])
+
+  const rows = useMemo(() => buildCategoryLandingRows({
+    events,
+    now,
+    today,
+    city,
+    occasions: rpcData.occasions,
+    trending: rpcData.trending,
+  }), [events, now, today, city, rpcData])
+
+  // Calendar swipe handlers (shared by both off-row swipe and row-end handoff)
+  const onCalSwipeStart = useCallback(() => {
+    setCalSwiping(true)
+    setCalSettling(false)
+  }, [])
+
+  const onCalSwipeMove = useCallback((dx) => {
+    setCalDragX(Math.min(0, dx))
+  }, [])
+
+  const onCalSwipeEnd = useCallback((dx, velocity) => {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 390
+    const commit = dx < -(w * 0.24) || velocity < -0.45
+    setCalSwiping(false)
+    setCalSettling(true)
+    if (commit) {
+      setCalDragX(-w)
+      setTimeout(() => navigate('/calendar'), 200)
+    } else {
+      setCalDragX(0)
+      setTimeout(() => setCalSettling(false), 220)
+    }
+  }, [navigate])
+
+  // Off-row left swipe on the landing container slides to Calendar.
+  const onPageTouchStart = useCallback((e) => {
+    if (pickerOpen || seeAll || e.touches.length !== 1) return
+    if (e.target.closest?.('[data-cat-row-track]')) return
+    const t = e.touches[0]
+    pageGestureRef.current = { startX: t.clientX, startY: t.clientY, lastX: t.clientX, startT: performance.now(), lock: null }
+  }, [pickerOpen, seeAll])
+
+  const onPageTouchMove = useCallback((e) => {
+    const g = pageGestureRef.current
+    if (!g || e.touches.length !== 1) return
+    const t = e.touches[0]
+    const dx = t.clientX - g.startX
+    const dy = t.clientY - g.startY
+    g.lastX = t.clientX
+    if (!g.lock) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return
+      if (Math.abs(dy) > Math.abs(dx) || dx > 0) {
+        g.lock = 'v'
+        return
+      }
+      g.lock = 'cal'
+      onCalSwipeStart()
+    }
+    if (g.lock === 'cal') onCalSwipeMove(dx)
+  }, [onCalSwipeStart, onCalSwipeMove])
+
+  const onPageTouchEnd = useCallback(() => {
+    const g = pageGestureRef.current
+    pageGestureRef.current = null
+    if (!g || g.lock !== 'cal') return
+    const dx = g.lastX - g.startX
+    const dt = Math.max(1, performance.now() - g.startT)
+    onCalSwipeEnd(dx, dx / dt)
+  }, [onCalSwipeEnd])
+
+  const cityLabel = city === 'all' ? 'All cities' : city
+
+  return (
+    <div
+      className="he-cat-landing"
+      data-testid="phone-category-landing"
+      onTouchStart={onPageTouchStart}
+      onTouchMove={onPageTouchMove}
+      onTouchEnd={onPageTouchEnd}
+      onTouchCancel={onPageTouchEnd}
+    >
+      {/* Fixed dark header strip behind the floating Search (left), City pill (center), and Menu (right) */}
+      <div className="he-cat-topbar">
+        <button
+          type="button"
+          className={'he-citybtn' + (pickerOpen ? ' open' : '')}
+          onClick={() => setPickerOpen(o => !o)}
+          aria-expanded={pickerOpen}
+          aria-haspopup="listbox"
+          data-testid="city-pill"
+        >
+          <svg className="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" />
+            <circle cx="12" cy="10" r="2.4" />
+          </svg>
+          <span>{cityLabel}</span>
+          <svg className="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+        </button>
+      </div>
+
+      {pickerOpen && (
+        <>
+          <div className="he-city-scrim" onClick={() => setPickerOpen(false)} aria-hidden="true" />
+          <div className="he-city-picker" role="listbox" aria-label="Choose city" data-testid="city-picker">
+            <button type="button" className="he-city-opt loc" onClick={useMyLocation}>
+              <svg className="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                <circle cx="12" cy="12" r="8" />
+              </svg>
+              <span>
+                Use my location
+                <span className="sub">{locStatus || 'Sets the city from where you are'}</span>
+              </span>
+            </button>
+            <div className="he-city-sep" />
+            <div className="he-city-hd">Cities with events</div>
+            {cities.map(c => {
+              const on = city.toLowerCase() === c.city.toLowerCase()
+              return (
+                <button
+                  key={c.city}
+                  type="button"
+                  role="option"
+                  aria-selected={on}
+                  className={'he-city-opt' + (on ? ' on' : '')}
+                  onClick={() => selectCity(c.city)}
+                >
+                  <span>{c.city}</span>
+                  {c.state && <span className="st">{c.state}</span>}
+                  {on && (
+                    <svg className="ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
+                  )}
+                </button>
+              )
+            })}
+            {cities.length > 1 && (
+              <>
+                <div className="he-city-sep" />
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={city === 'all'}
+                  className={'he-city-opt' + (city === 'all' ? ' on' : '')}
+                  onClick={() => selectCity('all')}
+                >
+                  <span>All cities</span>
+                  {city === 'all' && (
+                    <svg className="ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
+                  )}
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Main vertical scrolling content, slides left when swiping to Calendar */}
+      <div
+        data-landing-scroll=""
+        className={'he-cat-scroll' + (calSettling && !calSwiping ? ' is-settling' : '')}
+        style={calDragX !== 0 ? { transform: `translate3d(${calDragX}px, 0, 0)` } : undefined}
+      >
+        {rows.length === 0 ? (
+          <div className="px-6 py-20 text-center">
+            <p className="text-base font-semibold text-white">No upcoming events in {cityLabel}</p>
+            <p className="mt-1.5 text-sm text-white/60">Try switching cities or check the full calendar.</p>
+            <div className="mt-5 flex justify-center gap-3">
+              {city !== 'all' && (
+                <button type="button" onClick={() => selectCity('all')} className="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-brand-fg">
+                  Show all cities
+                </button>
+              )}
+              <button type="button" onClick={() => navigate('/calendar')} className="rounded-full border border-white/15 bg-white/10 px-4 py-2 text-sm font-semibold text-white">
+                Open calendar
+              </button>
+            </div>
+          </div>
+        ) : (
+          rows.map(r => (
+            <CenterFocusRow
+              key={r.id}
+              row={r}
+              now={now}
+              onPickEvent={onPickEvent}
+              onSeeAll={setSeeAll}
+              onCalSwipeStart={onCalSwipeStart}
+              onCalSwipeMove={onCalSwipeMove}
+              onCalSwipeEnd={onCalSwipeEnd}
+            />
+          ))
+        )}
+      </div>
+
+      {/* Calendar edge peek sliding in from the right during swipe-to-calendar */}
+      {calDragX < -4 && (
+        <div
+          className={'he-cal-peek' + (calSettling && !calSwiping ? ' is-settling' : '')}
+          style={{ transform: `translate3d(calc(100% + ${calDragX}px), 0, 0)` }}
+          aria-hidden="true"
+        >
+          <div className="flex flex-col items-center gap-2 text-brand">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3.5" y="5" width="17" height="15" rx="3" />
+              <path d="M8 3v4M16 3v4M3.5 10h17" />
+            </svg>
+            <span className="font-display text-sm font-bold text-white">Calendar</span>
+          </div>
+        </div>
+      )}
+
+      {seeAll && <SeeAllSheet sheet={seeAll} now={now} onPick={onPickEvent} onClose={() => setSeeAll(null)} />}
+    </div>
+  )
+}
