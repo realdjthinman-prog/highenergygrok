@@ -38,8 +38,113 @@ function computeTrackShift(items, focusIdx, viewportW) {
   return desired - left
 }
 
-const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, now, onTap }) {
-  const src = flyerSrc(ev.flyer_url, { w: isFocus ? 420 : 320 })
+const FOCUS_H = 245
+const SIDE_H = 220
+const PAST_H = 155
+
+// Resting layout for every focus index. A drag interpolates between two of these so card
+// sizes follow the finger instead of swapping only after release.
+function buildFocusLayouts(items, viewportW) {
+  return items.map((_, focusIdx) => {
+    const n = items.length
+    const widths = new Array(n)
+    const heights = new Array(n)
+    const margins = new Array(n)
+    const opacities = new Array(n)
+    const thumbOpacities = new Array(n)
+    for (let i = 0; i < n; i++) {
+      const past = items[i].past
+      const isFocus = i === focusIdx
+      widths[i] = isFocus ? FOCUS_W : (past ? PAST_W : SIDE_W)
+      heights[i] = isFocus ? FOCUS_H : (past ? PAST_H : SIDE_H)
+      margins[i] = (i === focusIdx - 1 && past) ? -TUCK_OVERLAP : 0
+      opacities[i] = isFocus ? 1 : (past ? 0.78 : 0.92)
+      thumbOpacities[i] = isFocus ? 1 : (past ? 0.72 : 1)
+    }
+    const lefts = new Array(n)
+    let left = 0
+    for (let i = 0; i < n; i++) {
+      lefts[i] = left
+      left += widths[i] + GAP + margins[i]
+    }
+    const shift = (viewportW - widths[focusIdx]) / 2 - lefts[focusIdx]
+    return { widths, heights, margins, opacities, thumbOpacities, lefts, shift }
+  })
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t
+}
+
+function layoutAt(layouts, pos) {
+  const last = layouts.length - 1
+  if (last < 0) return { shift: 0, cards: [] }
+  const p = Math.max(0, Math.min(last, pos))
+  const k = Math.min(last, Math.floor(p + 1e-6))
+  const t = p - k
+  const a = layouts[k]
+  const b = layouts[Math.min(last, k + 1)]
+  const cards = a.widths.map((_, i) => {
+    const focusAmt = Math.max(0, 1 - Math.abs(p - i))
+    return {
+      width: lerp(a.widths[i], b.widths[i], t),
+      height: lerp(a.heights[i], b.heights[i], t),
+      margin: lerp(a.margins[i], b.margins[i], t),
+      opacity: lerp(a.opacities[i], b.opacities[i], t),
+      thumbOpacity: lerp(a.thumbOpacities[i], b.thumbOpacities[i], t),
+      focusAmt,
+    }
+  })
+  return { shift: lerp(a.shift, b.shift, t), cards }
+}
+
+// Map a finger delta (px) onto a continuous focus position, using the distance between snap points.
+function posAfterDrag(layouts, startPos, dx) {
+  const last = layouts.length - 1
+  if (last <= 0) return 0
+  let pos = startPos
+  let move = -dx
+  const span = (from, to) => Math.abs(layouts[from].shift - layouts[to].shift) || 180
+  if (move >= 0) {
+    while (move > 0.01 && pos < last - 1e-4) {
+      const k = Math.min(last - 1, Math.floor(pos + 1e-4))
+      const next = k + 1
+      const dist = span(k, next)
+      const remain = (next - pos) * dist
+      if (move <= remain) {
+        pos += move / dist
+        move = 0
+      } else {
+        move -= remain
+        pos = next
+      }
+    }
+  } else {
+    move = -move
+    while (move > 0.01 && pos > 1e-4) {
+      const k = Math.max(1, Math.ceil(pos - 1e-4))
+      const prev = k - 1
+      const dist = span(prev, k)
+      const remain = (pos - prev) * dist
+      if (move <= remain) {
+        pos -= move / dist
+        move = 0
+      } else {
+        move -= remain
+        pos = prev
+      }
+    }
+  }
+  return Math.max(0, Math.min(last, pos))
+}
+
+function easeOutCubic(t) {
+  return 1 - Math.pow(1 - t, 3)
+}
+
+const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, now, onTap, motion }) {
+  // One image width for every card. Swapping 320/420 when focus changed reloaded the flyer and flashed.
+  const src = flyerSrc(ev.flyer_url, { w: 420 })
   const title = eventTitle(ev)
   const date = cardDateLine(ev, now)
   const cls = [
@@ -53,13 +158,14 @@ const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, n
     <button
       type="button"
       className={cls}
+      style={motion ? motion.card : undefined}
       onClick={() => onTap(ev.id)}
       data-testid="cat-row-card"
       data-event-id={ev.id}
       data-past={isPast ? '1' : '0'}
       data-focus={isFocus ? '1' : '0'}
     >
-      <div className="he-cat-thumb">
+      <div className="he-cat-thumb" style={motion ? motion.thumb : undefined}>
         {src
           ? <img src={src} alt="" loading="lazy" decoding="async" draggable="false" />
           : <div className="flex h-full items-center justify-center text-[11px] text-zinc-500">No flyer</div>}
@@ -91,19 +197,68 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
 
   const defaultFocus = Math.min(past.length, Math.max(0, items.length - 1))
   const [focusIdx, setFocusIdx] = useState(defaultFocus)
-  const [dragX, setDragX] = useState(0)
-  const [dragging, setDragging] = useState(false)
+  const [pos, setPos] = useState(defaultFocus)
+  const [rubberX, setRubberX] = useState(0)
+  const [minH, setMinH] = useState(0)
   const [viewportW, setViewportW] = useState(() => (typeof window !== 'undefined' ? Math.min(window.innerWidth, 430) : 390))
   const viewportRef = useRef(null)
   const gestureRef = useRef(null)
   const suppressTapRef = useRef(false)
+  const posRef = useRef(defaultFocus)
+  const animRef = useRef(0)
+  const layoutsRef = useRef([])
+
+  const layouts = useMemo(() => buildFocusLayouts(items, viewportW), [items, viewportW])
+  layoutsRef.current = layouts
+
+  const applyPos = useCallback((next) => {
+    posRef.current = next
+    setPos(next)
+  }, [])
+
+  const stopAnim = useCallback(() => {
+    if (animRef.current) {
+      cancelAnimationFrame(animRef.current)
+      animRef.current = 0
+    }
+  }, [])
+
+  const animatePosTo = useCallback((target) => {
+    stopAnim()
+    const from = posRef.current
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+    if (reduce || Math.abs(target - from) < 0.001) {
+      applyPos(target)
+      setFocusIdx(Math.round(target))
+      return
+    }
+    const start = performance.now()
+    const dur = 280
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / dur)
+      applyPos(from + (target - from) * easeOutCubic(t))
+      if (t < 1) {
+        animRef.current = requestAnimationFrame(tick)
+      } else {
+        animRef.current = 0
+        applyPos(target)
+        setFocusIdx(Math.round(target))
+      }
+    }
+    animRef.current = requestAnimationFrame(tick)
+  }, [applyPos, stopAnim])
 
   // Reset focus to the first upcoming event when the row data or selected venue changes.
   useEffect(() => {
-    setFocusIdx(Math.min(past.length, Math.max(0, items.length - 1)))
-    setDragX(0)
-    setDragging(false)
-  }, [past.length, items.length, selectedVenueKey])
+    const next = Math.min(past.length, Math.max(0, items.length - 1))
+    stopAnim()
+    setFocusIdx(next)
+    applyPos(next)
+    setRubberX(0)
+    setMinH(0)
+  }, [past.length, items.length, selectedVenueKey, applyPos, stopAnim])
+
+  useEffect(() => () => stopAnim(), [stopAnim])
 
   useLayoutEffect(() => {
     const el = viewportRef.current
@@ -122,21 +277,31 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
     return () => window.removeEventListener('resize', measure)
   }, [])
 
-  const baseShift = computeTrackShift(items, focusIdx, viewportW)
+  // Keep the row from dipping in height while the outgoing and incoming cards are both mid-size.
+  useLayoutEffect(() => {
+    const el = viewportRef.current
+    if (!el) return
+    if (Math.abs(pos - Math.round(pos)) > 0.02) return
+    const h = el.offsetHeight
+    if (h > 0) setMinH(prev => (h > prev ? h : prev))
+  }, [pos, items, viewportW])
 
   const onTouchStart = useCallback((e) => {
     if (e.touches.length !== 1) return
+    stopAnim()
     const t = e.touches[0]
     gestureRef.current = {
       startX: t.clientX,
       startY: t.clientY,
       lastX: t.clientX,
       startT: performance.now(),
+      startPos: posRef.current,
+      startIdx: Math.round(posRef.current),
       lock: null, // 'h' | 'v' | 'cal'
       calActive: false,
       moved: false,
     }
-  }, [])
+  }, [stopAnim])
 
   const onTouchMove = useCallback((e) => {
     const g = gestureRef.current
@@ -154,18 +319,18 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
       }
       g.lock = 'h'
       g.moved = true
-      setDragging(true)
     }
     if (g.lock === 'v') return
 
     // Continuing left after a row's last flyer slides the landing page to Calendar.
-    const atEnd = focusIdx >= items.length - 1
+    const atEnd = g.startIdx >= items.length - 1
     if (atEnd && dx < -6) {
       if (!g.calActive) {
         g.calActive = true
         onCalSwipeStart()
       }
-      setDragX(0)
+      applyPos(g.startPos)
+      setRubberX(0)
       onCalSwipeMove(dx)
       return
     }
@@ -175,9 +340,14 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
     }
 
     // Rubber-band slightly if pulling past the very first past card
-    const atStart = focusIdx === 0 && dx > 0
-    setDragX(atStart ? dx * 0.28 : dx)
-  }, [focusIdx, items.length, onCalSwipeStart, onCalSwipeMove])
+    if (g.startPos <= 0.001 && dx > 0) {
+      applyPos(0)
+      setRubberX(dx * 0.28)
+      return
+    }
+    setRubberX(0)
+    applyPos(posAfterDrag(layoutsRef.current, g.startPos, dx))
+  }, [items.length, onCalSwipeStart, onCalSwipeMove, applyPos])
 
   const finishGesture = useCallback(() => {
     const g = gestureRef.current
@@ -194,32 +364,33 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
     const velocity = dx / dt // px/ms
 
     if (g.calActive) {
-      setDragging(false)
-      setDragX(0)
+      setRubberX(0)
+      applyPos(g.startIdx)
       onCalSwipeEnd(dx, velocity)
       return
     }
 
+    let nextIdx = g.startIdx
     if (g.lock === 'h') {
-      let nextIdx = focusIdx
       if (dx < -34 || velocity < -0.32) {
         const steps = dx < -220 ? 2 : 1
-        nextIdx = Math.min(items.length - 1, focusIdx + steps)
+        nextIdx = Math.min(items.length - 1, g.startIdx + steps)
       } else if (dx > 34 || velocity > 0.32) {
         const steps = dx > 220 ? 2 : 1
-        nextIdx = Math.max(0, focusIdx - steps)
+        nextIdx = Math.max(0, g.startIdx - steps)
       }
-      setFocusIdx(nextIdx)
     }
-    setDragging(false)
-    setDragX(0)
-  }, [focusIdx, items.length, onCalSwipeEnd])
+    setRubberX(0)
+    setFocusIdx(nextIdx)
+    animatePosTo(nextIdx)
+  }, [items.length, onCalSwipeEnd, applyPos, animatePosTo])
 
   const handleTap = useCallback((id) => {
     if (suppressTapRef.current) return
     onPickEvent(id)
   }, [onPickEvent])
 
+  const layout = layoutAt(layouts, pos)
   const seeAllLabel = activeVenue ? activeVenue.label : row.label
   const seeAllEvents = upcoming
 
@@ -264,6 +435,7 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
       <div
         ref={viewportRef}
         className="he-cat-cards"
+        style={minH ? { minHeight: minH } : undefined}
         data-cat-row-track=""
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
@@ -271,21 +443,45 @@ function CenterFocusRow({ row, now, onPickEvent, onSeeAll, onCalSwipeStart, onCa
         onTouchCancel={finishGesture}
       >
         <div
-          className={'he-cat-track' + (dragging ? ' is-dragging' : '')}
-          style={{ transform: `translate3d(${baseShift + dragX}px, 0, 0)` }}
+          className="he-cat-track"
+          style={{ transform: `translate3d(${layout.shift + rubberX}px, 0, 0)`, transition: 'none' }}
           data-focus={focusIdx}
+          data-pos={pos.toFixed(3)}
         >
-          {items.map((it, idx) => (
-            <LandingCard
-              key={it.ev.id}
-              ev={it.ev}
-              isPast={it.past}
-              isFocus={idx === focusIdx}
-              isTucked={idx === focusIdx - 1 && it.past}
-              now={now}
-              onTap={handleTap}
-            />
-          ))}
+          {items.map((it, idx) => {
+            const m = layout.cards[idx]
+            const motion = m ? {
+              card: {
+                width: m.width,
+                flexBasis: m.width,
+                marginRight: m.margin,
+                opacity: m.opacity,
+                zIndex: 1 + Math.round(m.focusAmt * 2),
+                transition: 'none',
+              },
+              thumb: {
+                width: m.width,
+                height: m.height,
+                opacity: m.thumbOpacity,
+                transition: 'none',
+                boxShadow: m.focusAmt > 0.02
+                  ? `0 0 0 1.5px rgba(236, 174, 19, ${0.55 * m.focusAmt}), 0 10px 24px rgb(0 0 0 / ${0.45 * m.focusAmt})`
+                  : 'none',
+              },
+            } : null
+            return (
+              <LandingCard
+                key={it.ev.id}
+                ev={it.ev}
+                isPast={it.past}
+                isFocus={idx === focusIdx}
+                isTucked={idx === focusIdx - 1 && it.past}
+                now={now}
+                onTap={handleTap}
+                motion={motion}
+              />
+            )
+          })}
         </div>
       </div>
     </section>
