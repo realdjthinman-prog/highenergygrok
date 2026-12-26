@@ -518,3 +518,39 @@ export function buildCategoryLandingRows({
 
   return rows
 }
+
+// Heading for a landing row, following the flyer currently in focus.
+//   - New Year's Eve: scrolled back to an earlier year's celebration, the heading is that year ("2025").
+//     A Jan 1 event belongs to the celebration that began the night before, so it counts as the previous year.
+//   - This weekend: "Last weekend" for flyers before this weekend's Friday, "Next weekend" for flyers after its Sunday.
+//   - Other rows: keep the category name and add the year when the focused flyer is from a different year.
+export function landingRowLabel(row, ev, today, now = new Date()) {
+  const base = row?.label || ''
+  if (!row || !ev) return base
+  const dk = (isMultiDate(ev) ? nextDay(ev, today) : dateKey(ev.event_date)) || dateKey(ev.event_date)
+  if (!dk || !/^\d{4}-\d{2}-\d{2}/.test(dk)) return base
+  const day = dk.slice(0, 10)
+  const t = String(today || '').slice(0, 10)
+  if (row.id === 'weekend' || row.kind === 'weekend') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return base
+    const dow = new Date(t + 'T00:00:00Z').getUTCDay()
+    const monday = addDaysKey(t, -((dow + 6) % 7))
+    const thisFri = addDaysKey(monday, 4)
+    const thisSun = addDaysKey(monday, 6)
+    if (day < thisFri) return 'Last weekend'
+    if (day > thisSun) return 'Next weekend'
+    return base
+  }
+  let year = Number(day.slice(0, 4))
+  if (row.id === 'holiday-nye') {
+    if (day.slice(5) === '01-01') year -= 1
+    const upcoming = arr(row.upcoming)[0]
+    const upDk = upcoming ? (dateKey(upcoming.event_date) || '') : ''
+    let upYear = upDk ? Number(upDk.slice(0, 4)) : Number((t || day).slice(0, 4))
+    if (upDk.slice(5) === '01-01') upYear -= 1
+    return year < upYear ? String(year) : base
+  }
+  const thisYear = Number((t || day).slice(0, 4))
+  if (eventStatus(ev, now) === 'past' && year !== thisYear) return `${base} ${year}`
+  return base
+}

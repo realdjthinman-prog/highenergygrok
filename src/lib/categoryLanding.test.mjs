@@ -121,3 +121,23 @@ console.log('categoryLanding tests passed')
   assert.equal(wk.past.length + 0, wk.focusIndex, 'focus is the first this-weekend event')
   console.log('weekend all-carousel checks passed')
 }
+
+// Row headings follow the focused flyer.
+{
+  const { landingRowLabel } = await import('./categoryLanding.js')
+  const today = '2026-12-26'
+  const now = new Date('2026-12-26T18:00:00Z')
+  const nye = { id: 'holiday-nye', kind: 'holiday', label: "New Year's Eve", upcoming: [{ event_date: '2026-12-31' }] }
+  assert.equal(landingRowLabel(nye, { event_date: '2026-12-31' }, today, now), "New Year's Eve")
+  assert.equal(landingRowLabel(nye, { event_date: '2027-01-01' }, today, now), "New Year's Eve", 'Jan 1 2027 is this celebration')
+  assert.equal(landingRowLabel(nye, { event_date: '2025-12-31' }, today, now), '2025', "last year's New Year's Eve reads 2025")
+  assert.equal(landingRowLabel(nye, { event_date: '2025-01-02' }, today, now), '2025')
+  assert.equal(landingRowLabel(nye, { event_date: '2024-12-30' }, today, now), '2024')
+  const wk = { id: 'weekend', kind: 'weekend', label: 'This weekend' }
+  assert.equal(landingRowLabel(wk, { event_date: '2026-12-26' }, today, now), 'This weekend')
+  assert.equal(landingRowLabel(wk, { event_date: '2026-12-18' }, today, now), 'Last weekend')
+  assert.equal(landingRowLabel(wk, { event_date: '2027-01-02' }, today, now), 'Next weekend')
+  const dh = { id: 'dancehall', kind: 'dancehall', label: 'Dancehall' }
+  assert.equal(landingRowLabel(dh, { event_date: '2026-12-12' }, today, now), 'Dancehall')
+  console.log('landing row label checks passed')
+}

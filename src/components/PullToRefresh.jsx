@@ -44,9 +44,22 @@ const PullToRefresh = forwardRef(function PullToRefresh({ onRefresh }, ref) {
     }
     const hide = (animate = true) => { pull = 0; phase = 'idle'; ind.classList.remove('is-refreshing', 'is-armed'); paint(-44, { animate }) }
 
+    // At the top only when every vertical scroller under the finger (and, if the touch began outside one, the screen's own
+    // scroller) is at its top. The phone category landing scrolls inside [data-landing-scroll], not .card-scroll, and the
+    // window never scrolls here, so checking only .card-scroll made the landing look permanently at the top: scrolling
+    // back up from partway down was taken as a pull and refreshed.
     const scrollerAtTop = (target) => {
-      const sc = target?.closest?.('.card-scroll') || root.querySelector('.card-scroll')
-      return !sc || sc.scrollTop <= 0
+      const scrollers = []
+      for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+        const oy = getComputedStyle(el).overflowY
+        if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1) scrollers.push(el)
+        if (el === root) break
+      }
+      if (!scrollers.length) {
+        const sc = root.querySelector('.card-scroll') || root.querySelector('[data-landing-scroll]')
+        if (sc) scrollers.push(sc)
+      }
+      return scrollers.every(sc => sc.scrollTop <= 1)
     }
 
     const onStart = (e) => {
