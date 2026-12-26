@@ -1150,3 +1150,26 @@
 .he-cal-peek.is-settling {
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* Swipe down on the phone event screen (?focus=<id>) to go back to the category Home: a small "Home" pill drops in
+   from the top with the finger and turns gold once the swipe is far enough to go Home on release. */
+.swipe-home-hint {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: 50%;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  background: rgb(14 11 6 / 0.82);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.swipe-home-hint.is-armed { color: hsl(var(--brand)); box-shadow: inset 0 0 0 1px rgb(236 174 19 / 0.7); }
