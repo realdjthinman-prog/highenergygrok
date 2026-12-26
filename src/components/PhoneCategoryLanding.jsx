@@ -693,34 +693,32 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
     onPickEvent(id)
   }, [onPickEvent])
 
-  // The row at the top of the screen has the full-size focused flyer; the next row grows into it as it scrolls up to the top,
-  // and rows further below stay small. Continuous with scroll, and rows reserve the full-size height, so nothing jumps.
+  // The row nearest the vertical center of the visible landing has the full-size focused flyer. As scrolling brings the
+  // next row toward the center it grows into that size, and the row leaving the center shrinks to the non-focus size.
+  // Rows rest centered (scroll snap), with the rows above and below still visible. Rows reserve the full-size height, so nothing jumps.
   const updateProminence = useCallback(() => {
     const sc = scrollRef.current
     if (!sc) return
     const rowEls = [...sc.querySelectorAll('.he-cat-row')]
     if (!rowEls.length) return
-    const st = sc.scrollTop
-    const base = rowEls[0].offsetTop
-    const anchors = rowEls.map((el, i) => (i === 0 ? 0 : Math.max(0, el.offsetTop - base)))
+    const sr = sc.getBoundingClientRect()
+    // Short phones rest the focused row a little below center (scroll-padding-top) so the row above stays visible.
+    const cs = getComputedStyle(sc)
+    const padTop = parseFloat(cs.scrollPaddingTop) || 0
+    const padBottom = parseFloat(cs.scrollPaddingBottom) || 0
+    // The first row rests at the top of the scroll, on the true center, so ease the offset in over the first row.
+    const pitch0 = rowEls.length > 1 ? Math.max(1, rowEls[1].offsetTop - rowEls[0].offsetTop) : 1
+    const bias = Math.min(1, Math.max(0, sc.scrollTop / pitch0))
+    const center = sr.top + sc.clientHeight / 2 + bias * (padTop - padBottom) / 2
+    const centers = rowEls.map(el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 })
     const next = {}
-    // topIdx: last row whose anchor is at or above the scroll position.
-    let topIdx = 0
-    for (let i = 0; i < anchors.length; i++) if (st >= anchors[i] - 1) topIdx = i
     rowEls.forEach((el, i) => {
-      const id = el.dataset.rowId
-      let p = 0
-      if (i === topIdx) {
-        if (i === rowEls.length - 1) p = 1
-        else {
-          const span = Math.max(1, anchors[i + 1] - anchors[i])
-          p = 1 - Math.min(1, Math.max(0, (st - anchors[i]) / span))
-        }
-      } else if (i === topIdx + 1) {
-        const span = Math.max(1, anchors[i] - anchors[topIdx])
-        p = Math.min(1, Math.max(0, (st - anchors[topIdx]) / span))
-      }
-      next[id] = p
+      const d = Math.abs(centers[i] - center)
+      const pitchPrev = i > 0 ? Math.max(1, centers[i] - centers[i - 1]) : Infinity
+      const pitchNext = i < centers.length - 1 ? Math.max(1, centers[i + 1] - centers[i]) : Infinity
+      const pitch = centers[i] >= center ? pitchPrev : pitchNext
+      const span = Number.isFinite(pitch) ? pitch : (Number.isFinite(pitchPrev) ? pitchPrev : (Number.isFinite(pitchNext) ? pitchNext : 1))
+      next[el.dataset.rowId] = Math.max(0, 1 - d / span)
     })
     setProminence(prev => {
       const keys = Object.keys(next)
