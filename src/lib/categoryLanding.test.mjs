@@ -158,3 +158,46 @@ console.log('categoryLanding tests passed')
   for (const r of sr.filter(r => r.id !== 'weekend')) assert.equal(r.past.length, 0, r.label + ' fallback has no past events')
   console.log('small-city fallback checks passed', sr.map(r => r.id + ':' + r.past.length).join(','))
 }
+
+// City scoping (owner, Dec 27 2026): other cities show only when picked; Toledo stays with Detroit.
+{
+  const { cityResolver } = await import('./categoryLanding.js')
+  const list = [
+    ev({ id: 'det', title: 'Detroit Party', event_date: '2027-01-02', venue: 'Club Caribbean', venue_id: 'v-cc', venue_address: '15331 Fenkell Ave, Detroit, MI 48227' }),
+    ev({ id: 'det-partial', title: 'Street Only', event_date: '2027-01-02', venue: 'Club Caribbean', venue_id: 'v-cc', venue_address: '15331 Fenkell Ave' }),
+    ev({ id: 'fh', title: 'NYE Celebration', event_date: '2026-12-31', venue: 'KOLA', venue_address: '32523 Northwestern Hwy, Farmington Hills, MI' }),
+    ev({ id: 'red-twp', title: 'Red & Black', event_date: '2027-02-13', venue: 'Caribbean Chill & Grill', venue_address: '27206 Grand River Ave., Redford Twp., MI' }),
+    ev({ id: 'red-partial', title: 'NYE Party', event_date: '2026-12-31', venue: 'Caribbean Chill and Grill', venue_address: '27206 Grand River Ave.', primary_extracted: { ai: { city: 'Redford Twp.', state: 'MI' } } }),
+    ev({ id: 'tol', title: "OLD YEAR'S EVE LADIES Takeover", event_date: '2026-12-31', venue: 'NUH APOLOGY LOUNGE', venue_address: '4216 Airport Highway, Toledo, OH' }),
+    ev({ id: 'chi', title: 'First Fridays Reggae Night', event_date: '2027-01-01', venue: 'THE PARK BAR & GRILL', venue_id: 'v-park', venue_address: null }),
+    ev({ id: 'laurel', title: 'unWrap Di Vibes', event_date: '2026-12-26', venue: 'The Caribe', venue_address: '338 Main St Laurel MD, Laurel, MD' }),
+    ev({ id: 'cle-full', title: 'Cleveland Party', event_date: '2026-12-30', venue: 'Ken Ferguson Party Center', venue_id: 'v-kf', venue_address: '4071 Lee Road, Cleveland, OH' }),
+    ev({ id: 'cle-partial', title: 'Cleveland Street Only', event_date: '2026-12-30', venue: 'Ken Ferguson Party Center', venue_id: 'v-kf', venue_address: '4071 Lee Road' }),
+    ev({ id: 'leam', title: 'Pre Valentine Party', event_date: '2027-01-03', venue: "Devon's House", venue_address: '70 Talbot Street. E, Leamington' }),
+    ev({ id: 'atl', title: 'Atlanta Party', event_date: '2027-01-09', venue: 'ATL Lounge', venue_address: '100 Peachtree St', primary_extracted: { venue: { city: 'Atlanta', state: 'GA' } } }),
+  ]
+  const resolve = cityResolver(list)
+  const bucket = (id) => resolve(list.find(e => e.id === id)).city
+  for (const id of ['det', 'det-partial', 'fh', 'red-twp', 'red-partial', 'tol']) assert.equal(bucket(id), 'Detroit', id + ' belongs to the Detroit landing')
+  assert.equal(bucket('chi'), 'Chicago', 'Park Bar & Grill is Chicago even with no stored address')
+  assert.equal(bucket('laurel'), 'Laurel')
+  assert.equal(bucket('cle-partial'), 'Cleveland', 'missing city filled from the same venue\'s known record')
+  assert.equal(bucket('leam'), 'Leamington', 'city printed without a state is read')
+  assert.equal(bucket('atl'), 'Atlanta', 'city filled from the saved flyer extraction')
+
+  const cities = availableCities(list, NOW).map(c => c.city)
+  assert.equal(cities[0], 'Detroit')
+  assert.equal(cities.includes('Toledo'), false, 'Toledo is not a separate picker city')
+  assert.equal(cities.includes('Redford Twp.'), false, 'Redford Twp. is not a separate picker city')
+  for (const c of ['Chicago', 'Cleveland', 'Leamington', 'Atlanta']) assert.ok(cities.includes(c), c + ' appears in the picker from event data')
+
+  const ids = (city) => new Set(buildCategoryLandingRows({ events: list, now: NOW, today: TODAY, city }).flatMap(r => [...(r.past || []), ...(r.upcoming || []), ...(r.venues || []).flatMap(v => [...(v.past || []), ...(v.upcoming || [])])]).map(e => e.id))
+  const det = ids('Detroit')
+  for (const id of ['det', 'det-partial', 'fh', 'red-twp', 'red-partial', 'tol']) assert.ok(det.has(id), id + ' shows on the Detroit landing')
+  for (const id of ['chi', 'laurel', 'cle-full', 'cle-partial', 'leam', 'atl']) assert.equal(det.has(id), false, id + ' must not leak into the Detroit landing')
+  const chi = ids('Chicago')
+  assert.ok(chi.has('chi'))
+  assert.equal(chi.has('det'), false)
+  assert.equal(chi.has('tol'), false)
+  console.log('city scoping checks passed', cities.join(', '))
+}

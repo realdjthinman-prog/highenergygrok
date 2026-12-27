@@ -125,84 +125,238 @@ function titleCity(s) {
     .replace(/\b([a-z])/g, (_, c) => c.toUpperCase())
 }
 
-// Parse { city, state } from venue_address (or primary_extracted / venue text).
-// Normalizes Detroit metro suburbs (including Farmington Hills and Redford Township) to Detroit, MI.
-export function parseRawCity(ev) {
+// City scoping for the phone landing.
+//
+// Default landing is Detroit. The Detroit grouping is Detroit, Farmington Hills, Redford Township (any "Twp" spelling)
+// and, because it is close enough to Detroit (owner, Dec 27 2026), Toledo. Detroit-metro suburbs already grouped with
+// Detroit stay grouped. Every other city (Chicago, Laurel MD, Cleveland, Leamington, Windsor, ...) is its own city and
+// shows only when it is picked in the city picker.
+//
+// An event whose address has no city is NOT assumed to be Detroit. Its city is filled, in order, from:
+//   1. the flyer extraction saved with the event (primary_extracted city / state / address),
+//   2. a city named at the end of the address without a state ("70 Talbot Street. E, Leamington"),
+//   3. known venue records: other saved events at the same venue (same venue_id, venue name or street) whose address
+//      or flyer does name the city, passed in as the event list,
+//   4. a venue the owner has placed (The Park Bar & Grill, Chicago),
+//   5. a city named in the event title ("WINDSOR JERK FEST").
+// Only when none of those says otherwise does an event with no city stay on the Detroit landing, which keeps older
+// Detroit flyers that printed only a street.
+
+const DETROIT_GROUP_EXTRA = new Set([
+  'toledo',
+])
+
+// Venues the owner has placed in a city when neither the flyer nor the saved venue record has an address.
+const OWNER_PLACED_VENUES = [
+  // Owner, Dec 27 2026: First Fridays Reggae Night at The Park Bar & Grill is a Chicago event. Its stored address is empty.
+  { name: 'park bar grill', city: 'Chicago', state: 'IL' },
+]
+
+const TRAILING_CITY_NOT_CITY = /\b(?:ave|avenue|st|street|rd|road|blvd|boulevard|dr|drive|hwy|highway|ln|lane|ct|court|pl|place|pkwy|parkway|way|mile|fwy|freeway|suite|ste|unit|floor|fl|bldg|usa|canada|tbd|tbc)\b\.?$/i
+
+function cityKeyOf(city) {
+  return clean(city).toLowerCase().replace(/\./g, '').replace(/\btwp\b/g, 'township').replace(/\s+/g, ' ').trim()
+}
+
+function venueNameKey(name) {
+  return clean(name).toLowerCase().replace(/&/g, ' ').replace(/[^a-z0-9]+/g, ' ').replace(/\bthe\b/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+function streetOnlyKey(addr) {
+  const s = clean(addr).toLowerCase()
+  const m = s.match(/^(\d+[a-z]?)\s+([a-z]+)/)
+  return m ? m[1] + ' ' + m[2] : ''
+}
+
+function extractedOf(ev) {
+  const p = ev?.primary_extracted
+  if (!p || typeof p !== 'object') return { city: '', state: '', address: '' }
+  const pick = (k) => clean(p[k] || p.ai?.[k] || p.event?.[k] || p.venue?.[k === 'venue_address' ? 'address' : k])
+  return { city: pick('city'), state: stateCode(pick('state')), address: pick('venue_address') }
+}
+
+// "70 Talbot Street. E, Leamington" / "27206 Grand River Ave., Redford Twp." -> city with no state printed.
+function trailingCityNoState(addr) {
+  const s = clean(addr).replace(/,\s*(usa|united states|us|canada)\s*$/i, '').replace(/\s*[•·|;]\s*/g, ', ')
+  const parts = s.split(',').map(clean).filter(Boolean)
+  if (parts.length < 2) return ''
+  let last = parts[parts.length - 1].replace(/\s+\d{5}(?:-\d{4})?$/, '')
+  if (!last || /\d/.test(last) || TRAILING_CITY_NOT_CITY.test(last)) return ''
+  if (stateCode(last)) return ''
+  if (!/^[A-Za-z][A-Za-z .'-]{1,36}$/.test(last)) return ''
+  // "Street. E" style direction left on the street is fine; a lone direction letter is not a city.
+  if (last.replace(/[^A-Za-z]/g, '').length < 3) return ''
+  return titleCity(last)
+}
+
+function knownCityIn(text) {
+  const low = clean(text).toLowerCase()
+  if (!low) return null
+  for (const [name, st] of KNOWN_CITIES) {
+    const re = new RegExp('\\b' + name.replace(/\./g, '\\.') + '\\b', 'i')
+    if (re.test(low)) return { city: titleCity(name), state: st }
+  }
+  return null
+}
+
+// City printed on this event itself (address, then the flyer extraction). No venue records, no default.
+function ownCity(ev) {
   if (!ev || typeof ev !== 'object') return { city: '', state: '' }
-  const addr = clean(ev.venue_address)
-  const extCity = clean(ev.primary_extracted?.city)
-  const extState = stateCode(ev.primary_extracted?.state || '')
-
-  // Try structured "..., City, ST 12345" or "..., City ST 12345" or "Street • City ST 12345"
-  if (addr) {
-    // Strip trailing country
-    const stripped = addr.replace(/,\s*(usa|united states|us|canada)\s*$/i, '')
-    // Match ", City, ST [ZIP]" or "• City, ST [ZIP]" or ", City ST [ZIP]"
-    const m = stripped.match(/(?:,|•|\||-)\s*([A-Za-z][A-Za-z .'-]{1,36}?)\s*,?\s+(MI|IL|OH|GA|FL|TX|NY|CA|IN|WI|ON|QC|PA|NJ|MD|VA|NC|SC|TN|KY|MN|MO|CO|AZ|WA|OR|NV|MA|CT|DC|Michigan|Illinois|Ohio|Georgia|Florida|Texas|New York|California|Indiana|Wisconsin|Ontario)\b(?:\s+\d{5}(?:-\d{4})?)?\s*$/i)
-    if (m) {
-      const st = stateCode(m[2])
-      let cityPart = clean(m[1]).replace(/^[•|,\-\s]+/, '').replace(/[•|,\-\s]+$/, '')
-      // If cityPart accidentally swallowed a street suffix before a bullet/comma, take the last segment
-      if (cityPart.includes(',')) cityPart = clean(cityPart.split(',').pop())
-      if (cityPart.includes('•')) cityPart = clean(cityPart.split('•').pop())
-      // Strip leading street numbers/names if no separator was between street and city
-      const streetCut = cityPart.match(/\b(?:ave|avenue|st|street|rd|road|blvd|boulevard|dr|drive|hwy|highway|ln|lane|ct|court|pl|place|pkwy|parkway|way|mile)\.?\s+([A-Za-z][A-Za-z .'-]+)$/i)
-      if (streetCut) cityPart = clean(streetCut[1])
-      if (cityPart && !/^\d/.test(cityPart)) {
-        return { city: titleCity(cityPart), state: st }
-      }
-    }
-    // Check known cities anywhere in address
-    const low = addr.toLowerCase()
-    for (const [name, st] of KNOWN_CITIES) {
-      const re = new RegExp('\\b' + name.replace(/\./g, '\\.') + '\\b', 'i')
-      if (re.test(low)) return { city: titleCity(name), state: st }
-    }
+  const direct = parseAddressCity(clean(ev.venue_address))
+  if (direct.city) return direct
+  const ext = extractedOf(ev)
+  if (ext.city && !stateCode(ext.city)) return { city: titleCity(ext.city), state: ext.state }
+  if (ext.address && ext.address !== clean(ev.venue_address)) {
+    const fromExt = parseAddressCity(ext.address)
+    if (fromExt.city) return fromExt
   }
-
-  if (extCity) return { city: titleCity(extCity), state: extState }
-
-  const venue = clean(ev.venue).toLowerCase()
-  if (venue) {
-    for (const [name, st] of KNOWN_CITIES) {
-      const re = new RegExp('\\b' + name.replace(/\./g, '\\.') + '\\b', 'i')
-      if (re.test(venue)) return { city: titleCity(name), state: st }
-    }
-  }
-
+  const tail = trailingCityNoState(ev.venue_address) || trailingCityNoState(ext.address)
+  if (tail) return { city: tail, state: ext.state || '' }
+  if (ext.state) return { city: '', state: ext.state }
   return { city: '', state: '' }
 }
 
-// Canonical city bucket for the landing picker.
-// Farmington Hills and Redford Township (and Detroit metro suburbs) count as Detroit.
-// Chicago and other outside cities stay in their own bucket.
-export function eventCityBucket(ev) {
-  const raw = parseRawCity(ev)
-  const low = raw.city.toLowerCase().replace(/\./g, '')
+// Parse { city, state } from venue_address (or primary_extracted / venue text).
+// Kept for callers that look at one event alone; venue records from other events are used by cityResolver.
+export function parseRawCity(ev) {
+  if (!ev || typeof ev !== 'object') return { city: '', state: '' }
+  const own = ownCity(ev)
+  if (own.city) return own
+  const venue = clean(ev.venue).toLowerCase()
+  if (venue) {
+    const hit = knownCityIn(venue)
+    if (hit) return hit
+  }
+  return { city: '', state: own.state || '' }
+}
+
+function parseAddressCity(addr) {
+  if (!addr) return { city: '', state: '' }
+  // Strip trailing country
+  const stripped = addr.replace(/,\s*(usa|united states|us|canada)\s*$/i, '')
+  // Match ", City, ST [ZIP]" or "• City, ST [ZIP]" or ", City ST [ZIP]"
+  const m = stripped.match(/(?:,|•|\||-|[A-Za-z]\.)\s*([A-Za-z][A-Za-z .'-]{1,36}?)\s*,?\s+(MI|IL|OH|GA|FL|TX|NY|CA|IN|WI|ON|QC|PA|NJ|MD|VA|NC|SC|TN|KY|MN|MO|CO|AZ|WA|OR|NV|MA|CT|DC|Michigan|Illinois|Ohio|Georgia|Florida|Texas|New York|California|Indiana|Wisconsin|Ontario)\b(?:\s+\d{5}(?:-\d{4})?)?\s*$/i)
+  if (m) {
+    const st = stateCode(m[2])
+    let cityPart = clean(m[1]).replace(/^[•|,\-\s]+/, '').replace(/[•|,\-\s]+$/, '')
+    if (cityPart.includes(',')) cityPart = clean(cityPart.split(',').pop())
+    if (cityPart.includes('•')) cityPart = clean(cityPart.split('•').pop())
+    const streetCut = cityPart.match(/\b(?:ave|avenue|st|street|rd|road|blvd|boulevard|dr|drive|hwy|highway|ln|lane|ct|court|pl|place|pkwy|parkway|way|mile)\.?\s+([A-Za-z][A-Za-z .'-]+)$/i)
+    if (streetCut) cityPart = clean(streetCut[1])
+    // "Street. E, Leamington" has no state; the regex above needs one, so this branch only runs with a state.
+    if (cityPart && !/^\d/.test(cityPart)) {
+      return { city: titleCity(cityPart), state: st }
+    }
+  }
+  const hit = knownCityIn(addr)
+  if (hit) return hit
+  return { city: '', state: '' }
+}
+
+function bucketOf(raw) {
+  const low = cityKeyOf(raw.city)
   if (!low) {
-    // High Energy is Detroit-based: an event with no city in its address (or only MI) defaults to Detroit.
     if (!raw.state || raw.state === 'MI') return { city: 'Detroit', state: 'MI' }
     return { city: raw.state, state: raw.state }
   }
-  if (DETROIT_METRO_CITIES.has(low) && (!raw.state || raw.state === 'MI')) {
+  if ((DETROIT_METRO_CITIES.has(low) || DETROIT_GROUP_EXTRA.has(low)) && (!raw.state || raw.state === 'MI' || raw.state === 'OH')) {
+    if (low === 'toledo' && raw.state && raw.state !== 'OH') return { city: raw.city, state: raw.state }
+    if (low !== 'toledo' && raw.state && raw.state !== 'MI') return { city: raw.city, state: raw.state }
     return { city: 'Detroit', state: 'MI' }
   }
-  return { city: raw.city, state: raw.state }
+  return { city: titleCity(raw.city), state: raw.state || '' }
 }
 
-export function matchesCity(ev, selectedCity) {
+// Resolve each event's city, filling a missing city from known venue records among the same events.
+export function cityResolver(events) {
+  const list = Array.isArray(events) ? events.filter(Boolean) : []
+  const byVenueId = new Map()
+  const byName = new Map()
+  const byStreet = new Map()
+  const add = (map, key, raw) => {
+    if (!key) return
+    if (!map.has(key)) map.set(key, new Map())
+    const m = map.get(key)
+    const k = cityKeyOf(raw.city) + '|' + (raw.state || '')
+    m.set(k, { raw, n: (m.get(k)?.n || 0) + 1 })
+  }
+  for (const ev of list) {
+    const own = ownCity(ev)
+    if (!own.city) continue
+    add(byVenueId, ev.venue_id ? 'id:' + ev.venue_id : '', own)
+    add(byName, venueNameKey(ev.venue) ? 'n:' + venueNameKey(ev.venue) : '', own)
+    add(byStreet, streetOnlyKey(ev.venue_address) ? 's:' + streetOnlyKey(ev.venue_address) : '', own)
+  }
+  const consensus = (map, key) => {
+    const m = key && map.get(key)
+    if (!m) return null
+    const cities = new Map()
+    for (const { raw, n } of m.values()) {
+      const k = cityKeyOf(raw.city)
+      const cur = cities.get(k)
+      if (cur) { cur.n += n; if (!cur.raw.state && raw.state) cur.raw = raw }
+      else cities.set(k, { raw, n })
+    }
+    if (cities.size !== 1) return null
+    return [...cities.values()][0].raw
+  }
+  const cache = new Map()
+  const rawFor = (ev) => {
+    const own = ownCity(ev)
+    if (own.city) return own
+    const fromRecords =
+      consensus(byVenueId, ev.venue_id ? 'id:' + ev.venue_id : '') ||
+      consensus(byName, venueNameKey(ev.venue) ? 'n:' + venueNameKey(ev.venue) : '') ||
+      consensus(byStreet, streetOnlyKey(ev.venue_address) ? 's:' + streetOnlyKey(ev.venue_address) : '')
+    if (fromRecords) return { city: fromRecords.city, state: fromRecords.state || own.state || '' }
+    const vk = venueNameKey(ev.venue)
+    const placed = vk && OWNER_PLACED_VENUES.find(v => v.name === vk)
+    if (placed) return { city: placed.city, state: placed.state }
+    const inVenue = knownCityIn(ev.venue)
+    if (inVenue) return inVenue
+    const inTitle = knownCityIn(ev.title)
+    if (inTitle) return inTitle
+    return { city: '', state: own.state || '' }
+  }
+  return (ev) => {
+    if (!ev || typeof ev !== 'object') return { city: 'Detroit', state: 'MI' }
+    const key = ev.id || ev
+    if (cache.has(key)) return cache.get(key)
+    const b = bucketOf(rawFor(ev))
+    cache.set(key, b)
+    return b
+  }
+}
+
+const soloResolvers = new WeakMap()
+function soloBucket(ev) {
+  if (!ev || typeof ev !== 'object') return { city: 'Detroit', state: 'MI' }
+  let r = soloResolvers.get(ev)
+  if (!r) { r = cityResolver([ev]); soloResolvers.set(ev, r) }
+  return r(ev)
+}
+
+// Canonical city bucket for the landing picker, for one event without the rest of the list.
+// Pass the resolver from cityResolver(events) to also fill a missing city from known venue records.
+export function eventCityBucket(ev, resolve) {
+  return typeof resolve === 'function' ? resolve(ev) : soloBucket(ev)
+}
+
+export function matchesCity(ev, selectedCity, resolve) {
   if (!selectedCity || selectedCity === 'all') return true
-  const bucket = eventCityBucket(ev)
-  return bucket.city.toLowerCase() === String(selectedCity).trim().toLowerCase()
+  const bucket = eventCityBucket(ev, resolve)
+  const want = bucketOf({ city: String(selectedCity).trim(), state: '' })
+  return bucket.city.toLowerCase() === want.city.toLowerCase()
 }
 
 export function availableCities(events, now = new Date()) {
+  const resolve = cityResolver(events)
   const counts = new Map()
   for (const ev of Array.isArray(events) ? events : []) {
     if (!isPubliclyListable(ev)) continue
     if (ev.status === 'cancelled' || ev.status === 'postponed') continue
     if (eventStatus(ev, now) === 'past') continue
-    const b = eventCityBucket(ev)
+    const b = resolve(ev)
     const key = b.city.toLowerCase()
     const cur = counts.get(key)
     if (cur) cur.count += 1
@@ -309,11 +463,12 @@ export function buildCategoryLandingRows({
   trending = [],
 } = {}) {
   const publicCityEvents = []
+  const resolveCity = cityResolver(events)
   for (const ev of arr(events)) {
     if (!ev?.id) continue
     if (!isPubliclyListable(ev)) continue
     if (ev.status === 'cancelled' || ev.status === 'postponed') continue
-    if (!matchesCity(ev, city)) continue
+    if (!matchesCity(ev, city, resolveCity)) continue
     publicCityEvents.push(ev)
   }
 
