@@ -42,7 +42,7 @@ const Card = memo(function Card({ ev, onPick, wide = false }) {
         {src ? <img src={src} alt="" loading="lazy" decoding="async" draggable="false" className="h-full w-full object-cover object-top" />
           : <div className="flex h-full items-center justify-center text-[11px] text-zinc-600">No flyer</div>}
       </div>
-      <p className="mt-1.5 line-clamp-2 text-[13px] font-semibold leading-snug text-white">{title}</p>
+      <p className="mt-1.5 truncate text-[13px] font-semibold leading-snug text-white">{title}</p>
       {date && <p className="truncate text-[12px] font-medium text-brand">{date}</p>}
     </>
   )

@@ -37,7 +37,7 @@ const Card = memo(function Card({ ev, now, eager, note, going = null }) {
           {price && <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/75 px-2.5 py-0.5 text-xs font-semibold text-white ring-1 ring-white/15 backdrop-blur">{price}</span>}
         </div>
         <div className="space-y-1 px-3.5 pb-3.5 pt-3">
-          <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground">{title}</h3>
+          <h3 className="truncate text-[15px] font-semibold leading-snug text-foreground">{title}</h3>
           {date && <p className="truncate text-[13px] font-medium text-brand">{date}</p>}
           {venue && <p className="flex items-center gap-1 truncate text-xs text-muted-foreground"><MapPinIcon width="12" height="12" className="shrink-0" /><span className="truncate">{venue}</span></p>}
           {note && <p className="truncate text-[11px] text-muted-foreground/80">{note}</p>}

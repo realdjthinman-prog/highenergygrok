@@ -632,7 +632,7 @@ function SeeAllSheet({ sheet, now, onPick, onClose }) {
                   ? <img src={src} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover object-top" />
                   : <div className="flex h-full items-center justify-center text-xs text-zinc-500">No flyer</div>}
               </div>
-              <p className="mt-1.5 line-clamp-2 text-[13px] font-semibold leading-snug text-white">{eventTitle(ev)}</p>
+              <p className="mt-1.5 truncate text-[13px] font-semibold leading-snug text-white">{eventTitle(ev)}</p>
               {date && <p className="mt-0.5 text-[12px] font-medium text-brand">{date}</p>}
             </button>
           )
