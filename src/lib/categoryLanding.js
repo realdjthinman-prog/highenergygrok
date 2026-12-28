@@ -338,7 +338,7 @@ export function cityResolver(events) {
     if (inTitle) return inTitle
     return { city: '', state: own.state || '' }
   }
-  return (ev) => {
+  const resolve = (ev) => {
     if (!ev || typeof ev !== 'object') return { city: 'Detroit', state: 'MI' }
     const key = ev.id || ev
     if (cache.has(key)) return cache.get(key)
@@ -346,6 +346,29 @@ export function cityResolver(events) {
     cache.set(key, b)
     return b
   }
+  // The event's own city (not the picker bucket it is grouped under), '' when no city is known.
+  resolve.displayCity = (ev) => (ev && typeof ev === 'object' ? displayCityName(rawFor(ev).city) : '')
+  return resolve
+}
+
+// City name for a landing card's date line: Title Case, "Twp" spelled out, never a street address.
+function displayCityName(city) {
+  let s = titleCity(city).replace(/\bTwp\.?$/i, 'Township').replace(/\s+/g, ' ').trim()
+  if (!s || /\d/.test(s) || /^(unknown|tbd|tba|n\/a)$/i.test(s)) return ''
+  if (!/[A-Za-z]/.test(s)) return ''
+  return s
+}
+
+const soloDisplayResolvers = new WeakMap()
+// City to show on a landing card, e.g. "Detroit", "Toledo", "Redford Township".
+// Uses the same sources as the city picker (venue address, saved flyer extraction, known venue records,
+// owner-placed venues), but never the picker's Detroit default: '' when no city can be found.
+export function eventDisplayCity(ev, resolve) {
+  if (!ev || typeof ev !== 'object') return ''
+  if (typeof resolve === 'function' && typeof resolve.displayCity === 'function') return resolve.displayCity(ev)
+  let r = soloDisplayResolvers.get(ev)
+  if (!r) { r = cityResolver([ev]); soloDisplayResolvers.set(ev, r) }
+  return r.displayCity(ev)
 }
 
 const soloResolvers = new WeakMap()

@@ -1223,6 +1223,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* City at the end of the date line shrinks first; the date and time keep their full width. */
+.he-cat-date-when { flex: 0 0 auto; }
+
 
 .he-cal-peek {
   position: fixed;

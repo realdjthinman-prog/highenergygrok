@@ -327,3 +327,30 @@ console.log('categoryLanding tests passed')
   assert.equal(fcombined[fwk.focusIndex]?.id, 'f-thu', 'opening focus is Thursday Dec 31, the start of this weekend')
   console.log('thursday weekend label checks passed')
 }
+
+// Landing card city (date line "Thu, Dec 31 · 8PM · Detroit").
+{
+  const { cityResolver, eventDisplayCity } = await import('./categoryLanding.js')
+  const list = [
+    { id: 'c1', title: 'A', venue: 'Club Caribbean', venue_address: '15331 FENKELL AVE, DETROIT, MI 48227' },
+    { id: 'c2', title: 'B', venue: 'NUH APOLOGY LOUNGE', venue_address: '4216 Airport Highway, Toledo, OH' },
+    { id: 'c3', title: 'C', venue: 'Caribbean Chill & Grill', venue_address: '27206 Grand River Ave., Redford Twp., MI' },
+    { id: 'c4', title: 'D', venue: 'KOLA', venue_address: '32523 Northwestern Hwy, Farmington Hills, MI' },
+    { id: 'c5', title: 'E', venue: 'Masada', venue_address: '', primary_extracted: { venue: { city: 'CHICAGO' } } },
+    { id: 'c6', title: 'First Fridays Reggae Night', venue: 'THE PARK BAR & GRILL', venue_address: null },
+    { id: 'c7', title: 'Leslie', venue: 'Club Caribbean', venue_id: 'v1', venue_address: '15331 Fenkell Ave' },
+    { id: 'c8', title: 'Club Caribbean night', venue: 'Club Caribbean', venue_id: 'v1', venue_address: '15331 Fenkell Ave, Detroit, MI' },
+    { id: 'c9', title: 'Mystery night', venue: 'Unknown Hall', venue_address: '12 Nowhere Rd' },
+  ]
+  const resolve = cityResolver(list)
+  assert.equal(eventDisplayCity(list[0], resolve), 'Detroit')
+  assert.equal(eventDisplayCity(list[1], resolve), 'Toledo', 'own city, not the Detroit picker bucket')
+  assert.equal(eventDisplayCity(list[2], resolve), 'Redford Township', 'Twp spelled out')
+  assert.equal(eventDisplayCity(list[3], resolve), 'Farmington Hills', 'own city, not the Detroit picker bucket')
+  assert.equal(eventDisplayCity(list[4], resolve), 'Chicago', 'city from the saved flyer extraction')
+  assert.equal(eventDisplayCity(list[5], resolve), 'Chicago', 'owner-placed venue')
+  assert.equal(eventDisplayCity(list[6], resolve), 'Detroit', 'filled from another event at the same venue')
+  assert.equal(eventDisplayCity(list[8], resolve), '', 'no known city -> empty, never Unknown or the Detroit default')
+  assert.equal(eventDisplayCity({ id: 's', venue_address: '123 Main St' }), '', 'a bare street is not a city')
+  console.log('landing card city checks passed')
+}
