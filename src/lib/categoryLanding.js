@@ -146,6 +146,24 @@ const DETROIT_GROUP_EXTRA = new Set([
   'toledo',
 ])
 
+// Owner, Dec 28 2026: nearby cities group under their main city the same way Farmington Hills sits under Detroit.
+// Upper Darby -> Philadelphia, Cleveland Heights -> Cleveland, Silver Spring / Waldorf / Jessup -> Washington.
+// A member only groups when its state is missing or matches, so a same-named place in another state stays separate.
+// Grandville stays its own city (not grouped with Detroit or Grand Rapids).
+const REGIONAL_CITY_GROUPS = [
+  { city: 'Philadelphia', state: 'PA', members: { 'upper darby': 'PA', 'upper darby township': 'PA' } },
+  { city: 'Cleveland', state: 'OH', members: { 'cleveland heights': 'OH' } },
+  { city: 'Washington', state: 'DC', members: { 'silver spring': 'MD', 'waldorf': 'MD', 'jessup': 'MD' } },
+]
+
+function regionalGroupOf(low, state) {
+  for (const g of REGIONAL_CITY_GROUPS) {
+    const st = g.members[low]
+    if (st && (!state || state === st)) return { city: g.city, state: g.state }
+  }
+  return null
+}
+
 // Venues the owner has placed in a city when neither the flyer nor the saved venue record has an address.
 const OWNER_PLACED_VENUES = [
   // Owner, Dec 27 2026: First Fridays Reggae Night at The Park Bar & Grill is a Chicago event. Its stored address is empty.
@@ -264,6 +282,8 @@ function bucketOf(raw) {
     if (low !== 'toledo' && raw.state && raw.state !== 'MI') return { city: raw.city, state: raw.state }
     return { city: 'Detroit', state: 'MI' }
   }
+  const regional = regionalGroupOf(low, raw.state)
+  if (regional) return regional
   return { city: titleCity(raw.city), state: raw.state || '' }
 }
 
@@ -340,6 +360,13 @@ function soloBucket(ev) {
 // Pass the resolver from cityResolver(events) to also fill a missing city from known venue records.
 export function eventCityBucket(ev, resolve) {
   return typeof resolve === 'function' ? resolve(ev) : soloBucket(ev)
+}
+
+// Picker name a city selection belongs to (e.g. a stored "Upper Darby" selection -> "Philadelphia").
+export function canonicalPickerCity(city) {
+  const c = clean(city)
+  if (!c || c.toLowerCase() === 'all') return c
+  return bucketOf({ city: c, state: '' }).city
 }
 
 export function matchesCity(ev, selectedCity, resolve) {

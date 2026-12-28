@@ -201,3 +201,69 @@ console.log('categoryLanding tests passed')
   assert.equal(chi.has('tol'), false)
   console.log('city scoping checks passed', cities.join(', '))
 }
+
+// Nearby-city grouping (owner, Dec 28 2026): Upper Darby -> Philadelphia, Cleveland Heights -> Cleveland,
+// Silver Spring / Waldorf / Jessup -> Washington. Detroit grouping unchanged; Chicago and Grandville separate.
+{
+  const { canonicalPickerCity } = await import('./categoryLanding.js')
+  const b = (venue_address) => eventCityBucket(ev({ venue_address }))
+  assert.deepEqual(b('48 Garrett Rd, Upper Darby, PA'), { city: 'Philadelphia', state: 'PA' })
+  assert.deepEqual(b('48 Garrett Rd, Upper Darby Township, PA 19082'), { city: 'Philadelphia', state: 'PA' })
+  assert.deepEqual(b('1209 Vine St, Philadelphia, PA'), { city: 'Philadelphia', state: 'PA' })
+  assert.deepEqual(b('2785 Euclid Heights Blvd, Cleveland Heights, OH 44106'), { city: 'Cleveland', state: 'OH' })
+  assert.deepEqual(b('2456 Lakeside Avenue East, Cleveland, OH 44114'), { city: 'Cleveland', state: 'OH' })
+  assert.deepEqual(b('8131 Georgia Ave, Silver Spring, MD'), { city: 'Washington', state: 'DC' })
+  assert.deepEqual(b('2056 Crain Highway, Waldorf, MD 20601'), { city: 'Washington', state: 'DC' })
+  assert.deepEqual(b('8844 Washington Blvd, Jessup, MD'), { city: 'Washington', state: 'DC' })
+  assert.deepEqual(b('620 T Street Northwest, Washington, DC 20001'), { city: 'Washington', state: 'DC' })
+  // Unchanged groupings
+  assert.deepEqual(b('32523 Northwestern Hwy, Farmington Hills, MI 48334'), { city: 'Detroit', state: 'MI' })
+  assert.deepEqual(b('27206 Grand River Ave, Redford Township, MI 48240'), { city: 'Detroit', state: 'MI' })
+  assert.deepEqual(b('4216 Airport Highway, Toledo, OH'), { city: 'Detroit', state: 'MI' })
+  assert.deepEqual(b('123 N Michigan Ave, Chicago, IL 60601'), { city: 'Chicago', state: 'IL' })
+  assert.deepEqual(b('3055 Red Mill Avenue, Grandville, MI'), { city: 'Grandville', state: 'MI' })
+  // Same name in another state is not grouped
+  assert.deepEqual(b('1 Main St, Silver Spring, PA'), { city: 'Silver Spring', state: 'PA' })
+
+  const list = [
+    ev({ id: 'g-det', event_date: '2027-01-02', venue_address: '15331 Fenkell Ave, Detroit, MI 48227' }),
+    ev({ id: 'g-fh', event_date: '2027-01-02', venue_address: '32523 Northwestern Hwy, Farmington Hills, MI' }),
+    ev({ id: 'g-chi', event_date: '2027-01-02', venue_address: '950 W Fulton St, Chicago, IL' }),
+    ev({ id: 'g-phl', event_date: '2027-01-02', venue_address: '1209 Vine St, Philadelphia, PA' }),
+    ev({ id: 'g-ud', event_date: '2027-01-23', venue: 'SA Lounge', venue_address: '48 Garrett Rd, Upper Darby, PA' }),
+    ev({ id: 'g-cle', event_date: '2027-03-27', venue_address: '2456 Lakeside Avenue East, Cleveland, OH 44114' }),
+    ev({ id: 'g-ch', event_date: '2027-01-30', venue: 'B Side Lounge', venue_address: '2785 Euclid Heights Blvd, Cleveland Heights, OH 44106' }),
+    ev({ id: 'g-dc', event_date: '2027-01-09', venue_address: '1400 I Street Northwest, Washington, DC 20005' }),
+    ev({ id: 'g-ss', event_date: '2027-01-09', venue_address: '8131 Georgia Ave, Silver Spring, MD' }),
+    ev({ id: 'g-wal', event_date: '2027-01-02', venue_address: '2056 Crain Highway, Waldorf, MD 20601' }),
+    ev({ id: 'g-jes', event_date: '2026-12-31', venue_address: '8844 Washington Blvd, Jessup, MD' }),
+    ev({ id: 'g-gv', event_date: '2027-01-23', venue: 'The Ayo Place', venue_address: '3055 Red Mill Avenue, Grandville, MI' }),
+  ]
+  const cities = availableCities(list, NOW).map(c => c.city)
+  for (const c of ['Upper Darby', 'Cleveland Heights', 'Silver Spring', 'Waldorf', 'Jessup']) assert.equal(cities.includes(c), false, c + ' is not a separate picker city')
+  for (const c of ['Detroit', 'Chicago', 'Philadelphia', 'Cleveland', 'Washington', 'Grandville']) assert.ok(cities.includes(c), c + ' appears in the picker')
+  // Membership by the same city filter the landing rows use (rows themselves only show a date window).
+  const { cityResolver: resolverG } = await import('./categoryLanding.js')
+  const resolveG = resolverG(list)
+  const ids = (city) => new Set(list.filter(e => matchesCity(e, city, resolveG)).map(e => e.id))
+  const phl = ids('Philadelphia')
+  assert.ok(phl.has('g-phl') && phl.has('g-ud'), 'Upper Darby shows under Philadelphia')
+  const cle = ids('Cleveland')
+  assert.ok(cle.has('g-cle') && cle.has('g-ch'), 'Cleveland Heights shows under Cleveland')
+  const dc = ids('Washington')
+  for (const id of ['g-dc', 'g-ss', 'g-wal', 'g-jes']) assert.ok(dc.has(id), id + ' shows under Washington')
+  const det = ids('Detroit')
+  assert.ok(det.has('g-det') && det.has('g-fh'))
+  for (const id of ['g-chi', 'g-phl', 'g-ud', 'g-cle', 'g-ch', 'g-dc', 'g-ss', 'g-wal', 'g-jes', 'g-gv']) assert.equal(det.has(id), false, id + ' must not leak into Detroit')
+  assert.equal(ids('Chicago').has('g-chi'), true)
+  assert.equal(ids('Grandville').has('g-gv'), true)
+  assert.equal(matchesCity(ev({ venue_address: '48 Garrett Rd, Upper Darby, PA' }), 'Philadelphia'), true)
+  assert.equal(canonicalPickerCity('Upper Darby'), 'Philadelphia')
+  assert.equal(canonicalPickerCity('Cleveland Heights'), 'Cleveland')
+  assert.equal(canonicalPickerCity('Silver Spring'), 'Washington')
+  assert.equal(canonicalPickerCity('Waldorf'), 'Washington')
+  assert.equal(canonicalPickerCity('Jessup'), 'Washington')
+  assert.equal(canonicalPickerCity('Grandville'), 'Grandville')
+  assert.equal(canonicalPickerCity('all'), 'all')
+  console.log('nearby-city grouping checks passed', cities.join(', '))
+}
