@@ -514,12 +514,12 @@ export function buildCategoryLandingRows({
   // 1. This weekend: the all-events carousel at the top. Always shown when the city has events.
   //    Past cards run back through last weekend (Fri-Sun before this weekend); upcoming cards run forward
   //    through next weekend (Fri-Sun after this weekend), including the weekdays in between.
-  //    Focus starts on the first event of this weekend (Fri-Sun of this week).
+  //    Focus starts on the first event of this weekend. Owner, Dec 28 2026: this weekend starts Thursday (Thu-Sun).
   {
     const dow = new Date(today.slice(0, 10) + 'T00:00:00Z').getUTCDay()
     const monday = addDaysKey(today, -((dow + 6) % 7))
     const lastFri = addDaysKey(monday, -3)
-    const thisFri = addDaysKey(monday, 4)
+    const thisThu = addDaysKey(monday, 3)
     const thisSun = addDaysKey(monday, 6)
     const nextSun = addDaysKey(monday, 13)
     const inWindow = (ev, lo, hi) => {
@@ -533,11 +533,11 @@ export function buildCategoryLandingRows({
     if (weekendPast.length || weekendUp.length || upAll.length) {
       // Index in the combined [past..., upcoming...] list of the first this-weekend event.
       const combined = [...weekendPast, ...weekendUp]
-      let focusIndex = combined.findIndex(ev => inWindow(ev, thisFri, thisSun) && eventStatus(ev, now) !== 'past')
+      let focusIndex = combined.findIndex(ev => inWindow(ev, thisThu, thisSun) && eventStatus(ev, now) !== 'past')
       if (focusIndex < 0) {
         // Nothing left this weekend: focus the last this-weekend event, else the first upcoming.
         for (let i = combined.length - 1; i >= 0; i--) {
-          if (inWindow(combined[i], thisFri, thisSun)) { focusIndex = i; break }
+          if (inWindow(combined[i], thisThu, thisSun)) { focusIndex = i; break }
         }
       }
       if (focusIndex < 0) focusIndex = Math.min(weekendPast.length, Math.max(0, combined.length - 1))
@@ -699,8 +699,54 @@ export function buildCategoryLandingRows({
 // Heading for a landing row, following the flyer currently in focus.
 //   - New Year's Eve: scrolled back to an earlier year's celebration, the heading is that year ("2025").
 //     A Jan 1 event belongs to the celebration that began the night before, so it counts as the previous year.
-//   - This weekend: "Last weekend" for flyers before this weekend's Friday, "Next weekend" for flyers after its Sunday.
+//   - This weekend: owner, Dec 28 2026: this weekend starts Thursday (Thu-Sun). Weeks run Monday-Sunday.
+//     A focused flyer on Monday-Wednesday is during the week, so it reads "This week" / "Last week" / "Next week"
+//     for its own week. A focused flyer on Thursday-Sunday reads "This weekend" / "Last weekend" / "Next weekend"
+//     for its own week, unless that week has a lot of Monday-Wednesday events on this row, in which case it reads
+//     "This week" / "Last week" / "Next week". Earlier weeks stay "Last ...", later weeks stay "Next ...".
 //   - Other rows: keep the category name and add the year when the focused flyer is from a different year.
+
+// "A lot" of during-the-week events, counted on this carousel row (row.past + row.upcoming):
+// at least WEEKDAY_HEAVY_MIN events on Monday-Wednesday of that week, and at least as many Monday-Wednesday
+// events as Thursday-Sunday events of that week.
+export const WEEKDAY_HEAVY_MIN = 3
+
+function mondayOfKey(dk) {
+  const dow = new Date(dk.slice(0, 10) + 'T00:00:00Z').getUTCDay()
+  return addDaysKey(dk, -((dow + 6) % 7))
+}
+
+// Monday, Tuesday, Wednesday. Thursday through Sunday are the weekend.
+function isWeekdayKey(dk) {
+  const d = new Date(dk.slice(0, 10) + 'T00:00:00Z').getUTCDay()
+  return d >= 1 && d <= 3
+}
+
+function labelDayKey(ev, today) {
+  const dk = (isMultiDate(ev) ? nextDay(ev, today) : dateKey(ev.event_date)) || dateKey(ev.event_date)
+  if (!dk || !/^\d{4}-\d{2}-\d{2}/.test(dk)) return ''
+  return dk.slice(0, 10)
+}
+
+function weekIsWeekdayHeavy(row, weekMonday, today) {
+  const weekSunday = addDaysKey(weekMonday, 6)
+  const seen = new Set()
+  let weekdays = 0
+  let weekend = 0
+  for (const item of [...arr(row?.past), ...arr(row?.upcoming)]) {
+    if (!item) continue
+    if (item.id != null) {
+      if (seen.has(item.id)) continue
+      seen.add(item.id)
+    }
+    const k = labelDayKey(item, today)
+    if (!k || k < weekMonday || k > weekSunday) continue
+    if (isWeekdayKey(k)) weekdays++
+    else weekend++
+  }
+  return weekdays >= WEEKDAY_HEAVY_MIN && weekdays >= weekend
+}
+
 export function landingRowLabel(row, ev, today, now = new Date()) {
   const base = row?.label || ''
   if (!row || !ev) return base
@@ -710,13 +756,11 @@ export function landingRowLabel(row, ev, today, now = new Date()) {
   const t = String(today || '').slice(0, 10)
   if (row.id === 'weekend' || row.kind === 'weekend') {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return base
-    const dow = new Date(t + 'T00:00:00Z').getUTCDay()
-    const monday = addDaysKey(t, -((dow + 6) % 7))
-    const thisFri = addDaysKey(monday, 4)
-    const thisSun = addDaysKey(monday, 6)
-    if (day < thisFri) return 'Last weekend'
-    if (day > thisSun) return 'Next weekend'
-    return base
+    const weekMonday = mondayOfKey(day)
+    const thisMonday = mondayOfKey(t)
+    const when = weekMonday < thisMonday ? 'Last' : weekMonday > thisMonday ? 'Next' : 'This'
+    const useWeek = isWeekdayKey(day) || weekIsWeekdayHeavy(row, weekMonday, today)
+    return when + (useWeek ? ' week' : ' weekend')
   }
   let year = Number(day.slice(0, 4))
   if (row.id === 'holiday-nye') {
