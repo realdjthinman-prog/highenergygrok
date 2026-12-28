@@ -1223,8 +1223,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* City at the end of the date line shrinks first; the date and time keep their full width. */
-.he-cat-date-when { flex: 0 0 auto; }
+.he-cat-city {
+  margin: 0;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: rgba(255, 255, 255, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.he-cat-card.past .he-cat-city { color: rgba(255, 255, 255, 0.55); }
+.he-cat-card.past.tuck .he-cat-city { max-width: 120px; }
 
 
 .he-cal-peek {

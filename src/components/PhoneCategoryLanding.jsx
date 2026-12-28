@@ -2,7 +2,6 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { availableCities, buildCategoryLandingRows, canonicalPickerCity, cityResolver, eventDisplayCity, landingRowLabel } from '../lib/categoryLanding'
-import DateCityLine from './DateCityLine'
 import { cardDateLine } from '../lib/eventTime'
 import { detroitToday } from '../lib/featured'
 import { eventTitle } from '../lib/text'
@@ -193,7 +192,8 @@ const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isNear, isT
       </div>
       <p className="he-cat-title" style={motion ? motion.title : undefined}>{title}</p>
       <p className="he-cat-venue" style={motion ? motion.venue : undefined}>{venue}</p>
-      <DateCityLine date={date} city={city} className="he-cat-date" />
+      {city && <p className="he-cat-city" data-card-city="">{city}</p>}
+      {date && <p className="he-cat-date">{date}</p>}
     </button>
   )
 })
@@ -632,6 +632,7 @@ function SeeAllSheet({ sheet, now, onPick, onClose }) {
         {sheet.events.map(ev => {
           const src = flyerSrc(ev.flyer_url, { w: 360 })
           const date = cardDateLine(ev, now)
+          const city = cityOf ? cityOf(ev) : eventDisplayCity(ev)
           return (
             <button key={ev.id} type="button" onClick={() => { onClose(); onPick(ev.id) }} className="flex flex-col text-left">
               <div className="aspect-[4/5] w-full overflow-hidden rounded-xl bg-zinc-900">
@@ -640,7 +641,8 @@ function SeeAllSheet({ sheet, now, onPick, onClose }) {
                   : <div className="flex h-full items-center justify-center text-xs text-zinc-500">No flyer</div>}
               </div>
               <p className="mt-1.5 truncate text-[13px] font-semibold leading-snug text-white">{eventTitle(ev)}</p>
-              <DateCityLine date={date} city={cityOf ? cityOf(ev) : eventDisplayCity(ev)} className="mt-0.5 text-[12px] font-medium text-brand" />
+              {city && <p data-card-city="" className="mt-0.5 w-full truncate text-[12px] font-medium text-muted-foreground">{city}</p>}
+              {date && <p className="mt-0.5 text-[12px] font-medium text-brand">{date}</p>}
             </button>
           )
         })}
