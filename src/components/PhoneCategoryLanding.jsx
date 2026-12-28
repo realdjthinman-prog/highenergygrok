@@ -7,6 +7,7 @@ import { detroitToday } from '../lib/featured'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
 import { CloseIcon } from './Icons'
+import FlyerMotion from './FlyerMotion'
 
 const CITY_STORAGE_KEY = 'he_landing_city_v1'
 const GAP = 12
@@ -146,7 +147,7 @@ function cardVenueLine(ev) {
   return String(ev?.venue_address || '').replace(/\s+/g, ' ').trim()
 }
 
-const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, now, onTap, motion }) {
+const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isNear, isTucked, now, onTap, motion }) {
   // One image width for every card. Swapping 320/420 when focus changed reloaded the flyer and flashed.
   const src = flyerSrc(ev.flyer_url, { w: 420 })
   const title = eventTitle(ev)
@@ -176,10 +177,16 @@ const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, n
           {src
             ? <img src={src} alt="" loading="lazy" decoding="async" draggable="false" />
             : <div className="flex h-full items-center justify-center text-[11px] text-zinc-500">No flyer</div>}
+          <FlyerMotion
+            ev={ev}
+            active={isFocus}
+            near={isNear}
+            className="absolute inset-0 h-full w-full object-cover object-top"
+          />
         </div>
       </div>
-      <p className="he-cat-title">{title}</p>
-      <p className="he-cat-venue">{venue}</p>
+      <p className="he-cat-title" style={motion ? motion.title : undefined}>{title}</p>
+      <p className="he-cat-venue" style={motion ? motion.venue : undefined}>{venue}</p>
       {date && <p className="he-cat-date">{date}</p>}
     </button>
   )
@@ -560,6 +567,12 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
                   ? `0 0 0 1.5px rgba(236, 174, 19, ${0.55 * m.focusAmt}), 0 10px 24px rgb(0 0 0 / ${0.45 * m.focusAmt})`
                   : 'none',
               },
+              title: {
+                fontSize: 13 + 2 * m.focusAmt,
+              },
+              venue: {
+                fontSize: 12 + 0.5 * m.focusAmt,
+              },
             } : null
             return (
               <LandingCard
@@ -567,6 +580,7 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
                 ev={it.ev}
                 isPast={it.past}
                 isFocus={idx === safeFocus}
+                isNear={Math.abs(idx - safeFocus) <= 1}
                 isTucked={idx === safeFocus - 1 && it.past}
                 now={now}
                 onTap={handleTap}
