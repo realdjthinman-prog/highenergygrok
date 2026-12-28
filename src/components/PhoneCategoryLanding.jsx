@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { availableCities, buildCategoryLandingRows, canonicalPickerCity, cityResolver, eventDisplayCity, landingRowLabel } from '../lib/categoryLanding'
 import { cardDateLine } from '../lib/eventTime'
+import CityDateRow from './CityDateRow'
 import { detroitToday } from '../lib/featured'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
@@ -192,8 +193,7 @@ const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isNear, isT
       </div>
       <p className="he-cat-title" style={motion ? motion.title : undefined}>{title}</p>
       <p className="he-cat-venue" style={motion ? motion.venue : undefined}>{venue}</p>
-      {city && <p className="he-cat-city" data-card-city="">{city}</p>}
-      {date && <p className="he-cat-date">{date}</p>}
+      <CityDateRow city={city} date={date} className="he-cat-meta" cityClassName="he-cat-city" dateClassName="he-cat-date" />
     </button>
   )
 })
@@ -641,8 +641,7 @@ function SeeAllSheet({ sheet, now, onPick, onClose }) {
                   : <div className="flex h-full items-center justify-center text-xs text-zinc-500">No flyer</div>}
               </div>
               <p className="mt-1.5 truncate text-[13px] font-semibold leading-snug text-white">{eventTitle(ev)}</p>
-              {city && <p data-card-city="" className="mt-0.5 w-full truncate text-[12px] font-medium text-muted-foreground">{city}</p>}
-              {date && <p className="mt-0.5 text-[12px] font-medium text-brand">{date}</p>}
+              <CityDateRow city={city} date={date} className="mt-0.5" cityClassName="text-[12px] font-medium text-muted-foreground" dateClassName="text-[12px] font-medium text-brand" />
             </button>
           )
         })}

@@ -1235,7 +1235,16 @@
   text-overflow: ellipsis;
 }
 .he-cat-card.past .he-cat-city { color: rgba(255, 255, 255, 0.55); }
-.he-cat-card.past.tuck .he-cat-city { max-width: 120px; }
+.he-cat-card.past.tuck .he-cat-meta { max-width: 120px; }
+.he-cat-meta .he-cat-city { flex: 1 1 0%; min-width: 0; }
+.he-cat-meta .he-cat-date {
+  flex: 0 0 auto;
+  max-width: none;
+  margin-left: auto;
+  white-space: nowrap;
+  overflow: visible;
+  text-align: right;
+}
 
 
 .he-cal-peek {
