@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { recapSocialOn } from '../lib/recapSocial'
 import { listEventGoingCounts } from '../lib/recapSocialApi'
 import AiFlyerBadge from './AiFlyerBadge'
@@ -9,6 +9,11 @@ import { eventTitle, calmTitle } from '../lib/text'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { MapPinIcon } from './Icons'
 import GoingCount from './GoingCount'
+import CityDateRow from './CityDateRow'
+import { cityResolver, eventDisplayCity } from '../lib/categoryLanding'
+
+// City lookup built from the grid's events, so a missing city can be filled from known venue records.
+const CityLookupContext = createContext(null)
 
 // The events feed on desktop (lg+): a grid of flyer cards, grouped Today / This week / ... , instead of the phone's one-card swiper.
 // A card opens the event page (/e/:id). Past events sit behind a button so the upcoming ones come first.
@@ -19,6 +24,8 @@ const Card = memo(function Card({ ev, now, eager, note, going = null }) {
   const title = eventTitle(ev)
   const date = cardDateLine(ev, now)
   const venue = ev.venue ? calmTitle(ev.venue) : ''
+  const cityOf = useContext(CityLookupContext)
+  const city = cityOf ? cityOf(ev) : eventDisplayCity(ev)
   const price = status === 'past' ? '' : minPriceLabel(ev)
   const cancelled = ev.status === 'cancelled' || ev.status === 'postponed'
   const src = flyerSrc(ev.flyer_url, { w: 480 })
@@ -37,8 +44,8 @@ const Card = memo(function Card({ ev, now, eager, note, going = null }) {
           {price && <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/75 px-2.5 py-0.5 text-xs font-semibold text-white ring-1 ring-white/15 backdrop-blur">{price}</span>}
         </div>
         <div className="space-y-1 px-3.5 pb-3.5 pt-3">
-          <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground">{title}</h3>
-          {date && <p className="truncate text-[13px] font-medium text-brand">{date}</p>}
+          <h3 className="truncate text-[15px] font-semibold leading-snug text-foreground">{title}</h3>
+          <CityDateRow city={city} date={date} cityClassName="text-xs text-muted-foreground" dateClassName="text-[13px] font-medium text-brand" />
           {venue && <p className="flex items-center gap-1 truncate text-xs text-muted-foreground"><MapPinIcon width="12" height="12" className="shrink-0" /><span className="truncate">{venue}</span></p>}
           {note && <p className="truncate text-[11px] text-muted-foreground/80">{note}</p>}
           {status !== 'past' && Number(going) > 0 && <div><GoingCount eventId={ev.id} count={going} testid="grid-going-count" /></div>}
@@ -68,7 +75,11 @@ export default function EventGrid({ events, now, filtered = false, matchNotes = 
     return () => { live = false }
   }, [upcomingIdsKey])
   let seen = 0
+  const resolveCity = useMemo(() => cityResolver(events), [events])
+  const cityOf = useCallback((ev) => eventDisplayCity(ev, resolveCity), [resolveCity])
+
   return (
+    <CityLookupContext.Provider value={cityOf}>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="event-grid">
       <div className="mx-auto w-full max-w-[96rem] px-6 pb-16 pt-5">
         <div className="mb-1 flex items-baseline justify-between">
@@ -103,5 +114,6 @@ export default function EventGrid({ events, now, filtered = false, matchNotes = 
         )}
       </div>
     </div>
+    </CityLookupContext.Provider>
   )
 }

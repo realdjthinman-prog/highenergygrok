@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
@@ -10,6 +10,11 @@ import { cardDateLine } from '../lib/eventTime'
 import { detroitToday } from '../lib/featured'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
+import CityDateRow from './CityDateRow'
+import { cityResolver, eventDisplayCity } from '../lib/categoryLanding'
+
+// City lookup built from the row events, so a missing city can be filled from known venue records.
+const CityLookupContext = createContext(null)
 
 // Holiday / Trending / genre / theme / type rows for the events page. Data: upcoming_occasions + trending_events (categories
 // SQL). Before that SQL, or on any error, there are simply no rows and the page is exactly as before.
@@ -36,14 +41,16 @@ const Card = memo(function Card({ ev, onPick, wide = false }) {
   const src = flyerSrc(ev.flyer_url, { w: wide ? 480 : 240 })
   const title = eventTitle(ev)
   const date = cardDateLine(ev, new Date())
+  const cityOf = useContext(CityLookupContext)
+  const city = cityOf ? cityOf(ev) : eventDisplayCity(ev)
   const body = (
     <>
       <div className={'relative overflow-hidden rounded-xl bg-zinc-900 ' + (wide ? 'aspect-[16/10]' : 'aspect-[4/5]')}>
         {src ? <img src={src} alt="" loading="lazy" decoding="async" draggable="false" className="h-full w-full object-cover object-top" />
           : <div className="flex h-full items-center justify-center text-[11px] text-zinc-600">No flyer</div>}
       </div>
-      <p className="mt-1.5 line-clamp-2 text-[13px] font-semibold leading-snug text-white">{title}</p>
-      {date && <p className="truncate text-[12px] font-medium text-brand">{date}</p>}
+      <p className="mt-1.5 truncate text-[13px] font-semibold leading-snug text-white">{title}</p>
+      <CityDateRow city={city} date={date} cityClassName="text-[12px] font-medium text-muted-foreground" dateClassName="text-[12px] font-medium text-brand" />
     </>
   )
   const cls = 'flex shrink-0 snap-start flex-col justify-start self-start text-left ' + (wide ? 'w-[min(78vw,340px)]' : 'w-[132px] lg:w-[168px]')
@@ -53,8 +60,13 @@ const Card = memo(function Card({ ev, onPick, wide = false }) {
 })
 
 export default function FeedCarousels({ rows, onPick = null, className = '' }) {
+  const rowEvents = useMemo(() => (rows || []).flatMap(r => r.events || []), [rows])
+  const resolveCity = useMemo(() => cityResolver(rowEvents), [rowEvents])
+  const cityOf = useCallback((ev) => eventDisplayCity(ev, resolveCity), [resolveCity])
   if (!rows?.length) return null
+
   return (
+    <CityLookupContext.Provider value={cityOf}>
     <div data-testid="feed-rows" className={className}>
       {rows.map(r => (
         <section key={r.id} aria-label={r.label} data-testid={'feed-row-' + r.kind} className="mt-5 first:mt-0">
@@ -71,5 +83,6 @@ export default function FeedCarousels({ rows, onPick = null, className = '' }) {
         </section>
       ))}
     </div>
+    </CityLookupContext.Provider>
   )
 }

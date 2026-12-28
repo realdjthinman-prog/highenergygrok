@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import { availableCities, buildCategoryLandingRows, canonicalPickerCity, landingRowLabel } from '../lib/categoryLanding'
+import { availableCities, buildCategoryLandingRows, canonicalPickerCity, cityResolver, eventDisplayCity, landingRowLabel } from '../lib/categoryLanding'
 import { cardDateLine } from '../lib/eventTime'
+import CityDateRow from './CityDateRow'
 import { detroitToday } from '../lib/featured'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
@@ -147,12 +148,17 @@ function cardVenueLine(ev) {
   return String(ev?.venue_address || '').replace(/\s+/g, ' ').trim()
 }
 
+// Looks up each event's city from the full event list (known venue records included).
+const CityLookupContext = createContext(null)
+
 const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isNear, isTucked, now, onTap, motion }) {
   // One image width for every card. Swapping 320/420 when focus changed reloaded the flyer and flashed.
   const src = flyerSrc(ev.flyer_url, { w: 420 })
   const title = eventTitle(ev)
   const date = cardDateLine(ev, now)
   const venue = cardVenueLine(ev)
+  const cityOf = useContext(CityLookupContext)
+  const city = cityOf ? cityOf(ev) : eventDisplayCity(ev)
   const cls = [
     'he-cat-card',
     'no-press',
@@ -187,7 +193,7 @@ const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isNear, isT
       </div>
       <p className="he-cat-title" style={motion ? motion.title : undefined}>{title}</p>
       <p className="he-cat-venue" style={motion ? motion.venue : undefined}>{venue}</p>
-      {date && <p className="he-cat-date">{date}</p>}
+      <CityDateRow city={city} date={date} className="he-cat-meta" cityClassName="he-cat-city" dateClassName="he-cat-date" />
     </button>
   )
 })
@@ -607,6 +613,7 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
 }
 
 function SeeAllSheet({ sheet, now, onPick, onClose }) {
+  const cityOf = useContext(CityLookupContext)
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
@@ -625,6 +632,7 @@ function SeeAllSheet({ sheet, now, onPick, onClose }) {
         {sheet.events.map(ev => {
           const src = flyerSrc(ev.flyer_url, { w: 360 })
           const date = cardDateLine(ev, now)
+          const city = cityOf ? cityOf(ev) : eventDisplayCity(ev)
           return (
             <button key={ev.id} type="button" onClick={() => { onClose(); onPick(ev.id) }} className="flex flex-col text-left">
               <div className="aspect-[4/5] w-full overflow-hidden rounded-xl bg-zinc-900">
@@ -632,8 +640,8 @@ function SeeAllSheet({ sheet, now, onPick, onClose }) {
                   ? <img src={src} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover object-top" />
                   : <div className="flex h-full items-center justify-center text-xs text-zinc-500">No flyer</div>}
               </div>
-              <p className="mt-1.5 line-clamp-2 text-[13px] font-semibold leading-snug text-white">{eventTitle(ev)}</p>
-              {date && <p className="mt-0.5 text-[12px] font-medium text-brand">{date}</p>}
+              <p className="mt-1.5 truncate text-[13px] font-semibold leading-snug text-white">{eventTitle(ev)}</p>
+              <CityDateRow city={city} date={date} className="mt-0.5" cityClassName="text-[12px] font-medium text-muted-foreground" dateClassName="text-[12px] font-medium text-brand" />
             </button>
           )
         })}
@@ -723,6 +731,8 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
     occasions: rpcData.occasions,
     trending: rpcData.trending,
   }), [events, now, today, city, rpcData])
+  const resolveCity = useMemo(() => cityResolver(events), [events])
+  const cityOf = useCallback((ev) => eventDisplayCity(ev, resolveCity), [resolveCity])
 
   // Remember vertical scroll when the landing unmounts. Restore is armed only when an event was opened from the landing.
   useLayoutEffect(() => {
@@ -787,6 +797,7 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
   const cityLabel = city === 'all' ? 'All cities' : city
 
   return (
+    <CityLookupContext.Provider value={cityOf}>
     <div
       className="he-cat-landing"
       data-testid="phone-category-landing"
@@ -914,5 +925,6 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
 
       {seeAll && <SeeAllSheet sheet={seeAll} now={now} onPick={pickFromLanding} onClose={() => setSeeAll(null)} />}
     </div>
+    </CityLookupContext.Provider>
   )
 }
