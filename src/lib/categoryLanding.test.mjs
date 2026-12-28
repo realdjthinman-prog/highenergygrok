@@ -267,3 +267,63 @@ console.log('categoryLanding tests passed')
   assert.equal(canonicalPickerCity('all'), 'all')
   console.log('nearby-city grouping checks passed', cities.join(', '))
 }
+
+// Owner, Dec 28 2026: this weekend starts Thursday. Monday Dec 28, 2026.
+// This weekend = Thu Dec 31 - Sun Jan 3; last weekend = Thu Dec 24 - Sun Dec 27; next weekend = Thu Jan 7 - Sun Jan 10.
+{
+  const { landingRowLabel } = await import('./categoryLanding.js')
+  const today = '2026-12-28'
+  const now = new Date('2026-12-28T15:00:00Z')
+  const wk = { id: 'weekend', kind: 'weekend', label: 'This weekend', past: [], upcoming: [] }
+  assert.equal(landingRowLabel(wk, { event_date: '2026-12-31' }, today, now), 'This weekend', 'Thu Dec 31 is this weekend')
+  assert.equal(landingRowLabel(wk, { event_date: '2027-01-02' }, today, now), 'This weekend', 'Sat Jan 2 is this weekend')
+  assert.equal(landingRowLabel(wk, { event_date: '2027-01-03' }, today, now), 'This weekend', 'Sun Jan 3 is this weekend')
+  assert.equal(landingRowLabel(wk, { event_date: '2026-12-26' }, today, now), 'Last weekend', 'Sat Dec 26 is last weekend')
+  assert.equal(landingRowLabel(wk, { event_date: '2026-12-24' }, today, now), 'Last weekend', 'Thu Dec 24 starts last weekend')
+  assert.equal(landingRowLabel(wk, { event_date: '2027-01-07' }, today, now), 'Next weekend', 'Thu Jan 7 starts next weekend')
+  assert.equal(landingRowLabel(wk, { event_date: '2026-12-29' }, today, now), 'This week', 'Tue Dec 29 is during this week')
+  assert.equal(landingRowLabel(wk, { event_date: '2026-12-28' }, today, now), 'This week', 'Mon Dec 28 is during this week')
+  assert.equal(landingRowLabel(wk, { event_date: '2027-01-05' }, today, now), 'Next week', 'Tue Jan 5 is during next week')
+  assert.equal(landingRowLabel(wk, { event_date: '2026-12-22' }, today, now), 'Last week', 'Tue Dec 22 is during last week')
+  assert.equal(landingRowLabel(wk, { event_date: '2026-12-19' }, today, now), 'Last weekend', 'earlier weekend keeps Last weekend')
+  assert.equal(landingRowLabel(wk, { event_date: '2027-01-15' }, today, now), 'Next weekend', 'later weekend keeps Next weekend')
+
+  // A lot of during-the-week events: >= 3 Mon-Wed events in that week, and at least as many as its Thu-Sun events.
+  const heavy = {
+    id: 'weekend', kind: 'weekend', label: 'This weekend',
+    past: [],
+    upcoming: [
+      { id: 'wd1', event_date: '2026-12-28' },
+      { id: 'wd2', event_date: '2026-12-29' },
+      { id: 'wd3', event_date: '2026-12-30' },
+      { id: 'we1', event_date: '2026-12-31' },
+      { id: 'we2', event_date: '2027-01-02' },
+    ],
+  }
+  assert.equal(landingRowLabel(heavy, { id: 'we1', event_date: '2026-12-31' }, today, now), 'This week', 'weekday-heavy week reads This week')
+
+  const notEnough = {
+    ...heavy,
+    upcoming: heavy.upcoming.filter(e => e.id !== 'wd3'),
+  }
+  assert.equal(landingRowLabel(notEnough, { id: 'we1', event_date: '2026-12-31' }, today, now), 'This weekend', 'two weekday events is not a lot')
+
+  const weekendMore = {
+    ...heavy,
+    upcoming: [...heavy.upcoming, { id: 'we3', event_date: '2027-01-01' }, { id: 'we4', event_date: '2027-01-03' }],
+  }
+  assert.equal(landingRowLabel(weekendMore, { id: 'we1', event_date: '2026-12-31' }, today, now), 'This weekend', 'weekday events fewer than weekend events is not a lot')
+
+  // Focus opens on Thursday of this weekend.
+  const focusEvents = [
+    ev({ id: 'f-prev', title: 'Last Weekend Party', event_date: '2026-12-26' }),
+    ev({ id: 'f-thu', title: 'NYE Thursday', event_date: '2026-12-31' }),
+    ev({ id: 'f-fri', title: 'Friday Party', event_date: '2027-01-01' }),
+    ev({ id: 'f-next', title: 'Next Weekend Party', event_date: '2027-01-08' }),
+  ]
+  const fr = buildCategoryLandingRows({ events: focusEvents, now, today, city: 'Detroit' })
+  const fwk = fr.find(r => r.id === 'weekend')
+  const fcombined = [...fwk.past, ...fwk.upcoming]
+  assert.equal(fcombined[fwk.focusIndex]?.id, 'f-thu', 'opening focus is Thursday Dec 31, the start of this weekend')
+  console.log('thursday weekend label checks passed')
+}
