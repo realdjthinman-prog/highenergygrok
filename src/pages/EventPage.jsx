@@ -24,7 +24,7 @@ import { useOwnedIds } from '../lib/ownedEvents'
 import { canManageEvent, isOwnEvent } from '../lib/eventPerms'
 import { claimDjSubmittedEvent } from '../lib/djFlyersApi'
 import { djFlyerErrorText } from '../lib/djFlyers'
-import { ticketAction } from '../lib/ticketAction'
+import { ticketAction, sellsOnline } from '../lib/ticketAction'
 import { engineOn } from '../lib/ticketApi'
 import { useMyTickets } from '../lib/myTicketsStore'
 import { heldFor, paidFor } from '../lib/rsvp'
@@ -231,7 +231,9 @@ function Loaded({ ev, pkg, onChanged }) {
         </button>
       )
     }
-    const text = act.mode === 'rsvp' || !act.pillText ? (act.pillText ? 'Reserve · ' + act.pillText : 'Reserve') : 'Tickets · ' + act.pillText
+    const text = act.mode === 'rsvp' && sellsOnline(ev, act)
+      ? (act.pillText ? 'Buy tickets · ' + act.pillText : 'Buy tickets')
+      : act.mode === 'rsvp' || !act.pillText ? (act.pillText ? 'Reserve · ' + act.pillText : 'Reserve') : 'Tickets · ' + act.pillText
     if (canEdit) return <button type="button" onClick={() => setCreatorTicketsOpen(true)} aria-haspopup="dialog" data-testid="page-creator-tickets" className={primary}><TicketIcon width="22" height="22" />{text}</button>
     if (act.mode === 'rsvp') return <button type="button" onClick={openReserve} aria-haspopup="dialog" data-testid="page-rsvp" className={primary}><TicketIcon width="22" height="22" />{text}</button>
     if (act.mode === 'link' && act.link.kind === 'internal') return <Link to={act.link.path} onClick={() => trackAction('ticket_tap', { eventId: ev.id, channel: 'link' })} data-testid="page-tickets" className={primary}><TicketIcon width="22" height="22" />{text}</Link>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useInstallState, promptInstall, dismissInstall, installDismissed } from '../lib/install'
 import { CloseIcon, ShareIcon } from './Icons'
 
+// Sits at the top, under the heading / top buttons, so it never covers the buy button on the event screen or the card form on the payment page.
 // Optional, dismissible "Add to Home Screen" hint. Appears a few seconds in, never when already installed,
 // and stays away for 30 days after the user closes it. Profile has a permanent Install button.
 export default function InstallPrompt() {
@@ -22,7 +23,7 @@ export default function InstallPrompt() {
 
   return (
     <aside
-      className="fixed inset-x-3 z-30 animate-sheet-in bottom-[calc(var(--tabbar)+0.75rem)] md:bottom-4 md:left-auto md:right-4 md:w-96"
+      className="fixed inset-x-3 z-30 animate-sheet-in top-[calc(env(safe-area-inset-top)+3.5rem)] md:top-[4.75rem] md:left-auto md:right-4 md:w-96"
       role="dialog" aria-label="Install High Energy"
     >
       <div className="rounded-card border border-white/15 bg-surface/95 p-4 shadow-2xl backdrop-blur-xl">
