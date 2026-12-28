@@ -35,27 +35,12 @@ function saveStoredCity(city) {
   try { sessionStorage.setItem(CITY_STORAGE_KEY, city) } catch {}
 }
 
-// Compute the exact left offset (in px) of the focused card inside the track so it centers in the viewport.
-function computeTrackShift(items, focusIdx, viewportW) {
-  if (!items.length || viewportW <= 0) return 0
-  let left = 0
-  for (let i = 0; i < focusIdx; i++) {
-    const it = items[i]
-    const w = it.past ? PAST_W : SIDE_W
-    const isTucked = i === focusIdx - 1 && it.past
-    left += w + GAP - (isTucked ? TUCK_OVERLAP : 0)
-  }
-  const focusW = items[focusIdx]?.past ? PAST_W : FOCUS_W
-  const desired = (viewportW - focusW) / 2
-  return desired - left
-}
-
 const FOCUS_H = 290
 const SIDE_H = 220
 const PAST_H = 182
 
-// Resting layout for every focus index. A drag interpolates between two of these so card
-// sizes follow the finger instead of swapping only after release.
+// Resting layout for every focus index. While the finger is down, sizes stay fixed at the starting layout and only
+// the track slides sideways; on release, cards size directly toward the landing index so passed flyers never swell.
 function buildFocusLayouts(items, viewportW, focusW = FOCUS_W, focusH = FOCUS_H) {
   return items.map((_, focusIdx) => {
     const n = items.length
@@ -88,66 +73,66 @@ function lerp(a, b, t) {
   return a + (b - a) * t
 }
 
-function layoutAt(layouts, pos) {
-  const last = layouts.length - 1
-  if (last < 0) return { shift: 0, cards: [] }
-  const p = Math.max(0, Math.min(last, pos))
-  const k = Math.min(last, Math.floor(p + 1e-6))
-  const t = p - k
-  const a = layouts[k]
-  const b = layouts[Math.min(last, k + 1)]
-  const cards = a.widths.map((_, i) => {
-    const focusAmt = Math.max(0, 1 - Math.abs(p - i))
-    return {
-      width: lerp(a.widths[i], b.widths[i], t),
-      height: lerp(a.heights[i], b.heights[i], t),
-      margin: lerp(a.margins[i], b.margins[i], t),
-      opacity: lerp(a.opacities[i], b.opacities[i], t),
-      thumbOpacity: lerp(a.thumbOpacities[i], b.thumbOpacities[i], t),
-      focusAmt,
-    }
-  })
-  return { shift: lerp(a.shift, b.shift, t), cards }
+function cardsForLayout(layout, focusIdx) {
+  if (!layout) return []
+  return layout.widths.map((_, i) => ({
+    width: layout.widths[i],
+    height: layout.heights[i],
+    margin: layout.margins[i],
+    opacity: layout.opacities[i],
+    thumbOpacity: layout.thumbOpacities[i],
+    focusAmt: i === focusIdx ? 1 : 0,
+  }))
 }
 
-// Map a finger delta (px) onto a continuous focus position, using the distance between snap points.
-function posAfterDrag(layouts, startPos, dx) {
-  const last = layouts.length - 1
-  if (last <= 0) return 0
-  let pos = startPos
-  let move = -dx
-  const span = (from, to) => Math.abs(layouts[from].shift - layouts[to].shift) || 180
-  if (move >= 0) {
-    while (move > 0.01 && pos < last - 1e-4) {
-      const k = Math.min(last - 1, Math.floor(pos + 1e-4))
-      const next = k + 1
-      const dist = span(k, next)
-      const remain = (next - pos) * dist
-      if (move <= remain) {
-        pos += move / dist
-        move = 0
-      } else {
-        move -= remain
-        pos = next
-      }
+function blendCards(fromCards, toCards, t) {
+  if (!toCards.length) return []
+  if (fromCards.length !== toCards.length) return toCards
+  return toCards.map((to, i) => {
+    const from = fromCards[i]
+    return {
+      width: lerp(from.width, to.width, t),
+      height: lerp(from.height, to.height, t),
+      margin: lerp(from.margin, to.margin, t),
+      opacity: lerp(from.opacity, to.opacity, t),
+      thumbOpacity: lerp(from.thumbOpacity, to.thumbOpacity, t),
+      focusAmt: lerp(from.focusAmt, to.focusAmt, t),
     }
-  } else {
-    move = -move
-    while (move > 0.01 && pos > 1e-4) {
-      const k = Math.max(1, Math.ceil(pos - 1e-4))
-      const prev = k - 1
-      const dist = span(prev, k)
-      const remain = (pos - prev) * dist
-      if (move <= remain) {
-        pos -= move / dist
-        move = 0
-      } else {
-        move -= remain
-        pos = prev
-      }
+  })
+}
+
+function cardCenterInTrack(cards, idx) {
+  let left = 0
+  for (let i = 0; i < idx; i++) {
+    left += cards[i].width + GAP + cards[i].margin
+  }
+  return left + (cards[idx]?.width || 0) / 2
+}
+
+function endShiftForPos(pos, count, viewportW, focusW) {
+  const endReveal = count > 0 ? Math.max(0, Math.min(1, pos - (count - 2))) : 0
+  return endReveal * Math.max(0, END_W + GAP - (viewportW - focusW) / 2 + 10)
+}
+
+function posForShift(cards, shift, viewportW) {
+  const n = cards.length
+  if (n <= 1) return 0
+  const viewCenterInTrack = viewportW / 2 - shift
+  let left = 0
+  const centers = new Array(n)
+  for (let i = 0; i < n; i++) {
+    centers[i] = left + cards[i].width / 2
+    left += cards[i].width + GAP + cards[i].margin
+  }
+  if (viewCenterInTrack <= centers[0]) return 0
+  if (viewCenterInTrack >= centers[n - 1]) return n - 1
+  for (let i = 0; i < n - 1; i++) {
+    if (viewCenterInTrack <= centers[i + 1]) {
+      const span = Math.max(1, centers[i + 1] - centers[i])
+      return i + (viewCenterInTrack - centers[i]) / span
     }
   }
-  return Math.max(0, Math.min(last, pos))
+  return n - 1
 }
 
 function easeOutCubic(t) {
@@ -169,6 +154,7 @@ const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, n
   const venue = cardVenueLine(ev)
   const cls = [
     'he-cat-card',
+    'no-press',
     isPast ? 'past' : '',
     isFocus ? 'focus' : '',
     isTucked ? 'tuck' : '',
@@ -185,10 +171,12 @@ const LandingCard = memo(function LandingCard({ ev, isPast, isFocus, isTucked, n
       data-past={isPast ? '1' : '0'}
       data-focus={isFocus ? '1' : '0'}
     >
-      <div className="he-cat-thumb" style={motion ? motion.thumb : undefined}>
-        {src
-          ? <img src={src} alt="" loading="lazy" decoding="async" draggable="false" />
-          : <div className="flex h-full items-center justify-center text-[11px] text-zinc-500">No flyer</div>}
+      <div className="he-cat-thumb-slot">
+        <div className="he-cat-thumb" style={motion ? motion.thumb : undefined}>
+          {src
+            ? <img src={src} alt="" loading="lazy" decoding="async" draggable="false" />
+            : <div className="flex h-full items-center justify-center text-[11px] text-zinc-500">No flyer</div>}
+        </div>
       </div>
       <p className="he-cat-title">{title}</p>
       <p className="he-cat-venue">{venue}</p>
@@ -227,25 +215,26 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
   const restorePosRef = useRef(savedPos)
   const initialFocus = savedPos ?? defaultFocus
   const [focusIdx, setFocusIdx] = useState(initialFocus)
-  const [pos, setPos] = useState(initialFocus)
+  const [motionState, setMotionState] = useState(null) // null at rest; { cards, shift, pos } while dragging or settling
   const [minH, setMinH] = useState(0)
   const [viewportW, setViewportW] = useState(() => (typeof window !== 'undefined' ? Math.min(window.innerWidth, 430) : 390))
   const viewportRef = useRef(null)
   const gestureRef = useRef(null)
   const suppressTapRef = useRef(false)
-  const posRef = useRef(initialFocus)
   const animRef = useRef(0)
   const layoutsRef = useRef([])
+  const focusIdxRef = useRef(initialFocus)
+  const viewportWRef = useRef(viewportW)
+  const focusWRef = useRef(FOCUS_W)
+  const motionRef = useRef({ cards: [], shift: 0, pos: initialFocus })
 
   const focusW = LOWER_FOCUS_W + (FOCUS_W - LOWER_FOCUS_W) * prominence
   const focusH = LOWER_FOCUS_H + (FOCUS_H - LOWER_FOCUS_H) * prominence
   const layouts = useMemo(() => buildFocusLayouts(items, viewportW, focusW, focusH), [items, viewportW, focusW, focusH])
   layoutsRef.current = layouts
-
-  const applyPos = useCallback((next) => {
-    posRef.current = next
-    setPos(next)
-  }, [])
+  focusIdxRef.current = focusIdx
+  viewportWRef.current = viewportW
+  focusWRef.current = focusW
 
   const stopAnim = useCallback(() => {
     if (animRef.current) {
@@ -254,30 +243,55 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
     }
   }, [])
 
-  const animatePosTo = useCallback((target) => {
+  const animateSettleTo = useCallback((targetIdx, fromCards, fromShift, fromPos) => {
     stopAnim()
-    const from = posRef.current
-    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
-    if (reduce || Math.abs(target - from) < 0.001) {
-      applyPos(target)
-      setFocusIdx(Math.round(target))
+    const count = layoutsRef.current.length
+    if (!count) {
+      setMotionState(null)
       return
     }
+    const clampedTarget = Math.max(0, Math.min(count - 1, targetIdx))
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+    const targetLayout0 = layoutsRef.current[clampedTarget]
+    const targetEnd0 = endShiftForPos(clampedTarget, count, viewportWRef.current, focusWRef.current)
+    const targetShift0 = targetLayout0.shift - targetEnd0
+    if (reduce || (Math.abs(targetShift0 - fromShift) < 0.5 && Math.abs(clampedTarget - fromPos) < 0.001)) {
+      setFocusIdx(clampedTarget)
+      setMotionState(null)
+      return
+    }
+
+    const releaseCenterX = fromShift + cardCenterInTrack(fromCards, clampedTarget)
     const start = performance.now()
     const dur = 280
-    const tick = (now) => {
-      const t = Math.min(1, (now - start) / dur)
-      applyPos(from + (target - from) * easeOutCubic(t))
-      if (t < 1) {
+    const tick = (nowTs) => {
+      const u = Math.min(1, (nowTs - start) / dur)
+      const ease = easeOutCubic(u)
+      const curLayouts = layoutsRef.current
+      if (!curLayouts.length || clampedTarget >= curLayouts.length) {
+        animRef.current = 0
+        setMotionState(null)
+        return
+      }
+      const targetCards = cardsForLayout(curLayouts[clampedTarget], clampedTarget)
+      const curCards = blendCards(fromCards, targetCards, ease)
+      const targetEnd = endShiftForPos(clampedTarget, curLayouts.length, viewportWRef.current, focusWRef.current)
+      const targetCenterX = viewportWRef.current / 2 - targetEnd
+      const curCenterX = lerp(releaseCenterX, targetCenterX, ease)
+      const curShift = curCenterX - cardCenterInTrack(curCards, clampedTarget)
+      const curPos = lerp(fromPos, clampedTarget, ease)
+
+      if (u < 1) {
+        setMotionState({ cards: curCards, shift: curShift, pos: curPos })
         animRef.current = requestAnimationFrame(tick)
       } else {
         animRef.current = 0
-        applyPos(target)
-        setFocusIdx(Math.round(target))
+        setFocusIdx(clampedTarget)
+        setMotionState(null)
       }
     }
     animRef.current = requestAnimationFrame(tick)
-  }, [applyPos, stopAnim])
+  }, [stopAnim])
 
   // Reset focus to the first upcoming event when the row data or selected venue changes.
   const resetMountedRef = useRef(false)
@@ -294,21 +308,33 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
       const keep = Math.max(0, Math.min(items.length - 1, restorePosRef.current))
       stopAnim()
       setFocusIdx(keep)
-      applyPos(keep)
+      setMotionState(null)
       return
     }
     const next = Math.min(past.length, Math.max(0, items.length - 1))
     stopAnim()
     setFocusIdx(next)
-    applyPos(next)
+    setMotionState(null)
     setMinH(0)
-  }, [past.length, items.length, selectedVenueKey, defaultFocus, applyPos, stopAnim])
+  }, [past.length, items.length, selectedVenueKey, defaultFocus, stopAnim])
 
   useEffect(() => () => stopAnim(), [stopAnim])
 
+  const safeFocus = Math.max(0, Math.min(Math.max(0, items.length - 1), focusIdx))
+  const restingLayout = layouts[safeFocus]
+  const restingCards = cardsForLayout(restingLayout, safeFocus)
+  const restingShift = restingLayout
+    ? restingLayout.shift - endShiftForPos(safeFocus, items.length, viewportW, focusW)
+    : 0
+
+  const activeCards = motionState ? motionState.cards : restingCards
+  const activeShift = motionState ? motionState.shift : restingShift
+  const activePos = motionState ? motionState.pos : safeFocus
+  motionRef.current = { cards: activeCards, shift: activeShift, pos: activePos }
+
   useEffect(() => {
-    landingMemory.rows[row.id] = { pos: Math.round(pos), venueKey: selectedVenueKey }
-  }, [pos, selectedVenueKey, row.id])
+    landingMemory.rows[row.id] = { pos: Math.round(activePos), venueKey: selectedVenueKey }
+  }, [activePos, selectedVenueKey, row.id])
 
   useLayoutEffect(() => {
     const el = viewportRef.current
@@ -327,31 +353,38 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
     return () => window.removeEventListener('resize', measure)
   }, [])
 
-  // Keep the row from dipping in height while the outgoing and incoming cards are both mid-size.
+  // Keep the row height stable across prominence changes and swipes.
   useLayoutEffect(() => {
     const el = viewportRef.current
-    if (!el) return
-    if (Math.abs(pos - Math.round(pos)) > 0.02) return
+    if (!el || motionState) return
     const h = el.offsetHeight
     if (h > 0) setMinH(prev => (h > prev ? h : prev))
-    // A fully prominent row reports its resting height so lower rows can reserve the same height (no jump when prominence changes).
     if (h > 0 && prominence > 0.999) onReserveH?.(h)
-  }, [pos, items, viewportW, prominence, focusH, onReserveH])
+  }, [motionState, safeFocus, items, viewportW, prominence, focusH, onReserveH])
 
   const onTouchStart = useCallback((e) => {
     if (e.touches.length !== 1) return
     restorePosRef.current = null
     stopAnim()
     const t = e.touches[0]
+    const cur = motionRef.current
+    const frozenCards = cur.cards
+    const vw = viewportWRef.current
+    const last = frozenCards.length - 1
+    const maxShift = last >= 0 ? vw / 2 - cardCenterInTrack(frozenCards, 0) : 0
+    const maxEnd = endShiftForPos(last, frozenCards.length, vw, focusWRef.current)
+    const minShift = last >= 0 ? vw / 2 - cardCenterInTrack(frozenCards, last) - maxEnd : 0
     gestureRef.current = {
       startX: t.clientX,
       startY: t.clientY,
       lastX: t.clientX,
       startT: performance.now(),
-      startPos: posRef.current,
-      startIdx: Math.round(posRef.current),
-      lock: null, // 'h' | 'v' | 'cal'
-      calActive: false,
+      startIdx: Math.max(0, Math.min(Math.max(0, last), Math.round(cur.pos))),
+      frozenCards,
+      startShift: cur.shift,
+      minShift: Math.min(minShift, maxShift),
+      maxShift: Math.max(minShift, maxShift),
+      lock: null, // 'h' | 'v'
       moved: false,
       scrollTop0: viewportRef.current?.closest('[data-landing-scroll]')?.scrollTop ?? null,
     }
@@ -376,10 +409,11 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
     }
     if (g.lock === 'v') return
 
-    // No rubber-band past either end: the row stops on its first / last flyer (posAfterDrag clamps), so scrolling
-    // through the flyers never bounces.
-    applyPos(posAfterDrag(layoutsRef.current, g.startPos, dx))
-  }, [applyPos])
+    // Keep flyer sizes fixed while the finger is down and only slide sideways, clamped to the first/last flyer.
+    const nextShift = Math.max(g.minShift, Math.min(g.maxShift, g.startShift + dx))
+    const nextPos = posForShift(g.frozenCards, nextShift, viewportWRef.current)
+    setMotionState({ cards: g.frozenCards, shift: nextShift, pos: nextPos })
+  }, [])
 
   const finishGesture = useCallback(() => {
     const g = gestureRef.current
@@ -404,10 +438,15 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
         const steps = dx > 220 ? 2 : 1
         nextIdx = Math.max(0, g.startIdx - steps)
       }
+      setFocusIdx(nextIdx)
+      const cur = motionRef.current
+      animateSettleTo(nextIdx, cur.cards, cur.shift, cur.pos)
+    } else if (motionState) {
+      setFocusIdx(nextIdx)
+      const cur = motionRef.current
+      animateSettleTo(nextIdx, cur.cards, cur.shift, cur.pos)
     }
-    setFocusIdx(nextIdx)
-    animatePosTo(nextIdx)
-  }, [items.length, applyPos, animatePosTo])
+  }, [items.length, animateSettleTo, motionState])
 
   const handleTap = useCallback((id) => {
     if (suppressTapRef.current) return
@@ -440,14 +479,10 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
     }
   }, [])
 
-  const layout = layoutAt(layouts, pos)
-  // Near the end of the row, ease the track left so the whole end-of-row cue is readable beside the last flyer.
-  const endReveal = items.length > 0 ? Math.max(0, Math.min(1, pos - (items.length - 2))) : 0
-  const endShift = endReveal * Math.max(0, END_W + GAP - (viewportW - focusW) / 2 + 10)
   const seeAllLabel = activeVenue ? activeVenue.label : row.label
   // The heading follows the focused flyer: e.g. New Year's Eve shows 2025 when scrolled back to last year's events,
   // and This weekend shows Last weekend / Next weekend.
-  const labelIdx = Math.max(0, Math.min(items.length - 1, Math.round(pos)))
+  const labelIdx = Math.max(0, Math.min(items.length - 1, Math.round(activePos)))
   const headLabel = landingRowLabel(row, items[labelIdx]?.ev, today, now)
   const seeAllEvents = upcoming
 
@@ -501,12 +536,12 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
       >
         <div
           className="he-cat-track"
-          style={{ transform: `translate3d(${layout.shift - endShift}px, 0, 0)`, transition: 'none' }}
-          data-focus={focusIdx}
-          data-pos={pos.toFixed(3)}
+          style={{ transform: `translate3d(${activeShift}px, 0, 0)`, transition: 'none' }}
+          data-focus={safeFocus}
+          data-pos={activePos.toFixed(3)}
         >
           {items.map((it, idx) => {
-            const m = layout.cards[idx]
+            const m = activeCards[idx]
             const motion = m ? {
               card: {
                 width: m.width,
@@ -531,8 +566,8 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
                 key={it.ev.id}
                 ev={it.ev}
                 isPast={it.past}
-                isFocus={idx === focusIdx}
-                isTucked={idx === focusIdx - 1 && it.past}
+                isFocus={idx === safeFocus}
+                isTucked={idx === safeFocus - 1 && it.past}
                 now={now}
                 onTap={handleTap}
                 motion={motion}
@@ -542,7 +577,7 @@ function CenterFocusRow({ row, now, today, onPickEvent, onSeeAll, prominence = 1
           {items.length > 0 && (
             <div
               className="he-cat-end"
-              style={{ opacity: Math.max(0, Math.min(1, pos - (items.length - 2))) }}
+              style={{ opacity: Math.max(0, Math.min(1, activePos - (items.length - 2))) }}
               data-testid="cat-row-end"
               aria-label="End of this category."
             >
