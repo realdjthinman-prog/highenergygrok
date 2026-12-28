@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import { availableCities, buildCategoryLandingRows, landingRowLabel } from '../lib/categoryLanding'
+import { availableCities, buildCategoryLandingRows, canonicalPickerCity, landingRowLabel } from '../lib/categoryLanding'
 import { cardDateLine } from '../lib/eventTime'
 import { detroitToday } from '../lib/featured'
 import { eventTitle } from '../lib/text'
@@ -624,11 +624,15 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
 
   const cities = useMemo(() => availableCities(events, now), [events, now])
 
-  // If stored city is no longer in availableCities (and not 'all'), fall back to Detroit.
+  // If stored city is no longer in availableCities (and not 'all'), move to the city it is now grouped under
+  // (e.g. a stored "Upper Darby" -> Philadelphia); otherwise fall back to Detroit.
   useEffect(() => {
     if (city !== 'all' && !cities.some(c => c.city.toLowerCase() === city.toLowerCase())) {
-      setCity('Detroit')
-      saveStoredCity('Detroit')
+      const grouped = canonicalPickerCity(city)
+      const target = grouped && cities.find(c => c.city.toLowerCase() === grouped.toLowerCase())
+      const next = target ? target.city : 'Detroit'
+      setCity(next)
+      saveStoredCity(next)
     }
   }, [cities, city])
 
