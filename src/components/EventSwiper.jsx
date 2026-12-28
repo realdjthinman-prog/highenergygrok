@@ -12,7 +12,8 @@ import { useFollows } from '../lib/follow'
 import { useShareActions } from '../lib/useShareActions'
 import { saveFlyer } from '../lib/shareFlyer'
 import { eventTitle, calmTitle } from '../lib/text'
-import { ticketAction } from '../lib/ticketAction'
+import { ticketAction, sellsOnline } from '../lib/ticketAction'
+import BuyPill from './BuyPill'
 import { useAuth } from '../lib/auth'
 import { headingFade } from '../lib/scrollFill'
 const ShareSheet = lazy(() => import('./ShareSheet'))
@@ -454,11 +455,15 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       const pillText = actTicket.pillText || ''
       const pillAnim = pillAnimFor({ deal: actTicket.dealFace, canFlip: actTicket.canFlip }, { disabled: pillAnimOff })
       const ariaText = pillAnim === 'flip' ? `${actTicket.dealFace}, ${actTicket.priceFace}` : pillText
-      const aria = isRsvp ? ['Reserve', ariaText].filter(Boolean).join(', ') : (ariaText ? `Tickets, ${ariaText}` : 'Tickets')
+      // Sells tickets online: the pill says "Buy tickets" (plus the price / perk it shows today) so it reads as buying, not reserving.
+      const buy = isRsvp && sellsOnline(actEv, actTicket)
+      const aria = buy ? ['Buy tickets', ariaText].filter(Boolean).join(', ') : isRsvp ? ['Reserve', ariaText].filter(Boolean).join(', ') : (ariaText ? `Tickets, ${ariaText}` : 'Tickets')
       const cls = `${pill} ${solid} action-side w-full px-1.5 ${ticketOpen ? 'chrome-on' : ''}`
       const textCls = 'min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight'
       const inner = <>
-        {pillAnim === 'flip' ? (
+        {buy
+          ? <BuyPill label={pillText} deal={pillAnim === 'flip' ? actTicket.dealFace : ''} price={pillAnim === 'flip' ? actTicket.priceFace : ''} />
+          : pillAnim === 'flip' ? (
           <span className="deal-flip" data-testid="pill-flip">
             <span className="deal-flip-rotor">
               <span className={`deal-flip-face ${textCls}`} data-testid="pill-face-deal">{actTicket.dealFace}</span>

@@ -1,5 +1,6 @@
 import { eventStatus } from '../lib/eventTime'
-import { ticketAction } from '../lib/ticketAction'
+import { ticketAction, sellsOnline } from '../lib/ticketAction'
+import BuyPill from './BuyPill'
 import { ShareIcon, CalendarIcon, TicketIcon, ClapperboardIcon, CheckIcon, CardIcon } from './Icons'
 
 // The card's bottom row (phones: Calendar, Share, Tickets/Reserve or Recap; desktop keeps Share, Calendar, ... ) Tickets/Reserve or Recap) as a picture only, for the cards next to the one on screen:
@@ -27,7 +28,7 @@ export default function CardActionsStatic({ ev, now, booked = 0, paid = false })
         </span>
       ) : t?.show ? (
         <span className={`order-3 sm:order-none ${pill} ${solid} px-1.5`}>
-          {t.pillText ? <span className="min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight">{t.pillText}</span> : t.mode === 'rsvp' ? <><TicketIcon width={18} height={18} className="mr-1.5 shrink-0" /><span className="min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight">Reserve</span></> : <TicketIcon width={26} height={26} />}
+          {t.mode === 'rsvp' && sellsOnline(ev, t) ? <BuyPill label={t.pillText || ''} /> : t.pillText ? <span className="min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight">{t.pillText}</span> : t.mode === 'rsvp' ? <><TicketIcon width={18} height={18} className="mr-1.5 shrink-0" /><span className="min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight">Reserve</span></> : <TicketIcon width={26} height={26} />}
         </span>
       ) : null}
     </div>
