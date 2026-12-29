@@ -10,6 +10,10 @@ import OAuthResume from './components/OAuthResume'
 import { captureAcquisition, prefetchSocialProviders } from './lib/useSocialProviders'
 import './index.css'
 import './lib/install' // capture beforeinstallprompt as early as possible
+import { cityStore } from './lib/selectedCityStore'
+
+// Apply ?city= before the router starts, so redirects and the first render already use it.
+cityStore.consumeUrl()
 
 // Remember a Facebook / Instagram visitor for this tab (so Continue with Facebook leads), and warm the list of enabled sign-in providers.
 captureAcquisition()

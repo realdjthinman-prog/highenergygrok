@@ -798,3 +798,58 @@ export function landingRowLabel(row, ev, today, now = new Date()) {
   if (eventStatus(ev, now) === 'past' && year !== thisYear) return `${base} ${year}`
   return base
 }
+
+const citySlug = (s) => String(s ?? '')
+  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[.'’]/g, '')
+  .replace(/\btwp\b/g, 'township')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+
+// Cities present in the site's events, including new cities added by flyers.
+export function eventCities(events) {
+  const list = Array.isArray(events) ? events.filter(Boolean) : []
+  const resolve = cityResolver(list)
+  const out = new Set()
+  for (const ev of list) {
+    const b = resolve(ev)
+    const display = resolve.displayCity(ev)
+    if (display) {
+      out.add(b.city)
+      out.add(display)
+    }
+  }
+  return [...out]
+}
+
+// ?city=<slug or name> -> picker city, 'all', or null when unknown.
+export function parseCityParam(value, extraCities = []) {
+  if (typeof value !== 'string') return null
+  const v = clean(value)
+  if (!v || v.length > 100) return null
+  const parts = v.split(',')
+  if (parts.length > 2) return null
+  const state = parts.length === 2 ? stateCode(parts[1].trim()) : ''
+  if (parts.length === 2 && !state) return null
+  const want = citySlug(parts[0])
+  if (!want) return null
+  if (want === 'all' || want === 'all-cities') return parts.length === 1 ? 'all' : null
+
+  for (const [name, st] of KNOWN_CITIES) {
+    if (citySlug(name) === want && (!state || state === st)) return state ? bucketOf({ city: titleCity(name), state }).city : canonicalPickerCity(name)
+  }
+  for (const g of REGIONAL_CITY_GROUPS) {
+    if (citySlug(g.city) === want && (!state || state === g.state)) return g.city
+    for (const [name, st] of Object.entries(g.members)) {
+      if (citySlug(name) === want && (!state || state === st)) return g.city
+    }
+  }
+  for (const name of [...DETROIT_METRO_CITIES, ...DETROIT_GROUP_EXTRA]) {
+    if (citySlug(name) === want) return bucketOf({ city: titleCity(name), state }).city
+  }
+  for (const name of extraCities || []) {
+    if (name && citySlug(name) === want) {
+      return state ? bucketOf({ city: name, state }).city : canonicalPickerCity(name)
+    }
+  }
+  return null
+}

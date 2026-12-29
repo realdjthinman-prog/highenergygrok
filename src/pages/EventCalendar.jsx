@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useSelectedCity } from '../lib/useSelectedCity'
+import { useMedia } from '../lib/useMedia'
+import { availableCities, cityResolver, matchesCity } from '../lib/categoryLanding'
+import CityPicker from '../components/CityPicker'
 import { useNavigate } from 'react-router-dom'
 import { useFocusTrap } from '../lib/focusTrap'
 import { loadCalendarEvents } from '../lib/events'
@@ -85,6 +90,12 @@ export default function EventCalendar() {
   const { ids: savedIds } = useSaved()
   const toggleSave = useSaveToggle(!!user, '/calendar')
   const [all, setAll] = useState(null)
+  const [city] = useSelectedCity()
+  const wide = useMedia('(min-width: 768px)')
+  const [citySlot, setCitySlot] = useState(null)
+  useLayoutEffect(() => {
+    setCitySlot(wide ? null : document.getElementById('calendar-city-phone'))
+  }, [wide])
   const [error, setError] = useState('')
   const [filters, setFilters] = useState({})
   const [sheet, setSheet] = useState(null)
@@ -103,8 +114,19 @@ export default function EventCalendar() {
     return () => { live = false }
   }, [])
 
-  const options = useMemo(() => filterOptions(all || []), [all])
-  const events = useMemo(() => applyFilters(all || [], filters), [all, filters])
+  const cities = useMemo(() => {
+    const list = availableCities(all || [])
+    // Keep a selected city visible in the picker if it only has past events on the calendar.
+    if (city !== 'all' && !list.some(c => c.city.toLowerCase() === city.toLowerCase())) return [...list, { city, state: '', count: 0 }]
+    return list
+  }, [all, city])
+  const cityEvents = useMemo(() => {
+    const list = all || []
+    const resolve = cityResolver(list)
+    return city === 'all' ? list : list.filter(ev => matchesCity(ev, city, resolve))
+  }, [all, city])
+  const options = useMemo(() => filterOptions(cityEvents), [cityEvents])
+  const events = useMemo(() => applyFilters(cityEvents, filters), [cityEvents, filters])
   const byDay = useMemo(() => eventsByDay(events), [events])
   const months = useMemo(() => {
     const first = all?.length ? monthOf(all[0].event_date) : monthOf(today)
@@ -174,7 +196,7 @@ export default function EventCalendar() {
     setFilters(next)
     setSheet(null)
     // The grid jumps to the first upcoming match, so its dots are on screen.
-    if (key && view === 'month' && !range) { const d = firstUpcomingDay(all, next, today); if (d) setSelected(d) }
+    if (key && view === 'month' && !range) { const d = firstUpcomingDay(cityEvents, next, today); if (d) setSelected(d) }
   }
 
   // Phone swipe-right back to the category landing (from the left edge or outside the month/week carousels).
@@ -231,7 +253,9 @@ export default function EventCalendar() {
       onTouchStart={onCalTouchStart} onTouchMove={onCalTouchMove} onTouchEnd={onCalTouchEnd} onTouchCancel={onCalTouchEnd}
       style={backDragX !== 0 ? { transform: `translate3d(${backDragX}px, 0, 0)`, transition: backSettling ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none', willChange: 'transform' } : undefined}>
       <h1 className="sr-only">Event calendar</h1>
-      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 scrollbar-hide" role="group" aria-label="Filters">
+      {citySlot && createPortal(<CityPicker cities={cities} portal alwaysShowAll />, citySlot)}
+      <div className="md:flex md:items-center md:gap-2">
+      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 scrollbar-hide md:mx-0 md:px-0 md:flex-1 md:min-w-0" role="group" aria-label="Filters">
         {FILTER_KINDS.map(({ kind, label: l }) => {
           const on = filters[kind]
           const name = on ? options[kind]?.find(o => o.key === on)?.name : ''
@@ -246,6 +270,8 @@ export default function EventCalendar() {
           )
         })}
         {active.length > 1 && <button type="button" onClick={() => setFilters({})} className="min-h-[44px] shrink-0 px-2 text-[13px] text-muted-foreground">Clear all</button>}
+      </div>
+      {wide && <div id="calendar-city-desktop" className="hidden shrink-0 md:flex"><CityPicker cities={cities} portal alwaysShowAll /></div>}
       </div>
 
       <CalToolbar view={view} onView={goView} picking={picking} onRange={toggleRange} onToday={() => setSelected(today)} />

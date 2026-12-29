@@ -10,6 +10,7 @@ import { metaPixel } from './lib/metaPixel'
 import { tiktokPixel } from './lib/tiktokPixel'
 import { useCanonical } from './lib/canonical'
 import AppShell from './components/AppShell'
+import CityParamTracker from './components/CityParamTracker'
 import Events from './pages/Events'
 import RequireAuth from './components/RequireAuth'
 import { showToast } from './lib/toast'
@@ -156,6 +157,7 @@ export default function App() {
   return (
     <AppShell>
       <AttributionTracker />
+      <CityParamTracker />
       <Suspense fallback={null}><Routes>
         <Route path="/" element={<Events />} />
         <Route path="/e/:id" element={<ShareRedirect />} />
