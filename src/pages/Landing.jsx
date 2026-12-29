@@ -18,6 +18,8 @@ import { trackAction } from '../lib/trackAction.js'
 import { showToast } from '../lib/toast.js'
 import { useAuth } from '../lib/auth.jsx'
 import { ShareIcon, LinkIcon, InstagramIcon, CheckIcon, PlusIcon, MapPinIcon, CalendarIcon } from '../components/Icons.jsx'
+import SocialIconLinks from '../components/SocialIconLinks.jsx'
+
 import { loadFeatured } from '../lib/featuredApi.js'
 import { attributedUrl, makeAttribution } from '../lib/shareAttribution.js'
 import { useShareRef } from '../lib/useShareRef.js'
@@ -231,6 +233,10 @@ export function EntityPage() {
   const fKey = normalizeName(e.name)
   const following = isFollowing?.(fKey, fKind)
   const photo = e.venue?.logo_url || e.image || ''
+  // Stored socials: Instagram from the landing model (people.ig_handle / socials, venues.socials), plus Facebook / TikTok when stored.
+  const stored = e.socials || {}
+  const socials = { ...stored, ...(e.ig ? { instagram: e.ig } : {}) }
+  const extraSocials = Object.fromEntries(Object.entries(socials).filter(([k]) => k !== 'instagram'))
   const sub = [e.label, e.city].filter(Boolean).join(' · ')
 
   return (
@@ -252,10 +258,11 @@ export function EntityPage() {
             {following ? <><CheckIcon width="16" height="16" /> Following</> : <><PlusIcon width="16" height="16" /> Follow</>}
           </button>
           <ShareButtons title={`${e.name} on High Energy Events`} path={path} />
-          {e.ig && (
-            <a href={`https://instagram.com/${e.ig}`} target="_blank" rel="noopener noreferrer" aria-label={`@${e.ig} on Instagram`}
+          {socials.instagram && (
+            <a href={`https://instagram.com/${socials.instagram}`} target="_blank" rel="noopener noreferrer" aria-label={`@${socials.instagram} on Instagram`}
               className="flex h-11 w-11 items-center justify-center rounded-full bg-raised text-foreground"><InstagramIcon width="18" height="18" /></a>
           )}
+          {Object.keys(extraSocials).length > 0 && <SocialIconLinks socials={extraSocials} name={e.name} size="lg" />}
         </div>
         {isAdmin && (
           <div className="mt-4 flex w-full items-center gap-2 rounded-control border border-brand/30 bg-brand/5 px-3 py-2 text-left" data-testid="landing-bio-link">

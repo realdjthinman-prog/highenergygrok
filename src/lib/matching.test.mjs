@@ -66,4 +66,14 @@ assert.deepEqual(corrections(form, { ...form, title: 'Friday Night', start_time:
   { field: 'start_time', original: '22:00', corrected: '21:00', entity_type: 'event' },
 ])
 assert.deepEqual(corrections(null, form), [])
+// flyer Instagram tags -> instagram on the matching person / venue in the publish_event arguments
+{
+  const people2 = [{ name: 'DJ Kaykay', role: 'entertainer' }, { name: 'Crew', role: 'promoter' }]
+  const r = publishPayload({ event, form, tz: null, selections: {}, people: people2, original: form, igTags: ['djkaykay', 'club_caribbean_'] })
+  assert.equal(r.p_people[0].instagram, 'djkaykay')
+  assert.equal(r.p_people[1].instagram, undefined)
+  assert.equal(r.p_venue.instagram, 'club_caribbean_')
+  const none = publishPayload({ event, form, tz: null, selections: {}, people: people2, original: form })
+  assert.equal(none.p_venue.instagram, undefined)
+}
 console.log('matching tests passed')

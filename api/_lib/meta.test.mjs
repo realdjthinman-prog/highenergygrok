@@ -286,3 +286,31 @@ console.log('meta graph client: ok')
   assert.equal(parsed.get('2002'), 'reel_2')
   assert.ok(!stripPendingReelTag(encoded).includes('[ig_reel:'))
 }
+
+// ── single image with user_tags: sent as JSON; if Instagram refuses them the image is posted again without tags ──
+{
+  const g = mockGraph([
+    ['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 0, config: { quota_total: 50 } }] })],
+    ['POST IG/media$', (p) => { if (p.user_tags) { assert.deepEqual(JSON.parse(p.user_tags), [{ username: 'vdj_wada', x: 0.5, y: 0.95 }]); return { id: 'kt' } } return { id: 'kn' } }],
+    ['GET ^kt$', () => ({ status_code: 'FINISHED' })],
+    ['POST IG/media_publish$', () => ({ id: 'm3' })],
+    ['GET m3$', () => ({ permalink: 'https://www.instagram.com/p/y/' })],
+  ])
+  const r = await createGraph(opts(g.fetch)).postInstagram({ igId: 'IG', imageUrls: urls(1), caption: 'solo', userTags: [{ username: 'vdj_wada', x: 0.5, y: 0.95 }] })
+  assert.equal(r.external_id, 'm3')
+  assert.equal(g.calls.filter(c => c.method === 'POST' && c.path === 'IG/media').length, 1)
+}
+{
+  let posts = 0
+  const g = mockGraph([
+    ['GET IG/content_publishing_limit$', () => ({ data: [{ quota_usage: 0, config: { quota_total: 50 } }] })],
+    ['POST IG/media$', (p) => { posts++; if (p.user_tags) return [400, { error: { message: 'Invalid user id', code: 110 } }]; return { id: 'kr' } }],
+    ['GET ^kr$', () => ({ status_code: 'FINISHED' })],
+    ['POST IG/media_publish$', () => ({ id: 'm4' })],
+    ['GET m4$', () => ({ permalink: 'https://www.instagram.com/p/z/' })],
+  ])
+  const r = await createGraph(opts(g.fetch)).postInstagram({ igId: 'IG', imageUrls: urls(1), caption: 'solo', userTags: [{ username: 'nobody_here', x: 0.5, y: 0.95 }] })
+  assert.equal(r.external_id, 'm4')
+  assert.equal(posts, 2)
+}
+console.log('meta user_tags tests passed')

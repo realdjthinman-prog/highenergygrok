@@ -22,7 +22,9 @@ import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } fro
 import { r2Config, makeR2 } from '../_lib/r2.js'
 import { createGraph, metaEnv, metaStatus, redact, PENDING_REEL_CODE, formatPendingReelError, parsePendingReelContainers, isPendingReelError, stripPendingReelTag } from '../_lib/meta.js'
 import { ensureSlide, SIZES, loadFlyerMedia, reelPlan, ensureReelVideo } from '../_lib/socialImage.js'
-import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from '../../src/lib/socialCaption.js'
+import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN, IG_CAPTION_MAX } from '../../src/lib/socialCaption.js'
+import { handlesForCards, withMentions, userTagsFor } from '../../src/lib/socialMentions.js'
+import { attachSocialHandles } from '../_lib/socialMentions.js'
 import { importEnv, openConnectionTokens, openToken } from '../_lib/socialImport.js'
 import { resolveTargets, tokenFor, summarize, discoveryCredentials, DISCOVERY_SCOPES, DISCOVERY_RECONNECT_MESSAGE } from '../_lib/socialTargets.js'
 import { discoverySecretMatches, parseDiscoveryQuery, fetchDiscovery, scrubDiscovery } from '../_lib/instagramDiscovery.js'
@@ -182,7 +184,12 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
   })
   try {
     if (!Array.isArray(events) || !events.length) throw new ApiError(422, 'validation', 'the set has no events')
-    caption = captionForSet(set, events, { origin: ctx.origin })
+    // Tag the DJs, promoters and venue by their stored Instagram handles: @mentions in the caption (Instagram and Facebook),
+    // plus user tags on a single-image Instagram post.
+    events = await attachSocialHandles(events, ctx, SUPABASE_URL)
+    const mentionHandles = handlesForCards(events)
+    caption = withMentions(captionForSet(set, events, { origin: ctx.origin }), mentionHandles, { maxLen: post.platform === 'instagram' ? IG_CAPTION_MAX : 60000 }).caption
+    const userTags = post.platform === 'instagram' ? userTagsFor(mentionHandles) : []
     const problem = captionProblem(caption, post.platform)
     if (problem) throw new ApiError(400, 'validation', problem.replace(/^validation: /, ''))
     const plan = resolveTargets(post.platform, await loadTargetRows(ctx, post.platform), ctx.meta, { now: ctx.now() })
@@ -190,7 +197,7 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
       const envHint = ctx.meta.missing.length ? ` Or set ${ctx.meta.missing.join(', ')} in Vercel.` : ''
       throw new ApiError(503, plan.error.code, `${plan.error.message}${envHint}`)
     }
-    if (plan.source === 'connections') return await publishToTargets({ post, events, caption, plan, fromTick, deadline, finish, calls }, ctx)
+    if (plan.source === 'connections') return await publishToTargets({ post, events, caption, userTags, plan, fromTick, deadline, finish, calls }, ctx)
     const target = plan.targets[0]
     const pendingContainers = post.platform === 'instagram' ? parsePendingReelContainers(post.error) : new Map()
     const existingContainerId = pendingContainers.get(target.account_id) || null
@@ -217,7 +224,7 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
         ? await graph.postFacebook({ pageId: target.account_id, imageUrls, caption })
         : reel
           ? await graph.postInstagramReel({ igId: target.account_id, videoUrl: reel.videoUrl, coverUrl: reel.coverUrl, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
-          : await graph.postInstagram({ igId: target.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+          : await graph.postInstagram({ igId: target.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000), userTags })
     }
     if (ctx.meta.dryRun) {
       const fin = await finish(false, { error: 'dry_run: META_DRY_RUN=1, nothing was posted' })
@@ -259,7 +266,7 @@ async function loadTargetRows(ctx, platform) {
 
 // One Graph post per picked account, each with that account's own Page token. Every account is booked in
 // social_post_deliveries first, so a set is never posted twice to the same account (a retry only does the ones that failed).
-async function publishToTargets({ post, events, caption, plan, fromTick, deadline, finish, calls }, ctx) {
+async function publishToTargets({ post, events, caption, userTags = [], plan, fromTick, deadline, finish, calls }, ctx) {
   const svc = needSvc(ctx)
   const dry = ctx.meta.dryRun
   const pendingContainers = post.platform === 'instagram' ? parsePendingReelContainers(post.error) : new Map()
@@ -315,7 +322,7 @@ async function publishToTargets({ post, events, caption, plan, fromTick, deadlin
           ? await graph.resumeInstagramReel({ igId: t.account_id, containerId: existingContainerId, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
           : reel
             ? await graph.postInstagramReel({ igId: t.account_id, videoUrl: reel.videoUrl, coverUrl: reel.coverUrl, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
-            : await graph.postInstagram({ igId: t.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
+            : await graph.postInstagram({ igId: t.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000), userTags })
       if (dry) { results.push({ ...base, status: 'dry_run' }); continue }
       if (r?.pending) {
         await done(false, { error: `${PENDING_REEL_CODE}: Instagram is still processing the video (container ${r.container_id})` })
@@ -852,7 +859,8 @@ const actions = {
     const { rpc } = await requireAdmin(req, ctx)
     const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'JSON body required')
     const cards = await rpc('social_event_cards', { p_event_ids: ids(b.event_ids) })
-    const caption = buildCaption(cards, { includeHashtags: !!b.include_hashtags, origin: ctx.origin })
+    const tagged = await attachSocialHandles(Array.isArray(cards) ? cards : [], ctx, SUPABASE_URL)
+    const caption = withMentions(buildCaption(cards, { includeHashtags: !!b.include_hashtags, origin: ctx.origin }), handlesForCards(tagged), { maxLen: IG_CAPTION_MAX }).caption
     return { caption, length: caption.length, instagram_ok: !captionProblem(caption, 'instagram') }
   },
 

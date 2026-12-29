@@ -17,7 +17,7 @@ export default function EventDetails({ entertainers, follows, verified, onToggle
           </div>
           <div className="flex flex-wrap gap-1.5">
             {entertainers.map(e => (
-              <EntertainerChip key={e.key} name={e.name} verified={!!(e.id && verified?.people?.has(e.id))} following={follows.has(e.key)} onToggle={() => onToggleFollow(e)} />
+              <EntertainerChip key={e.key} name={e.name} verified={!!(e.id && verified?.people?.has(e.id))} following={follows.has(e.key)} onToggle={() => onToggleFollow(e)} socials={e.socials} />
             ))}
           </div>
         </div>

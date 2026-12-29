@@ -8,6 +8,7 @@
 // Input: public events (with venue_info) and their event_people rows (role, raw_name, people{name, primary_type, ig_handle,
 // socials}). Duplicate spellings are merged for DISPLAY only (the data is not changed): one key per person / venue.
 import { normalizeName } from './entertainers.js'
+import { personSocials, venueSocials } from './entitySocials.js'
 import { isPlaceholderName } from './lineup.js'
 import { slugify } from './pageUrls.js'
 import { GENRES, MIN_GENRE_EVENTS, genreBySlug, hasGenre } from './genres.js'
@@ -97,12 +98,13 @@ export function buildEntities(events, peopleRows) {
   const add = (map, kind, key, name, ev, extra = {}) => {
     if (!key) return
     let e = map.get(key)
-    if (!e) { e = { kind, key, names: new Map(), slugs: new Set(), eventIds: new Set(), events: [], types: new Set(), ig: '', city: '', venue: null }; map.set(key, e) }
+    if (!e) { e = { kind, key, names: new Map(), slugs: new Set(), eventIds: new Set(), events: [], types: new Set(), ig: '', city: '', venue: null, socials: {} }; map.set(key, e) }
     e.names.set(name, (e.names.get(name) || 0) + 1)
     const s = slugify(name); if (s) e.slugs.add(s)
     if (!e.eventIds.has(ev.id)) { e.eventIds.add(ev.id); e.events.push(ev) }
     if (extra.type) e.types.add(extra.type)
     if (!e.ig && extra.ig) e.ig = extra.ig
+    for (const [k, v] of Object.entries(extra.socials || {})) if (v && !e.socials[k]) e.socials[k] = v
     if (!e.venue && extra.venue) e.venue = extra.venue
     if (!e.city && extra.city) e.city = extra.city
   }
@@ -112,14 +114,14 @@ export function buildEntities(events, peopleRows) {
     const name = String(r.people?.name || r.raw_name || '').trim()
     if (isJunkName(name)) continue
     const type = r.people?.primary_type || ''
-    if (r.role === 'entertainer' && (DJ_TYPES.has(type) || !type)) add(out.djs, 'dj', personKey(name), name, ev, { type, ig: igOf(r.people) })
-    else if (r.role === 'promoter' && type !== 'sponsor') add(out.promoters, 'promoter', personKey(name), name, ev, { type, ig: igOf(r.people) })
+    if (r.role === 'entertainer' && (DJ_TYPES.has(type) || !type)) add(out.djs, 'dj', personKey(name), name, ev, { type, ig: igOf(r.people), socials: personSocials(r.people) })
+    else if (r.role === 'promoter' && type !== 'sponsor') add(out.promoters, 'promoter', personKey(name), name, ev, { type, ig: igOf(r.people), socials: personSocials(r.people) })
   }
   for (const ev of events || []) {
     const v = ev.venue_info && typeof ev.venue_info === 'object' ? ev.venue_info : null
     const name = String(v?.name || ev.venue || '').trim()
     if (!name || isJunkName(name) || STREET.test(name)) continue
-    add(out.venues, 'venue', venueKey(name), name, ev, { venue: v, city: v?.city || '' })
+    add(out.venues, 'venue', venueKey(name), name, ev, { venue: v, city: v?.city || '', ig: igOf({ socials: v?.socials }), socials: venueSocials(v) })
   }
   for (const map of Object.values(out)) {
     for (const e of map.values()) {

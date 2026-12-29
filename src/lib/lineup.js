@@ -1,3 +1,4 @@
+import { personSocials } from './entitySocials.js'
 // Pure helpers (no React, no Supabase) for the lineup and promoters on an event card.
 //
 // Where the data lives (live database):
@@ -34,8 +35,11 @@ export function buildLineupMap(rows, tidy = (s) => s) {
     const name = String(r.raw_name || r.people?.name || '').trim()
     if (!name || isPlaceholderName(name)) continue
     const e = map.get(r.event_id) || { organizers: [], performers: [], organizer_people: [] }
-    if (r.role === 'promoter') { e.organizers.push(name); if (r.person_id) e.organizer_people.push({ id: r.person_id, name }) }
-    else if (r.role === 'entertainer') e.performers.push(r.person_id ? { id: r.person_id, name: tidy(name) } : { name: tidy(name) })
+    // socials: the person's stored Instagram (and other socials), only when the query joined them (people.ig_handle / socials)
+    const socials = r.people && ('ig_handle' in r.people || 'socials' in r.people) ? personSocials(r.people) : null
+    const soc = socials && Object.keys(socials).length ? { socials } : {}
+    if (r.role === 'promoter') { e.organizers.push(name); if (r.person_id) e.organizer_people.push({ id: r.person_id, name, ...soc }) }
+    else if (r.role === 'entertainer') e.performers.push({ ...(r.person_id ? { id: r.person_id } : {}), name: tidy(name), ...soc })
     map.set(r.event_id, e)
   }
   return map

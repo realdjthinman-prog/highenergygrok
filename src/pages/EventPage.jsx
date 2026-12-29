@@ -17,6 +17,8 @@ import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { entertainersOf, useFollows } from '../lib/follow'
 import { organizersOf } from '../lib/organizer'
 import { promoterPath } from '../lib/pageUrls'
+import { venuePagePath, promoterSocialsOf } from '../lib/entitySocials'
+import SocialIconLinks from '../components/SocialIconLinks'
 import { normalizeName } from '../lib/entertainers'
 import { verifiedForCards } from '../lib/rolesApi'
 import { useAuth } from '../lib/auth'
@@ -156,7 +158,8 @@ function Loaded({ ev, pkg, onChanged }) {
   const mapHref = directionsUrl(ev)
   const fine = [ev.age_restriction, ev.dress_code].filter(Boolean).join(' · ')
   const orgIds = new Map((ev.organizer_people || []).map(p => [normalizeName(p.name), p.id]))
-  const byline = organizersOf(ev).map(name => ({ name, verified: !!verified.people.has(orgIds.get(normalizeName(name))) }))
+  const byline = organizersOf(ev).map(name => ({ name, verified: !!verified.people.has(orgIds.get(normalizeName(name))), socials: promoterSocialsOf(ev, name) }))
+  const venueTo = showName ? venuePagePath(venueName) : ''
   const act = ticketAction(ev, typeof window !== 'undefined' ? window.location.origin : '')
   const tiers = cleanTiers(ev.ticket_pricing_tiers)
   const badges = visibilityBadgesFor(ev, { userId: uid, isAdmin, owned })
@@ -323,6 +326,7 @@ function Loaded({ ev, pkg, onChanged }) {
                       ? <Link to={to} className="min-w-0 truncate underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground">{b.name}</Link>
                       : <span className="min-w-0 truncate">{b.name}</span>}
                     {b.verified && <VerifiedMark size={12} className="shrink-0" />}
+                    <SocialIconLinks socials={b.socials} name={b.name} className="ml-0.5" />
                   </span>
                 )
               })}
@@ -346,7 +350,14 @@ function Loaded({ ev, pkg, onChanged }) {
               <div className="flex items-start gap-3">
                 <MapPinIcon width="22" height="22" className="mt-0.5 shrink-0 text-brand" />
                 <div className="min-w-0" data-testid="page-where">
-                  {showName && <p className="text-base font-semibold text-foreground">{venueName}</p>}
+                  {showName && (
+                    <p className="flex flex-wrap items-center gap-1.5 text-base font-semibold text-foreground">
+                      {venueTo
+                        ? <Link to={venueTo} data-testid="page-venue-link" aria-label={venueName + ', venue page'} className="underline decoration-muted-foreground/40 underline-offset-2 hover:text-brand">{venueName}</Link>
+                        : <span>{venueName}</span>}
+                      <SocialIconLinks socials={ev.venue_socials} name={venueName} />
+                    </p>
+                  )}
                   {(addressText || (!showName && venueName)) && <p className={showName ? 'text-sm text-muted-foreground' : 'text-base font-semibold text-foreground'}>{addressText || venueName}</p>}
                   {mapHref && <a href={mapHref} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex min-h-[32px] items-center text-sm font-medium text-brand underline-offset-2 hover:underline">Get directions</a>}
                 </div>
