@@ -553,7 +553,13 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
     return sendJson(res, 400, { error: 'backfill only accepts past dates', reason: 'backfill_not_past' })
   }
 
-  const dup = findDuplicateEvent(sub, existingEvents, existingQueue)
+  // Existing events carry no city column; take it from their venue record so the fuzzy-title
+  // check doesn't treat a same-day, same-name event in another city (e.g. Detroit vs Chicago) as a duplicate.
+  const venueCityById = new Map((venues || []).filter(v => v && v.id).map(v => [v.id, v.city || '']))
+  const dupEvents = (existingEvents || []).map(ev => (ev && !ev.city && ev.venue_id && venueCityById.get(ev.venue_id))
+    ? { ...ev, city: venueCityById.get(ev.venue_id) }
+    : ev)
+  const dup = findDuplicateEvent(sub, dupEvents, existingQueue)
   if (dup.duplicate) {
     return sendJson(res, 200, { status: 'duplicate', event_id: dup.event_id || null, queue_id: dup.queue_id || null, reason: dup.reason })
   }
