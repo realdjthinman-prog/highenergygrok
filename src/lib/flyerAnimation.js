@@ -179,6 +179,8 @@ export async function requestFlyerAnimation(
     onStatus?.('completed')
     return {
       video_url: startJson.video_url,
+      preview_url: startJson.preview_url || startJson.video_url,
+      needs_approval: startJson.needs_approval !== false,
       tier: startJson.tier || resolved.id,
       duration: startJson.duration || resolved.duration,
       stage_used: startJson.stage_used || null,
@@ -210,6 +212,8 @@ export async function requestFlyerAnimation(
       onStatus?.('completed')
       return {
         video_url: pollJson.video_url,
+        preview_url: pollJson.preview_url || pollJson.video_url,
+        needs_approval: pollJson.needs_approval !== false,
         tier: pollJson.tier || resolved.id,
         duration: pollJson.duration || resolved.duration,
         stage_used: pollJson.stage_used || null,
@@ -243,5 +247,38 @@ export async function saveEventFlyerAnimation(
   })
   const json = await parseJsonResponse(r)
   if (!r.ok) throw new Error(json?.error || json?.message || `Could not update flyer animation (${r.status})`)
+  return json
+}
+
+/** True for a preview-size animation (<stem>-og.mp4). It is shown for approval and is never the saved flyer. */
+export function isAnimationPreviewUrl(url) {
+  return /-og\.mp4(?:[?#]|$)/i.test(String(url || '').trim())
+}
+
+/**
+ * Approve an animation preview via POST /api/social/approve-flyer-animation.
+ * The worker writes the full-size <stem>.mp4 beside the preview. With eventId, the server saves it as the flyer.
+ * Throws on failure; the preview is kept so the creator can retry.
+ */
+export async function approveFlyerAnimation(
+  { previewUrl, eventId = null, tier = DEFAULT_ANIMATION_TIER, stageUsed = null, accessToken = '' },
+  fetchImpl = fetch,
+) {
+  const headers = { 'content-type': 'application/json' }
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`
+  const r = await fetchImpl('/api/social/approve-flyer-animation', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      preview_url: previewUrl,
+      ...(eventId ? { event_id: eventId } : {}),
+      tier,
+      ...(stageUsed ? { stage_used: stageUsed } : {}),
+    }),
+  })
+  const json = await parseJsonResponse(r)
+  if (!r.ok || !json?.video_url) {
+    throw new Error(json?.error || json?.message || `Could not make the full-size animation (${r.status})`)
+  }
   return json
 }

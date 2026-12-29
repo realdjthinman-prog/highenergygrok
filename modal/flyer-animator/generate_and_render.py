@@ -812,6 +812,21 @@ def run_preview_frames(
     )
 
 
+def _store_animation(out_path: Path, *, event_id: str, user_id: str | None = None,
+                     recipe: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Store ONLY the preview-size <stem>-og.mp4 (+ recipe) in high-energy-media; full size waits for approval."""
+    from og_preview import make_s3_client, store_animation_preview
+
+    return store_animation_preview(
+        recipe=recipe,
+        full_mp4=out_path,
+        event_id=event_id,
+        user_id=user_id,
+        s3=make_s3_client(),
+        workdir=Path(out_path).resolve().parent,
+    )
+
+
 def generate_and_render(
     src: str,
     out: str,
@@ -823,6 +838,7 @@ def generate_and_render(
     save_contact_sheet: str | None = None,
     do_upload_r2: bool = False,
     event_id: str | None = None,
+    user_id: str | None = None,
     model: str = DEFAULT_MODEL,
     visual_review: bool = True,
     chat_fn: Callable[..., dict[str, Any]] = call_xai_chat,
@@ -1126,8 +1142,10 @@ def generate_and_render(
     }
 
     if do_upload_r2:
-        r2_info = upload_mp4(out_path, event_id=event_id or out_path.stem)
-        result["video_url"] = r2_info["video_url"]
+        r2_info = _store_animation(out_path, event_id=event_id or out_path.stem, user_id=user_id,
+                                   recipe={"stage_used": "python_agent"})
+        result["video_url"] = r2_info["preview_url"]
+        result["preview_url"] = r2_info.get("preview_url")
         result["r2"] = r2_info
 
     return result
@@ -1151,6 +1169,7 @@ def animate_flyer(
     save_contact_sheet: str | None = None,
     do_upload_r2: bool = False,
     event_id: str | None = None,
+    user_id: str | None = None,
     stage1_fn: Callable[..., dict[str, Any]] | None = None,
     stage2_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -1188,6 +1207,7 @@ def animate_flyer(
     stage2_result: dict[str, Any] | None = None
     stage_used = ""
     ok = False
+    saved_script_text: str | None = None
 
     with tempfile.TemporaryDirectory(prefix="hee_pipe_") as tmp:
         tmp_dir = Path(tmp)
@@ -1243,7 +1263,12 @@ def animate_flyer(
             }
             if motion_hooks:
                 s2_kwargs["motion_hooks"] = motion_hooks
+            if not save_script:
+                save_script = str(tmp_dir / "final_render_script.py")
+                s2_kwargs["save_script"] = save_script
             stage2_result = s2_fn(src_path, out_path, **s2_kwargs)
+            if save_script and Path(save_script).is_file():
+                saved_script_text = Path(save_script).read_text(encoding="utf-8")
             stage_used = "python_agent"
             ok = bool(stage2_result.get("ok"))
 
@@ -1262,8 +1287,22 @@ def animate_flyer(
     }
 
     if do_upload_r2 and ok and out_path.is_file():
-        r2_info = upload_mp4(out_path, event_id=event_id or out_path.stem)
-        result["video_url"] = r2_info["video_url"]
+        recipe: dict[str, Any] = {
+            "stage_used": stage_used,
+            "flyer_url": src if str(src).startswith(("http://", "https://")) else None,
+            "mode": mode,
+            "tier": tier,
+        }
+        if stage_used == "python_agent" and saved_script_text:
+            recipe["script"] = saved_script_text
+        if stage_used == "ai_video" and stage1_result:
+            recipe["motion_prompt"] = stage1_result.get("motion_prompt")
+            recipe["video_model"] = stage1_result.get("video_model")
+            recipe["resolution"] = stage1_result.get("resolution")
+        r2_info = _store_animation(out_path, event_id=event_id or out_path.stem, user_id=user_id, recipe=recipe)
+        result["video_url"] = r2_info["preview_url"]
+        result["preview_url"] = r2_info.get("preview_url")
+        result["full_key"] = r2_info.get("key")
         result["r2"] = r2_info
 
     return result
