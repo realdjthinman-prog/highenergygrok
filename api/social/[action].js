@@ -1,6 +1,7 @@
 // Admin social posting: one Vercel function for every /api/social/* action (Hobby allows 12 functions in total, so the
 // actions share one file; the URLs are the ones in docs/admin-social/API.md).
 //   GET  /api/social/meta-status          admin   Meta env + read-only Graph check + posting targets (never returns a token)
+//   GET  /api/social/instagram-discovery  admin or Bearer IG_DISCOVERY_SECRET   ?username=&limit= (1-25, default 12) read-only
 //   POST /api/social/caption              admin   { event_ids, include_hashtags } -> { caption } (flyer fields only)
 //   POST /api/social/preview              admin   { event_ids, sizes } -> slide URLs in R2 (composed when missing)
 //   GET  /api/social/slide?event_id=&size= admin  302 to the slide in R2
@@ -24,6 +25,7 @@ import { ensureSlide, SIZES, loadFlyerMedia, reelPlan, ensureReelVideo } from '.
 import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from '../../src/lib/socialCaption.js'
 import { importEnv, openToken } from '../_lib/socialImport.js'
 import { resolveTargets, tokenFor, summarize } from '../_lib/socialTargets.js'
+import { discoverySecretMatches, parseDiscoveryQuery, fetchDiscovery, scrubDiscovery } from '../_lib/instagramDiscovery.js'
 import { drainSocialNotify } from '../_lib/socialNotify.js'
 import { validateDesignInput, checkDesignLimit, designFlyer, designErrorStatus, DesignError } from '../_lib/flyerDesigner.js'
 import { makeImageGen, imageModel } from '../_lib/ideaFlyer.js'
@@ -701,6 +703,39 @@ const actions = {
     const out = await startOgPreview(key, { workerUrl: envCfg.workerUrl, webhookSecret: envCfg.webhookSecret, fetchImpl: ctx.fetch })
     ctx.log({ action: 'og-preview', user: user.id, key, status: out.status, ok: out.ok })
     return { ...out, key }
+  },
+
+  async 'instagram-discovery'(req, ctx, res) {
+    res?.setHeader('Cache-Control', 'no-store')
+    let token = ''
+    const secrets = () => [token, ctx.env.IG_DISCOVERY_SECRET, ctx.env.META_IMPORT_TOKEN_KEY, ctx.env.SUPABASE_SERVICE_ROLE_KEY, ctx.meta.token]
+    const reply = (status, body) => { sendJson(res, status, scrubDiscovery(body, secrets())); return undefined }
+    try {
+      if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
+      if (!discoverySecretMatches(req, ctx.env)) await requireAdmin(req, ctx)
+      const q = parseDiscoveryQuery(req)
+      if (q.error) throw new ApiError(400, 'validation', q.error)
+      const plan = resolveTargets('instagram', await loadTargetRows(ctx, 'instagram'), ctx.meta, { now: ctx.now() })
+      const candidates = (plan.targets || []).filter(t => t.source !== 'dry')
+      const target = candidates.find(t => !t.problem)
+      if (!target) {
+        const problem = candidates[0]?.problem || plan.error
+        throw new ApiError(503, problem?.code || 'meta_not_configured', problem?.message || 'No Instagram account is connected')
+      }
+      if (!/^[0-9]+$/.test(target.account_id)) throw new ApiError(503, 'meta_not_configured', 'Instagram account id is invalid')
+      try {
+        token = tokenFor(target, { meta: ctx.meta, tokenKey: ctx.tokenKey, openToken })
+      } catch (e) {
+        throw new ApiError(503, e?.code || 'meta_not_configured', 'The Instagram connection could not be opened')
+      }
+      if (!token) throw new ApiError(503, 'meta_not_configured', 'No Instagram token is available')
+      const out = await fetchDiscovery({ accountId: target.account_id, token, version: ctx.meta.version, username: q.username, limit: q.limit, fetch: ctx.fetch })
+      return reply(out.status, out.body)
+    } catch (e) {
+      if (e instanceof ApiError) return reply(e.status, { error: e.code, message: e.message })
+      ctx.log({ action: 'instagram-discovery', error: 'Unexpected error during Instagram lookup' })
+      return reply(500, { error: 'server_error', message: 'Something went wrong' })
+    }
   },
 
   async 'meta-status'(req, ctx) {
