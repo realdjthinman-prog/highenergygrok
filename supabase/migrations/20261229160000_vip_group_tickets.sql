@@ -96,7 +96,7 @@ create or replace function public.tkt_seats_tier_quantity()
  security definer
  set search_path to 'public', 'pg_temp'
 as $function$
-declare e record; lim integer; used integer; others integer; tq jsonb; adm integer := 1; other_seats integer;
+declare e record; lim integer; used integer; others integer; tq jsonb; adm integer := 1; other_seats integer; same_order integer := 0;
 begin
   if new.kind is distinct from 'event' or new.event_id is null or nullif(btrim(coalesce(new.tier_id, '')), '') is null then return new; end if;
   if new.status not in ('reserved', 'pending', 'free', 'comp', 'issued') then return new; end if;
@@ -116,6 +116,15 @@ begin
     return new;
   end if;
   used := public.tkt_tier_taken(new.event_id, new.tier_id);
+  -- a later seat of the same multi-seat package continues a package already counted in `used`
+  if adm > 1 and new.order_id is not null then
+    select count(*) into same_order from public.ticket_seats s where s.order_id = new.order_id and s.kind = 'event'
+       and s.tier_id = btrim(new.tier_id) and public.tkt_seat_holds(s.status, s.hold_until, s.from_reserve);
+    if same_order % adm <> 0 then
+      if used > lim then raise exception 'tier_sold_out: %', public.tkt_tier_sold_out_msg(new.tier_name, true); end if;
+      return new;
+    end if;
+  end if;
   if used + 1 > lim then
     select count(*) into other_seats from public.ticket_seats s where s.event_id = new.event_id and s.kind = 'event' and s.tier_id = btrim(new.tier_id)
        and s.order_id is distinct from new.order_id and public.tkt_seat_holds(s.status, s.hold_until, s.from_reserve);
@@ -330,42 +339,55 @@ begin
 end $function$;
 
 -- 9. Update tkt_guest_book with the exact same admits / capacity / group_token / idempotency logic.
-create or replace function public.tkt_guest_book(p_event_id uuid, p_items jsonb, p_name text, p_email text, p_access_hash text, p_idem text default null::text)
- returns jsonb
- language plpgsql
- security definer
- set search_path to 'public', 'pg_temp'
-as $function$
-declare e record; nm text := btrim(coalesce(p_name, '')); em text := lower(btrim(coalesce(p_email, ''))); it jsonb; tid text; qty integer;
-        total integer := 0; tq jsonb; picks jsonb := '[]'::jsonb; taken integer;
-        o public.reservations; prior public.reservations; i integer; j integer; n integer := 0; n_seats integer := 0; k integer := 0; st text; seat_ids uuid[] := '{}'; sid uuid;
+CREATE OR REPLACE FUNCTION public.tkt_guest_book(p_event_id uuid, p_items jsonb, p_name text, p_email text, p_access_hash text, p_idem text DEFAULT NULL::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare e record; nm text; em text := lower(btrim(coalesce(p_email, ''))); it jsonb; tid text; qty integer;
+        total integer := 0; tq jsonb; lines jsonb := '[]'::jsonb; picks jsonb := '[]'::jsonb; mine integer; recent integer; taken integer;
+        o public.reservations; prior public.reservations; i integer; n integer := 0; k integer := 0; st text; seat_ids uuid[] := '{}'; sid uuid;
         priced boolean; first_tier jsonb; due integer; idem text; tk record; lim integer; used integer;
-        adm integer; has_group boolean := false; grp text := null;
-        pkg_price integer; pkg_disc integer; base_p integer; rem_p integer; base_d integer; rem_d integer; sp integer; sd integer;
+       adm integer; has_group boolean := false; grp text := null; n_seats integer := 0; j integer;
+       pkg_price integer; pkg_disc integer; base_p integer; rem_p integer; base_d integer; rem_d integer; sp integer; sd integer;
 begin
-  if nm = '' or length(nm) > 120 then raise exception 'validation: Enter your name'; end if;
-  if em !~ '^[^@\s]+@[^@\s]+\.[^@\s]{2,}$' or length(em) > 254 then raise exception 'validation: Enter a valid email'; end if;
   if p_access_hash is null or p_access_hash !~ '^[0-9a-f]{64}$' then raise exception 'validation: Missing access key'; end if;
+  if em !~ '^[^@\s]+@[^@\s]+\.[^@\s]{2,}$' or length(em) > 254 then raise exception 'validation: Enter a valid email'; end if;
+  nm := left(coalesce(nullif(btrim(coalesce(p_name, '')), ''), split_part(em, '@', 1)), 120);
   if jsonb_typeof(p_items) is distinct from 'array' then raise exception 'validation: Pick a ticket'; end if;
-  idem := case when p_idem is null or btrim(p_idem) = '' then null else 'guest:' || left(btrim(p_idem), 64) end;
+  idem := case when p_idem is null or btrim(p_idem) = '' then null else 'guest:' || em || ':' || left(btrim(p_idem), 64) end;
   if idem is not null then
     select * into prior from public.reservations where idem_key = idem;
-    if found then return public.tkt_book_answer(prior.id, 'pay'); end if;
+    if found then
+      -- the same guest retrying (a double tap): their newest browser key opens the ticket, while nothing is paid yet
+      if not exists (select 1 from public.ticket_seats where order_id = prior.id and status in ('paid', 'refunded')) then
+        update public.reservations set access_key_hash = p_access_hash where id = prior.id;
+      end if;
+      return public.tkt_book_answer(prior.id, 'pay');
+    end if;
   end if;
+  select count(*) into recent from public.reservations where user_id is null and kind = 'event' and lower(email) = em and created_at > now() - interval '1 minute';
+  if recent >= 5 then raise exception 'rate_limited: Too many at once. Try again in a minute'; end if;
   perform pg_advisory_xact_lock(hashtextextended('tkt:' || p_event_id::text, 0));
-  select id, title, status, removed_at, rsvp_enabled, rsvp_capacity, event_date, end_date, ticket_pricing_tiers, ticket_tier_quantities, sell_tickets
+  select id, title, status, removed_at, rsvp_enabled, rsvp_capacity, event_date, end_date, ticket_pricing_tiers, ticket_tier_quantities, sell_tickets, reserve_pay_later
     into e from public.events where id = p_event_id for update;
   if not found then raise exception 'not_found: Event not found'; end if;
   if e.removed_at is not null or coalesce(e.status, 'active') <> 'active' or e.rsvp_enabled is not true then raise exception 'closed: Reservations are not open for this event'; end if;
   if public.tkt_event_ended(e.event_date, e.end_date) then raise exception 'closed: This event has passed'; end if;
+  -- the lines: each tier picked from THIS database (never a browser price), with its discount
   for it in select x from jsonb_array_elements(p_items) x loop
     tid := nullif(btrim(coalesce(it->>'tier_id', '')), '');
     begin qty := coalesce((it->>'qty')::integer, 0); exception when others then raise exception 'validation: Pick how many'; end;
     continue when qty = 0;
     if qty < 0 or qty > 10 then raise exception 'validation: 1 to 10 tickets'; end if;
-    if tid is null then raise exception 'validation: Pick a ticket'; end if;
-    tq := public.tkt_tier_pick(e.ticket_pricing_tiers, tid);
-    if tq is null then raise exception 'validation: That ticket changed. Pick again'; end if;
+    if tid is null then
+      if public.rsvp_has_priced_tier(e.ticket_pricing_tiers) then raise exception 'validation: Pick a ticket'; end if;
+      tq := jsonb_build_object('id', null, 'name', null, 'notes', null, 'price_cents', 0, 'discount_cents', 0, 'due_cents', 0, 'admits', 1);
+    else
+      tq := public.tkt_tier_pick(e.ticket_pricing_tiers, tid);
+      if tq is null then raise exception 'validation: That ticket changed. Pick again'; end if;
+    end if;
     adm := greatest(1, coalesce((tq->>'admits')::integer, 1));
     if adm > 1 then has_group := true; end if;
     picks := picks || jsonb_build_array(tq || jsonb_build_object('qty', qty, 'admits', adm));
@@ -375,33 +397,41 @@ begin
   end loop;
   if n < 1 or n > 10 then raise exception 'validation: 1 to 10 tickets'; end if;
   priced := exists (select 1 from jsonb_array_elements(picks) x where (x->>'due_cents')::integer > 0);
-  if not priced then raise exception 'validation: Pick a paid ticket'; end if;
+  if not priced then raise exception 'validation: Sign in to reserve'; end if;          -- guests only buy paid tickets (Pay now)
   if e.sell_tickets is not true then raise exception 'closed: Ticket sales are off for this event'; end if;
   if total < 50 then raise exception 'validation: Card payments start at $0.50'; end if;
+  -- guests pay the regular price: the member discount (events.signup_discount_cents) is for signed-in accounts only.
+  select count(*) into mine from public.ticket_seats s join public.reservations r on r.id = s.order_id
+   where s.event_id = p_event_id and r.user_id is null and s.holder_id is null and s.pass_id is null and lower(r.email) = em and public.tkt_live(s.status, s.hold_until);
+  if mine + n_seats > (case when has_group then 20 else 10 end) then raise exception 'conflict: Up to 10 tickets per event'; end if;
   select count(*) into taken from public.ticket_seats s where s.event_id = p_event_id and public.tkt_live(s.status, s.hold_until);
+  -- oversell: an order is accepted while at least one spot is left, even when it is bigger than what is left (the event is then sold out).
+  -- The lock above (advisory + the event row) makes this exact: the next order sees taken >= capacity.
   if e.rsvp_capacity is not null and taken >= e.rsvp_capacity then raise exception 'full: This event is full'; end if;
   if e.rsvp_capacity is not null and has_group and taken + n_seats > e.rsvp_capacity then
     raise exception 'full: Not enough spots left for this VIP table';
   end if;
+  -- 11: each tier's own quantity (optional). Seats that hold a spot right now (tkt_tier_taken) + this booking must fit. The message never
+  -- says how many are left (the user: guests do not see how many tickets of each category there are).
   for tk in select x->>'id' tid, max(coalesce(x->>'name', '')) tname, sum((x->>'qty')::integer)::integer want
               from jsonb_array_elements(picks) x where x->>'id' is not null group by x->>'id' loop
     lim := public.tkt_tier_limit(e.ticket_pricing_tiers, e.ticket_tier_quantities, tk.tid);
     continue when lim is null;
     used := public.tkt_tier_taken(p_event_id, tk.tid);
-    if used >= lim then raise exception 'tier_sold_out: %', public.tkt_tier_sold_out_msg(tk.tname, true); end if;
+    if used >= lim then raise exception 'tier_sold_out: %', public.tkt_tier_sold_out_msg(tk.tname, true); end if;     -- same rule per tier: one left is enough
   end loop;
   if has_group then
     grp := 'g_' || rtrim(translate(encode(extensions.gen_random_bytes(18), 'base64'), '+/', '-_'), '=');
   end if;
   first_tier := picks -> 0;
-  perform set_config('he.tkt_sync', 'on', true);
+  perform set_config('he.tkt_sync', 'on', true);                 -- seats are minted here, not by the legacy trigger
   insert into public.reservations (event_id, name, email, party_size, user_id, access_key_hash, tier_id, tier_name, tier_price, tier_notes, pay_status, currency, idem_key, group_token)
   values (p_event_id, nm, em, n_seats, null, p_access_hash, first_tier->>'id', first_tier->>'name',
           case when first_tier->>'price_cents' is null then null else (first_tier->>'price_cents')::numeric / 100 end,
           first_tier->>'notes', null, 'usd', idem, grp)
-  returning * into o;
+  returning * into o;                                            -- he_reservations_gate (abuse protection) runs here: banned / unapproved event
   perform set_config('he.tkt_sync', 'off', true);
-  perform set_config('he.tkt_oversell', 'on', true);
+  perform set_config('he.tkt_oversell', 'on', true);             -- the seat trigger lets this one order pass a tier's limit (see tkt_seats_tier_quantity)
   for it in select x from jsonb_array_elements(picks) x loop
     due := (it->>'due_cents')::integer;
     st := case when due = 0 then 'free' else 'pending' end;
@@ -526,3 +556,7 @@ end $function$;
 -- Lock down execute permissions to service_role (consistent with tkt_view / tkt_book).
 revoke all on function public.tkt_group_view(text) from public, anon, authenticated;
 grant execute on function public.tkt_group_view(text) to service_role;
+
+-- New helper: keep execute limited like the other ticketing helpers.
+revoke all on function public.tkt_tier_admits(jsonb) from public, anon, authenticated;
+grant execute on function public.tkt_tier_admits(jsonb) to service_role;
