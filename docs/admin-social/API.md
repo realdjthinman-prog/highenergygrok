@@ -442,6 +442,14 @@ Checks env vars and, when a token is present, calls Graph (no write):
 
 `configured` is false when any of `META_APP_ID`, `META_APP_SECRET`, `META_PAGE_ID`, `META_IG_BUSINESS_ID`, `META_SYSTEM_USER_TOKEN` is missing. `graph_version` is `META_GRAPH_VERSION` or `v24.0`. `token.valid` is false on a Graph auth error (`meta_invalid`). The token value is never returned. HTTP 200 even when not configured (the UI needs to show a setup state); `503` only if Graph is reachable but the function itself errors.
 
+### 8.1a GET /api/social/instagram-discovery?username=<name>&limit=12
+
+Admin session, or Authorization: Bearer <IG_DISCOVERY_SECRET>. If IG_DISCOVERY_SECRET is unset, only admins can call it.
+username is 1-30 letters, numbers, periods or underscores, without @. limit is 1-25 (default 12).
+Uses the enabled Instagram posting target to make one read-only Business Discovery request for a public business or creator account.
+Returns { ok, account: { id, username, name, followers_count, media_count, media[] }, usage }, or an error with meta: { code, subcode, message }.
+Each media item can include children[]. Videos may omit media_url; use thumbnail_url then. Responses are Cache-Control: no-store.
+
 ### 8.2 `POST /api/social/preview`
 
 ```json
