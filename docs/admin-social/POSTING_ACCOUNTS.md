@@ -9,10 +9,12 @@ hard-coded in env any more.
 - **Connect.** `/admin/social` → *Connect Facebook for posting* calls `POST /api/social-import/connect {provider: 'facebook', purpose: 'posting'}`.
   - Admins only, and Facebook only.
   - It uses the same Meta app, OAuth callback and token storage as flyer import, so `META_IMPORT_APP_ID` falls back to `META_APP_ID`.
-  - It also asks for `pages_manage_posts` and `instagram_content_publish`, with `auth_type=rerequest` so the Page / Instagram picker shows again.
+  - It also asks for `pages_manage_posts`, `instagram_content_publish` and `instagram_manage_insights`, with `auth_type=rerequest` so the Page / Instagram picker shows again.
   - After the callback the admin lands back on `/admin/social`.
 - **Stored.** Every Page the login shares, and its linked Instagram professional account, becomes a `social_connections` row.
   - The Page token is sealed with `META_IMPORT_TOKEN_KEY` (AES-256-GCM) in `he_private.social_tokens`, as for import.
+  - For Instagram accounts connected for posting, the same encrypted value also keeps the long-lived Facebook user token for Instagram lookups.
+    Posting and import still use the Page token. Existing connections show **Reconnect to enable Instagram lookups** until reconnected.
   - The granted permissions go in `social_connections.scopes`.
 - **Picked.** The admin turns accounts on or off. That's `he_private.social_post_targets`, through `social_post_target_list()` / `social_post_target_set()`.
   - Only accounts connected by an admin can be targets. Promoters' import connections never show up.
@@ -44,10 +46,10 @@ hard-coded in env any more.
    - Optional: `META_POSTING_CONFIG_ID`, see Meta step 2.
    - `META_PAGE_ID` / `META_IG_BUSINESS_ID` / `META_SYSTEM_USER_TOKEN` are only a fallback now. Leave them unset.
 3. **Meta developer console** (the app import uses):
-   1. Add the permissions **`pages_manage_posts`** and **`instagram_content_publish`** (Use cases → customize, or App Review → Permissions and Features).
+   1. Add the permissions **`pages_manage_posts`**, **`instagram_content_publish`** and **`instagram_manage_insights`** (Use cases → customize, or App Review → Permissions and Features).
       - Standard Access works right away for people with a role on the app (admins, developers, testers), in Development or Live mode.
       - Anyone else needs **Advanced Access through App Review**, which also needs Business Verification.
-   2. Only if the app uses **Facebook Login for Business** (`META_IMPORT_CONFIG_ID` is set): add both permissions to that configuration.
+   2. Only if the app uses **Facebook Login for Business** (`META_IMPORT_CONFIG_ID` is set): add these permissions to that configuration.
       - Or create a second configuration with them and set its id as `META_POSTING_CONFIG_ID`.
       - With a `config_id` the code sends no `scope`.
    3. **Redirect URI**: no change. It's the import callback `https://highenergy.app/api/social-import/callback`, which must already be in

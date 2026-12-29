@@ -22,9 +22,9 @@ export const CSRF_COOKIE = 'he_si_csrf'
 export const FB_SCOPES = ['pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'instagram_basic', 'business_management']
 export const IG_SCOPES = ['instagram_business_basic']
 export const PROVIDERS = ['facebook', 'instagram']
-// Admin posting (POST /api/social-import/connect {purpose: 'posting'}): the import scopes plus the two publish permissions.
+// Admin posting (POST /api/social-import/connect {purpose: 'posting'}): the import scopes plus publishing and Instagram insights.
 // Same list as POSTING_REQUEST_SCOPES in socialTargets.js. Admin-only; the callback then returns to POSTING_RETURN_PATH.
-export const POSTING_SCOPES = ['pages_manage_posts', 'instagram_content_publish']
+export const POSTING_SCOPES = ['pages_manage_posts', 'instagram_content_publish', 'instagram_manage_insights']
 export const POSTING_RETURN_PATH = '/admin/social'
 
 const t = (env, k) => (env[k] == null ? '' : String(env[k]).trim())
@@ -187,13 +187,38 @@ export function sealToken(token, key) {
   return `v1.${b64u(iv)}.${b64u(c.getAuthTag())}.${b64u(ct)}`
 }
 
-export function openToken(sealed, key) {
+// Admin posting connects keep the long-lived Facebook user token beside the Page token, inside the same encrypted value.
+// The outer v1 format is unchanged, so the database needs no migration. openToken still returns only the primary token,
+// which keeps posting, import sync and disconnect on the Page token.
+const BUNDLE_PREFIX = 'he-social-token-bundle:'
+
+export function sealConnectionToken(account, got, key, { posting = false } = {}) {
+  if (posting && account.platform === 'instagram' && account.token_kind === 'page' && got.userToken) {
+    return sealToken(BUNDLE_PREFIX + JSON.stringify({ token: account.token, userToken: got.userToken, userExpiresAt: got.expiresAt || null }), key)
+  }
+  return sealToken(account.token, key)
+}
+
+function decryptToken(sealed, key) {
   const k = keyBytes(key); if (!k) throw new Error('META_IMPORT_TOKEN_KEY must be 32 bytes (64 hex or base64)')
   const m = /^v1\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(String(sealed || ''))
   if (!m) throw new Error('token is not sealed')
   const d = createDecipheriv('aes-256-gcm', k, unb64u(m[1]))
   d.setAuthTag(unb64u(m[2]))
   return Buffer.concat([d.update(unb64u(m[3])), d.final()]).toString('utf8')
+}
+
+export function openConnectionTokens(sealed, key) {
+  const plain = decryptToken(sealed, key)
+  if (!plain.startsWith(BUNDLE_PREFIX)) return { token: plain, userToken: null, userExpiresAt: null }
+  let b
+  try { b = JSON.parse(plain.slice(BUNDLE_PREFIX.length)) } catch { throw new Error('token bundle is invalid') }
+  if (!b || typeof b.token !== 'string' || !b.token || typeof b.userToken !== 'string' || !b.userToken) throw new Error('token bundle is invalid')
+  return { token: b.token, userToken: b.userToken, userExpiresAt: b.userExpiresAt || null }
+}
+
+export function openToken(sealed, key) {
+  return openConnectionTokens(sealed, key).token
 }
 
 // ── media normalisation ──

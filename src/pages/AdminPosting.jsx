@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { connectForPosting, isMissing, listPostingTargets, setPostingTarget } from '../lib/postingTargetsApi'
-import { callbackNotice, groupTargets, summaryOf } from '../lib/postingTargets'
+import { connectForPosting, isMissing, listDiscoveryStatus, listPostingTargets, setPostingTarget } from '../lib/postingTargetsApi'
+import { callbackNotice, discoveryLabel, groupTargets, summaryOf } from '../lib/postingTargets'
 
 // Admin posting accounts: log in with Facebook on the site, then pick which of the Pages / Instagram accounts it shares get
 // the admin posts. Tokens stay on the server (sealed in he_private.social_tokens); this page only sees flags.
@@ -13,14 +13,21 @@ export default function AdminPosting() {
   const [error, setError] = useState('')
   const [notDeployed, setNotDeployed] = useState(false)
   const [busy, setBusy] = useState('')
+  const [discovery, setDiscovery] = useState({})
+  const [discoveryError, setDiscoveryError] = useState(false)
+  const [metaAppId, setMetaAppId] = useState('')
   const notice = callbackNotice(location.search)
   const admin = auth.isAdmin
 
   const load = useCallback(async () => {
     setError('')
+    const discoveryLoad = listDiscoveryStatus()
+      .then(({ connections, meta_app_id }) => { setDiscovery(Object.fromEntries(connections.map(d => [d.id, d]))); setMetaAppId(/^[0-9]+$/.test(String(meta_app_id || '')) ? String(meta_app_id) : ''); setDiscoveryError(false) })
+      .catch(() => { setDiscovery({}); setDiscoveryError(true) })
     try { setRows(await listPostingTargets() || []) } catch (e) {
       if (isMissing(e)) { setNotDeployed(true); setRows([]) } else { setError(e?.message || 'Could not load posting accounts'); setRows([]) }
     }
+    await discoveryLoad
   }, [])
   useEffect(() => { if (admin) load() }, [admin, load])
 
@@ -63,7 +70,11 @@ export default function AdminPosting() {
             {sum.blocked > 0 && ` ${sum.blocked} turned-on account${sum.blocked === 1 ? ' needs' : 's need'} posting permission: reconnect above.`}
           </p>
           <Group title="Facebook Pages" list={g.facebook} busy={busy} onToggle={toggle} />
-          <Group title="Instagram accounts" list={g.instagram} busy={busy} onToggle={toggle} />
+          {discoveryError && g.instagram.length > 0 && <p className="card p-3 text-sm text-amber-300" role="status">Could not check Instagram lookup permissions. Refresh the page to try again.</p>}
+          {metaAppId && Object.values(discovery).some(d => !d.ready) && (
+            <p className="text-sm text-gray-400">Enable Instagram insights in <a className="underline text-primary" href={'https://developers.facebook.com/apps/' + metaAppId + '/'} target="_blank" rel="noreferrer">Meta app {metaAppId}</a> before reconnecting.</p>
+          )}
+          <Group title="Instagram accounts" list={g.instagram.map(t => ({ ...t, discovery: discovery[t.id] }))} busy={busy} onToggle={toggle} />
         </>
       )}
     </div>
@@ -82,6 +93,13 @@ function Group({ title, list, busy, onToggle }) {
                 <p className="truncate font-medium">{t.name}{!t.owner_is_me && <span className="ml-2 text-xs text-gray-500">another admin</span>}</p>
                 <p className={`text-xs ${t.state.tone === 'ok' ? 'text-green-300' : t.state.tone === 'warn' ? 'text-amber-300' : 'text-gray-400'}`}>{t.state.label}</p>
                 {t.state.hint && <p className="text-xs text-gray-500">{t.state.hint}</p>}
+                {t.platform === 'instagram' && t.discovery && (
+                  <div data-testid="instagram-discovery-status" className="mt-1">
+                    <p className={t.discovery.ready ? 'text-xs text-green-300' : 'text-xs font-medium text-amber-300'}>{discoveryLabel(t.discovery)}</p>
+                    {!t.discovery.ready && <p className="text-xs text-gray-500">Use Reconnect Facebook for posting above and allow Instagram insights.{t.discovery.missing_scopes?.length ? ' Missing ' + t.discovery.missing_scopes.join(', ') + '.' : ''}</p>}
+                    <p className="text-xs text-gray-500">{'Permissions granted: ' + (t.discovery.granted_scopes?.filter(s => ['instagram_basic', 'instagram_manage_insights', 'pages_read_engagement', 'instagram_content_publish'].includes(s)).join(', ') || 'none')}</p>
+                  </div>
+                )}
               </div>
               <button type="button" role="switch" aria-checked={!!t.enabled} aria-label={`Post to ${t.name}`} disabled={busy === t.id}
                 onClick={() => onToggle(t)}

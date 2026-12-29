@@ -18,6 +18,8 @@ assert.deepEqual(missingPostScopes({ platform: 'instagram', scopes: READ_ONLY })
 assert.deepEqual(missingPostScopes({ platform: 'instagram', scopes: FULL_FB }), [])
 assert.deepEqual(missingPostScopes({ platform: 'instagram' }), POST_SCOPES.instagram)
 assert.deepEqual(POSTING_REQUEST_SCOPES, POSTING_SCOPES, 'connect asks for what posting checks')
+assert.ok(POSTING_REQUEST_SCOPES.includes('instagram_manage_insights'))
+assert.ok(!POST_SCOPES.instagram.includes('instagram_manage_insights'), 'lookup permission is not required to post')
 for (const s of [...POST_SCOPES.facebook_page, ...POST_SCOPES.instagram]) assert.ok([...FB_SCOPES, ...POSTING_SCOPES].includes(s), `the posting connect asks for ${s}`)
 
 // ── problems ──

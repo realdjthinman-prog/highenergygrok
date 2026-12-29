@@ -4,7 +4,7 @@ import { Readable } from 'node:stream'
 import { createHmac } from 'node:crypto'
 import sharp from 'sharp'
 import handler from '../social-import/[action].js'
-import { b64u, openToken, signState } from './socialImport.js'
+import { authorizeUrl, b64u, FB_SCOPES, importEnv, openConnectionTokens, openToken, signState } from './socialImport.js'
 
 const UID = '00000000-0000-4000-a000-000000000002'
 const OTHER = '00000000-0000-4000-a000-000000000004'
@@ -412,6 +412,47 @@ function bizNet({ accounts = [], businesses = [], owned = {}, client = {}, pageT
   assert.deepEqual(d.granular, { pages_show_list: 0, business_management: 1, instagram_basic: 0, public_profile: 'all' })
   assert.deepEqual([d.granular_page_targets, d.granular_business_targets, d.businesses_from_granular], [0, 1, 0])
   assert.ok(!JSON.stringify(d).includes('900') && !JSON.stringify(d).includes('EAA'), 'counts only: no ids, no tokens')
+}
+
+// Admin posting callback keeps the long-lived user token only for the Instagram connection.
+{
+  const db = fakeDb(), net = fakeNet(); const waits = []
+  const postingState = signState({ userId: UID, provider: 'facebook', nonce: 'post-n', purpose: 'posting' }, BASE_ENV.META_IMPORT_STATE_SECRET)
+  const fetch = async (url, init) => {
+    const u = new URL(url)
+    if (u.hostname === 'graph.facebook.com' && u.pathname.endsWith('/me/permissions')) {
+      return Response.json({ data: [...FB_SCOPES, 'pages_manage_posts', 'instagram_content_publish', 'instagram_manage_insights'].map(permission => ({ permission, status: 'granted' })) })
+    }
+    return net.fetch(url, init)
+  }
+  const o = await call(req('GET', '/api/social-import/callback?code=abc&state=' + encodeURIComponent(postingState), { headers: { cookie: 'he_si_csrf=post-n' } }),
+    { env: BASE_ENV, fetch, svc: db.svc, store: store(), waitUntil: p => waits.push(p) })
+  assert.equal(o.statusCode, 302)
+  assert.equal(db.conns.length, 2, o.headers.location)
+  const page = db.conns.find(c => c.platform === 'facebook_page')
+  const ig = db.conns.find(c => c.platform === 'instagram')
+  assert.equal(openToken(page.token_ciphertext, KEY), 'EAAPAGETOKEN1234567890abcdefgh')
+  assert.equal(openConnectionTokens(page.token_ciphertext, KEY).userToken, null)
+  assert.equal(openToken(ig.token_ciphertext, KEY), 'EAAPAGETOKEN1234567890abcdefgh')
+  const saved = openConnectionTokens(ig.token_ciphertext, KEY)
+  assert.equal(saved.userToken, 'EAALONGUSERTOKEN1234567890abcdef')
+  assert.ok(Date.parse(saved.userExpiresAt) > Date.now())
+  assert.equal(ig.token_kind, 'page')
+  assert.equal(ig.token_expires_at, null, 'Page posting token does not inherit the user token expiry')
+  for (const c of db.calls.filter(c => c[0] === 'social_connection_upsert')) {
+    assert.ok(c[1].p_scopes.includes('instagram_manage_insights'))
+    assert.ok(!JSON.stringify(c[1]).includes('EAALONGUSERTOKEN'))
+  }
+  await Promise.all(waits)
+  const media = net.calls.find(c => c.url.pathname.endsWith('/17841400000000001/media'))
+  assert.ok(media, 'background import still runs')
+  assert.ok(!JSON.stringify([media.url.toString(), media.init]).includes('EAALONGUSERTOKEN'), 'import sync keeps using the Page token')
+
+  const cfg = importEnv(BASE_ENV)
+  const posting = new URL(authorizeUrl(cfg, { provider: 'facebook', state: 's', purpose: 'posting' }))
+  assert.ok(posting.searchParams.get('scope').split(',').includes('instagram_manage_insights'))
+  const importing = new URL(authorizeUrl(cfg, { provider: 'facebook', state: 's' }))
+  assert.ok(!importing.searchParams.get('scope').split(',').includes('instagram_manage_insights'))
 }
 
 console.log('social-import action: all tests passed')

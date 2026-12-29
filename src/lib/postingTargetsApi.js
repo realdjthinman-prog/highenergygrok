@@ -11,6 +11,16 @@ async function rpc(name, args) {
 }
 
 export const listPostingTargets = () => rpc('social_post_target_list', {})
+export async function listDiscoveryStatus() {
+  const { data } = await supabase.auth.getSession()
+  const res = await fetch('/api/social/instagram-discovery-status', {
+    credentials: 'same-origin', cache: 'no-store',
+    headers: { authorization: 'Bearer ' + (data?.session?.access_token || '') },
+  })
+  if (!res.ok) throw new Error('Could not load Instagram lookup permissions')
+  const j = await res.json()
+  return { connections: Array.isArray(j.connections) ? j.connections : [], meta_app_id: j.meta_app_id || null }
+}
 export const setPostingTarget = (connectionId, enabled) => rpc('social_post_target_set', { p_connection_id: connectionId, p_enabled: !!enabled })
 
 export async function connectForPosting() {

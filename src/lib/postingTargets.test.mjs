@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { callbackNotice, groupTargets, platformLabel, summaryOf, targetState } from './postingTargets.js'
+import { callbackNotice, discoveryLabel, groupTargets, platformLabel, summaryOf, targetState } from './postingTargets.js'
 
 const t = (o) => ({ id: 'x', platform: 'facebook_page', auth_kind: 'facebook_login', status: 'active', has_token: true, can_post: true, enabled: false, missing_scopes: [], display_name: 'Brand', ...o })
 assert.equal(targetState(t({})).label, 'Ready')
@@ -20,4 +20,7 @@ assert.equal(callbackNotice('?connected=2').tone, 'ok'); assert.match(callbackNo
 assert.match(callbackNotice('?error=no_pages&missing=pages_manage_posts,<x>').text, /Not granted: pages_manage_posts\.$/)
 assert.match(callbackNotice('?error=weird').text, /did not finish/)
 assert.equal(callbackNotice(''), null)
+assert.equal(discoveryLabel({ ready: false }), 'Reconnect to enable Instagram lookups')
+assert.equal(discoveryLabel({ ready: true }), 'Instagram lookups enabled')
+assert.equal(discoveryLabel(undefined), '')
 console.log('postingTargets: all tests passed')

@@ -23,7 +23,7 @@ import { SUPABASE_URL, ANON_KEY, bearer, userFromToken, readJson, sendJson } fro
 import { redact } from '../_lib/meta.js'
 import {
   authorizeUrl, checkSignature, confirmationCode, csrfCookie, importEnv, newNonce, parseSignedRequest, readCookie, CSRF_COOKIE, POSTING_RETURN_PATH,
-  safeEqual, sealToken, signState, verifyState, webhookTargets,
+  safeEqual, sealConnectionToken, signState, verifyState, webhookTargets,
 } from '../_lib/socialImport.js'
 import { exchangeFacebook, exchangeInstagram, makeStore, revokeConnection, subscribePage, syncConnection } from '../_lib/socialImportSync.js'
 import { SUPABASE_PUBLIC_FLYERS } from '../../src/lib/mediaKeys.js'
@@ -212,7 +212,7 @@ const actions = {
         await svc('social_connection_upsert', {
           p_owner: v.userId, p_platform: a.platform, p_auth_kind: a.auth_kind || (v.provider === 'instagram' ? 'instagram_login' : 'facebook_login'),
           p_account_id: a.account_id, p_username: a.username, p_display_name: a.display_name, p_page_id: a.page_id, p_meta_user_id: got.metaUserId,
-          p_scopes: got.scopes, p_token_ciphertext: sealToken(a.token, ctx.cfg.tokenKey), p_token_kind: a.token_kind, p_token_expires_at: a.expires_at,
+          p_scopes: got.scopes, p_token_ciphertext: sealConnectionToken(a, got, ctx.cfg.tokenKey, { posting: v.purpose === 'posting' && v.provider === 'facebook' }), p_token_kind: a.token_kind, p_token_expires_at: a.expires_at,
           p_data_access_expires_at: got.dataAccessExpiresAt,
         })
         done.push(a.platform)

@@ -446,7 +446,10 @@ Checks env vars and, when a token is present, calls Graph (no write):
 
 Admin session, or Authorization: Bearer <IG_DISCOVERY_SECRET>. If IG_DISCOVERY_SECRET is unset, only admins can call it.
 username is 1-30 letters, numbers, periods or underscores, without @. limit is 1-25 (default 12).
-Uses the enabled Instagram posting target to make one read-only Business Discovery request for a public business or creator account.
+Uses an enabled Instagram posting target and its saved Facebook user access token to make one read-only Business Discovery request for a public business or creator account.
+Requires instagram_basic, instagram_manage_insights and pages_read_engagement. Older connections return 503 reconnect_for_discovery
+and an admin message to reconnect; their existing posting continues to use the Page token.
+GET /api/social/instagram-discovery-status is admin-only and returns each Instagram connection's lookup readiness and granted permissions, never tokens.
 Returns { ok, account: { id, username, name, followers_count, media_count, media[] }, usage }, or an error with meta: { code, subcode, message }.
 Each media item can include children[]. Videos may omit media_url; use thumbnail_url then. Responses are Cache-Control: no-store.
 
