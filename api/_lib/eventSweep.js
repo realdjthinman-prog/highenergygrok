@@ -344,7 +344,8 @@ export function buildPublishArgs(sub, { flyerUrl = '', matchedVenue = null, owne
     promoter: promoterText,
     flyer_url: flyerUrl || null,
     flyer_media_type: 'image',
-    flyer_media_url: flyerUrl || null,
+    // events_flyer_media_url_check: an image flyer must leave flyer_media_url null (it holds the video/GIF original).
+    flyer_media_url: null,
     instagram_post_url: sub.source_permalink && /instagram\.com/i.test(sub.source_permalink) ? sub.source_permalink : null,
     facebook_post_url: sub.source_permalink && /facebook\.com/i.test(sub.source_permalink) ? sub.source_permalink : null,
     source: 'sweep',
