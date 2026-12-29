@@ -8,6 +8,8 @@
 // Each entity becomes a "selection" the user can override, and publishPayload() turns the form + selections into the
 // four arguments of publish_event(p_event, p_venue, p_people, p_corrections), which writes everything in ONE transaction.
 
+import { assignIgTags } from './igTagMatch.js'
+
 export const NEW = 'new' // selection.choice when the user wants a new venue / person
 
 // People in billing order, the same order analyse-flyer sends to match_entities: entertainers, hosts, promoters.
@@ -96,7 +98,10 @@ export function corrections(original, form) {
 }
 
 // publish_event arguments. `event` = the events row exactly as the old direct insert built it.
-export function publishPayload({ event, form, tz, selections, people, original }) {
+// igTags: the flyer's Instagram tags (ig_tags). A tag that clearly belongs to one DJ / promoter / host is sent as that
+// person's instagram, and one that belongs to the venue as venue.instagram, so publish_event saves it on the record.
+export function publishPayload({ event, form, tz, selections, people, original, igTags = null }) {
+  const tagMatch = Array.isArray(igTags) && igTags.length ? assignIgTags({ tags: igTags, names: people || [], venue: form?.venue || '' }) : null
   const v = selections?.venue
   const hasVenue = !!(String(form.venue || '').trim() || String(form.venue_address || '').trim())
   let p_venue = null
@@ -114,12 +119,16 @@ export function publishPayload({ event, form, tz, selections, people, original }
     } else if (v && v.choice === NEW && v.auto !== NEW) {
       p_venue.create_new = true // the user overrode a match: do not let the server's address guard re-link it
     }
+    if (form?.venue_instagram) p_venue.instagram = form.venue_instagram
+    else if (tagMatch?.venue) p_venue.instagram = tagMatch.venue
   }
   const sels = selections?.people || []
   const p_people = (people || []).map((p, i) => {
     const s = sels[i] && sels[i].name === p.name ? sels[i] : null
     const row = { name: p.name, role: p.role }
     if (p.type) row.type = p.type
+    if (p.instagram) row.instagram = p.instagram
+    else if (tagMatch?.people.has(i)) row.instagram = tagMatch.people.get(i)
     if (s && s.choice && s.choice !== NEW) row.person_id = s.choice
     else if (s && s.choice === NEW && s.auto !== NEW) row.force_new = true
     return row

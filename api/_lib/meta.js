@@ -242,13 +242,23 @@ export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fet
     return resumeInstagramReel({ igId, containerId: c.id, maxWaitMs })
   }
 
-  async function postInstagram({ igId, imageUrls, caption, maxWaitMs = 40000 }) {
+  // userTags: [{ username, x, y }] for a single image (Meta's user_tags: public usernames + position). If Instagram refuses
+  // the tags (an account that can't be tagged, a bad username), the image is posted again without them: a tag never blocks a post.
+  async function postInstagram({ igId, imageUrls, caption, maxWaitMs = 40000, userTags = null }) {
     const urls = checkUrls(imageUrls)
     const deadline = now() + maxWaitMs
     await igQuota(igId)
     let creation
     if (urls.length === 1) {
-      const c = await call('POST', `${igId}/media`, { image_url: urls[0], caption }, { safe: true })
+      const tags = Array.isArray(userTags) && userTags.length ? JSON.stringify(userTags) : null
+      let c
+      try {
+        c = await call('POST', `${igId}/media`, { image_url: urls[0], caption, ...(tags ? { user_tags: tags } : {}) }, { safe: true })
+      } catch (e) {
+        if (!tags) throw e
+        log({ user_tags_rejected: String(e?.message || e).slice(0, 200) })
+        c = await call('POST', `${igId}/media`, { image_url: urls[0], caption }, { safe: true })
+      }
       if (!c?.id) throw new GraphError('meta_error', 'Instagram did not return a container id')
       await waitForContainer(c.id, deadline)
       creation = c.id

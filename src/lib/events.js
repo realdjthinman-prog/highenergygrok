@@ -22,6 +22,7 @@ import { EVENT_SELECT } from './eventColumns'
 import { refreshOwnedIds } from './ownedEvents'
 import { withCategoryColumns } from './categories'
 import { isPubliclyListable } from './publicGate'
+import { venueSocials } from './entitySocials'
 
 // People on each event, from event_people (confirmed), joined to people.name, best-billed first. ONE small query for the
 // whole feed covers both roles:
@@ -31,23 +32,44 @@ import { isPubliclyListable } from './publicGate'
 // fails, cards simply use events.promoter / events.performers.
 async function peopleMap(onlyEventId = null) {
   const rows = []
+  // people(name, ig_handle, socials): the stored social accounts, for the links on event pages. If those columns were ever
+  // unreadable the plain name join is used, as before.
+  for (const join of ['people(name,ig_handle,socials)', 'people(name)']) {
+  let failed = false
   try {
     for (let from = 0; from < 20000; from += 1000) {
       let q = supabase
         .from('event_people')
-        .select('event_id, role, person_id, billing_order, raw_name, people(name)')
+        .select('event_id, role, person_id, billing_order, raw_name, ' + join)
         .in('role', ['promoter', 'entertainer']).eq('status', 'confirmed')
       if (onlyEventId) q = q.eq('event_id', onlyEventId)   // the event page needs one event's people, not the whole feed's
       const { data, error } = await q
         // id is the tie-break: most migrated rows have no billing_order, and paging over ties can repeat or skip rows
         .order('billing_order', { ascending: true, nullsFirst: false }).order('id', { ascending: true })
         .range(from, from + 999)
-      if (error) break
+      if (error) { failed = true; break }
       rows.push(...(data || []))
       if (!data || data.length < 1000) break
     }
-  } catch { /* cards fall back to the events columns */ }
+  } catch { failed = true /* cards fall back to the events columns */ }
+  if (!failed || rows.length) break
+  }
   return buildLineupMap(rows, calmTitle)
+}
+
+// The venue record's stored social accounts (venues.socials) for the events shown, as ev.venue_socials. One small query.
+async function withVenueSocials(rows) {
+  const ids = [...new Set((rows || []).map(e => e?.venue_id).filter(Boolean))]
+  if (!ids.length) return rows
+  const byId = new Map()
+  try {
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data, error } = await supabase.from('venues').select('id, socials').in('id', ids.slice(i, i + 200))
+      if (error) return rows
+      for (const v of data || []) byId.set(v.id, venueSocials(v))
+    }
+  } catch { return rows }
+  return rows.map(e => { const s = e?.venue_id ? byId.get(e.venue_id) : null; return s && Object.keys(s).length ? { ...e, venue_socials: s } : e })
 }
 const withPeople = withLineup
 
@@ -91,7 +113,7 @@ export async function loadEvents({ focusId: askedId } = {}) {
     if (one?.memorial_group_id) return { events: sortChronological(rows, new Date()), memorials, error: '', redirect: memorialPath(one.memorial_group_id) }
     if (one && one.status !== 'removed' && !one.removed_at && ((one.is_hidden !== true && one.hidden_by_reports !== true) || await canSeeHidden(supabase, one))) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
   }
-  return { events: sortChronological(rows, new Date()), memorials, error: '', focusId }
+  return { events: await withVenueSocials(sortChronological(rows, new Date())), memorials, error: '', focusId }
 }
 
 // ONE event for the desktop event page (/e/:id at lg+), with the same people, cover and visibility rules the feed applies.
@@ -109,7 +131,7 @@ export async function loadEventById(askedId) {
   if (one.memorial_group_id) return { ev: null, redirect: memorialPath(one.memorial_group_id) }
   if ((one.is_hidden === true || one.hidden_by_reports === true) && !(await canSeeHidden(supabase, one))) return { ev: null }
   const [covered, orgs] = await Promise.all([applyPrimaryMedia(supabase, [one]), peopleMap(one.id)])
-  const [row] = withPeople(covered, orgs)
+  const [row] = await withVenueSocials(withPeople(covered, orgs))
   return { ev: row || null, focusId: id || one.id }
 }
 

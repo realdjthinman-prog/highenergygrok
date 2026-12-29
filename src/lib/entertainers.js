@@ -26,7 +26,7 @@ export function entertainersOf(ev) {
     const key = normalizeName(name)
     if (!key || seen.has(key)) continue
     seen.add(key)
-    out.push({ key, name, ...(p && typeof p === 'object' && p.id ? { id: p.id } : {}) })
+    out.push({ key, name, ...(p && typeof p === 'object' && p.id ? { id: p.id } : {}), ...(p && typeof p === 'object' && p.socials ? { socials: p.socials } : {}) })
   }
   return out
 }

@@ -991,7 +991,7 @@ export default function CreateEvent() {
         media = { ...media, flyer_media_type: 'video', flyer_media_url: finalAnim.video_url }
       }
       const dateMissing = !eff.event_date
-      const args = publishPayload({ event: { ...event, title: eff.title || '', venue: eff.venue || '', event_date: eff.event_date || null }, form: eff, tz: dateMeta?.tz, selections: effSelections, people, original })
+      const args = publishPayload({ event: { ...event, title: eff.title || '', venue: eff.venue || '', event_date: eff.event_date || null }, form: eff, tz: dateMeta?.tz, selections: effSelections, people, original, igTags })
       // Imported post: track our stored copy on the event through p_event.storage_paths, even when p_fp is null (the
       // submit_flyer wrapper merges it into p_fp.storage_paths). Landing in p_extracted too is harmless.
       if (importCtx?.flyer?.key) args.p_event = { ...args.p_event, storage_paths: [importCtx.flyer.key] }

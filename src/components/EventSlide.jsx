@@ -15,6 +15,8 @@ import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { eventMedia } from '../lib/flyerMedia'
 import { entertainersOf, useFollows } from '../lib/follow'
 import { promoterPath } from '../lib/pageUrls'
+import { venuePagePath, promoterSocialsOf } from '../lib/entitySocials'
+import SocialIconLinks from './SocialIconLinks'
 import { useFlyerAccent } from '../lib/useAccent'
 import FlyerMotion from './FlyerMotion'
 import SeriesNav, { useSeriesOccurrence } from './SeriesNav'
@@ -94,7 +96,8 @@ function EventSlide({
 
   // Byline names, each with its person id when event_people had one (for the verified mark).
   const orgIds = new Map((ev.organizer_people || []).map(p => [normalizeName(p.name), p.id]))
-  const byline = organizersOf(ev).map(name => ({ name, verified: !!verified?.people?.has(orgIds.get(normalizeName(name))) }))
+  const byline = organizersOf(ev).map(name => ({ name, verified: !!verified?.people?.has(orgIds.get(normalizeName(name))), socials: promoterSocialsOf(ev, name) }))
+  const venueTo = showName ? venuePagePath(venueName) : ''
   const [loaded, setLoaded] = useState(false)
   const [datesOpen, setDatesOpen] = useState(false)
   const noteLoaded = (el) => {
@@ -253,12 +256,15 @@ function EventSlide({
           byline={byline.map((o, i) => {
             const sep = i > 0 ? (i === byline.length - 1 ? ' & ' : ', ') : ''
             return phone
-              ? <PromoterLink key={o.name} name={o.name} verified={o.verified} sep={sep} />
+              ? <PromoterLink key={o.name} name={o.name} verified={o.verified} sep={sep} socials={o.socials} />
               : (
                 <span key={o.name} className="inline-flex min-w-0 items-center">
                   {sep && <span className="shrink-0">{sep}</span>}
-                  <span className="min-w-0 truncate">{o.name}</span>
+                  {promoterPath(o.name)
+                    ? <Link to={promoterPath(o.name)} data-testid="slide-promoter-link" aria-label={o.name + ', promoter page'} className="min-w-0 truncate underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground">{o.name}</Link>
+                    : <span className="min-w-0 truncate">{o.name}</span>}
                   {o.verified && <VerifiedMark size={10} className="ml-0.5 shrink-0" />}
+                  <SocialIconLinks socials={o.socials} name={o.name} className="ml-1" />
                 </span>
               )
           })}
@@ -266,7 +272,14 @@ function EventSlide({
         {matchNote && <p className="mt-0.5 truncate px-2 text-[11px] text-brand/80" data-testid="slide-match-note">{matchNote}</p>}
         {series.isSeries && <div className="mt-1 px-2"><SeriesNav ev={ev} list={series.list} prev={series.prev} next={series.next} go={series.go} info={series.info} now={now} /></div>}
         <div className="px-2 pt-0.5 sm:pt-1" data-testid="info-panel">
-          {showName && <p className="text-base font-semibold leading-tight text-foreground sm:leading-snug" data-testid="slide-venue">{venueName}</p>}
+          {showName && (
+            <p className="flex min-w-0 items-center gap-1.5 text-base font-semibold leading-tight text-foreground sm:leading-snug" data-testid="slide-venue">
+              {venueTo
+                ? <Link to={venueTo} data-testid="slide-venue-link" aria-label={venueName + ', venue page'} className="min-w-0 truncate underline decoration-muted-foreground/40 underline-offset-2 active:text-foreground">{venueName}</Link>
+                : <span className="min-w-0 truncate">{venueName}</span>}
+              <SocialIconLinks socials={ev.venue_socials} name={venueName} />
+            </p>
+          )}
           {addressText && (
             <a href={mapHref} target="_blank" rel="noopener noreferrer" data-testid="venue-address"
               className="-mb-1.5 flex items-center gap-1 break-words pb-1.5 pt-0.5 text-xs leading-4 text-muted-foreground active:text-foreground sm:-mb-2.5 sm:pb-3 sm:pt-1"
@@ -355,7 +368,7 @@ export default memo(EventSlide)
 // "Presented by <name>": the name opens the promoter's public page (/promoter/<slug>, Landing), with a small follow toggle beside it
 // (follow kind 'promoter', the same store the promoter page's Follow button uses). The tap areas extend vertically with
 // pseudo-elements so the line stays one tight row.
-function PromoterLink({ name, verified, sep }) {
+function PromoterLink({ name, verified, sep, socials }) {
   const f = useFollows()
   const key = normalizeName(name)
   const on = !!f.has?.(key, 'promoter')
@@ -370,6 +383,7 @@ function PromoterLink({ name, verified, sep }) {
         </Link>
       ) : <span className="min-w-0 truncate">{name}</span>}
       {verified && <VerifiedMark size={10} className="ml-0.5 shrink-0" />}
+      <SocialIconLinks socials={socials} name={name} className="ml-1" />
       <button type="button" onClick={() => (on ? f.unfollow(key, 'promoter') : f.follow({ key, name }, 'promoter'))} aria-pressed={on}
         aria-label={on ? pt(`Following ${name}. Tap to unfollow`) : `Follow ${name}`} data-testid="slide-promoter-follow"
         className={`relative ml-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-1 transition active:scale-95 before:absolute before:-inset-3 before:content-[''] ${on ? 'bg-brand/20 text-brand ring-brand/40' : 'bg-white/10 text-white/70 ring-white/15'}`}>
