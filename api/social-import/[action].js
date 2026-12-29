@@ -140,8 +140,8 @@ export function ownMediaUrl(m, ownerId, env) {
 
 
 // Bring back this owner's revoked row for the same platform + account so the upsert updates that id.
-// Posting targets stay attached to the connection id. Prefer the earliest revoked row: that is the one
-// that was turned on for posting before a disconnect created a later replacement.
+// Posting targets stay attached to the connection id. Prefer the revoked row
+// disconnected most recently, which is the row the last reconnect created.
 async function reviveRevokedConnection(ctx, ownerId, account) {
   const key = ctx.env.SUPABASE_SERVICE_ROLE_KEY
   if (!key || !ownerId || !account?.platform || !account?.account_id) return
@@ -154,7 +154,7 @@ async function reviveRevokedConnection(ctx, ownerId, account) {
     if (!live.ok) return
     const liveRows = await live.json()
     if (Array.isArray(liveRows) && liveRows.length) return
-    const prev = await ctx.fetch(`${base}?select=id&owner_id=eq.${encodeURIComponent(ownerId)}&platform=eq.${platform}&account_id=eq.${accountId}&status=eq.revoked&order=created_at.asc&limit=1`, { headers })
+    const prev = await ctx.fetch(`${base}?select=id&owner_id=eq.${encodeURIComponent(ownerId)}&platform=eq.${platform}&account_id=eq.${accountId}&status=eq.revoked&order=disconnected_at.desc.nullslast,created_at.desc&limit=1`, { headers })
     if (!prev.ok) return
     const rows = await prev.json()
     const id = Array.isArray(rows) && rows[0]?.id
