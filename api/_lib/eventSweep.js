@@ -205,10 +205,11 @@ export function normalizeSweepSubmission(body) {
     flyer_base64,
     source_permalink,
     source_handle,
+    // Auto-publish requires explicit confirmation from the flyer reading.
     confidence: {
-      title_confirmed: conf.title_confirmed !== false,
-      date_confirmed: conf.date_confirmed !== false,
-      venue_confirmed: conf.venue_confirmed !== false,
+      title_confirmed: conf.title_confirmed === true,
+      date_confirmed: conf.date_confirmed === true,
+      venue_confirmed: conf.venue_confirmed === true,
     },
   }
 }
@@ -479,6 +480,17 @@ function makeRest(serviceKey, fetchImpl = fetch) {
   }
 }
 
+async function selectAllSweepRows(rest, table, query) {
+  const all = []
+  const pageSize = 500
+  for (;;) {
+    const rows = await rest.select(table, `${query}&order=id.asc&limit=${pageSize}&offset=${all.length}`)
+    if (!Array.isArray(rows)) throw new Error(`select ${table} returned an invalid response`)
+    all.push(...rows)
+    if (rows.length < pageSize) return all
+  }
+}
+
 async function authorizeSweepOrAdmin(req, { env = process.env, fetchImpl = fetch, bearerToken }) {
   const authReq = req?.headers ? req : { headers: { authorization: bearerToken ? `Bearer ${bearerToken}` : '' } }
   if (discoverySecretMatches(authReq, env)) return { kind: 'secret' }
@@ -512,17 +524,23 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
     filters.push(`instagram_post_url.eq.${encodeURIComponent(sub.source_permalink)}`)
   }
 
-  const [existingEvents, existingQueue, venues] = await Promise.all([
-    filters.length
-      ? rest.select('events', `select=id,title,event_date,venue,venue_address,venue_id,source_url,instagram_post_url,removed_at&or=(${filters.join(',')})&limit=50`).catch(() => [])
-      : Promise.resolve([]),
-    sub.source_permalink
-      ? rest.select('event_review_queue', `select=id,source_permalink,status&source_permalink=eq.${encodeURIComponent(sub.source_permalink)}&status=eq.pending&limit=5`).catch(() => [])
-      : Promise.resolve([]),
-    sub.venue_name || sub.address
-      ? rest.select('venues', 'select=id,name,aliases,address,city,state&limit=500').catch(() => [])
-      : Promise.resolve([]),
-  ])
+  // Fail closed: if existing records can't be read, don't upload or publish anything.
+  let existingEvents, existingQueue, venues
+  try {
+    [existingEvents, existingQueue, venues] = await Promise.all([
+      filters.length
+        ? selectAllSweepRows(rest, 'events', `select=id,title,event_date,venue,venue_address,venue_id,source_url,instagram_post_url,removed_at&or=(${filters.join(',')})`)
+        : Promise.resolve([]),
+      sub.source_permalink
+        ? rest.select('event_review_queue', `select=id,source_permalink,status&source_permalink=eq.${encodeURIComponent(sub.source_permalink)}&status=eq.pending&limit=5`)
+        : Promise.resolve([]),
+      sub.venue_name || sub.address
+        ? selectAllSweepRows(rest, 'venues', 'select=id,name,aliases,address,city,state')
+        : Promise.resolve([]),
+    ])
+  } catch {
+    return sendJson(res, 503, { error: 'Could not check existing events and venues. Retry later.', reason: 'lookup_failed' })
+  }
 
   const dup = findDuplicateEvent(sub, existingEvents, existingQueue)
   if (dup.duplicate) {

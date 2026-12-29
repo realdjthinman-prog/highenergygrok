@@ -36,7 +36,17 @@ assert.deepEqual(parseSweepPrice('$15 adv / $20 door'), { ticket_price: 15, tick
 assert.deepEqual(parseSweepPrice('Free entry'), { ticket_price: 0, ticket_price_raw: 'Free entry' })
 
 // 3. Guardrails (address counts as venue; unconfirmed date or past event held for review)
+const confirmed = { title_confirmed: true, date_confirmed: true, venue_confirmed: true }
+const baseInput = {
+  title: 'WORLD MUSIC NIGHT',
+  date: '2027-01-02',
+  venue_name: '',
+  address: '15414 Telegraph Rd, Redford Township, MI 48239',
+  city: 'Redford Township',
+  confidence: confirmed,
+}
 const baseSub = normalizeSweepSubmission({
+  confidence: confirmed,
   title: 'WORLD MUSIC NIGHT',
   date: '2027-01-02',
   venue_name: '',
@@ -156,6 +166,7 @@ function mockRes() {
         flyer_base64: 'data:image/jpeg;base64,' + Buffer.from('fakejpg').toString('base64'),
         source_permalink: 'https://www.instagram.com/p/ATL123/',
         source_handle: 'afrovibesatl',
+        confidence: confirmed,
       },
     },
     res,
@@ -222,6 +233,95 @@ function mockRes() {
   assert.equal(res.out.body.hidden, true)
   assert.equal(sentBody.p_reporter_hash, hashReporterIp('203.0.113.42', 'salt'))
   assert.ok(!sentBody.p_reporter_hash.includes('203.0.113.42'), 'raw IP is never stored')
+}
+
+// Missing or uncertain confirmation must never auto-publish.
+for (const confidence of [undefined, {}, { title_confirmed: null, date_confirmed: null, venue_confirmed: null }, { title_confirmed: 'false', date_confirmed: 'false', venue_confirmed: 'false' }]) {
+  assert.deepEqual(
+    evaluateSweepGuardrails(normalizeSweepSubmission({ ...baseInput, confidence }), { today: '2026-12-29' }).reasons,
+    ['unconfirmed_title', 'unconfirmed_date', 'unconfirmed_venue'],
+  )
+}
+for (const field of ['title', 'date', 'venue']) {
+  const calls = []
+  const fakeFetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method || 'GET' })
+    if (init.method === 'POST') return new Response(JSON.stringify([{ id: 'q-missing' }]), { status: 201 })
+    return new Response(JSON.stringify([]), { status: 200 })
+  }
+  const confidence = { ...confirmed }
+  delete confidence[`${field}_confirmed`]
+  const res = mockRes()
+  await handleSweepSubmit(
+    { method: 'POST', headers: { authorization: 'Bearer secret123' }, body: { ...baseInput, confidence } },
+    res,
+    { bearerToken: 'secret123', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' }, fetchImpl: fakeFetch, today: '2026-12-29' },
+  )
+  assert.equal(res.out.status, 200)
+  assert.equal(res.out.body.status, 'review')
+  assert.equal(res.out.body.reason, `unconfirmed_${field}`)
+  assert.deepEqual(calls.filter(c => c.method !== 'GET').map(c => new URL(c.url).pathname), ['/rest/v1/event_review_queue'])
+}
+
+// Failed lookups stop submission before any upload, queue write, or publish.
+for (const table of ['events', 'event_review_queue', 'venues']) {
+  const writes = []
+  let uploads = 0
+  const fakeFetch = async (url, init = {}) => {
+    if (init.method && init.method !== 'GET') writes.push(String(url))
+    if (new URL(url).pathname === `/rest/v1/${table}`) return new Response('{}', { status: 500 })
+    return new Response(JSON.stringify([]), { status: 200 })
+  }
+  const res = mockRes()
+  await handleSweepSubmit(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret123' },
+      body: {
+        ...baseInput,
+        source_permalink: 'https://www.instagram.com/p/LOOKUPTEST/',
+        flyer_base64: 'data:image/jpeg;base64,' + Buffer.from('fakejpg').toString('base64'),
+      },
+    },
+    res,
+    {
+      bearerToken: 'secret123', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' },
+      fetchImpl: fakeFetch, r2: { async put() { uploads++ } }, today: '2026-12-29',
+    },
+  )
+  assert.equal(res.out.status, 503)
+  assert.equal(writes.length, 0)
+  assert.equal(uploads, 0)
+}
+
+// Duplicate detection continues past the first page as the number of events grows.
+{
+  let published = false
+  const fakeFetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.includes('/rpc/publish_event')) published = true
+    if (u.pathname === '/rest/v1/events') {
+      const offset = Number(u.searchParams.get('offset') || 0)
+      const limit = Number(u.searchParams.get('limit'))
+      const all = Array.from({ length: 500 }, (_, i) => ({
+        id: `other-${i}`, title: `Unrelated ${i}`, event_date: '2027-01-02T00:00:00Z',
+        venue: `Venue ${i}`, venue_address: `${i + 1000} Other Street ${i}`,
+      }))
+      all.push({ ...existing[0], source_url: 'https://www.instagram.com/p/LATEPAGE/' })
+      return new Response(JSON.stringify(all.slice(offset, offset + limit)), { status: 200 })
+    }
+    return new Response(JSON.stringify([]), { status: 200 })
+  }
+  const res = mockRes()
+  await handleSweepSubmit(
+    { method: 'POST', headers: { authorization: 'Bearer secret123' }, body: { ...baseInput, source_permalink: 'https://www.instagram.com/p/LATEPAGE/' } },
+    res,
+    { bearerToken: 'secret123', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' }, fetchImpl: fakeFetch, today: '2026-12-29' },
+  )
+  assert.equal(res.out.status, 200)
+  assert.equal(res.out.body.status, 'duplicate')
+  assert.equal(res.out.body.reason, 'duplicate_permalink')
+  assert.equal(published, false)
 }
 
 // 8. Auto city picker growth & hidden_by_reports exclusion
