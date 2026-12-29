@@ -128,7 +128,14 @@ export function Receipt({ r, signedIn, next }) {
   const who = nm.length ? `${nm[0]}${nm[1] ? ` ${nm[1][0]}.` : ''}` : ''
   const switchAccount = async () => { try { await signOut() } finally { nav(`/signin?next=${encodeURIComponent(next)}`) } }
   const ev = r.event || {}
-  const st = STATUS[r.status] || STATUS.void
+  const issuedStatus = {
+    VALID: { label: 'VALID', tone: 'green', Icon: CheckIcon },
+    EXPIRED: STATUS.expired,
+    USED: { label: 'USED', tone: 'grey', Icon: CheckIcon },
+    PAUSED: { label: 'PAUSED', tone: 'amber', Icon: ClockIcon },
+    VOID: STATUS.void,
+  }
+  const st = r.status === 'issued' && Object.hasOwn(issuedStatus, r.status_label || '') ? issuedStatus[r.status_label] : STATUS[r.status] || STATUS.void
   const tz = ev.event_tz || 'America/Detroit'
   const rows = [
     !(Number(r.paid_cents) > 0) && ['Price', usd(r.price_cents)],

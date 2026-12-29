@@ -6,6 +6,7 @@
 // manager / admin lists (guests, link-payments), which show emails to the event's manager / an admin only.
 import { verifyCode, parseQr, newAccessKey, accessHash, VIEW_ID, GROUP_TOKEN } from './ticketCode.js'
 import { presentScan, scanRefusal, day } from './ticketScan.js'
+import { issuedTicketLabel } from '../../src/lib/issuedTicket.js'
 import { splitRefund, capProblem, heldCounts } from './ticketMath.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
 import { tiktokAttrMeta } from './tiktokEvents.js'
@@ -613,6 +614,36 @@ export function makeTicketActions(h) {
         } catch (e) { if (!(e instanceof ApiError)) ctx.log({ action: 'view_sync', error: String(e?.message || e).slice(0, 200) }); else throw e }
       }
       if (out) delete out.session_id
+      // The database receipt has no label for unclaimed passes (status 'issued') and falls back to EXPIRED.
+      // Use the seat's own expiry too: a pass can end before its event, and the expiry sweep runs only daily.
+      if (out?.status === 'issued') {
+        let seat, pass = null
+        try {
+          const seats = await restRows(ctx, 'ticket_seats?view_id=eq.' + encodeURIComponent(viewId) + '&select=status,hold_until,entry_state,entries,pass_id&limit=1')
+          seat = Array.isArray(seats) ? seats[0] : null
+          if (!seat) throw new Error('issued ticket lookup returned no row')
+          if (seat.status === 'issued' && seat.pass_id) {
+            const passes = await restRows(ctx, 'ticket_passes?id=eq.' + encodeURIComponent(seat.pass_id) + '&select=status,expires_at,cancelled_at&limit=1')
+            pass = Array.isArray(passes) ? passes[0] : null
+            if (!pass) throw new Error('issued ticket pass lookup returned no row')
+          }
+        } catch (e) {
+          ctx.log({ action: 'view_issued', error: String(e?.message || e) })
+          throw new ApiError(502, 'db_error', 'Could not load the ticket. Try again.')
+        }
+        if (seat.status !== 'issued') {
+          // Claimed, cancelled or expired between the two reads: return the current receipt.
+          out = await read(false).catch(async (e) => {
+            if (e instanceof ApiError && e.code === 'hidden' && user && await isAdmin(req, ctx)) return read(true)
+            throw e
+          })
+          if (out) delete out.session_id
+          if (out?.status === 'issued') throw new ApiError(502, 'db_error', 'Could not load the ticket. Try again.')
+        } else {
+          const now = typeof ctx.now === 'function' ? ctx.now() : Date.now()
+          out = { ...out, status_label: issuedTicketLabel(out, { ...seat, ticket_passes: pass }, now) }
+        }
+      }
       return out
     },
 
