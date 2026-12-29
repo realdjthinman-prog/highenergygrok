@@ -89,7 +89,7 @@ export async function loadEvents({ focusId: askedId } = {}) {
   if (focusId && !rows.some(e => e.id === focusId)) {
     const { data: one } = await supabase.from('events').select(EVENT_SELECT).eq('id', focusId).maybeSingle()
     if (one?.memorial_group_id) return { events: sortChronological(rows, new Date()), memorials, error: '', redirect: memorialPath(one.memorial_group_id) }
-    if (one && one.status !== 'removed' && !one.removed_at && (one.is_hidden !== true || await canSeeHidden(supabase, one))) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
+    if (one && one.status !== 'removed' && !one.removed_at && ((one.is_hidden !== true && one.hidden_by_reports !== true) || await canSeeHidden(supabase, one))) rows = [...rows, ...withPeople(await applyPrimaryMedia(supabase, [one]), await orgs)] // removed by its owner: not shown
   }
   return { events: sortChronological(rows, new Date()), memorials, error: '', focusId }
 }
@@ -107,7 +107,7 @@ export async function loadEventById(askedId) {
   if (error) return { ev: null, error: error.message || 'Could not load this event' }
   if (!one || one.status === 'removed' || one.removed_at) return { ev: null }
   if (one.memorial_group_id) return { ev: null, redirect: memorialPath(one.memorial_group_id) }
-  if (one.is_hidden === true && !(await canSeeHidden(supabase, one))) return { ev: null }
+  if ((one.is_hidden === true || one.hidden_by_reports === true) && !(await canSeeHidden(supabase, one))) return { ev: null }
   const [covered, orgs] = await Promise.all([applyPrimaryMedia(supabase, [one]), peopleMap(one.id)])
   const [row] = withPeople(covered, orgs)
   return { ev: row || null, focusId: id || one.id }
@@ -142,7 +142,7 @@ export async function loadMemorial(id) {
     supabase.from('events').select(EVENT_SELECT).eq('memorial_group_id', id).order('event_date', { ascending: true }),
   ])
   if (error || !group) return { group: null, parts: [], error: error ? (error.message || 'Could not load') : 'Not found' }
-  const live = (parts || []).filter(e => e.status !== 'removed' && !e.removed_at && !e.is_hidden)
+  const live = (parts || []).filter(e => e.status !== 'removed' && !e.removed_at && !e.is_hidden && !e.hidden_by_reports)
   return { group, parts: sortParts(live), error: '' }
 }
 

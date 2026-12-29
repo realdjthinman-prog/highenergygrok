@@ -24,6 +24,7 @@ const CreateGate = lazy(() => import('./pages/CreateGate'))
 const AdminAccess = lazy(() => import('./pages/AdminAccess'))
 const AdminModeration = lazy(() => import('./pages/AdminModeration'))
 const AdminFlags = lazy(() => import('./pages/AdminFlags'))
+const AdminDiscovery = lazy(() => import('./pages/AdminDiscovery'))
 const AdminIdeas = lazy(() => import('./pages/AdminIdeas'))
 const AdminPosting = lazy(() => import('./pages/AdminPosting'))
 const AdminFeatured = lazy(() => import('./pages/AdminFeatured'))
@@ -167,6 +168,7 @@ export default function App() {
         <Route path="/admin/access" element={<RequireAuth title="Sign in" blurb=""><AdminAccess /></RequireAuth>} />
         <Route path="/admin/moderation" element={<RequireAuth title="Sign in" blurb=""><AdminModeration /></RequireAuth>} />
         <Route path="/admin/flags" element={<RequireAuth title="Sign in" blurb=""><AdminFlags /></RequireAuth>} />
+        <Route path="/admin/discovery" element={<RequireAuth title="Sign in" blurb=""><AdminDiscovery /></RequireAuth>} />
         <Route path="/admin/ideas" element={<RequireAuth title="Sign in" blurb=""><AdminIdeas /></RequireAuth>} />
         <Route path="/admin/social" element={<RequireAuth title="Sign in" blurb=""><AdminPosting /></RequireAuth>} />
         <Route path="/admin/featured" element={<RequireAuth title="Sign in" blurb=""><AdminFeatured /></RequireAuth>} />
