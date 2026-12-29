@@ -393,4 +393,22 @@ assert.deepEqual(cities, ['Detroit', 'Atlanta'], 'new city auto-added; hidden_by
   }
 }
 
+// 10. Fuzzy-title duplicate only within the same city (city comes from the existing event's venue record)
+{
+  const mk = (venueCity) => async (url, init = {}) => {
+    const u = new URL(url)
+    if (u.pathname.includes('/rpc/publish_event')) return new Response(JSON.stringify({ event_id: 'ev-xmas' }), { status: 200 })
+    if (u.pathname === '/rest/v1/events') return new Response(JSON.stringify([{ id: 'det-xmas', title: 'CHRISTMAS NIGHT', event_date: '2026-12-25T00:00:00Z', venue: 'CLUB CARIBBEAN', venue_address: '15331 FENKELL AVE, DETROIT, MI 48227', venue_id: 'v-det' }]), { status: 200 })
+    if (u.pathname === '/rest/v1/venues') return new Response(JSON.stringify([{ id: 'v-det', name: 'CLUB CARIBBEAN', aliases: [], address: '15331 Fenkell Ave, Detroit, MI 48227', city: venueCity, state: 'MI' }, { id: 'v-mas', name: 'Masada', aliases: [], address: '2206 North California Avenue, Chicago, IL 60647', city: 'Chicago', state: 'IL' }]), { status: 200 })
+    return new Response(JSON.stringify(init.method === 'POST' ? [{ id: 'q' }] : []), { status: 200 })
+  }
+  const body = { ...baseInput, title: 'Christmas Night at Masada', date: '2026-12-25', venue_name: 'Masada', address: '2206 North California Avenue, Chicago, IL 60647', city: 'Chicago', state: 'IL', backfill: true, source_permalink: '' }
+  for (const [venueCity, want] of [['Detroit', 'published'], ['Chicago', 'duplicate']]) {
+    const res = mockRes()
+    await handleSweepSubmit({ method: 'POST', headers: { authorization: 'Bearer secret123' }, body }, res,
+      { bearerToken: 'secret123', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' }, fetchImpl: mk(venueCity), today: '2026-12-29' })
+    assert.equal(res.out.body.status, want, 'venue city ' + venueCity + ': ' + JSON.stringify(res.out.body))
+  }
+}
+
 console.log('eventSweep tests passed')
