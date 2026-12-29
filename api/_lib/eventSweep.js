@@ -217,13 +217,16 @@ export function normalizeSweepSubmission(body) {
 // Guardrails for auto-publishing:
 // - Title, date, and venue (a venue address counts as having a venue) must be present & confirmed by flyer reading.
 // - Event must be upcoming (>= today in America/Detroit).
-export function evaluateSweepGuardrails(sub, { today = todayKey() } = {}) {
+export function evaluateSweepGuardrails(sub, { today = todayKey(), backfill = false } = {}) {
   const reasons = []
   if (!sub.title || !sub.confidence.title_confirmed) reasons.push('unconfirmed_title')
   if (!sub.date || !DATE_RE.test(sub.date) || !sub.confidence.date_confirmed) {
     reasons.push('unconfirmed_date')
-  } else if (sub.date < today) {
+  } else if (sub.date < today && !backfill) {
     reasons.push('past_event')
+  } else if (backfill && sub.date >= today) {
+    // Backfill is for history only: upcoming events go through the normal sweep.
+    reasons.push('backfill_not_past')
   }
   const hasVenue = Boolean(sub.venue_name || sub.address)
   if (!hasVenue || !sub.confidence.venue_confirmed) reasons.push('unconfirmed_venue')
@@ -318,7 +321,7 @@ export function matchStoredVenue(sub, venues = []) {
 }
 
 // Build arguments for public.publish_event(p_event, p_venue, p_people)
-export function buildPublishArgs(sub, { flyerUrl = '', matchedVenue = null, ownerId = OWNER_USER_ID } = {}) {
+export function buildPublishArgs(sub, { flyerUrl = '', matchedVenue = null, ownerId = OWNER_USER_ID, backfill = false } = {}) {
   const price = parseSweepPrice(sub.price_text)
   const venueName = matchedVenue?.name || sub.venue_name || sub.address
   const venueAddress = matchedVenue?.address || sub.address || null
@@ -349,7 +352,7 @@ export function buildPublishArgs(sub, { flyerUrl = '', matchedVenue = null, owne
     facebook_post_url: sub.source_permalink && /facebook\.com/i.test(sub.source_permalink) ? sub.source_permalink : null,
     source: 'sweep',
     source_url: sub.source_permalink || null,
-    inserted_via: 'sweep',
+    inserted_via: backfill ? 'sweep_backfill' : 'sweep',
     owner_id: ownerId,
     created_by: ownerId,
     status: 'active',
@@ -511,6 +514,8 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
   if (!body) return sendJson(res, 400, { error: 'Invalid JSON body' })
 
   const sub = normalizeSweepSubmission(body)
+  // Explicit, authenticated past-event backfill (history for each city). Same auth as the sweep.
+  const backfill = body.backfill === true
   const rest = makeRest(serviceKey, fetchImpl)
   const rpc = serviceRpc(serviceKey, fetchImpl)
 
@@ -542,6 +547,11 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
     return sendJson(res, 503, { error: 'Could not check existing events and venues. Retry later.', reason: 'lookup_failed' })
   }
 
+  // Backfill never touches upcoming events (the normal sweep owns those): refuse instead of queueing.
+  if (backfill && DATE_RE.test(sub.date) && sub.date >= today) {
+    return sendJson(res, 400, { error: 'backfill only accepts past dates', reason: 'backfill_not_past' })
+  }
+
   const dup = findDuplicateEvent(sub, existingEvents, existingQueue)
   if (dup.duplicate) {
     return sendJson(res, 200, { status: 'duplicate', event_id: dup.event_id || null, queue_id: dup.queue_id || null, reason: dup.reason })
@@ -558,7 +568,7 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
   }
 
   const matchedVenue = matchStoredVenue(sub, venues)
-  const check = evaluateSweepGuardrails(sub, { today })
+  const check = evaluateSweepGuardrails(sub, { today, backfill })
 
   // 3. If guardrails fail -> hold in event_review_queue
   if (!check.ok) {
@@ -591,12 +601,12 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
   }
 
   // 4. Guardrails passed -> call publish_event RPC
-  const args = buildPublishArgs(sub, { flyerUrl, matchedVenue, ownerId: OWNER_USER_ID })
+  const args = buildPublishArgs(sub, { flyerUrl, matchedVenue, ownerId: OWNER_USER_ID, backfill })
   const pub = await rpc('publish_event', args)
   const eventId = pub?.event_id || pub?.id || null
 
-  // Update source last_event_at if source_handle is tracked
-  if (sub.source_handle) {
+  // Update source last_event_at if source_handle is tracked (not for backfilled history)
+  if (sub.source_handle && !backfill) {
     await rest.patch(
       'discovery_sources',
       `platform=eq.instagram&handle=eq.${encodeURIComponent(sub.source_handle)}`,
@@ -604,7 +614,7 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
     ).catch(() => {})
   }
 
-  return sendJson(res, 200, { status: 'published', event_id: eventId, reason: 'ok' })
+  return sendJson(res, 200, { status: 'published', event_id: eventId, reason: 'ok', ...(backfill ? { backfill: true } : {}) })
 }
 
 // ── GET / POST /api/social/sweep-sources ──

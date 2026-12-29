@@ -335,4 +335,62 @@ assert.equal(isPubliclyListable(sampleEvents[2]), false, 'hidden_by_reports excl
 const cities = availableCities(sampleEvents, new Date('2026-12-29T12:00:00Z')).map(c => c.city)
 assert.deepEqual(cities, ['Detroit', 'Atlanta'], 'new city auto-added; hidden_by_reports city excluded')
 
+// 9. Backfill mode: authenticated past-event history
+{
+  const pastBody = { ...baseInput, date: '2026-10-10', backfill: true }
+  // 9a. unauthenticated backfill -> 401
+  {
+    const res = mockRes()
+    await handleSweepSubmit({ method: 'POST', headers: {}, body: pastBody }, res, { bearerToken: 'wrong', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' }, today: '2026-12-29' })
+    assert.equal(res.out.status, 401)
+  }
+  // 9b. past + confirmed -> published via publish_event, inserted_via sweep_backfill, no source patch
+  {
+    const calls = []
+    let rpcBody = null
+    const fakeFetch = async (url, init = {}) => {
+      const u = new URL(url)
+      calls.push({ path: u.pathname, method: init.method || 'GET' })
+      if (u.pathname.includes('/rpc/publish_event')) { rpcBody = JSON.parse(init.body); return new Response(JSON.stringify({ event_id: 'ev-past' }), { status: 200 }) }
+      return new Response(JSON.stringify([]), { status: 200 })
+    }
+    const res = mockRes()
+    await handleSweepSubmit({ method: 'POST', headers: { authorization: 'Bearer secret123' }, body: { ...pastBody, source_handle: 'djringochicago' } }, res,
+      { bearerToken: 'secret123', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' }, fetchImpl: fakeFetch, today: '2026-12-29' })
+    assert.equal(res.out.body.status, 'published', JSON.stringify(res.out.body))
+    assert.equal(res.out.body.backfill, true)
+    assert.equal(rpcBody.p_event.inserted_via, 'sweep_backfill')
+    assert.equal(rpcBody.p_people.length, 0)
+    assert.equal(calls.filter(c => c.method === 'PATCH').length, 0, 'backfill does not touch source last_event_at')
+  }
+  // 9c. past without backfill -> review past_event (unchanged)
+  {
+    const fakeFetch = async (url, init = {}) => new Response(JSON.stringify(init.method === 'POST' ? [{ id: 'q1' }] : []), { status: init.method === 'POST' ? 201 : 200 })
+    const res = mockRes()
+    await handleSweepSubmit({ method: 'POST', headers: { authorization: 'Bearer secret123' }, body: { ...baseInput, date: '2026-10-10' } }, res,
+      { bearerToken: 'secret123', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' }, fetchImpl: fakeFetch, today: '2026-12-29' })
+    assert.equal(res.out.body.status, 'review')
+    assert.equal(res.out.body.reason, 'past_event')
+  }
+  // 9d. backfill with upcoming date -> 400, nothing written
+  {
+    const writes = []
+    const fakeFetch = async (url, init = {}) => { if (init.method && init.method !== 'GET') writes.push(String(url)); return new Response(JSON.stringify([]), { status: 200 }) }
+    const res = mockRes()
+    await handleSweepSubmit({ method: 'POST', headers: { authorization: 'Bearer secret123' }, body: { ...baseInput, backfill: true } }, res,
+      { bearerToken: 'secret123', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' }, fetchImpl: fakeFetch, today: '2026-12-29' })
+    assert.equal(res.out.status, 400)
+    assert.equal(writes.length, 0)
+  }
+  // 9e. backfill past but unconfirmed date -> review
+  {
+    const fakeFetch = async (url, init = {}) => new Response(JSON.stringify(init.method === 'POST' ? [{ id: 'q2' }] : []), { status: init.method === 'POST' ? 201 : 200 })
+    const res = mockRes()
+    await handleSweepSubmit({ method: 'POST', headers: { authorization: 'Bearer secret123' }, body: { ...pastBody, confidence: { ...confirmed, date_confirmed: false } } }, res,
+      { bearerToken: 'secret123', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' }, fetchImpl: fakeFetch, today: '2026-12-29' })
+    assert.equal(res.out.body.status, 'review')
+    assert.equal(res.out.body.reason, 'unconfirmed_date')
+  }
+}
+
 console.log('eventSweep tests passed')
