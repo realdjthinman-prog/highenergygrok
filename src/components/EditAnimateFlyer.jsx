@@ -1,10 +1,13 @@
 // Edit Event parity for 1-tap Pro AI 6-second flyer animation (Create <-> Edit match).
-// Saves the rendered MP4 to events.flyer_media_type = 'video' + events.flyer_media_url so public
-// EventSlide, EventPage, and MediaViewer play it natively.
+// Preview first: animating makes only the preview-size <stem>-og.mp4. The creator watches it and approves;
+// approving asks the server to make the full-size <stem>.mp4 and save that as the event's flyer.
+// A preview that is not approved is simply left unused (nothing is deleted).
 import { useState } from 'react'
 import {
   DEFAULT_ANIMATION_TIER,
+  approveFlyerAnimation,
   flyerAnimationOf,
+  isAnimationPreviewUrl,
   requestFlyerAnimation,
   saveEventFlyerAnimation,
   withFlyerAnimation,
@@ -17,29 +20,39 @@ import { showToast } from '../lib/toast'
 export default function EditAnimateFlyer({ ev, onChanged }) {
   const initialAnim = flyerAnimationOf(ev)
   const initialMedia = eventMedia(ev)
-  const [videoUrl, setVideoUrl] = useState(() => initialMedia.type === 'video' ? initialMedia.mediaUrl : (initialAnim?.video_url || ''))
-  const [enabled, setEnabled] = useState(() => initialMedia.type === 'video')
+  const savedVideo = initialMedia.type === 'video' ? initialMedia.mediaUrl : (initialAnim?.video_url || '')
+  const [videoUrl, setVideoUrl] = useState(() => isAnimationPreviewUrl(savedVideo) ? '' : savedVideo)
+  const [enabled, setEnabled] = useState(() => initialMedia.type === 'video' && !isAnimationPreviewUrl(initialMedia.mediaUrl))
+  const [previewUrl, setPreviewUrl] = useState('')
+  const [previewMeta, setPreviewMeta] = useState(null)
+  const [approving, setApproving] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const src = flyerSrc(ev.flyer_url)
 
+  async function token() {
+    const { data: { session } } = await supabase.auth.getSession()
+    const t = session?.access_token || ''
+    if (!t) throw new Error('Sign in first')
+    return t
+  }
+
   async function toggle(nextOn, regenerate = false) {
-    if (busy || !ev?.id) return
+    if (busy || approving || !ev?.id) return
     setError('')
     setBusy(true)
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const token = session?.access_token || ''
-      if (!token) throw new Error('Sign in first')
+      const accessToken = await token()
 
       if (!nextOn) {
         const saved = await saveEventFlyerAnimation({
           eventId: ev.id,
           enabled: false,
           videoUrl: videoUrl || null,
-          accessToken: token,
+          accessToken,
         })
         setEnabled(false)
+        setPreviewUrl('')
         const nextEv = {
           ...ev,
           flyer_media_type: 'image',
@@ -58,15 +71,16 @@ export default function EditAnimateFlyer({ ev, onChanged }) {
 
       if (!ev.flyer_url) throw new Error('Add a flyer image first')
 
-      // Reuse already-rendered Pro AI MP4 if present and not regenerating.
+      // Reuse already-rendered full-size Pro AI MP4 if present and not regenerating.
       if (!regenerate && videoUrl) {
         const saved = await saveEventFlyerAnimation({
           eventId: ev.id,
           enabled: true,
           videoUrl,
-          accessToken: token,
+          accessToken,
         })
         setEnabled(true)
+        setPreviewUrl('')
         const nextEv = {
           ...ev,
           flyer_media_type: 'video',
@@ -94,26 +108,13 @@ export default function EditAnimateFlyer({ ev, onChanged }) {
           event_date: ev.event_date,
         },
         tier: DEFAULT_ANIMATION_TIER,
-        accessToken: token,
+        accessToken,
       })
 
-      setVideoUrl(res.video_url)
-      setEnabled(true)
-      const nextEv = {
-        ...ev,
-        flyer_media_type: 'video',
-        flyer_media_url: res.video_url,
-        primary_extracted: res.primary_extracted || withFlyerAnimation(ev.primary_extracted, {
-          enabled: true,
-          tier: res.tier || DEFAULT_ANIMATION_TIER,
-          duration: res.duration,
-          video_url: res.video_url,
-          stage_used: res.stage_used,
-        }),
-        motion_plan: null,
-      }
-      onChanged?.(nextEv)
-      showToast({ text: regenerate ? 'New 6s animation saved' : 'Flyer animation saved' })
+      // Show the preview for approval. The event flyer is unchanged until it is approved.
+      setPreviewUrl(res.preview_url || res.video_url)
+      setPreviewMeta(res)
+      showToast({ text: 'Preview ready. Approve it to use the full-size animation.' })
     } catch (e) {
       setError(e?.message || 'Could not update animation')
     } finally {
@@ -121,11 +122,72 @@ export default function EditAnimateFlyer({ ev, onChanged }) {
     }
   }
 
+  async function approve() {
+    if (!previewUrl || approving || busy) return
+    setError('')
+    setApproving(true)
+    try {
+      const accessToken = await token()
+      const saved = await approveFlyerAnimation({
+        previewUrl,
+        eventId: ev.id,
+        tier: previewMeta?.tier || DEFAULT_ANIMATION_TIER,
+        stageUsed: previewMeta?.stage_used || null,
+        accessToken,
+      })
+      setVideoUrl(saved.video_url)
+      setEnabled(true)
+      setPreviewUrl('')
+      const nextEv = {
+        ...ev,
+        flyer_media_type: 'video',
+        flyer_media_url: saved.flyer_media_url || saved.video_url,
+        primary_extracted: saved.primary_extracted || withFlyerAnimation(ev.primary_extracted, {
+          enabled: true,
+          tier: previewMeta?.tier || DEFAULT_ANIMATION_TIER,
+          duration: previewMeta?.duration,
+          video_url: saved.video_url,
+          stage_used: previewMeta?.stage_used,
+        }),
+        motion_plan: null,
+      }
+      onChanged?.(nextEv)
+      showToast({ text: 'Full-size animation saved' })
+    } catch (e) {
+      // Keep the preview so the creator can retry.
+      setError(e?.message || 'Could not make the full-size animation. Your preview is kept; try again.')
+    } finally {
+      setApproving(false)
+    }
+  }
+
+  function rejectPreview() {
+    if (approving) return
+    setPreviewUrl('')
+    setPreviewMeta(null)
+    setError('')
+  }
+
+  const showingPreview = Boolean(previewUrl)
+
   return (
     <div className="space-y-4 p-4" data-testid="edit-animate-flyer">
       {src && (
         <div className="relative mx-auto aspect-[4/5] w-full max-w-[240px] overflow-hidden rounded-2xl border border-white/10 bg-black">
-          {enabled && videoUrl ? (
+          {showingPreview ? (
+            <video
+              key={previewUrl}
+              src={previewUrl}
+              poster={src}
+              autoPlay
+              muted
+              loop
+              playsInline
+              controls
+              data-testid="edit-animate-preview"
+              className="h-full w-full object-contain"
+            />
+          ) : enabled && videoUrl ? (
             <video
               key={videoUrl}
               src={videoUrl}
@@ -140,9 +202,9 @@ export default function EditAnimateFlyer({ ev, onChanged }) {
           ) : (
             <img src={src} alt={ev.title || 'Flyer'} className="h-full w-full object-contain" />
           )}
-          {busy && (
+          {(busy || approving) && (
             <div className="absolute inset-0 flex items-center justify-center bg-black/45 backdrop-blur-[2px]">
-              <span className="inline-block h-7 w-7 animate-spin rounded-full border-[2.5px] border-white/25 border-t-brand" aria-label="Animating" />
+              <span className="inline-block h-7 w-7 animate-spin rounded-full border-[2.5px] border-white/25 border-t-brand" aria-label={approving ? 'Rendering full size' : 'Animating'} />
             </div>
           )}
         </div>
@@ -162,7 +224,7 @@ export default function EditAnimateFlyer({ ev, onChanged }) {
           <div className="min-w-0">
             <p className="text-[15px] font-semibold text-white">Animate flyer</p>
             <p className="truncate text-[12px] text-white/55">
-              {busy ? 'Animating…' : enabled && videoUrl ? '6s video active' : '6s video'}
+              {busy ? 'Animating…' : showingPreview ? 'Preview ready for approval' : enabled && videoUrl ? '6s video active' : '6s video'}
             </p>
           </div>
         </div>
@@ -171,19 +233,47 @@ export default function EditAnimateFlyer({ ev, onChanged }) {
           role="switch"
           aria-checked={enabled}
           aria-label="Animate flyer"
-          disabled={busy}
+          disabled={busy || approving || showingPreview}
           onClick={() => toggle(!enabled)}
           data-testid="edit-animate-toggle"
-          className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition ${enabled ? 'border-brand/60 bg-brand/20' : 'border-white/20 bg-white/10'} ${busy ? 'opacity-60' : ''}`}
+          className={"relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition " + (enabled ? 'border-brand/60 bg-brand/20' : 'border-white/20 bg-white/10') + " " + (busy ? 'opacity-60' : '')}
         >
-          <span className={`inline-block h-6 w-6 rounded-full transition-transform ${enabled ? 'translate-x-7 gold' : 'translate-x-1 bg-white/60'}`} />
+          <span className={"inline-block h-6 w-6 rounded-full transition-transform " + (enabled ? 'translate-x-7 gold' : 'translate-x-1 bg-white/60')} />
         </button>
       </div>
 
-      {enabled && (
+      {showingPreview && (
+        <div className="space-y-2" data-testid="edit-animate-approval">
+          <p className="px-1 text-[13px] text-white/70">
+            {approving ? 'Rendering the full-size animation…' : 'This is the preview. Approve it to make the full-size animation and use it as the flyer.'}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={approving}
+              onClick={approve}
+              data-testid="edit-animate-approve"
+              className="gold flex h-11 flex-[1.4] items-center justify-center rounded-2xl text-[14px] font-bold text-brand-fg disabled:opacity-60"
+            >
+              {approving ? 'Rendering…' : error ? 'Retry approval' : 'Approve'}
+            </button>
+            <button
+              type="button"
+              disabled={approving}
+              onClick={rejectPreview}
+              data-testid="edit-animate-reject"
+              className="flex h-11 flex-1 items-center justify-center rounded-2xl bg-white/[0.07] text-[14px] font-semibold text-white/85 ring-1 ring-white/10 disabled:opacity-50"
+            >
+              Not this one
+            </button>
+          </div>
+        </div>
+      )}
+
+      {enabled && !showingPreview && (
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || approving}
           onClick={() => toggle(true, true)}
           data-testid="edit-animate-regen"
           className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white/[0.07] text-[14px] font-semibold text-white/85 ring-1 ring-white/10 disabled:opacity-50"

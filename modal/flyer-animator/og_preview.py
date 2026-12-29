@@ -21,8 +21,12 @@ Safety rules:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
+import secrets
+import time
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -228,3 +232,244 @@ def make_og_preview(
     return {"ok": True, "status": "created", "bucket": bucket, "source_key": src_key, "preview_key": out_key,
             "preview_url": out_url, "size_bytes": dst_path.stat().st_size,
             "source_bytes": int(head.get("ContentLength") or 0)}
+
+
+# ---- animations: preview first, full size only after approval ----
+#
+# 1. Animate: the pipeline renders the full animation locally, the worker encodes ONLY the preview-size
+#    <stem>-og.mp4 (same og spec) and stores it in high-energy-media, plus a small recipe JSON
+#    <stem>-og.json beside it. The full-size render is kept as a master in the "modal" bucket
+#    (not public media) so approval can produce the identical full-size video without calling xAI again.
+# 2. Approve: POST /animate-approve reads the recipe, copies the master to <stem>.mp4 beside the preview
+#    in high-energy-media (re-rendering from the stored stage 2 script if the master is gone), and returns
+#    the full-size URL. The preview stays where it is and is the share preview.
+# Never overwrites, never deletes.
+
+ANIMATION_BUCKET_DEFAULT = PREVIEW_BUCKET_DEFAULT
+MASTER_BUCKET_DEFAULT = "modal"
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
+def animation_bucket(env: dict[str, str] | None = None) -> str:
+    """Public bucket for animation previews and approved full-size animations. Default high-energy-media."""
+    env = os.environ if env is None else env
+    bucket = (env.get("ANIMATION_BUCKET") or ANIMATION_BUCKET_DEFAULT).strip()
+    if bucket in FORBIDDEN_BUCKETS:
+        raise RuntimeError(f"ANIMATION_BUCKET must not be {bucket}")
+    return bucket
+
+
+def master_bucket(env: dict[str, str] | None = None) -> str:
+    """Bucket holding the unapproved full-size master render. Default: R2_BUCKET (the modal bucket)."""
+    env = os.environ if env is None else env
+    bucket = (env.get("ANIMATION_MASTER_BUCKET") or env.get("R2_BUCKET") or MASTER_BUCKET_DEFAULT).strip()
+    if bucket in FORBIDDEN_BUCKETS:
+        raise RuntimeError(f"master bucket must not be {bucket}")
+    return bucket
+
+
+def _safe_segment(value: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(value or "").strip()).strip("-.")
+    return cleaned[:80] or "event"
+
+
+def animation_object_key(
+    event_id: str,
+    user_id: str | None = None,
+    *,
+    digest: str = "",
+    now_ms: int | None = None,
+    rand: str | None = None,
+) -> str:
+    """Full-size key for an animation in high-energy-media (the preview is this key with -og.mp4).
+
+    With the requesting user's id: u/<user id>/<stamp>-<rand>-animation-<event>.mp4, the same folder the site
+    uses for that user's flyer uploads. Without it: flyers/<event id>/<sha12>.mp4.
+    Both pass the site's og-preview key rules.
+    """
+    uid = str(user_id or "").strip().lower()
+    if uid and _UUID.match(uid):
+        stamp = int(now_ms if now_ms is not None else time.time() * 1000)
+        r = rand or secrets.token_hex(4)
+        key = f"u/{uid}/{stamp}-{r}-animation-{_safe_segment(event_id)}.mp4"
+    else:
+        key = f"flyers/{_safe_segment(event_id)}/{(digest or secrets.token_hex(6))[:12]}.mp4"
+    return _check_key(key)
+
+
+def full_key_for_preview(preview_key: str) -> str:
+    """<stem>-og.mp4 -> <stem>.mp4."""
+    k = str(preview_key or "").strip()
+    if not k.lower().endswith("-og.mp4"):
+        raise PreviewKeyError("preview key must end in -og.mp4")
+    return _check_key(k[: -len("-og.mp4")] + ".mp4")
+
+
+def recipe_key_for_preview(preview_key: str) -> str:
+    return str(preview_key)[: -len("-og.mp4")] + "-og.json"
+
+
+def resolve_preview_key(value: str | None, *, bucket: str | None = None) -> str:
+    """Validate a preview key or URL (<stem>-og.mp4 in high-energy-media, not recap media)."""
+    v = str(value or "").strip()
+    if not v:
+        raise PreviewKeyError("preview key or url is required")
+    path_part = v.split("?")[0].split("#")[0]
+    idx = path_part.lower().rfind("-og.mp4")
+    if idx < 0 or idx + len("-og.mp4") != len(path_part):
+        raise PreviewKeyError("not an animation preview (-og.mp4)")
+    as_full = v[:idx] + ".mp4" + v[idx + len("-og.mp4"):]
+    if v.lower().startswith(("http://", "https://")):
+        full = resolve_source_key(None, as_full, bucket=bucket)
+    else:
+        full = resolve_source_key(as_full, None, bucket=bucket)
+    return preview_key_for(full)
+
+
+def _sha256(path: str | Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _put_new(s3: Any, bucket: str, key: str, body_path: str | Path | None = None, *, data: bytes | None = None,
+             content_type: str = "video/mp4") -> str:
+    """Create key only if it does not exist. Returns 'created' or 'exists'. Never overwrites."""
+    if _head(s3, bucket, key) is not None:
+        return "exists"
+    try:
+        if data is None:
+            with open(body_path, "rb") as body:
+                s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type,
+                              CacheControl="public, max-age=31536000, immutable", IfNoneMatch="*")
+        else:
+            s3.put_object(Bucket=bucket, Key=key, Body=data, ContentType=content_type,
+                          CacheControl="public, max-age=31536000, immutable", IfNoneMatch="*")
+    except Exception as exc:
+        if _is_precondition(exc):
+            return "exists"
+        raise
+    return "created"
+
+
+def store_animation_preview(
+    full_mp4: str | Path,
+    *,
+    event_id: str,
+    user_id: str | None = None,
+    recipe: dict[str, Any] | None = None,
+    s3: Any,
+    bucket: str | None = None,
+    master: str | None = None,
+    public_base: str | None = None,
+    workdir: str | Path,
+    ffmpeg=run_ffmpeg,
+) -> dict[str, Any]:
+    """Encode the preview-size copy of a rendered animation and store it (+ recipe) in high-energy-media.
+
+    The full-size render is stored only as a master in the master bucket. The full-size public file
+    <stem>.mp4 is NOT written here; approval does that.
+    """
+    bucket = bucket or animation_bucket()
+    master = master or master_bucket()
+    for b in (bucket, master):
+        if b in FORBIDDEN_BUCKETS:
+            raise RuntimeError(f"refusing to use bucket {b}")
+    public_base = (public_base or preview_public_base()).rstrip("/")
+    full_mp4 = Path(full_mp4)
+    digest = _sha256(full_mp4)
+    key = animation_object_key(event_id, user_id, digest=digest)
+    preview_key = preview_key_for(key)
+    recipe_key = recipe_key_for_preview(preview_key)
+    master_key = "animation-masters/" + preview_key[: -len("-og.mp4")] + ".mp4"
+
+    preview_path = Path(workdir) / "animation-og.mp4"
+    ffmpeg(full_mp4, preview_path)
+
+    master_status = _put_new(s3, master, master_key, full_mp4)
+    preview_status = _put_new(s3, bucket, preview_key, preview_path)
+    rec = dict(recipe or {})
+    rec.update({
+        "version": 1,
+        "event_id": event_id,
+        "user_id": user_id,
+        "full_key": key,
+        "preview_key": preview_key,
+        "master_bucket": master,
+        "master_key": master_key,
+        "sha256_full": digest,
+    })
+    recipe_status = _put_new(s3, bucket, recipe_key, data=json.dumps(rec).encode("utf-8"), content_type="application/json")
+    return {
+        "bucket": bucket,
+        "key": key,
+        "preview_key": preview_key,
+        "preview_url": f"{public_base}/{preview_key}",
+        "recipe_key": recipe_key,
+        "preview_status": preview_status,
+        "master_status": master_status,
+        "recipe_status": recipe_status,
+        "preview_size_bytes": preview_path.stat().st_size,
+        "full_size_bytes": full_mp4.stat().st_size,
+    }
+
+
+def _get_bytes(s3: Any, bucket: str, key: str) -> bytes | None:
+    try:
+        return s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+    except Exception as exc:
+        if _is_not_found(exc):
+            return None
+        raise
+
+
+def approve_animation(
+    preview_key: str,
+    *,
+    s3: Any,
+    bucket: str | None = None,
+    public_base: str | None = None,
+    workdir: str | Path,
+    rerender=None,
+) -> dict[str, Any]:
+    """Write the full-size <stem>.mp4 beside an approved preview. Idempotent; never overwrites or deletes."""
+    bucket = bucket or animation_bucket()
+    if bucket in FORBIDDEN_BUCKETS:
+        raise RuntimeError(f"refusing to use bucket {bucket}")
+    public_base = (public_base or preview_public_base()).rstrip("/")
+    pkey = resolve_preview_key(preview_key, bucket=bucket)
+    full_key = full_key_for_preview(pkey)
+    full_url = f"{public_base}/{full_key}"
+    preview_url = f"{public_base}/{pkey}"
+
+    if _head(s3, bucket, pkey) is None:
+        return {"ok": False, "status": "preview_missing", "preview_key": pkey}
+    existing = _head(s3, bucket, full_key)
+    if existing is not None:
+        return {"ok": True, "status": "exists", "video_url": full_url, "preview_url": preview_url,
+                "key": full_key, "preview_key": pkey, "size_bytes": existing.get("ContentLength")}
+
+    raw = _get_bytes(s3, bucket, recipe_key_for_preview(pkey))
+    recipe = json.loads(raw.decode("utf-8")) if raw else {}
+    work = Path(workdir)
+    full_path = work / "approved-full.mp4"
+    source = None
+    mb = recipe.get("master_bucket")
+    mk = recipe.get("master_key")
+    if mb and mk and mb not in FORBIDDEN_BUCKETS:
+        data = _get_bytes(s3, mb, mk)
+        if data:
+            full_path.write_bytes(data)
+            source = "master"
+    if source is None and rerender is not None and recipe.get("stage_used") == "python_agent" and recipe.get("script"):
+        rerender(recipe, full_path)
+        source = "rerender"
+    if source is None or not full_path.is_file() or full_path.stat().st_size == 0:
+        return {"ok": False, "status": "master_missing", "preview_key": pkey, "preview_url": preview_url}
+
+    status = _put_new(s3, bucket, full_key, full_path)
+    return {"ok": True, "status": "created" if status == "created" else "exists", "video_url": full_url,
+            "preview_url": preview_url, "key": full_key, "preview_key": pkey, "source": source,
+            "size_bytes": full_path.stat().st_size}

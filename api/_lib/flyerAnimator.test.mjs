@@ -13,7 +13,7 @@ import handler from '../social/[action].js'
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111'
 const USER_ID = '00000000-0000-4000-a000-000000000099'
-const R2_MP4 = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/animations/test.mp4'
+const R2_MP4 = 'https://pub-4b2a3cfdba984ff6a8a5ff0f22860593.r2.dev/u/00000000-0000-4000-a000-000000000099/animations-test.mp4'
 
 // 1. Input validation
 assert.equal(validateAnimateInput(null).ok, false)
@@ -136,20 +136,56 @@ resetAnimateLimits()
     assert.equal(patches.length, 0)
   }
 
-  // 4b. animate-status completes and persists flyer_media_type = 'video' + flyer_media_url on events
+  // 4b. animate-status completes with the preview only: the event flyer is not changed until approval
+  const PREVIEW = R2_MP4.replace(/\.mp4$/, '-og.mp4')
   {
     const res = makeRes()
     await handler(makeReq('animate-status', { job_id: 'fc-777', event_id: EVENT_ID }), res, {
       ...baseCtx,
-      flyerAnimatorPoll: async () => ({ status: 'completed', job_id: 'fc-777', video_url: R2_MP4, stage_used: 'stage1_ai_video', tier: 'pro_ai', duration: 6 }),
+      flyerAnimatorPoll: async () => ({ status: 'completed', job_id: 'fc-777', video_url: PREVIEW, preview_url: PREVIEW, stage_used: 'stage1_ai_video', tier: 'pro_ai', duration: 6 }),
     })
     assert.equal(res.out.status, 200)
     assert.equal(res.out.json.status, 'completed')
-    assert.equal(res.out.json.flyer_media_type, 'video')
-    assert.equal(res.out.json.flyer_media_url, R2_MP4)
+    assert.equal(res.out.json.video_url, PREVIEW)
+    assert.equal(res.out.json.flyer_media_type, undefined)
+    assert.equal(patches.length, 0)
+    assert.equal(dbRow.flyer_media_type, 'image')
+  }
+
+  // 4b2. a preview cannot be saved as the flyer through set-flyer-animation
+  {
+    const res = makeRes()
+    await handler(makeReq('set-flyer-animation', { event_id: EVENT_ID, enabled: true, video_url: PREVIEW }), res, baseCtx)
+    assert.equal(res.out.status, 400)
+    assert.equal(dbRow.flyer_media_type, 'image')
+  }
+
+  // 4b3. failed approval keeps the event unchanged
+  {
+    const res = makeRes()
+    await handler(makeReq('approve-flyer-animation', { preview_url: PREVIEW, event_id: EVENT_ID }), res, {
+      ...baseCtx,
+      animationApprover: async () => ({ ok: false, status: 'master_missing' }),
+    })
+    assert.equal(res.out.status, 502)
+    assert.equal(dbRow.flyer_media_type, 'image')
+  }
+
+  // 4b4. approval saves the full-size video as the flyer
+  {
+    const res = makeRes()
+    await handler(makeReq('approve-flyer-animation', { preview_url: PREVIEW, event_id: EVENT_ID }), res, {
+      ...baseCtx,
+      animationApprover: async ({ previewKey }) => {
+        assert.ok(previewKey.endsWith('-og.mp4'))
+        return { ok: true, status: 'created', video_url: R2_MP4, preview_url: PREVIEW }
+      },
+    })
+    if (res.out.status !== 200) console.log('approve response', res.out)
+    assert.equal(res.out.status, 200)
+    assert.equal(res.out.json.video_url, R2_MP4)
     assert.equal(dbRow.flyer_media_type, 'video')
     assert.equal(dbRow.flyer_media_url, R2_MP4)
-    assert.equal(dbRow.primary_extracted.flyer_animation.enabled, true)
   }
 
   // 4c. set-flyer-animation toggles OFF (restores static image, keeps cached video_url)

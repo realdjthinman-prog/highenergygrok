@@ -58,3 +58,80 @@ export async function queueOgPreview(videoUrl, ctx) {
     return null
   }
 }
+
+// The compact preview URL the worker says it stored beside videoUrl, or '' if it is not exactly <stem>-og.mp4 of that video.
+export function matchingPreviewUrl(videoUrl, previewUrl) {
+  const key = ogPreviewKeyFor(videoUrl)
+  const preview = String(previewUrl || '').trim()
+  if (!key || !preview) return ''
+  const pk = ogPreviewKeyFor(preview.replace(/-og\.mp4$/i, '.mp4'))
+  if (!pk || pk !== key || !/-og\.mp4$/i.test(preview.split(/[?#]/)[0])) return ''
+  try {
+    const a = new URL(String(videoUrl).trim())
+    const b = new URL(preview)
+    return a.host === b.host ? preview : ''
+  } catch { return '' }
+}
+
+// HEAD the sibling preview. true only when it is stored.
+export async function previewExists(videoUrl, { fetchImpl = fetch, timeoutMs = 3000 } = {}) {
+  const key = ogPreviewKeyFor(videoUrl)
+  if (!key) return false
+  const url = String(videoUrl).trim().split(/[?#]/)[0].replace(/\.mp4$/i, '-og.mp4')
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), timeoutMs)
+  try {
+    const r = await fetchImpl(url, { method: 'HEAD', signal: ctl.signal })
+    return !!r?.ok
+  } catch { return false } finally { clearTimeout(timer) }
+}
+
+// Approve a preview-size animation: ask the Modal worker (POST /animate-approve, same shared secret) to write the
+// full-size <stem>.mp4 beside the <stem>-og.mp4 preview. The worker never calls xAI for this.
+export const ANIMATION_APPROVE_TIMEOUT_MS = 120000
+
+// The preview key of an animation preview URL/key on our media hosts, or ''.
+export function animationPreviewKeyFor(input) {
+  const raw = String(input || '').trim().split(/[?#]/)[0]
+  if (!/-og\.mp4$/i.test(raw)) return ''
+  const full = ogPreviewKeyFor(raw.replace(/-og\.mp4$/i, '.mp4'))
+  return full ? full.replace(/\.mp4$/i, '-og.mp4') : ''
+}
+
+export function isAnimationPreviewUrl(input) {
+  return !!animationPreviewKeyFor(input)
+}
+
+// True when the preview belongs to this user (u/<user id>/...) or is a draft under flyers/.
+export function previewOwnedBy(previewKey, userId) {
+  const k = String(previewKey || '')
+  if (k.startsWith('flyers/')) return true
+  const uid = String(userId || '').toLowerCase()
+  return !!uid && k.toLowerCase().startsWith('u/' + uid + '/')
+}
+
+export async function approveAnimationPreview(preview, { workerUrl, webhookSecret, fetchImpl = fetch, timeoutMs = ANIMATION_APPROVE_TIMEOUT_MS } = {}) {
+  const key = animationPreviewKeyFor(preview)
+  if (!key) return { ok: false, status: 'invalid_preview', error: 'Not an animation preview' }
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), timeoutMs)
+  try {
+    const r = await fetchImpl(String(workerUrl).replace(/\/+$/, '') + '/animate-approve', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + webhookSecret },
+      body: JSON.stringify({ key }),
+      signal: ctl.signal,
+    })
+    const text = await r.text().catch(() => '')
+    let json = null
+    try { json = text ? JSON.parse(text) : null } catch { /* non-json */ }
+    if (!r.ok || !json?.ok || !json?.video_url) {
+      return { ok: false, status: json?.status || 'worker_error', http: r.status, error: String(json?.detail || json?.error || json?.status || 'Full-size render failed').slice(0, 200) }
+    }
+    return { ok: true, status: json.status || 'created', video_url: json.video_url, preview_url: json.preview_url || null, key: json.key || null }
+  } catch (e) {
+    return { ok: false, status: 'worker_unreachable', error: String(e?.message || e).slice(0, 200) }
+  } finally {
+    clearTimeout(timer)
+  }
+}

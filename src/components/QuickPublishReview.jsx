@@ -11,6 +11,10 @@ export default function QuickPublishReview({
   tiers = [],
   animateOn = false,
   animatedVideoUrl = '',
+  approvedAnimationUrl = '',
+  approvingAnimation = false,
+  onApproveAnimation,
+  onRejectAnimation,
   motionBusy = false,
   motionError = '',
   loading = false,
@@ -35,7 +39,9 @@ export default function QuickPublishReview({
   // Verbatim gathered price/tier summary when printed; plain Reserve when no price was printed (never "Free RSVP").
   const gatheredPrice = minPriceLabel(previewEv) || (form.ticket_price_raw ? String(form.ticket_price_raw).trim() : '')
   const ticketLabel = gatheredPrice || 'Reserve'
-  const showAnimatedVideo = animateOn && Boolean(animatedVideoUrl) && !isVideo
+  const showAnimatedVideo = animateOn && Boolean(approvedAnimationUrl || animatedVideoUrl) && !isVideo
+  const shownAnimationUrl = approvedAnimationUrl || animatedVideoUrl
+  const awaitingApproval = animateOn && Boolean(animatedVideoUrl) && !approvedAnimationUrl && !isVideo
 
   return (
     <div className="mx-auto max-w-md space-y-3.5 pb-6" data-testid="quick-publish-review">
@@ -44,8 +50,8 @@ export default function QuickPublishReview({
         {preview ? (
           showAnimatedVideo ? (
             <video
-              key={animatedVideoUrl}
-              src={animatedVideoUrl}
+              key={shownAnimationUrl}
+              src={shownAnimationUrl}
               poster={preview}
               muted
               loop
@@ -148,9 +154,13 @@ export default function QuickPublishReview({
               <p className="truncate text-[13px] text-white/55">
                 {motionBusy
                   ? 'Animating…'
-                  : animateOn && animatedVideoUrl
-                    ? '6s video ready'
-                    : '6s video'}
+                  : approvingAnimation
+                    ? 'Rendering full size…'
+                    : approvedAnimationUrl
+                      ? 'Full-size animation approved'
+                      : animateOn && animatedVideoUrl
+                        ? 'Preview ready for approval'
+                        : '6s video'}
               </p>
             </div>
           </div>
@@ -166,6 +176,33 @@ export default function QuickPublishReview({
           >
             <span className={`inline-block h-6 w-6 rounded-full transition-transform ${animateOn ? 'translate-x-7 gold' : 'translate-x-1 bg-white/60'}`} />
           </button>
+        </div>
+      )}
+      {awaitingApproval && (
+        <div className="space-y-2" data-testid="animate-approval">
+          <p className="px-1 text-[13px] text-white/70">
+            {approvingAnimation ? 'Rendering the full-size animation…' : 'This is the animation preview. Approve it to use the full-size animation as the flyer.'}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={approvingAnimation || loading}
+              onClick={onApproveAnimation}
+              data-testid="animate-approve"
+              className="gold flex h-11 flex-[1.4] items-center justify-center rounded-2xl text-[14px] font-bold text-brand-fg disabled:opacity-60"
+            >
+              {approvingAnimation ? 'Rendering…' : motionError ? 'Retry approval' : 'Approve animation'}
+            </button>
+            <button
+              type="button"
+              disabled={approvingAnimation || loading}
+              onClick={onRejectAnimation}
+              data-testid="animate-reject"
+              className="flex h-11 flex-1 items-center justify-center rounded-2xl bg-white/[0.07] text-[14px] font-semibold text-white/85 ring-1 ring-white/10 disabled:opacity-50"
+            >
+              Not this one
+            </button>
+          </div>
         </div>
       )}
       {!isVideo && motionError && <p className="px-1 text-xs text-amber-300/90" role="status">{motionError}</p>}

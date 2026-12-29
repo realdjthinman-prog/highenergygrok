@@ -40,7 +40,7 @@ import {
   startFlyerAnimation,
   pollFlyerAnimation,
 } from '../_lib/flyerAnimator.js'
-import { ogPreviewKeyFor, startOgPreview, queueOgPreview } from '../_lib/ogPreview.js'
+import { ogPreviewKeyFor, startOgPreview, queueOgPreview, matchingPreviewUrl, previewExists, isAnimationPreviewUrl, animationPreviewKeyFor, previewOwnedBy, approveAnimationPreview } from '../_lib/ogPreview.js'
 import { withFlyerAnimation, flyerAnimationOf, DEFAULT_ANIMATION_TIER, DEFAULT_ANIMATION_DURATION } from '../../src/lib/flyerAnimation.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -98,7 +98,7 @@ function ctxFor(deps) {
   const origin = String(env.PUBLIC_SITE_ORIGIN || DEFAULT_SITE_ORIGIN).replace(/\/+$/, '')
   const now = deps.now || (() => Date.now())
   return { env, fetch: fetchImpl, log, r2, meta, origin, now, sleep: deps.sleep, graphFactory: deps.graph || createGraph, tokenKey: importEnv(env).tokenKey,
-           designImage: deps.designImage, designGrok: deps.designGrok, designDetails: deps.designDetails, motionPlanner: deps.motionPlanner, flyerAnimator: deps.flyerAnimator, flyerAnimatorPoll: deps.flyerAnimatorPoll,
+           designImage: deps.designImage, designGrok: deps.designGrok, designDetails: deps.designDetails, motionPlanner: deps.motionPlanner, flyerAnimator: deps.flyerAnimator, flyerAnimatorPoll: deps.flyerAnimatorPoll, animationApprover: deps.animationApprover,
            svc: env.SUPABASE_SERVICE_ROLE_KEY ? makeRpc(env.SUPABASE_SERVICE_ROLE_KEY, fetchImpl) : null }
 }
 
@@ -360,7 +360,7 @@ async function publishToTargets({ post, events, caption, plan, fromTick, deadlin
   return { id: post.id, platform: post.platform, status: requeue ? 'scheduled' : 'failed', error: sum.error, targets: pub, set_status: fin?.set_status }
 }
 
-async function persistEventFlyerAnimation(eventId, { enabled, videoUrl, tier, duration, stageUsed }, ctx) {
+async function persistEventFlyerAnimation(eventId, { enabled, videoUrl, tier, duration, stageUsed, previewUrl = null }, ctx) {
   const svcKey = ctx.env.SUPABASE_SERVICE_ROLE_KEY
   if (!svcKey) throw new ApiError(503, 'not_configured', 'Service key not configured')
   const headers = { apikey: svcKey, Authorization: `Bearer ${svcKey}`, 'content-type': 'application/json' }
@@ -372,6 +372,9 @@ async function persistEventFlyerAnimation(eventId, { enabled, videoUrl, tier, du
 
   const existing = flyerAnimationOf(row)
   const resolvedVideoUrl = videoUrl || existing?.video_url || null
+  if (enabled && isAnimationPreviewUrl(resolvedVideoUrl)) {
+    throw new ApiError(400, 'preview_not_approved', 'Approve the animation preview before saving it as the flyer')
+  }
   if (enabled && !resolvedVideoUrl) {
     throw new ApiError(400, 'validation', 'No animated video available for this flyer yet')
   }
@@ -395,7 +398,13 @@ async function persistEventFlyerAnimation(eventId, { enabled, videoUrl, tier, du
   })
   if (!patchRes.ok) throw new ApiError(502, 'db_error', 'Could not save flyer animation')
   // An animated flyer that is now the event's video flyer gets its compact <stem>-og.mp4 share preview (best effort).
-  if (enabled && patch.flyer_media_type === 'video') await queueOgPreview(patch.flyer_media_url, ctx)
+  if (enabled && patch.flyer_media_type === 'video') {
+    // Animations made by the Modal worker already ship with their <stem>-og.mp4 beside them: skip the extra call then.
+    const shipped = matchingPreviewUrl(patch.flyer_media_url, previewUrl)
+    const already = shipped ? true : await previewExists(patch.flyer_media_url, { fetchImpl: ctx.fetch })
+    if (!already) await queueOgPreview(patch.flyer_media_url, ctx)
+    else ctx.log({ action: 'og-preview', status: 'already_exists', skipped: true })
+  }
   return patch
 }
 
@@ -517,18 +526,11 @@ const actions = {
 
     const out = ctx.flyerAnimator
       ? await ctx.flyerAnimator(v)
-      : await startFlyerAnimation(v, { workerUrl: envCfg.workerUrl, webhookSecret: envCfg.webhookSecret, fetchImpl: ctx.fetch })
+      : await startFlyerAnimation({ ...v, userId: user.id }, { workerUrl: envCfg.workerUrl, webhookSecret: envCfg.webhookSecret, fetchImpl: ctx.fetch })
 
-    let persisted = null
-    if (out.status === 'completed' && out.video_url && v.eventId) {
-      persisted = await persistEventFlyerAnimation(v.eventId, {
-        enabled: true,
-        videoUrl: out.video_url,
-        tier: out.tier || v.tier.id,
-        duration: out.duration || v.tier.duration,
-        stageUsed: out.stage_used || null,
-      }, ctx)
-    }
+    // Preview first: the finished animation is only the preview-size <stem>-og.mp4. It is not saved as the
+    // event flyer until the creator approves it (approve-flyer-animation renders and saves the full size).
+    const persisted = null
     ctx.log({ action: 'animate-flyer', user: user.id, event_id: v.eventId, tier: v.tier.id, status: out.status })
     return {
       ok: true,
@@ -567,16 +569,9 @@ const actions = {
       ? await ctx.flyerAnimatorPoll(v)
       : await pollFlyerAnimation(v, { workerUrl: envCfg.workerUrl, webhookSecret: envCfg.webhookSecret, fetchImpl: ctx.fetch })
 
-    let persisted = null
-    if (out.status === 'completed' && out.video_url && v.eventId) {
-      persisted = await persistEventFlyerAnimation(v.eventId, {
-        enabled: true,
-        videoUrl: out.video_url,
-        tier: out.tier || v.tier.id,
-        duration: out.duration || v.tier.duration,
-        stageUsed: out.stage_used || null,
-      }, ctx)
-    }
+    // Preview first: the finished animation is only the preview-size <stem>-og.mp4. It is not saved as the
+    // event flyer until the creator approves it (approve-flyer-animation renders and saves the full size).
+    const persisted = null
     ctx.log({ action: 'animate-status', user: user.id, event_id: v.eventId, job_id: v.jobId, status: out.status })
     return {
       ok: out.status !== 'failed',
@@ -622,6 +617,69 @@ const actions = {
       flyer_media_url: persisted.flyer_media_url,
       primary_extracted: persisted.primary_extracted,
       flyer_animation: persisted.primary_extracted?.flyer_animation || null,
+    }
+  },
+
+
+  // Approve an animation preview (POST /api/social/approve-flyer-animation).
+  // Body { preview_url, event_id?, tier?, stage_used? }. Asks the Modal worker to write the full-size <stem>.mp4
+  // beside the preview (from the stored render, no new xAI call). With event_id, saves that full-size URL as the flyer.
+  // If the full-size render fails, nothing is saved and the preview stays, so the creator can retry.
+  async 'approve-flyer-animation'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const token = bearer(req)
+    const user = await userFromToken(token, ctx.fetch)
+    if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+    const body = await readJson(req)
+    const previewUrl = String(body?.preview_url || '').trim()
+    const previewKey = animationPreviewKeyFor(previewUrl)
+    if (!previewKey) throw new ApiError(400, 'validation', 'preview_url must be an animation preview (-og.mp4)')
+    const eventId = body?.event_id == null || body?.event_id === '' ? null : String(body.event_id).trim()
+    if (eventId && !UUID.test(eventId)) throw new ApiError(400, 'validation', 'event_id must be a UUID')
+    const rpc = makeRpc(token, ctx.fetch, true)
+    if (eventId) {
+      if ((await rpc('he_can_manage', { p_event_id: eventId }).catch(() => false)) !== true) {
+        throw new ApiError(403, 'forbidden', 'Only the event owner or an admin can update this event')
+      }
+    } else if ((await rpc('he_can_create').catch(() => false)) !== true) {
+      throw new ApiError(403, 'forbidden', 'Creator access is needed to animate flyers')
+    }
+    if (!previewOwnedBy(previewKey, user.id)) {
+      throw new ApiError(403, 'forbidden', 'That animation preview belongs to another account')
+    }
+    const envCfg = animatorEnv(ctx.env)
+    if (!ctx.animationApprover && !envCfg.configured) {
+      throw new ApiError(503, 'not_configured', 'Pro AI flyer animation is not configured right now.')
+    }
+    const out = ctx.animationApprover
+      ? await ctx.animationApprover({ previewUrl, previewKey })
+      : await approveAnimationPreview(previewKey, { workerUrl: envCfg.workerUrl, webhookSecret: envCfg.webhookSecret, fetchImpl: ctx.fetch })
+    if (!out?.ok || !out.video_url) {
+      ctx.log({ action: 'approve-flyer-animation', user: user.id, event_id: eventId, status: out?.status || 'failed' })
+      throw new ApiError(502, 'render_failed', 'Could not make the full-size animation. The preview is kept; try approving again.')
+    }
+    let persisted = null
+    if (eventId) {
+      persisted = await persistEventFlyerAnimation(eventId, {
+        enabled: true,
+        videoUrl: out.video_url,
+        previewUrl: out.preview_url || previewUrl,
+        tier: body?.tier || DEFAULT_ANIMATION_TIER,
+        duration: DEFAULT_ANIMATION_DURATION,
+        stageUsed: body?.stage_used || null,
+      }, ctx)
+    }
+    ctx.log({ action: 'approve-flyer-animation', user: user.id, event_id: eventId, status: out.status })
+    return {
+      ok: true,
+      status: out.status,
+      video_url: out.video_url,
+      preview_url: out.preview_url || previewUrl,
+      ...(persisted ? {
+        flyer_media_type: persisted.flyer_media_type,
+        flyer_media_url: persisted.flyer_media_url,
+        primary_extracted: persisted.primary_extracted,
+      } : {}),
     }
   },
 

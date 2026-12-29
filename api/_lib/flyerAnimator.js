@@ -78,7 +78,7 @@ export function animatorEnv(env = process.env) {
 }
 
 export async function startFlyerAnimation(
-  { flyerUrl, eventId, event, tier },
+  { flyerUrl, eventId, event, tier, userId },
   { workerUrl, webhookSecret, fetchImpl = fetch },
 ) {
   const resolved = typeof tier === 'string' ? resolveAnimationTier(tier) : tier
@@ -100,6 +100,7 @@ export async function startFlyerAnimation(
       video_resolution: resolved.resolution,
       video_duration: resolved.duration,
       async_job: true,
+      ...(userId ? { user_id: String(userId) } : {}),
     }),
   })
   const text = await r.text()
@@ -122,6 +123,7 @@ export async function startFlyerAnimation(
     return {
       status: 'completed',
       video_url: videoUrl,
+      preview_url: validateVideoUrl(json?.preview_url),
       stage_used: json.stage_used || null,
       total_cost_usd: typeof json.total_cost_usd === 'number' ? json.total_cost_usd : null,
       tier: resolved.id,
@@ -159,6 +161,7 @@ export async function pollFlyerAnimation(
       status: 'completed',
       job_id: jobId,
       video_url: videoUrl,
+      preview_url: validateVideoUrl(json?.preview_url),
       stage_used: json?.stage_used || null,
       total_cost_usd: typeof json?.total_cost_usd === 'number' ? json.total_cost_usd : null,
       tier: resolved.id,

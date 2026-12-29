@@ -54,7 +54,7 @@ import MediaViewer from '../components/MediaViewer'
 import FlyerDesigner from '../components/FlyerDesigner'
 import { designContext } from '../lib/flyerDesignContext'
 import { aiMarkFromAnalysis, generatedMark, withAiFlyer } from '../lib/aiFlyer'
-import { DEFAULT_ANIMATION_TIER, requestFlyerAnimation, withFlyerAnimation } from '../lib/flyerAnimation'
+import { DEFAULT_ANIMATION_TIER, approveFlyerAnimation, isAnimationPreviewUrl, requestFlyerAnimation, withFlyerAnimation } from '../lib/flyerAnimation'
 import { DATE_MISSING_PLACEHOLDER } from '../lib/publicGate'
 import QuickPublishReview from '../components/QuickPublishReview'
 import { recurrenceFromText } from '../lib/recurrence'
@@ -338,6 +338,9 @@ export default function CreateEvent() {
   const [animateOn, setAnimateOn] = useState(false)
   const [animatedVideoUrl, setAnimatedVideoUrl] = useState('')
   const [animationMeta, setAnimationMeta] = useState(null)
+  // Preview first: animatedVideoUrl is the preview-size <stem>-og.mp4 until approved; approvedAnimationUrl is the full-size <stem>.mp4.
+  const [approvedAnimationUrl, setApprovedAnimationUrl] = useState('')
+  const [approvingAnimation, setApprovingAnimation] = useState(false)
   const [motionBusy, setMotionBusy] = useState(false)
   const [motionError, setMotionError] = useState('')
   const animationPromiseRef = useRef(null)
@@ -381,7 +384,7 @@ export default function CreateEvent() {
     setFile(f)
     setPreview(url)
     setPreviewIsVideo(check.kind === 'video')
-    setShowFullReview(false); setAnimateOn(false); setAnimatedVideoUrl(''); setAnimationMeta(null); setMotionError(''); animationPromiseRef.current = null; uploadedMediaRef.current = null
+    setShowFullReview(false); setAnimateOn(false); setAnimatedVideoUrl(''); setApprovedAnimationUrl(''); setAnimationMeta(null); setMotionError(''); animationPromiseRef.current = null; uploadedMediaRef.current = null
     setStep(2)
     setDupHits([])
     shaRef.current = null
@@ -804,7 +807,7 @@ export default function CreateEvent() {
     if (previewIsVideo) return
     setAnimateOn(nextOn)
     setMotionError('')
-    if (!nextOn) return
+    if (!nextOn) { setApprovedAnimationUrl(''); return }
     if (animatedVideoUrl || animationPromiseRef.current) return
     setMotionBusy(true)
     const p = (async () => {
@@ -839,6 +842,36 @@ export default function CreateEvent() {
       }
     })()
     animationPromiseRef.current = p
+  }
+
+
+  async function handleApproveAnimation() {
+    if (!animatedVideoUrl || approvingAnimation) return
+    setApprovingAnimation(true)
+    setMotionError('')
+    try {
+      const out = await approveFlyerAnimation({
+        previewUrl: animatedVideoUrl,
+        tier: animationMeta?.tier || DEFAULT_ANIMATION_TIER,
+        stageUsed: animationMeta?.stage_used || null,
+        accessToken: auth.accessToken || '',
+      })
+      setApprovedAnimationUrl(out.video_url)
+    } catch (e) {
+      // Keep the preview so it can be approved again.
+      setMotionError(e?.message || 'Could not make the full-size animation. Your preview is kept; try again.')
+    } finally {
+      setApprovingAnimation(false)
+    }
+  }
+
+  function handleRejectAnimation() {
+    if (approvingAnimation) return
+    setAnimateOn(false)
+    setAnimatedVideoUrl('')
+    setApprovedAnimationUrl('')
+    setAnimationMeta(null)
+    setMotionError('')
   }
 
   async function publish({ quickPublish = false } = {}) {
@@ -949,19 +982,11 @@ export default function CreateEvent() {
         venue: selections.venue ? { ...selections.venue, choice: selections.venue.choice || 'new' } : null,
         people: (selections.people || []).map(p => ({ ...p, choice: p.choice || 'new' })),
       } : selections
-      let finalAnim = animateOn && animatedVideoUrl ? { video_url: animatedVideoUrl, ...(animationMeta || {}) } : null
-      if (animateOn && !finalAnim && !previewIsVideo) {
-        if (animationPromiseRef.current) {
-          finalAnim = await animationPromiseRef.current.catch(() => null)
-        } else if (media?.flyer_url) {
-          finalAnim = await requestFlyerAnimation({
-            flyerUrl: flyerAbsolute(media.flyer_url),
-            eventContext: { title: eff.title, venue: eff.venue, category: form.category, event_date: eff.event_date },
-            tier: DEFAULT_ANIMATION_TIER,
-            accessToken: auth.accessToken || '',
-          }).catch(() => null)
-        }
-      }
+      // Only an approved animation (full size) becomes the flyer. A preview that was not approved is left unused,
+      // and publishing does not start a new animation.
+      const finalAnim = animateOn && approvedAnimationUrl && !isAnimationPreviewUrl(approvedAnimationUrl)
+        ? { video_url: approvedAnimationUrl, ...(animationMeta || {}) }
+        : null
       if (finalAnim?.video_url) {
         media = { ...media, flyer_media_type: 'video', flyer_media_url: finalAnim.video_url }
       }
@@ -1490,6 +1515,10 @@ export default function CreateEvent() {
           tiers={tiers}
           animateOn={animateOn}
           animatedVideoUrl={animatedVideoUrl}
+          approvedAnimationUrl={approvedAnimationUrl}
+          approvingAnimation={approvingAnimation}
+          onApproveAnimation={handleApproveAnimation}
+          onRejectAnimation={handleRejectAnimation}
           motionBusy={motionBusy}
           motionError={motionError}
           loading={loading}
@@ -1530,12 +1559,36 @@ export default function CreateEvent() {
             {preview && (
               <div className="relative mb-3 flex h-[42dvh] lg:h-[min(72dvh,46rem)] items-center justify-center overflow-hidden rounded-[1.4rem] bg-white/[0.035] ring-1 ring-white/10" data-testid="flyer-box">
                 <button type="button" onClick={() => setViewer(true)} aria-label="Flyer: view full screen" className="flex h-full w-full items-center justify-center" data-testid="flyer-open">
-                  <FlyerPreview src={(animateOn && animatedVideoUrl) ? animatedVideoUrl : preview} isVideo={previewIsVideo || Boolean(animateOn && animatedVideoUrl)} className="max-h-full max-w-full object-contain" />
+                  <FlyerPreview src={(animateOn && (approvedAnimationUrl || animatedVideoUrl)) ? (approvedAnimationUrl || animatedVideoUrl) : preview} isVideo={previewIsVideo || Boolean(animateOn && animatedVideoUrl)} className="max-h-full max-w-full object-contain" />
                 </button>
                 {!importId && (
                   <button type="button" onClick={() => libraryRef.current?.click()} aria-label="Replace flyer" data-testid="replace-flyer"
                     className={`${round} absolute bottom-2.5 right-2.5 h-11 w-11 bg-[#1c1c20]/85 text-brand ring-1 ring-white/15 backdrop-blur`}><ImageIcon width="20" height="20" /></button>
                 )}
+              </div>
+            )}
+            {animateOn && animatedVideoUrl && !previewIsVideo && (
+              <div className="mb-3 space-y-2" data-testid="create-animate-approval">
+                {approvedAnimationUrl ? (
+                  <p className="px-1 text-[13px] text-white/70">Full-size animation approved. It will be the flyer when you publish.</p>
+                ) : (
+                  <>
+                    <p className="px-1 text-[13px] text-white/70">
+                      {approvingAnimation ? 'Rendering the full-size animation…' : 'This is the animation preview. Approve it to use the full-size animation as the flyer.'}
+                    </p>
+                    <div className="flex gap-2">
+                      <button type="button" disabled={approvingAnimation} onClick={handleApproveAnimation} data-testid="create-animate-approve"
+                        className="gold flex h-11 flex-[1.4] items-center justify-center rounded-2xl text-[14px] font-bold text-brand-fg disabled:opacity-60">
+                        {approvingAnimation ? 'Rendering…' : 'Approve animation'}
+                      </button>
+                      <button type="button" disabled={approvingAnimation} onClick={handleRejectAnimation} data-testid="create-animate-reject"
+                        className="flex h-11 flex-1 items-center justify-center rounded-2xl bg-white/[0.07] text-[14px] font-semibold text-white/85 ring-1 ring-white/10 disabled:opacity-50">
+                        Not this one
+                      </button>
+                    </div>
+                  </>
+                )}
+                {motionError && <p className="px-1 text-xs text-amber-300/90" role="status">{motionError}</p>}
               </div>
             )}
             </div>

@@ -51,6 +51,7 @@ def animate_flyer_job(
     video_resolution: str = "720p",
     video_duration: int = 6,
     max_turns: int = 10,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     """Run Connector's two-stage bespoke flyer animation pipeline and optional R2 upload."""
     from generate_and_render import animate_flyer
@@ -69,6 +70,7 @@ def animate_flyer_job(
             max_turns=max_turns,
             do_upload_r2=upload_r2,
             event_id=event_id,
+            user_id=user_id,
         )
         return {
             "ok": result["ok"],
@@ -76,6 +78,13 @@ def animate_flyer_job(
             "mode": result["mode"],
             "stage_used": result["stage_used"],
             "video_url": result.get("video_url"),
+            "preview_url": result.get("preview_url"),
+            "needs_approval": bool(result.get("preview_url")),
+            "storage": {
+                k: (result.get("r2") or {}).get(k)
+                for k in ("bucket", "key", "preview_key", "recipe_key", "preview_status", "master_status")
+                if (result.get("r2") or {}).get(k) is not None
+            } or None,
             "total_cost_usd": result["total_cost_usd"],
             "stage1_result": result.get("stage1_result"),
             "stage2_result": result.get("stage2_result"),
@@ -103,6 +112,44 @@ def make_og_preview_job(source_key: str) -> dict[str, Any]:
         )
 
 
+
+
+@app.function(
+    image=image,
+    cpu=2.0,
+    memory=2048,
+    timeout=300,
+    secrets=secrets,
+)
+def approve_animation_job(preview_key: str) -> dict[str, Any]:
+    """Write the full-size <stem>.mp4 beside an approved preview, from the stored master. Never calls xAI."""
+    from og_preview import approve_animation, make_s3_client
+
+    def rerender(recipe: dict[str, Any], out_path: Path) -> None:
+        # Fallback only when the master is gone and the stored stage 2 script exists.
+        from generate_and_render import _resolve_source_image, run_generated_script
+
+        flyer_url = recipe.get("flyer_url")
+        if not flyer_url:
+            raise RuntimeError("recipe has no flyer_url to re-render from")
+        with tempfile.TemporaryDirectory(prefix="modal_rerender_") as tmp:
+            tmp_dir = Path(tmp)
+            src_path = _resolve_source_image(flyer_url, tmp_dir).resolve()
+            script_path = tmp_dir / "stored_render_script.py"
+            script_path.write_text(recipe["script"], encoding="utf-8")
+            ok, msg, _ = run_generated_script(script_path, src_path, out_path)
+            if not ok:
+                raise RuntimeError(f"re-render failed: {msg[:300]}")
+
+    with tempfile.TemporaryDirectory(prefix="modal_approve_") as tmp:
+        return approve_animation(
+            preview_key,
+            s3=make_s3_client(),
+            workdir=tmp,
+            rerender=rerender,
+        )
+
+
 @app.function(
     image=image,
     cpu=0.5,
@@ -116,7 +163,7 @@ def web_api():
     from fastapi import FastAPI, Header, HTTPException
     from pydantic import BaseModel, Field
 
-    api = FastAPI(title="High Energy Flyer Animator", version="2.2.0")
+    api = FastAPI(title="High Energy Flyer Animator", version="2.3.0")
 
     def _require_auth(authorization: str | None) -> None:
         expected = os.environ.get("ANIMATOR_WEBHOOK_SECRET", "")
@@ -139,10 +186,11 @@ def web_api():
         video_resolution: str = Field(default="720p", pattern="^(480p|720p|1080p)$")
         video_duration: int = Field(default=6, ge=4, le=10)
         async_job: bool = Field(default=True, description="Spawn async Modal job and return job_id immediately")
+        user_id: str | None = Field(default=None, max_length=36, description="Requesting user's id; the animation is stored under u/<user id>/")
 
     @api.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "service": "high-energy-flyer-animator", "version": "2.1.0"}
+        return {"status": "ok", "service": "high-energy-flyer-animator", "version": "2.3.0"}
 
     @api.post("/animate")
     def animate(
@@ -163,6 +211,7 @@ def web_api():
             video_model=body.video_model or "grok-imagine-video",
             video_resolution=body.video_resolution,
             video_duration=body.video_duration,
+            user_id=body.user_id,
         )
         if body.async_job:
             call = animate_flyer_job.spawn(**kwargs)
@@ -227,6 +276,32 @@ def web_api():
             return JSONResponse(status_code=502, content={"ok": False, "status": "failed", "error": str(exc)[:300]})
         return res
 
+
+    class ApproveRequest(BaseModel):
+        key: str | None = Field(default=None, max_length=600, description="Preview key <stem>-og.mp4 in high-energy-media")
+        url: str | None = Field(default=None, max_length=1200, description="Public URL of the preview <stem>-og.mp4")
+
+    @api.post("/animate-approve")
+    def animate_approve_route(
+        body: ApproveRequest,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        from fastapi.responses import JSONResponse
+        from og_preview import PreviewKeyError, animation_bucket, resolve_preview_key
+
+        _require_auth(authorization)
+        try:
+            preview_key = resolve_preview_key(body.key or body.url, bucket=animation_bucket())
+        except PreviewKeyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        try:
+            res = approve_animation_job.remote(preview_key)
+        except Exception as exc:
+            return JSONResponse(status_code=502, content={"ok": False, "status": "failed", "error": str(exc)[:300]})
+        if not res.get("ok"):
+            return JSONResponse(status_code=409, content=res)
+        return res
+
     return api
 
 
@@ -254,3 +329,4 @@ def main(
         mode=mode,
     )
     print(json.dumps(res, indent=2))
+
