@@ -17,7 +17,10 @@ export const POST_SCOPES = {
   instagram: ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement'],
 }
 // What the posting connect asks Facebook for (on top of the import scopes).
-export const POSTING_REQUEST_SCOPES = ['pages_manage_posts', 'instagram_content_publish']
+export const POSTING_REQUEST_SCOPES = ['pages_manage_posts', 'instagram_content_publish', 'instagram_manage_insights']
+// Instagram lookups are separate from publishing: a missing lookup permission must not stop existing posts.
+export const DISCOVERY_SCOPES = ['instagram_basic', 'instagram_manage_insights', 'pages_read_engagement']
+export const DISCOVERY_RECONNECT_MESSAGE = 'Reconnect to enable Instagram lookups. Connect Facebook for posting under Admin → Posting accounts and allow all requested permissions.'
 
 export const platformOf = (connPlatform) => (connPlatform === 'facebook_page' ? 'facebook' : connPlatform === 'instagram' ? 'instagram' : null)
 
@@ -57,7 +60,8 @@ export function resolveTargets(platform, rows, meta, { now = Date.now() } = {}) 
       if (!r.connection_id || seen.has(r.connection_id)) continue
       seen.add(r.connection_id)
       targets.push({ key: `conn:${r.connection_id}`, source: 'connection', connection_id: r.connection_id, account_id: String(r.account_id || ''),
-                     label: nameOf(r), token_ciphertext: r.token_ciphertext || null, problem: targetProblem(r, { now }) })
+                     label: nameOf(r), token_ciphertext: r.token_ciphertext || null, token_kind: r.token_kind || null,
+                     scopes: Array.isArray(r.scopes) ? r.scopes.map(String) : [], problem: targetProblem(r, { now }) })
     }
     return { source: 'connections', targets }
   }
@@ -78,6 +82,29 @@ export function tokenFor(target, { meta, tokenKey, openToken }) {
   try { return openToken(target.token_ciphertext, tokenKey) } catch {
     const e = new Error(`${target.label}: the stored token could not be read. Reconnect it under Admin → Posting accounts.`); e.code = 'reconnect'; throw e
   }
+}
+
+// Business Discovery needs a Facebook User (or system user) token, not a Page token.
+export function discoveryCredentials(target, { meta, tokenKey, openConnectionTokens, now = Date.now() }) {
+  if (target.source === 'env') return { token: meta.token || '', secrets: [], problem: null }
+  if (target.source !== 'connection') return { token: '', secrets: [], problem: null }
+  const have = new Set(Array.isArray(target.scopes) ? target.scopes : [])
+  const missing = DISCOVERY_SCOPES.filter(s => !have.has(s))
+  if (!tokenKey) { const e = new Error('META_IMPORT_TOKEN_KEY is not set'); e.code = 'meta_not_configured'; throw e }
+  let opened
+  try { opened = openConnectionTokens(target.token_ciphertext, tokenKey) } catch {
+    const e = new Error('The Instagram connection could not be opened'); e.code = 'reconnect'; throw e
+  }
+  const directUser = target.token_kind === 'user'
+  const token = opened.userToken || (directUser ? opened.token : '')
+  const expires = opened.userExpiresAt ? Date.parse(opened.userExpiresAt) : NaN
+  const expired = Number.isFinite(expires) && expires <= now
+  const secrets = [opened.token, opened.userToken].filter(Boolean)
+  if (missing.length || !token || expired) {
+    const detail = missing.length ? ' Missing permission: ' + missing.join(', ') + '.' : expired ? ' The Facebook user token expired.' : ' This connection has no saved Facebook user token.'
+    return { token: '', secrets, problem: { code: 'reconnect_for_discovery', missing, message: DISCOVERY_RECONNECT_MESSAGE + detail } }
+  }
+  return { token, secrets, problem: null }
 }
 
 // Per-target outcomes -> what social_post_finish records for the platform row.

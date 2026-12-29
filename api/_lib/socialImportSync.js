@@ -56,7 +56,7 @@ export function dryGraph(seed, { posting = false } = {}) {
     if (path === 'oauth/access_token' || path === 'access_token' || path === 'refresh_access_token') return { access_token: `DRYTOKEN${fakeId(seed)}`, expires_in: 5184000 }
     if (path === 'me') return { id: fakeId(`me:${seed}`), name: 'Dry Run', user_id: ig, username: 'dry_run_ig' }
     if (path === 'debug_token') return { data: { data_access_expires_at: Math.floor(Date.now() / 1000) + 90 * 86400 } }
-    if (path === 'me/permissions') return { data: ['pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'instagram_basic', ...(posting ? ['pages_manage_posts', 'instagram_content_publish'] : [])].map(p => ({ permission: p, status: 'granted' })) }
+    if (path === 'me/permissions') return { data: ['pages_show_list', 'pages_read_engagement', 'pages_manage_metadata', 'instagram_basic', ...(posting ? ['pages_manage_posts', 'instagram_content_publish', 'instagram_manage_insights'] : [])].map(p => ({ permission: p, status: 'granted' })) }
     if (path === 'me/accounts') return { data: [{ id: page, name: 'Dry Run Page', access_token: `DRYPAGE${page}`, tasks: ['CREATE_CONTENT'], instagram_business_account: { id: ig, username: 'dry_run_ig', name: 'Dry Run IG' } }] }
     if (path.endsWith('/subscribed_apps')) return { success: true }
     const day = new Date(Date.now() - DAY_MS).toISOString()

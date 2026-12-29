@@ -23,8 +23,8 @@ import { r2Config, makeR2 } from '../_lib/r2.js'
 import { createGraph, metaEnv, metaStatus, redact, PENDING_REEL_CODE, formatPendingReelError, parsePendingReelContainers, isPendingReelError, stripPendingReelTag } from '../_lib/meta.js'
 import { ensureSlide, SIZES, loadFlyerMedia, reelPlan, ensureReelVideo } from '../_lib/socialImage.js'
 import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from '../../src/lib/socialCaption.js'
-import { importEnv, openToken } from '../_lib/socialImport.js'
-import { resolveTargets, tokenFor, summarize } from '../_lib/socialTargets.js'
+import { importEnv, openConnectionTokens, openToken } from '../_lib/socialImport.js'
+import { resolveTargets, tokenFor, summarize, discoveryCredentials, DISCOVERY_SCOPES, DISCOVERY_RECONNECT_MESSAGE } from '../_lib/socialTargets.js'
 import { discoverySecretMatches, parseDiscoveryQuery, fetchDiscovery, scrubDiscovery } from '../_lib/instagramDiscovery.js'
 import { drainSocialNotify } from '../_lib/socialNotify.js'
 import { validateDesignInput, checkDesignLimit, designFlyer, designErrorStatus, DesignError } from '../_lib/flyerDesigner.js'
@@ -708,7 +708,8 @@ const actions = {
   async 'instagram-discovery'(req, ctx, res) {
     res?.setHeader('Cache-Control', 'no-store')
     let token = ''
-    const secrets = () => [token, ctx.env.IG_DISCOVERY_SECRET, ctx.env.META_IMPORT_TOKEN_KEY, ctx.env.SUPABASE_SERVICE_ROLE_KEY, ctx.meta.token]
+    let storedSecrets = []
+    const secrets = () => [token, ...storedSecrets, ctx.env.IG_DISCOVERY_SECRET, ctx.env.META_IMPORT_TOKEN_KEY, ctx.env.SUPABASE_SERVICE_ROLE_KEY, ctx.meta.token]
     const reply = (status, body) => { sendJson(res, status, scrubDiscovery(body, secrets())); return undefined }
     try {
       if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
@@ -717,25 +718,79 @@ const actions = {
       if (q.error) throw new ApiError(400, 'validation', q.error)
       const plan = resolveTargets('instagram', await loadTargetRows(ctx, 'instagram'), ctx.meta, { now: ctx.now() })
       const candidates = (plan.targets || []).filter(t => t.source !== 'dry')
-      const target = candidates.find(t => !t.problem)
+      let target = candidates.find(t => !t.problem)
       if (!target) {
         const problem = candidates[0]?.problem || plan.error
         throw new ApiError(503, problem?.code || 'meta_not_configured', problem?.message || 'No Instagram account is connected')
       }
-      if (!/^[0-9]+$/.test(target.account_id)) throw new ApiError(503, 'meta_not_configured', 'Instagram account id is invalid')
-      try {
-        token = tokenFor(target, { meta: ctx.meta, tokenKey: ctx.tokenKey, openToken })
-      } catch (e) {
-        throw new ApiError(503, e?.code || 'meta_not_configured', 'The Instagram connection could not be opened')
+      let unreadable = null
+      let reconnect = null
+      for (const candidate of candidates.filter(t => !t.problem)) {
+        try {
+          const cred = discoveryCredentials(candidate, { meta: ctx.meta, tokenKey: ctx.tokenKey, openConnectionTokens, now: ctx.now() })
+          storedSecrets.push(...cred.secrets)
+          if (cred.problem) { reconnect ||= cred.problem; continue }
+          target = candidate
+          token = cred.token
+          reconnect = null
+          break
+        } catch (e) {
+          unreadable ||= e
+        }
       }
+      if (!token && reconnect) {
+        // Public OAuth client id, so an admin can enable the permission on the right Meta app.
+        const appId = importEnv(ctx.env).appId
+        return reply(503, { error: reconnect.code, message: reconnect.message,
+          ...(/^[0-9]+$/.test(appId) ? { meta_app_id: appId, meta_app_url: 'https://developers.facebook.com/apps/' + appId + '/' } : {}) })
+      }
+      if (!token && unreadable) throw new ApiError(503, unreadable.code || 'meta_not_configured', 'The Instagram connection could not be opened')
       if (!token) throw new ApiError(503, 'meta_not_configured', 'No Instagram token is available')
+      if (!/^[0-9]+$/.test(target.account_id)) throw new ApiError(503, 'meta_not_configured', 'Instagram account id is invalid')
       const out = await fetchDiscovery({ accountId: target.account_id, token, version: ctx.meta.version, username: q.username, limit: q.limit, fetch: ctx.fetch })
+      if (target.source === 'connection' && out.status !== 200 && (out.body?.meta?.code === 190)) {
+        out.body.message = DISCOVERY_RECONNECT_MESSAGE
+      }
       return reply(out.status, out.body)
     } catch (e) {
       if (e instanceof ApiError) return reply(e.status, { error: e.code, message: e.message })
       ctx.log({ action: 'instagram-discovery', error: 'Unexpected error during Instagram lookup' })
       return reply(500, { error: 'server_error', message: 'Something went wrong' })
     }
+  },
+
+  // Admin-only, read-only flags for /admin/social. Never returns tokens or ciphertext.
+  async 'instagram-discovery-status'(req, ctx, res) {
+    res?.setHeader('Cache-Control', 'no-store')
+    if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
+    const { rpc } = await requireAdmin(req, ctx)
+    const list = await rpc('social_post_target_list')
+    const ids = new Set((Array.isArray(list) ? list : []).filter(t => t.platform === 'instagram' && t.status !== 'revoked').map(t => t.id))
+    if (!ids.size) return { connections: [] }
+    const jwt = bearer(req)
+    const r = await ctx.fetch(`${SUPABASE_URL}/rest/v1/social_connections?select=id,scopes&platform=eq.instagram&status=neq.revoked`, {
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${jwt}` },
+    })
+    if (!r.ok) throw new ApiError(502, 'db_error', 'Could not read Instagram lookup permissions')
+    const data = await r.json()
+    const rows = (Array.isArray(data) ? data : []).filter(row => ids.has(row.id))
+    const svc = needSvc(ctx)
+    const connections = await Promise.all(rows.map(async row => {
+      const granted = Array.isArray(row.scopes) ? row.scopes.map(String) : []
+      const conn = await svc('social_connection_token', { p_connection_id: row.id })
+      let problem = null
+      try {
+        if (!conn?.token_ciphertext) throw new Error('no token')
+        problem = discoveryCredentials({ source: 'connection', token_ciphertext: conn.token_ciphertext, token_kind: conn.token_kind, scopes: granted },
+          { meta: ctx.meta, tokenKey: ctx.tokenKey, openConnectionTokens, now: ctx.now() }).problem
+      } catch {
+        problem = { missing: [], message: DISCOVERY_RECONNECT_MESSAGE }
+      }
+      return { id: row.id, ready: !problem, granted_scopes: granted,
+               missing_scopes: DISCOVERY_SCOPES.filter(s => !granted.includes(s)), message: problem?.message || null }
+    }))
+    const cfg = importEnv(ctx.env)
+    return { connections, meta_app_id: cfg.appId || null }
   },
 
   async 'meta-status'(req, ctx) {

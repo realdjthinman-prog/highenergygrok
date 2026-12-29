@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
 import handler from '../social/[action].js'
-import { sealToken } from './socialImport.js'
+import { sealToken, sealConnectionToken, openToken, openConnectionTokens } from './socialImport.js'
+import { tokenFor, resolveTargets } from './socialTargets.js'
 
 const KEY = Buffer.alloc(32, 7).toString('base64')
 const SECRET = 'discovery-test-secret-1234567890'
 const TOKEN = 'plain-page-token-for-discovery-tests'
+const USER_TOKEN = 'long-lived-user-token-for-discovery-tests'
+const SCOPES = ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement', 'instagram_manage_insights']
+const bundle = (expiresAt = new Date(Date.now() + 86400000).toISOString()) => sealConnectionToken({ platform: 'instagram', token_kind: 'page', token: TOKEN }, { userToken: USER_TOKEN, expiresAt }, KEY, { posting: true })
 const ADMIN = 'admin-jwt', MEMBER = 'member-jwt'
 const ENV = { SUPABASE_SERVICE_ROLE_KEY: 'service-role-test', META_IMPORT_TOKEN_KEY: KEY, IG_DISCOVERY_SECRET: SECRET, CRON_SECRET: 'cron-secret' }
 const target = (o = {}) => ({ connection_id: 'ci', platform: 'instagram', auth_kind: 'facebook_login', account_id: '2001', username: 'brand',
-  status: 'active', scopes: ['instagram_basic', 'instagram_content_publish', 'pages_read_engagement'],
-  token_ciphertext: sealToken(TOKEN, KEY), enabled: true, owner_is_admin: true, ...o })
+  status: 'active', scopes: SCOPES,
+  token_ciphertext: bundle(), enabled: true, owner_is_admin: true, ...o })
 
 const profile = {
   id: '3001', username: 'vdj_wada', name: 'VDJ Wada', followers_count: 100, media_count: 2, private_field: 'hidden',
@@ -55,7 +59,7 @@ async function call(o = {}) {
   await handler(req, res, { env, fetch, log: (l) => logs.push(l) })
   assert.equal(res.headers['cache-control'], 'no-store')
   const all = res.body + JSON.stringify(logs)
-  for (const t of [TOKEN, SECRET, KEY, ENV.SUPABASE_SERVICE_ROLE_KEY]) assert.ok(!all.includes(t), 'secret leaked')
+  for (const t of [TOKEN, USER_TOKEN, SECRET, KEY, ENV.SUPABASE_SERVICE_ROLE_KEY]) assert.ok(!all.includes(t), 'secret leaked')
   const graph = calls.filter(c => c.u.host === 'graph.facebook.com')
   return { status: res.statusCode, body: JSON.parse(res.body), calls, graph, logs }
 }
@@ -68,7 +72,7 @@ async function call(o = {}) {
   const g = r.graph[0]
   assert.equal(g.init.method, 'GET')
   assert.equal(g.u.pathname, '/v24.0/2001')
-  assert.equal(g.init.headers.Authorization, 'Bearer ' + TOKEN)
+  assert.equal(g.init.headers.Authorization, 'Bearer ' + USER_TOKEN)
   assert.deepEqual([...g.u.searchParams.keys()], ['fields'])
   assert.equal(g.u.searchParams.get('fields'), 'business_discovery.username(vdj_wada){username,name,followers_count,media_count,media.limit(12){id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,children{media_url,media_type,thumbnail_url}}}')
   assert.deepEqual(r.calls.filter(c => c.u.host !== 'graph.facebook.com').map(c => c.u.pathname), ['/rest/v1/rpc/social_post_targets_for'])
@@ -155,6 +159,96 @@ for (const targets of [[], [target({ status: 'revoked' })], [target({ token_ciph
   const r = await call({ targets: null, env: legacy })
   assert.equal(r.status, 200)
   assert.equal(r.graph[0].u.pathname, '/v25.0/8888')
+}
+
+// The same encrypted value keeps the Page token for posting and import.
+{
+  const t = target()
+  assert.match(t.token_ciphertext, /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/)
+  assert.ok(!t.token_ciphertext.includes(USER_TOKEN))
+  assert.equal(openToken(t.token_ciphertext, KEY), TOKEN)
+  assert.equal(openConnectionTokens(t.token_ciphertext, KEY).userToken, USER_TOKEN)
+  const plan = resolveTargets('instagram', [t], {})
+  assert.equal(tokenFor(plan.targets[0], { meta: {}, tokenKey: KEY, openToken }), TOKEN)
+  const legacy = sealToken(TOKEN, KEY)
+  assert.equal(openToken(legacy, KEY), TOKEN)
+  assert.deepEqual(openConnectionTokens(legacy, KEY), { token: TOKEN, userToken: null, userExpiresAt: null })
+  const account = { platform: 'instagram', token_kind: 'page', token: TOKEN }
+  assert.equal(openConnectionTokens(sealConnectionToken(account, { userToken: USER_TOKEN }, KEY), KEY).userToken, null)
+}
+{
+  const r = await call({ targets: [target({ token_kind: 'user', token_ciphertext: sealToken(USER_TOKEN, KEY) })] })
+  assert.equal(r.status, 200)
+  assert.equal(r.graph[0].init.headers.Authorization, 'Bearer ' + USER_TOKEN)
+}
+// Legacy, declined, and expired connections ask for a reconnect without stopping posting.
+for (const t of [
+  target({ scopes: SCOPES.filter(s => s !== 'instagram_manage_insights') }),
+  target({ token_ciphertext: sealToken(TOKEN, KEY) }),
+  target({ token_ciphertext: bundle(new Date(Date.now() - 1000).toISOString()) }),
+]) {
+  const r = await call({ targets: [t] })
+  assert.equal(r.status, 503)
+  assert.equal(r.body.error, 'reconnect_for_discovery')
+  assert.match(r.body.message, /Reconnect to enable Instagram lookups/)
+  assert.equal(r.graph.length, 0)
+  assert.equal(resolveTargets('instagram', [t], {}).targets[0].problem, null)
+  if (!t.scopes.includes('instagram_manage_insights')) assert.match(r.body.message, /instagram_manage_insights/)
+}
+{
+  const r = await call({ targets: [target({ connection_id: 'old', scopes: SCOPES.filter(s => s !== 'instagram_manage_insights') }), target()] })
+  assert.equal(r.status, 200)
+  assert.equal(r.graph[0].init.headers.Authorization, 'Bearer ' + USER_TOKEN)
+}
+{
+  const r = await call({ graph: () => Response.json({ error: { code: 190, message: 'expired ' + USER_TOKEN + ' ' + TOKEN } }, { status: 400 }) })
+  assert.equal(r.status, 502)
+  assert.match(r.body.message, /Reconnect to enable Instagram lookups/)
+  assert.equal(r.body.meta.message, 'expired [redacted] [redacted]')
+}
+
+// Admin status reports flags only and refuses non-admins and the sweep secret.
+async function statusCall(auth, method = 'GET') {
+  const connections = [target({ connection_id: 'ready' }), target({ connection_id: 'old', scopes: SCOPES.filter(s => s !== 'instagram_manage_insights') })]
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url)
+    const a = String(init.headers?.Authorization || '').replace(/^Bearer /, '')
+    if (u.pathname === '/auth/v1/user') return a === ADMIN || a === MEMBER ? Response.json({ id: '00000000-0000-4000-a000-000000000013' }) : new Response('{}', { status: 401 })
+    if (u.pathname === '/rest/v1/rpc/he_is_admin') return Response.json(a === ADMIN)
+    if (u.pathname === '/rest/v1/rpc/social_post_target_list') return Response.json(connections.map(c => ({ id: c.connection_id, platform: 'instagram', status: 'active' })))
+    if (u.pathname === '/rest/v1/social_connections') {
+      assert.equal(a, ADMIN)
+      return Response.json(connections.map(c => ({ id: c.connection_id, scopes: c.scopes })))
+    }
+    if (u.pathname === '/rest/v1/rpc/social_connection_token') {
+      const id = JSON.parse(init.body).p_connection_id
+      return Response.json(connections.find(c => c.connection_id === id))
+    }
+    throw new Error('unexpected request ' + u.pathname)
+  }
+  const res = { statusCode: 0, headers: {}, body: '', setHeader(k,v) { this.headers[k] = v }, end(b) { this.body = b || '' } }
+  await handler({ method, url: '/api/social/instagram-discovery-status', query: { action: 'instagram-discovery-status' }, headers: auth ? { authorization: 'Bearer ' + auth } : {} },
+    res, { env: ENV, fetch, log() {} })
+  for (const secret of [TOKEN, USER_TOKEN, KEY, 'token_ciphertext']) assert.ok(!res.body.includes(secret))
+  return { status: res.statusCode, body: JSON.parse(res.body) }
+}
+{
+  const r = await statusCall(ADMIN)
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(r.body.connections[0].ready, true)
+  assert.equal(r.body.connections[1].ready, false)
+  assert.deepEqual(r.body.connections[1].missing_scopes, ['instagram_manage_insights'])
+  assert.match(r.body.connections[1].message, /Reconnect to enable Instagram lookups/)
+  for (const auth of [null, MEMBER, SECRET]) assert.ok([401,403].includes((await statusCall(auth)).status))
+  assert.equal((await statusCall(ADMIN, 'POST')).status, 405)
+}
+
+{
+  const r = await call({ targets: [target({ scopes: SCOPES.filter(s => s !== 'instagram_manage_insights') })],
+    env: { ...ENV, META_APP_ID: '111', META_IMPORT_APP_ID: '222', META_IMPORT_APP_SECRET: 'private-app-secret' } })
+  assert.equal(r.body.meta_app_id, '222')
+  assert.equal(r.body.meta_app_url, 'https://developers.facebook.com/apps/222/')
+  assert.ok(!JSON.stringify(r.body).includes('private-app-secret'))
 }
 
 console.log('instagramDiscovery tests passed')

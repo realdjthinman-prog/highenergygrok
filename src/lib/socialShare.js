@@ -107,7 +107,7 @@ export function accountState(c) {
 }
 export const readyAccounts = (conns) => (conns || []).filter(c => accountState(c) === 'ready')
 export const needReconnect = (conns) => (conns || []).filter(c => accountState(c) === 'reconnect')
-export const scopeLabel = (s) => ({ pages_manage_posts: 'post to your Page', instagram_content_publish: 'post to Instagram', instagram_business_content_publish: 'post to Instagram' }[s] || '')
+export const scopeLabel = (s) => ({ pages_manage_posts: 'post to your Page', instagram_content_publish: 'post to Instagram', instagram_manage_insights: 'look up Instagram accounts', instagram_business_content_publish: 'post to Instagram' }[s] || '')
 export function missingLine(c) {
   const labels = [...new Set((c?.missing_scopes || []).map(scopeLabel).filter(Boolean))]
   return labels.length ? `Needs permission to ${labels.join(' and ')}.` : 'Needs permission to post.'

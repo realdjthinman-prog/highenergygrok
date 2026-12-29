@@ -19,6 +19,13 @@ export function targetState(t) {
   return t.enabled ? { tone: 'ok', label: 'Posting here', hint: '' } : { tone: 'off', label: 'Ready', hint: 'Turn on to include it in admin posts.' }
 }
 
+// Separate from posting state: an Instagram account can still publish while its lookups need a reconnect.
+export function discoveryLabel(d) {
+  if (!d) return ''
+  if (d.ready) return 'Instagram lookups enabled'
+  return 'Reconnect to enable Instagram lookups'
+}
+
 export function groupTargets(rows) {
   const list = Array.isArray(rows) ? rows : []
   return {
