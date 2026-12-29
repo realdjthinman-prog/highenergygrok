@@ -41,6 +41,7 @@ export function missingPublicFields(ev) {
 
 /** True when the event may appear in public listings (feed, search, calendar, carousels). */
 export function isPubliclyListable(ev) {
+  if (ev?.hidden_by_reports === true) return false
   return missingPublicFields(ev).length === 0
 }
 

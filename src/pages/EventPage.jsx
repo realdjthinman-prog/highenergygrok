@@ -161,7 +161,7 @@ function Loaded({ ev, pkg, onChanged }) {
   const tiers = cleanTiers(ev.ticket_pricing_tiers)
   const badges = visibilityBadgesFor(ev, { userId: uid, isAdmin, owned })
   const approval = eventApprovalBadge(ev)
-  const canReport = !!(uid && ev.id && !isOwnEvent(ev, uid, owned))
+  const canReport = !!(ev.id && !(uid && isOwnEvent(ev, uid, owned)))
   const canEdit = canManageEvent(ev, { userId: uid, isAdmin, owned })
   const src = flyerSrc(ev.flyer_url, { w: 960 })
   const booked = act.mode === 'rsvp' && user ? heldFor(myTickets.list, ev.id) : 0

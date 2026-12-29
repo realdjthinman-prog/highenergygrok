@@ -26,6 +26,7 @@ import { buildCaption, captionForSet, captionProblem, DEFAULT_SITE_ORIGIN } from
 import { importEnv, openConnectionTokens, openToken } from '../_lib/socialImport.js'
 import { resolveTargets, tokenFor, summarize, discoveryCredentials, DISCOVERY_SCOPES, DISCOVERY_RECONNECT_MESSAGE } from '../_lib/socialTargets.js'
 import { discoverySecretMatches, parseDiscoveryQuery, fetchDiscovery, scrubDiscovery } from '../_lib/instagramDiscovery.js'
+import { handleSweepSubmit, handleSweepSources, handleReportEvent, handleSweepAdmin } from '../_lib/eventSweep.js'
 import { drainSocialNotify } from '../_lib/socialNotify.js'
 import { validateDesignInput, checkDesignLimit, designFlyer, designErrorStatus, DesignError } from '../_lib/flyerDesigner.js'
 import { makeImageGen, imageModel } from '../_lib/ideaFlyer.js'
@@ -757,6 +758,46 @@ const actions = {
       ctx.log({ action: 'instagram-discovery', error: 'Unexpected error during Instagram lookup' })
       return reply(500, { error: 'server_error', message: 'Something went wrong' })
     }
+  },
+
+  async 'sweep-submit'(req, ctx, res) {
+    await handleSweepSubmit(req, res, {
+      bearerToken: bearer(req),
+      serviceKey: ctx.env.SUPABASE_SERVICE_ROLE_KEY || '',
+      env: ctx.env,
+      fetchImpl: ctx.fetch,
+      r2: ctx.r2 || null,
+    })
+    return undefined
+  },
+
+  async 'sweep-sources'(req, ctx, res) {
+    await handleSweepSources(req, res, {
+      bearerToken: bearer(req),
+      serviceKey: ctx.env.SUPABASE_SERVICE_ROLE_KEY || '',
+      env: ctx.env,
+      fetchImpl: ctx.fetch,
+    })
+    return undefined
+  },
+
+  async 'report-event'(req, ctx, res) {
+    await handleReportEvent(req, res, {
+      bearerToken: bearer(req),
+      serviceKey: ctx.env.SUPABASE_SERVICE_ROLE_KEY || '',
+      env: ctx.env,
+      fetchImpl: ctx.fetch,
+    })
+    return undefined
+  },
+
+  async 'sweep-admin'(req, ctx, res) {
+    await handleSweepAdmin(req, res, {
+      bearerToken: bearer(req),
+      serviceKey: ctx.env.SUPABASE_SERVICE_ROLE_KEY || '',
+      fetchImpl: ctx.fetch,
+    })
+    return undefined
   },
 
   // Admin-only, read-only flags for /admin/social. Never returns tokens or ciphertext.

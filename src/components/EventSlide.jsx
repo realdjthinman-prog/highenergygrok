@@ -130,7 +130,7 @@ function EventSlide({
 
   // Report (content flags) lives in the more sheet: signed-in users, not on their own events.
   const canEdit = !!(ev.id && onEdit && canManageEvent(ev, { userId, isAdmin, owned }))
-  const canReport = !!(userId && ev.id && !isOwnEvent(ev, userId, owned))
+  const canReport = !!(ev.id && !(userId && isOwnEvent(ev, userId, owned)))
   const hasMore = entertainers.length > 0 || !!(ev.description || ev.special_details) || canReport
   const allFollowed = entertainers.length > 0 && followedN === entertainers.length
   const followLabel = allFollowed
