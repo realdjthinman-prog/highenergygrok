@@ -4,7 +4,7 @@
 // table. Guests of a pay link have no account: their browser keeps a random access key (sent as X-Ticket-Access), the database only
 // its sha256. No answer here carries an email, phone, user id or QR secret except: code-key (the holder's own secrets) and the
 // manager / admin lists (guests, link-payments), which show emails to the event's manager / an admin only.
-import { verifyCode, parseQr, newAccessKey, accessHash, VIEW_ID } from './ticketCode.js'
+import { verifyCode, parseQr, newAccessKey, accessHash, VIEW_ID, GROUP_TOKEN } from './ticketCode.js'
 import { presentScan, scanRefusal, day } from './ticketScan.js'
 import { splitRefund, capProblem, heldCounts } from './ticketMath.js'
 import { SUPABASE_URL } from './supabaseAdmin.js'
@@ -74,7 +74,7 @@ export function makeTicketActions(h) {
   }
   // A quote tier as guests see it: only these fields (no quantity, count or number left, whatever the database sends).
   const guestTier = (t) => ({ id: t?.id ?? null, name: t?.name ?? null, notes: t?.notes ?? null, price_cents: t?.price_cents ?? null,
-    discount_cents: t?.discount_cents ?? null, due_cents: t?.due_cents ?? null, sold_out: t?.sold_out === true })
+    discount_cents: t?.discount_cents ?? null, due_cents: t?.due_cents ?? null, ...(Math.floor(Number(t?.admits) || 1) > 1 ? { admits: Math.min(20, Math.floor(Number(t.admits))) } : {}), sold_out: t?.sold_out === true })
   // The signed-in caller manages this event (its owner) or is an admin. Never throws.
   async function canManage(req, ctx, eventId) {
     try { await requireManager(req, ctx, eventId); return true } catch { return false }
@@ -475,16 +475,16 @@ export function makeTicketActions(h) {
         p_name: text(b.name, 200), p_email: text(b.email, 300), p_idem: key, p_legacy: false })
       const ids = ans.pending_seat_ids || []
       let checkoutUrl = null
+      const targetPath = ans.group_token ? `/t/${ans.group_token}` : `/t/${ans.first_view_id}`
       if (b.mode === 'pay' && ids.length) {
-        const first = ans.first_view_id
-        const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', ...attrMeta(req, b, b.event_id), ...tiktokAttrMeta(req, b, b.event_id) }),
-          successPath: `/t/${first}?paid=1`, cancelPath: `/t/${first}?checkout=cancel`, idemKey: `book-${ans.order_id}`, releaseArgs: { p_user_id: user.id } })
+        const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', ...(ans.group_token ? { group_token: ans.group_token } : {}), ...attrMeta(req, b, b.event_id), ...tiktokAttrMeta(req, b, b.event_id) }),
+          successPath: `${targetPath}?paid=1`, cancelPath: `${targetPath}?checkout=cancel`, idemKey: `book-${ans.order_id}`, releaseArgs: { p_user_id: user.id } })
         checkoutUrl = c.url
       }
       const seats = checkoutUrl ? ans.seats : ((await maybe(svc('tkt_book_answer', { p_order_id: ans.order_id, p_mode: b.mode })))?.seats || ans.seats)
       // booked with nothing left to pay online (an RSVP, a reservation, a no-price ticket): the ticket e-mail now. Pay now waits for the payment.
-      if (!checkoutUrl) queueTicketEmail(ctx, { seatIds: (Array.isArray(seats) ? seats : []).map((x) => x?.seat_id), to: user.email || text(b.email, 300), name: text(b.name, 200) })
-      return { ok: true, order_id: ans.order_id, mode: b.mode, seats, total_due_cents: ans.total_due_cents, checkout_url: checkoutUrl, ticket_path: `/t/${ans.first_view_id}` }
+      if (!checkoutUrl) queueTicketEmail(ctx, { seatIds: (Array.isArray(seats) ? seats : []).map((x) => x?.seat_id), to: user.email || text(b.email, 300), name: text(b.name, 200), groupToken: ans.group_token || '' })
+      return { ok: true, order_id: ans.order_id, mode: b.mode, seats, ...(ans.group_token ? { group_token: ans.group_token, seat_count: ans.seat_count || (Array.isArray(seats) ? seats.length : 1) } : {}), total_due_cents: ans.total_due_cents, checkout_url: checkoutUrl, ticket_path: targetPath }
     },
 
     // guest checkout (user, 2026-12-19: "Users can purchase tickets without signing up"): a signed-out guest buys paid tickets with a name
@@ -533,10 +533,11 @@ export function makeTicketActions(h) {
       if (!ids.length) throw new ApiError(409, 'already_paid', 'Already paid')
       const first = ans.first_view_id
       const frag = `#a=${ak}`
-      const c = await checkoutFor(req, ctx, svc, short ? { ...ans, email: null } : ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', guest: '1', ...(short ? { short: '1' } : {}), ...attrMeta(req, b, b.event_id), ...tiktokAttrMeta(req, b, b.event_id) }),
-        successPath: `/t/${first}?paid=1${frag}`, cancelPath: `/t/${first}?checkout=cancel${frag}`, idemKey: null, releaseArgs: { p_access_hash: accessHash(ak) } })
+      const targetPath = ans.group_token ? `/t/${ans.group_token}` : `/t/${first}`
+      const c = await checkoutFor(req, ctx, svc, short ? { ...ans, email: null } : ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', guest: '1', ...(short ? { short: '1' } : {}), ...(ans.group_token ? { group_token: ans.group_token } : {}), ...attrMeta(req, b, b.event_id), ...tiktokAttrMeta(req, b, b.event_id) }),
+        successPath: ans.group_token ? `${targetPath}?paid=1` : `${targetPath}?paid=1${frag}`, cancelPath: ans.group_token ? `${targetPath}?checkout=cancel` : `${targetPath}?checkout=cancel${frag}`, idemKey: null, releaseArgs: { p_access_hash: accessHash(ak) } })
       if (c.paid) throw new ApiError(409, 'already_paid', 'Already paid')
-      return { ok: true, order_id: ans.order_id, checkout_url: c.url, amount_cents: ans.total_due_cents, ticket_path: `/t/${first}` }
+      return { ok: true, order_id: ans.order_id, checkout_url: c.url, amount_cents: ans.total_due_cents, ...(ans.group_token ? { group_token: ans.group_token, seat_count: ans.seat_count || ids.length } : {}), ticket_path: targetPath }
     },
 
     async pay(req, ctx) {
@@ -610,6 +611,25 @@ export function makeTicketActions(h) {
           if (s?.status === 'complete' && s.payment_status === 'paid') { await applyCompleted(ctx, svc, s, null); out = await read(false) }
           else if (s?.status === 'expired') { await svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'checkout.session.expired', p_session_id: s.id }); out = await read(false) }
         } catch (e) { if (!(e instanceof ApiError)) ctx.log({ action: 'view_sync', error: String(e?.message || e).slice(0, 200) }); else throw e }
+      }
+      if (out) delete out.session_id
+      return out
+    },
+
+    // Public signed-out group ticket link (/t/g_<token>): returns all seats in the group with independent live QR secrets.
+    async group(req, ctx) {
+      get(req)
+      const sp = q(req)
+      const token = String(sp.get('token') || '').trim()
+      if (!GROUP_TOKEN.test(token)) throw new ApiError(404, 'not_found', 'Group ticket not found')
+      const svc = needSvc(ctx)
+      let out = await svc('tkt_group_view', { p_group_token: token })
+      if (sp.get('sync') === '1' && out?.session_id && out?.status === 'pending' && paymentsOn(ctx.env) && ctx.stripe()) {
+        try {
+          const s = await ctx.stripe().checkout.sessions.retrieve(out.session_id)
+          if (s?.status === 'complete' && s.payment_status === 'paid') { await applyCompleted(ctx, svc, s, null); out = await svc('tkt_group_view', { p_group_token: token }) }
+          else if (s?.status === 'expired') { await svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'checkout.session.expired', p_session_id: s.id }); out = await svc('tkt_group_view', { p_group_token: token }) }
+        } catch (e) { if (!(e instanceof ApiError)) ctx.log({ action: 'group_sync', error: String(e?.message || e).slice(0, 200) }); else throw e }
       }
       if (out) delete out.session_id
       return out
@@ -1025,6 +1045,7 @@ export function makeTicketActions(h) {
         event_id: b.event_id,
         kind: 'event',
         ...(user ? {} : { guest: '1', short: '1' }),
+        ...(ans.group_token ? { group_token: ans.group_token } : {}),
         ...attrMeta(req, b, b.event_id),
         ...tiktokAttrMeta(req, b, b.event_id),
       })
@@ -1051,7 +1072,8 @@ export function makeTicketActions(h) {
         order_id: ans.order_id,
         seat_ids: ids,
         view_id: ans.first_view_id,
-        ticket_path: `/t/${ans.first_view_id}`,
+        ...(ans.group_token ? { group_token: ans.group_token, seat_count: ans.seat_count || ids.length } : {}),
+        ticket_path: ans.group_token ? `/t/${ans.group_token}` : `/t/${ans.first_view_id}`,
         ...(ak ? { access: ak } : {}),
       }
     },
@@ -1064,7 +1086,12 @@ export function makeTicketActions(h) {
         throw new ApiError(400, 'validation', 'Bad payment')
       }
       const { svc, seat } = await orderOwnerOf(req, ctx, b.view_id)
-      if (seat.status === 'paid') return { ok: true, state: 'paid', view_id: b.view_id, ticket_path: `/t/${b.view_id}` }
+      const orderMeta = await maybe(restRows(ctx, `reservations?id=eq.${seat.order_id}&select=group_token,party_size`))
+      const ordRow = Array.isArray(orderMeta) ? orderMeta[0] : null
+      const grp = ordRow?.group_token && GROUP_TOKEN.test(ordRow.group_token) ? ordRow.group_token : null
+      const seatCount = Number(ordRow?.party_size) || 1
+      const finalPath = grp ? `/t/${grp}` : `/t/${b.view_id}`
+      if (seat.status === 'paid') return { ok: true, state: 'paid', view_id: b.view_id, group_token: grp, seat_count: seatCount, ticket_path: finalPath }
       const stripe = needStripe(ctx)
       let pi
       try { pi = await stripe.paymentIntents.retrieve(String(b.payment_intent)) } catch {
@@ -1080,10 +1107,10 @@ export function makeTicketActions(h) {
       if (list.length !== ids.length || list.some((s) => s.order_id !== seat.order_id) || pi.amount !== expectedDue) {
         throw new ApiError(409, 'not_paid', 'That payment does not match these tickets')
       }
-      if (pi.status === 'processing') return { ok: true, state: 'processing', view_id: b.view_id, ticket_path: `/t/${b.view_id}` }
+      if (pi.status === 'processing') return { ok: true, state: 'processing', view_id: b.view_id, group_token: grp, seat_count: seatCount, ticket_path: finalPath }
       if (pi.status !== 'succeeded') throw new ApiError(409, 'not_paid', 'The payment did not go through. Try again.')
       await applyTicketIntent(ctx, svc, pi, null)
-      return { ok: true, state: 'paid', view_id: b.view_id, ticket_path: `/t/${b.view_id}` }
+      return { ok: true, state: 'paid', view_id: b.view_id, group_token: grp, seat_count: Math.max(seatCount, ids.length), ticket_path: finalPath }
     },
 
     // After payment succeeds: send the buyer's receipt by email (Resend) or phone (Twilio SMS).
@@ -1100,11 +1127,13 @@ export function makeTicketActions(h) {
       const all = await restRows(ctx, `ticket_seats?order_id=eq.${seat.order_id}&select=id`)
       const seatIds = (Array.isArray(all) ? all : []).map((x) => x.id).filter(Boolean)
       const targetIds = seatIds.length ? seatIds : [seat.id]
+      const ordRows = await maybe(restRows(ctx, `reservations?id=eq.${seat.order_id}&select=group_token`))
+      const groupToken = Array.isArray(ordRows) && ordRows[0]?.group_token && GROUP_TOKEN.test(ordRows[0].group_token) ? ordRows[0].group_token : ''
 
       if (channel === 'phone') {
         const phone = normalizePhone(b.phone)
         if (!phone) throw new ApiError(400, 'validation', 'Enter a valid phone number')
-        const res = await sendTicketSms(ctx, { seatIds: targetIds, to: phone, viewId: b.view_id, access: isGuest ? rawAccess : '' })
+        const res = await sendTicketSms(ctx, { seatIds: targetIds, to: phone, viewId: b.view_id, access: isGuest ? rawAccess : '', groupToken })
         if (res?.skipped === 'no_twilio_config') {
           throw new ApiError(503, 'sms_off', 'Phone receipts are not connected on the server yet. Choose Email for your receipt.')
         }
@@ -1121,7 +1150,7 @@ export function makeTicketActions(h) {
           await restRows(ctx, `reservations?id=eq.${o.id}`, { method: 'PATCH', body: JSON.stringify({ email }), headers: { Prefer: 'return=minimal' } })
         }
       }
-      const res = await sendTicketEmail(ctx, { seatIds: targetIds, to: email })
+      const res = await sendTicketEmail(ctx, { seatIds: targetIds, to: email, groupToken })
       if (res?.skipped === 'no_resend_key') {
         throw new ApiError(503, 'email_off', 'Email receipts are not set up on the server yet.')
       }

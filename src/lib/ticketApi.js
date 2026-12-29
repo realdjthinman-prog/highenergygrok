@@ -113,6 +113,7 @@ export function batchCodeKeys(seatId, { access = '', waitMs = 15 } = {}) {
   return b.p
 }
 export const getView = (viewId, { sync = false, access = '' } = {}) => call('view', { query: { view_id: viewId, sync: sync ? 1 : '' }, access })
+export const getGroup = (token, { sync = false } = {}) => call('group', { auth: false, query: { token, sync: sync ? 1 : '' } })
 export const getCodeKeys = (seatIds, { access = '' } = {}) => call('code-key', { method: 'POST', body: seatIds ? { seat_ids: seatIds } : {}, access, auth: !access })
 // ── transfer (§6.13-6.15) ──
 export const transferSeat = (seatId, recipientName) => call('transfer', { method: 'POST', body: { seat_id: seatId, ...(recipientName ? { recipient_name: recipientName } : {}) } })

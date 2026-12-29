@@ -79,4 +79,6 @@ export function parseQr(text) {
 // Guest pay-link access key: random, given once in the Stripe return URL fragment (#a=); only its sha256 is stored.
 export const newAccessKey = () => randomBytes(24).toString('base64url')
 export const ACCESS_KEY = /^[A-Za-z0-9_-]{32}$/
+// Unguessable group link token (reservations.group_token): g_ + 24 base64url chars (144 bits).
+export const GROUP_TOKEN = /^g_[A-Za-z0-9_-]{20,40}$/
 export const accessHash = (key) => (ACCESS_KEY.test(String(key || '')) ? createHash('sha256').update(String(key)).digest('hex') : null)

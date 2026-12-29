@@ -120,3 +120,43 @@ export function heldCounts(mine, eventId) {
   return { total, byTier, plain }
 }
 
+// ── group tickets / per-tier admits (seats per ticket, default 1) ──
+export function tierAdmits(tier) {
+  const raw = tier?.admits
+  if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return 1
+  const n = Math.floor(Number(raw))
+  if (!Number.isFinite(n) || n < 1) return 1
+  return Math.min(20, n)
+}
+
+// Split a package total (in cents) evenly across 'admits' seats, putting any remainder on seat 1.
+// Guarantees sum(result) === totalCents so Stripe totals, refunds, and seat records always match.
+export function splitPackageCents(totalCents, admits = 1) {
+  const k = Math.max(1, Math.min(20, Math.floor(Number(admits) || 1)))
+  const tot = Math.max(0, Math.round(Number(totalCents) || 0))
+  const base = Math.floor(tot / k)
+  const rem = tot % k
+  return Array.from({ length: k }, (_, i) => base + (i === 0 ? rem : 0))
+}
+
+// Capacity check for a booking: returns { ok, seatsNeeded, spotsLeft, reason }.
+export function checkGroupCapacity({ capacity = null, taken = 0, items = [], tiers = [] } = {}) {
+  const byId = new Map((Array.isArray(tiers) ? tiers : []).map((t) => [String(t?.id ?? ''), t]))
+  let seatsNeeded = 0
+  let hasGroup = false
+  for (const it of Array.isArray(items) ? items : []) {
+    const qty = Math.max(0, Math.floor(Number(it?.qty) || 0))
+    if (!qty) continue
+    const t = it?.tier_id != null ? byId.get(String(it.tier_id)) : null
+    const adm = tierAdmits(t)
+    if (adm > 1) hasGroup = true
+    seatsNeeded += qty * adm
+  }
+  if (capacity == null) return { ok: true, seatsNeeded, spotsLeft: null, reason: null }
+  const cap = Math.max(0, Math.floor(Number(capacity) || 0))
+  const used = Math.max(0, Math.floor(Number(taken) || 0))
+  const spotsLeft = Math.max(0, cap - used)
+  if (used >= cap) return { ok: false, seatsNeeded, spotsLeft, reason: 'full' }
+  if (hasGroup && used + seatsNeeded > cap) return { ok: false, seatsNeeded, spotsLeft, reason: 'not_enough_spots' }
+  return { ok: true, seatsNeeded, spotsLeft, reason: null }
+}

@@ -173,10 +173,10 @@ export default function EventPayPage() {
     let live = true
     const access = searchParams.get('a') || ''
     confirmTicketIntent({ viewId: view, paymentIntent: pi, access })
-      .then(() => {
+      .then((res) => {
         if (!live) return
         if (access) setKv(accessKeyName(view), access).catch(() => {})
-        setPaidOrder((prev) => prev || { viewId: view, access, summaryLine: 'Tickets', totalCents: 0 })
+        setPaidOrder((prev) => prev || { viewId: view, access, groupToken: res?.group_token || null, seatCount: res?.seat_count || 1, ticketPath: res?.ticket_path || null, summaryLine: 'Tickets', totalCents: 0 })
         setStep('receipt')
       })
       .catch((err) => {
@@ -237,13 +237,16 @@ export default function EventPayPage() {
   }, [ev, selectedItems, totalCents])
 
   const handlePaid = useCallback(async ({ viewId, access, paymentIntent }) => {
-    await confirmTicketIntent({ viewId, paymentIntent, access })
+    const res = await confirmTicketIntent({ viewId, paymentIntent, access })
     if (viewId && access) {
       setKv(accessKeyName(viewId), access).catch(() => {})
     }
     setPaidOrder({
       viewId,
       access: access || '',
+      groupToken: res?.group_token || null,
+      seatCount: res?.seat_count || 1,
+      ticketPath: res?.ticket_path || null,
       summaryLine: summaryLine || 'Tickets',
       totalCents,
     })
@@ -317,9 +320,13 @@ export default function EventPayPage() {
   const venueName = ev?.venue || ev?.venue_name || ''
   const venueAddr = ev?.venue_address || ''
   const useElements = !!(quote?.publishable_key && !elementsFailed)
-  const ticketPath = paidOrder?.viewId
-    ? `/t/${paidOrder.viewId}${paidOrder.access ? '#a=' + paidOrder.access : ''}`
-    : '/tickets'
+  const ticketPath = paidOrder?.groupToken
+    ? `/t/${paidOrder.groupToken}`
+    : paidOrder?.ticketPath
+      ? paidOrder.ticketPath
+      : paidOrder?.viewId
+        ? `/t/${paidOrder.viewId}${paidOrder.access ? '#a=' + paidOrder.access : ''}`
+        : '/tickets'
 
   if (loading) {
     return (
@@ -515,6 +522,11 @@ export default function EventPayPage() {
               <p className="text-[14px] text-white/55">
                 {paidOrder.summaryLine}{paidOrder.totalCents > 0 ? ` · ${fmtDollars(paidOrder.totalCents)} paid` : ' · Paid'}
               </p>
+              {paidOrder.groupToken && (
+                <p className="text-[13px] font-semibold text-[#facc15]" data-testid="pay-group-note">
+                  Your link holds all {paidOrder.seatCount || 4} tickets — share it or scan each guest at the door.
+                </p>
+              )}
             </div>
 
             {/* Compact event card with Paid badge */}
@@ -662,13 +674,13 @@ export default function EventPayPage() {
                   </section>
                 )}
 
-                {(user || signupDismissed) && (
+                {(user || signupDismissed || paidOrder.groupToken) && (
                   <Link
                     to={ticketPath}
                     data-testid="pay-view-tickets"
                     className="flex h-12 w-full items-center justify-center rounded-xl bg-[#eab308] text-[15px] font-bold text-black transition hover:bg-[#facc15]"
                   >
-                    View your tickets
+                    {paidOrder.groupToken ? `Open all ${paidOrder.seatCount || 4} tickets` : 'View your tickets'}
                   </Link>
                 )}
               </>
