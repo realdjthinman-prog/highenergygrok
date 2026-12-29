@@ -23,7 +23,7 @@ create index if not exists idx_events_hidden_by_reports
   where hidden_by_reports = true;
 
 -- Keep public.events_feed in sync with hidden_by_reports
-create or replace view public.events_feed as
+create or replace view public.events_feed with (security_invoker = true) as
  WITH tz AS (
          SELECT pg_timezone_names.name
            FROM pg_timezone_names
@@ -637,3 +637,15 @@ end;
 $$;
 
 grant execute on function public.admin_unpublish_event(uuid, text) to authenticated, service_role;
+
+-- Privilege hygiene, matching the data lockdown (20261231000000): default privileges would otherwise give
+-- anon / authenticated full rights (including TRUNCATE, which ignores RLS) on the new tables, and EXECUTE on the new functions.
+revoke all on table public.discovery_sources, public.event_review_queue, public.event_reports from anon, authenticated;
+revoke all on function public.refresh_dormant_discovery_sources() from public, anon, authenticated;
+grant execute on function public.refresh_dormant_discovery_sources() to service_role;
+revoke all on function public.admin_resolve_event_reports(uuid, text) from public, anon, authenticated;
+grant execute on function public.admin_resolve_event_reports(uuid, text) to service_role;
+revoke all on function public.admin_unpublish_event(uuid, text) from public, anon, authenticated;
+grant execute on function public.admin_unpublish_event(uuid, text) to service_role;
+revoke all on function public.submit_event_report(uuid, text, text, text) from public;
+grant execute on function public.submit_event_report(uuid, text, text, text) to anon, authenticated, service_role;
