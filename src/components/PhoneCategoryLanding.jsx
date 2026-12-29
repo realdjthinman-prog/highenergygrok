@@ -1,5 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useSelectedCity } from '../lib/useSelectedCity'
+import CityPicker from './CityPicker'
 import { supabase } from '../lib/supabase'
 import { availableCities, buildCategoryLandingRows, canonicalPickerCity, cityResolver, eventDisplayCity, landingRowLabel } from '../lib/categoryLanding'
 import { cardDateLine } from '../lib/eventTime'
@@ -9,7 +11,6 @@ import { flyerSrc } from '../lib/flyer'
 import { CloseIcon } from './Icons'
 import FlyerMotion from './FlyerMotion'
 
-const CITY_STORAGE_KEY = 'he_landing_city_v1'
 const GAP = 12
 const PAST_W = 146
 const SIDE_W = 176
@@ -27,14 +28,6 @@ const LOWER_FOCUS_H = 245
 const landingMemory = { scrollTop: 0, rows: {}, restore: false }
 // End-of-row cue that sits after the last flyer and peeks in from the right once the last flyer is focused.
 const END_W = 124
-
-function readStoredCity() {
-  try { return sessionStorage.getItem(CITY_STORAGE_KEY) || 'Detroit' } catch { return 'Detroit' }
-}
-
-function saveStoredCity(city) {
-  try { sessionStorage.setItem(CITY_STORAGE_KEY, city) } catch {}
-}
 
 const FOCUS_H = 290
 const SIDE_H = 220
@@ -653,9 +646,7 @@ function SeeAllSheet({ sheet, now, onPick, onClose }) {
 
 export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
   const navigate = useNavigate()
-  const [city, setCity] = useState(readStoredCity)
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [locStatus, setLocStatus] = useState('')
+  const [city, setCity] = useSelectedCity()
   const [seeAll, setSeeAll] = useState(null)
   const [rpcData, setRpcData] = useState({ occasions: [], trending: [] })
 
@@ -690,39 +681,10 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
       const target = grouped && cities.find(c => c.city.toLowerCase() === grouped.toLowerCase())
       const next = target ? target.city : 'Detroit'
       setCity(next)
-      saveStoredCity(next)
     }
   }, [cities, city])
 
-  const selectCity = useCallback((next) => {
-    setCity(next)
-    saveStoredCity(next)
-    setPickerOpen(false)
-    setLocStatus('')
-  }, [])
-
-  const useMyLocation = useCallback(() => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLocStatus('Location not available')
-      return
-    }
-    setLocStatus('Locating…')
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const { latitude, longitude } = pos.coords
-        // Simple nearest-city check for Detroit vs Chicago (the primary markets); defaults to Detroit.
-        const distDetroit = Math.hypot(latitude - 42.3314, longitude - (-83.0458))
-        const distChicago = Math.hypot(latitude - 41.8781, longitude - (-87.6298))
-        if (distChicago < distDetroit && cities.some(c => c.city === 'Chicago')) {
-          selectCity('Chicago')
-        } else {
-          selectCity('Detroit')
-        }
-      },
-      () => setLocStatus('Could not read location'),
-      { timeout: 6000 }
-    )
-  }, [cities, selectCity])
+  const selectCity = setCity
 
   const rows = useMemo(() => buildCategoryLandingRows({
     events,
@@ -805,85 +767,8 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
     >
       {/* Fixed dark header strip behind the floating Search (left), City pill (center), and Menu (right) */}
       <div className="he-cat-topbar">
-        <button
-          type="button"
-          className={'he-citybtn' + (pickerOpen ? ' open' : '')}
-          onClick={() => setPickerOpen(o => !o)}
-          aria-expanded={pickerOpen}
-          aria-haspopup="listbox"
-          data-testid="city-pill"
-        >
-          <svg className="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" />
-            <circle cx="12" cy="10" r="2.4" />
-          </svg>
-          <span>{cityLabel}</span>
-          <svg className="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M6 9l6 6 6-6" />
-          </svg>
-        </button>
+        <CityPicker cities={cities} />
       </div>
-
-      {pickerOpen && (
-        <>
-          <div className="he-city-scrim" onClick={() => setPickerOpen(false)} aria-hidden="true" />
-          <div className="he-city-picker" role="listbox" aria-label="Choose city" data-testid="city-picker">
-            <button type="button" className="he-city-opt loc" onClick={useMyLocation}>
-              <svg className="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-                <circle cx="12" cy="12" r="8" />
-              </svg>
-              <span>
-                Use my location
-                <span className="sub">{locStatus || 'Sets the city from where you are'}</span>
-              </span>
-            </button>
-            <div className="he-city-sep" />
-            <div className="he-city-hd">Cities with events</div>
-            {cities.map(c => {
-              const on = city.toLowerCase() === c.city.toLowerCase()
-              return (
-                <button
-                  key={c.city}
-                  type="button"
-                  role="option"
-                  aria-selected={on}
-                  className={'he-city-opt' + (on ? ' on' : '')}
-                  onClick={() => selectCity(c.city)}
-                >
-                  <span>{c.city}</span>
-                  {c.state && <span className="st">{c.state}</span>}
-                  {on && (
-                    <svg className="ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M5 12.5l4.5 4.5L19 7.5" />
-                    </svg>
-                  )}
-                </button>
-              )
-            })}
-            {cities.length > 1 && (
-              <>
-                <div className="he-city-sep" />
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={city === 'all'}
-                  className={'he-city-opt' + (city === 'all' ? ' on' : '')}
-                  onClick={() => selectCity('all')}
-                >
-                  <span>All cities</span>
-                  {city === 'all' && (
-                    <svg className="ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M5 12.5l4.5 4.5L19 7.5" />
-                    </svg>
-                  )}
-                </button>
-              </>
-            )}
-          </div>
-        </>
-      )}
 
       {/* Main vertical scrolling content */}
       <div

@@ -159,6 +159,7 @@ export default function EventsTopControls({ chips = null }) {
 // Every other phone page: the same two glass buttons, fixed over the page's top corners. Search opens the search sheet
 // (SearchSheet); the events screen keeps its own drop-down search.
 export function PageTopControls() {
+  const { pathname } = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const menuBtn = useRef(null)
@@ -167,6 +168,7 @@ export function PageTopControls() {
       <button type="button" onClick={() => { setMenuOpen(false); setSearchOpen(true) }} aria-label="Search events, venues, performers" data-testid="search-open" className="glass-btn pointer-events-auto">
         <span className="glass-round"><SearchIcon width="18" height="18" /></span>
       </button>
+      {/^\/calendar\/?$/i.test(pathname) && <div id="calendar-city-phone" className="he-calendar-city-phone" />}
       <div className="relative">
         <button ref={menuBtn} type="button" onClick={() => setMenuOpen(o => !o)} aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'events-menu' : undefined} aria-label="Menu" data-testid="menu-open" className="glass-btn pointer-events-auto">
           <span className="glass-round"><MenuIcon width="18" height="18" /></span>
