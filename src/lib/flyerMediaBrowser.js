@@ -6,6 +6,7 @@
 // analyse-flyer as one request. Videos are decoded by the browser's own <video> element: MP4 (H.264) plays everywhere,
 // .mov (H.264/HEVC) plays in Safari / iOS, and Chrome/Edge play H.264 .mov; HEVC .mov and anything the browser cannot
 // decode fail with a clear message (the user can still enter the details by hand).
+import { requestOgPreview } from './ogPreviewRequest.js'
 import {
   ANALYSE_BUDGET_BYTES, DEDUPE_MIN_DIFF, FLYER_VIDEO_MAX_SECONDS, FRAME_MAX_DIM, MAX_ANALYSE_FRAMES, POSTER_MAX_DIM, QUALITY_LADDER, THUMB_SIDE,
   contentTypeFor, fitSize, frameTimestamps, isAnimatedGif, isAnimatedWebp, mediaKind, perFrameBudget, pickEvenly, posterTimestamp,
@@ -305,10 +306,16 @@ export async function uploadFlyerMedia(supabase, file, prepared, { userId = '', 
     ? [{ path: paths.poster, body: prepared.posterBlob, contentType: 'image/jpeg', what: 'poster image' },
        { path: paths.original, body: file, contentType: contentTypeFor(file, kind), what: kind === 'video' ? 'video' : 'animated image' }]
     : [{ path: paths.original, body: file, contentType: contentTypeFor(file, 'image'), what: 'flyer' }]
-  let urls = userId ? await r2Put(supabase, files, { fetchImpl: fetchImpl || fetch }) : null
+  const r2Urls = userId ? await r2Put(supabase, files, { fetchImpl: fetchImpl || fetch }) : null
+  let urls = r2Urls
   if (!urls) {
     urls = {}
     for (const f of files) { await sbPut(f.path, f.body, f.contentType, f.what); urls[f.path] = sbPub(f.path) }
+  }
+  // Video flyer stored in R2 as MP4: ask the Modal worker for its compact <stem>-og.mp4 share preview.
+  // Fire-and-forget; the upload result never depends on it. Recaps use recapUpload.js and never come through here.
+  if (kind === 'video' && urls === r2Urls && /\.mp4$/i.test(paths.original)) {
+    try { requestOgPreview(supabase, urls[paths.original]) } catch { /* preview is best effort */ }
   }
   if (!animated) return { flyer_url: urls[paths.original], flyer_media_type: 'image', flyer_media_url: null, storage_paths: [paths.original], poster_path: paths.original }
   return { flyer_url: urls[paths.poster], flyer_media_type: kind, flyer_media_url: urls[paths.original], storage_paths: [paths.poster, paths.original], poster_path: paths.poster, original_path: paths.original }
