@@ -9,7 +9,6 @@ import { eventTitle, calmTitle } from '../lib/text'
 import { flyerSrc, flyerSrcSet } from '../lib/flyer'
 import { MapPinIcon } from './Icons'
 import GoingCount from './GoingCount'
-import CityDateRow from './CityDateRow'
 import { cityResolver, eventDisplayCity } from '../lib/categoryLanding'
 
 // City lookup built from the grid's events, so a missing city can be filled from known venue records.
@@ -45,7 +44,8 @@ const Card = memo(function Card({ ev, now, eager, note, going = null }) {
         </div>
         <div className="space-y-1 px-3.5 pb-3.5 pt-3">
           <h3 className="truncate text-[15px] font-semibold leading-snug text-foreground">{title}</h3>
-          <CityDateRow city={city} date={date} cityClassName="text-xs text-muted-foreground" dateClassName="text-[13px] font-medium text-brand" />
+          {city && <p data-card-city="" className="truncate text-xs text-muted-foreground">{city}</p>}
+          {date && <p className="truncate text-[13px] font-medium text-brand">{date}</p>}
           {venue && <p className="flex items-center gap-1 truncate text-xs text-muted-foreground"><MapPinIcon width="12" height="12" className="shrink-0" /><span className="truncate">{venue}</span></p>}
           {note && <p className="truncate text-[11px] text-muted-foreground/80">{note}</p>}
           {status !== 'past' && Number(going) > 0 && <div><GoingCount eventId={ev.id} count={going} testid="grid-going-count" /></div>}

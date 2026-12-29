@@ -10,7 +10,6 @@ import { cardDateLine } from '../lib/eventTime'
 import { detroitToday } from '../lib/featured'
 import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
-import CityDateRow from './CityDateRow'
 import { cityResolver, eventDisplayCity } from '../lib/categoryLanding'
 
 // City lookup built from the row events, so a missing city can be filled from known venue records.
@@ -50,7 +49,8 @@ const Card = memo(function Card({ ev, onPick, wide = false }) {
           : <div className="flex h-full items-center justify-center text-[11px] text-zinc-600">No flyer</div>}
       </div>
       <p className="mt-1.5 truncate text-[13px] font-semibold leading-snug text-white">{title}</p>
-      <CityDateRow city={city} date={date} cityClassName="text-[12px] font-medium text-muted-foreground" dateClassName="text-[12px] font-medium text-brand" />
+      {city && <p data-card-city="" className="w-full truncate text-[12px] font-medium text-muted-foreground">{city}</p>}
+      {date && <p className="truncate text-[12px] font-medium text-brand">{date}</p>}
     </>
   )
   const cls = 'flex shrink-0 snap-start flex-col justify-start self-start text-left ' + (wide ? 'w-[min(78vw,340px)]' : 'w-[132px] lg:w-[168px]')
