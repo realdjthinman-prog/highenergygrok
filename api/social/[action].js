@@ -40,6 +40,7 @@ import {
   startFlyerAnimation,
   pollFlyerAnimation,
 } from '../_lib/flyerAnimator.js'
+import { ogPreviewKeyFor, startOgPreview, queueOgPreview } from '../_lib/ogPreview.js'
 import { withFlyerAnimation, flyerAnimationOf, DEFAULT_ANIMATION_TIER, DEFAULT_ANIMATION_DURATION } from '../../src/lib/flyerAnimation.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -393,6 +394,8 @@ async function persistEventFlyerAnimation(eventId, { enabled, videoUrl, tier, du
     body: JSON.stringify(patch),
   })
   if (!patchRes.ok) throw new ApiError(502, 'db_error', 'Could not save flyer animation')
+  // An animated flyer that is now the event's video flyer gets its compact <stem>-og.mp4 share preview (best effort).
+  if (enabled && patch.flyer_media_type === 'video') await queueOgPreview(patch.flyer_media_url, ctx)
   return patch
 }
 
@@ -622,7 +625,27 @@ const actions = {
     }
   },
 
-    async 'meta-status'(req, ctx) {
+    // Compact <stem>-og.mp4 share preview for a video flyer that was just uploaded (POST /api/social/og-preview).
+  // Body { url } or { key }. Signed-in users only, and only for a file in their own u/<user id>/ folder.
+  // Always answers 200 when the request is allowed: the preview is best effort and never affects the upload.
+  async 'og-preview'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const token = bearer(req)
+    const user = await userFromToken(token, ctx.fetch)
+    if (!user) throw new ApiError(401, 'unauthorized', 'Sign in first')
+    const body = await readJson(req)
+    const key = ogPreviewKeyFor(body?.url || body?.key)
+    if (!key) throw new ApiError(400, 'validation', 'url must be an uploaded .mp4 video flyer in media storage')
+    const own = new RegExp(`^u/${String(user.id).replace(/[^0-9a-f-]/gi, '')}/`, 'i')
+    if (!own.test(key)) throw new ApiError(403, 'forbidden', 'Only your own uploaded flyer can get a preview')
+    const envCfg = animatorEnv(ctx.env)
+    if (!envCfg.configured) return { ok: false, status: 'not_configured' }
+    const out = await startOgPreview(key, { workerUrl: envCfg.workerUrl, webhookSecret: envCfg.webhookSecret, fetchImpl: ctx.fetch })
+    ctx.log({ action: 'og-preview', user: user.id, key, status: out.status, ok: out.ok })
+    return { ...out, key }
+  },
+
+  async 'meta-status'(req, ctx) {
     if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
     const { rpc } = await requireAdmin(req, ctx)
     const s = await metaStatus(ctx.env, { fetch: ctx.fetch })
