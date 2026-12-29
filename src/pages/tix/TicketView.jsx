@@ -29,6 +29,10 @@ const noindex = () => { const m = document.createElement('meta'); m.name = 'robo
 export default function TicketView() {
   const { id } = useParams()
   if (GROUP_TOKEN_RE.test(String(id || ''))) return <GroupTicketView token={id} />
+  return <SingleTicketView id={id} />
+}
+
+function SingleTicketView({ id }) {
   const loc = useLocation()
   const nav = useNavigate()
   const { ready, user } = useAuth()
