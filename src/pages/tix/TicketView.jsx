@@ -3,7 +3,8 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../lib/auth'
 import { getView, cancelHold, ticketErrorText } from '../../lib/ticketApi'
 import { getKv, setKv, accessKeyName } from '../../lib/ticketKeys'
-import { usd, VIEW_ID_RE } from '../../lib/ticketEngine'
+import { usd, VIEW_ID_RE, GROUP_TOKEN_RE } from '../../lib/ticketEngine'
+import GroupTicketView from './GroupTicketView'
 import SeatTicket from '../../components/tix/SeatTicket'
 import GuestAfterPay from '../../components/tix/GuestAfterPay'
 import { Chip, GhostButton, GoldButton, evWhen, whenPaid, Empty } from '../../components/tix/TixUi'
@@ -27,6 +28,7 @@ const noindex = () => { const m = document.createElement('meta'); m.name = 'robo
 // is ignored here. ?paid=1 waits for Stripe (polls `view` with sync=1); ?checkout=cancel releases the hold and comes back.
 export default function TicketView() {
   const { id } = useParams()
+  if (GROUP_TOKEN_RE.test(String(id || ''))) return <GroupTicketView token={id} />
   const loc = useLocation()
   const nav = useNavigate()
   const { ready, user } = useAuth()

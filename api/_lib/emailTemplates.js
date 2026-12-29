@@ -139,11 +139,12 @@ export function ticketDealLine(seat) {
   return [tier, deal].filter(Boolean).join(' · ')
 }
 
-export function buildTicketEmail({ ev, seats = [], name = '', siteOrigin = SITE_ORIGIN, now = new Date() }) {
+export function buildTicketEmail({ ev, seats = [], name = '', siteOrigin = SITE_ORIGIN, now = new Date(), groupToken = '' }) {
   const o = origin(siteOrigin), f = eventFacts(ev, { now }), first = String(name || '').trim().split(/\s+/)[0]
   const list = (Array.isArray(seats) ? seats : []).filter(Boolean)
   const n = Math.max(1, list.length)
-  const view = list[0]?.view_path && /^\/t\/[0-9A-Za-z_-]{4,64}$/.test(list[0].view_path) ? list[0].view_path : ''
+  const hasGroup = /^g_[A-Za-z0-9_-]{20,40}$/.test(String(groupToken || '').trim())
+  const view = hasGroup ? '/t/' + String(groupToken).trim() : (list[0]?.view_path && /^\/t\/[0-9A-Za-z_-]{4,64}$/.test(list[0].view_path) ? list[0].view_path : '')
   const ticket = view ? o + view : o + '/tickets'
   const mine = o + '/tickets'
   const gcal = googleCalendarUrl(ev), ics = icsUrl(o, ev), page = o + '/e/' + ev.id
@@ -152,9 +153,9 @@ export function buildTicketEmail({ ev, seats = [], name = '', siteOrigin = SITE_
   const perk = ev.rsvp_perk ? String(ev.rsvp_perk).trim() : ''
   const dealHtml = deals.length ? '<p style="margin:0 0 6px;font-size:15px;line-height:1.5;color:' + GOLD + ';font-weight:700;">' + deals.map(esc).join('<br>') + (n > 1 ? ' &nbsp;×' + n : '') + '</p>' : ''
   const inner = eventBlock(ev, f, { flyerLink: page }) + `
-<div style="padding:4px 22px 24px;"><p style="margin:14px 0 12px;font-size:15px;line-height:1.55;color:${TEXT};">${first ? 'Hi ' + esc(first) + ', you’re in.' : 'You’re in.'} ${n > 1 ? 'Your ' + n + ' tickets are' : 'Your ticket is'} saved in My Tickets.${perk ? ' <strong style="color:' + GOLD + ';">' + esc(perk) + '</strong>' : ''}</p>
+<div style="padding:4px 22px 24px;"><p style="margin:14px 0 12px;font-size:15px;line-height:1.55;color:${TEXT};">${first ? 'Hi ' + esc(first) + ', you’re in.' : 'You’re in.'} ${hasGroup ? 'This link holds all ' + n + ' of your tickets — keep it or share it with your guests so each person can scan in at the door.' : (n > 1 ? 'Your ' + n + ' tickets are' : 'Your ticket is') + ' saved in My Tickets.'}${perk ? ' <strong style="color:' + GOLD + ';">' + esc(perk) + '</strong>' : ''}</p>
 ${dealHtml}
-<p style="margin:14px 0 14px;">${btn(ticket, 'Open my ticket + QR')}</p>
+<p style="margin:14px 0 14px;">${btn(ticket, hasGroup ? 'Open all ' + n + ' tickets + QR' : 'Open my ticket + QR')}</p>
 <p style="margin:0 0 16px;">${btn(mine, 'My Tickets', { solid: false })}</p>
 <p style="margin:0;font-size:14px;line-height:1.8;"><a href="${esc(gcal || ics)}" style="color:${GOLD};">Add to Google Calendar</a> &nbsp;·&nbsp; <a href="${esc(ics)}" style="color:${GOLD};">Apple / Outlook (.ics)</a> &nbsp;·&nbsp; <a href="${esc(page)}" style="color:${GOLD};">Event page</a></p>
 <p style="margin:18px 0 0;padding:12px 14px;border:1px solid ${LINE};border-radius:10px;font-size:13px;line-height:1.55;color:${MUTED};">&#10003; <strong style="color:${TEXT};">Verified · highenergy.app</strong><br>Your QR code is live in your account and changes every 30 seconds, so screenshots and forwarded e-mails don’t work at the door. Only open tickets on highenergy.app.</p></div>`

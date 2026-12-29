@@ -24,7 +24,7 @@ async function orderContact(ctx, orderId) {
   const key = ctx?.env?.SUPABASE_SERVICE_ROLE_KEY
   if (!key || !UUID.test(String(orderId || ''))) return null
   try {
-    const r = await ctx.fetch(SUPABASE_URL + '/rest/v1/reservations?id=eq.' + orderId + '&select=email,name', { headers: { apikey: key, Authorization: 'Bearer ' + key } })
+    const r = await ctx.fetch(SUPABASE_URL + '/rest/v1/reservations?id=eq.' + orderId + '&select=email,name,group_token', { headers: { apikey: key, Authorization: 'Bearer ' + key } })
     if (!r.ok) return null
     const rows = await r.json()
     return Array.isArray(rows) && rows[0] ? rows[0] : null
@@ -46,9 +46,12 @@ export async function sendTicketEmail(ctx, opts = {}) {
     const ev = seats[0]?.event || opts.event
     if (!ev?.id) return { ok: false, skipped: 'no_event' }
     let to = String(opts.to || '').trim().toLowerCase(), name = String(opts.name || '').trim()
-    if (!EMAIL_RE.test(to)) {
+    let groupToken = String(opts.groupToken || '').trim()
+    if (!EMAIL_RE.test(to) || (!groupToken && seats.length > 1)) {
       const c = await orderContact(ctx, seats[0]?.order_id)
-      to = String(c?.email || '').trim().toLowerCase(); if (!name) name = String(c?.name || '').trim()
+      if (!EMAIL_RE.test(to)) to = String(c?.email || '').trim().toLowerCase()
+      if (!name) name = String(c?.name || '').trim()
+      if (!groupToken && c?.group_token) groupToken = String(c.group_token).trim()
     }
     if (!EMAIL_RE.test(to)) return { ok: false, skipped: 'no_address' }
     // short guest checkout: the order still holds its placeholder address (Stripe's email was not saved yet). Never mail it, and do not
@@ -58,7 +61,7 @@ export async function sendTicketEmail(ctx, opts = {}) {
     if (!key) return { ok: false, skipped: 'no_key' }
     const fullKey = opts.keySuffix && /^[A-Za-z0-9-]{1,20}$/.test(String(opts.keySuffix)) ? key + '/' + opts.keySuffix : key
     const site = String(ctx?.env?.SITE_URL || SITE_ORIGIN).replace(/\/+$/, '')
-    const mail = buildTicketEmail({ ev, seats: seats.length ? seats : [{ view_path: '' }], name, siteOrigin: site })
+    const mail = buildTicketEmail({ ev, seats: seats.length ? seats : [{ view_path: '' }], name, siteOrigin: site, groupToken })
     const env = { ...(ctx?.env || {}), RESEND_FROM: ticketFrom(ctx?.env || {}) }
     const res = await sendEmail({ to, ...mail, idempotencyKey: fullKey, tags: [{ name: 'type', value: 'ticket' }] }, { env, fetch: ctx?.fetch, log: (o) => log({ ticket_email: true, ...o }) })
     if (!res.ok && !res.skipped) log({ ticket_email: true, failed: String(res.error || res.status || '').slice(0, 160) })

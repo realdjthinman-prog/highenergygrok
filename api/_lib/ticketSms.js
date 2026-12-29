@@ -41,20 +41,21 @@ function fmtDate(d) {
   return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
-export function buildTicketSms({ ev, seats = [], siteOrigin = SITE_ORIGIN, viewId = '', access = '' }) {
+export function buildTicketSms({ ev, seats = [], siteOrigin = SITE_ORIGIN, viewId = '', access = '', groupToken = '' }) {
   const title = String(ev?.title || 'High Energy Event').trim().slice(0, 80)
   const when = fmtDate(ev?.event_date)
   const venue = String(ev?.venue_name || '').trim().slice(0, 60)
   const count = seats.length || 1
   const totalCents = seats.reduce((sum, s) => sum + (Number(s?.paid_cents ?? s?.price_cents) || 0), 0)
   const paidStr = totalCents > 0 ? '$' + (totalCents % 100 === 0 ? String(totalCents / 100) : (totalCents / 100).toFixed(2)) : ''
+  const hasGroup = /^g_[A-Za-z0-9_-]{20,40}$/.test(String(groupToken || '').trim())
   const vid = viewId || seats[0]?.view_id || ''
   const base = String(siteOrigin || SITE_ORIGIN).replace(/\/+$/, '')
-  const link = vid ? `${base}/t/${vid}${access ? '#a=' + encodeURIComponent(access) : ''}` : base
+  const link = hasGroup ? `${base}/t/${String(groupToken).trim()}` : (vid ? `${base}/t/${vid}${access ? '#a=' + encodeURIComponent(access) : ''}` : base)
   const parts = [
     `High Energy Receipt: ${count} ticket${count === 1 ? '' : 's'}${paidStr ? ' (' + paidStr + ' paid)' : ''} for ${title}`,
     [when, venue].filter(Boolean).join(' · '),
-    `Your ticket: ${link}`,
+    hasGroup ? `All ${count} tickets (shareable link): ${link}` : `Your ticket: ${link}`,
   ].filter(Boolean)
   return parts.join('\n')
 }
@@ -75,7 +76,7 @@ export async function sendTicketSms(ctx, opts = {}) {
     const ev = seats[0]?.event || opts.event
     if (!ev?.id) return { ok: false, skipped: 'no_event' }
     const site = String(ctx?.env?.SITE_URL || SITE_ORIGIN).replace(/\/+$/, '')
-    const body = buildTicketSms({ ev, seats, siteOrigin: site, viewId: opts.viewId || seats[0]?.view_id || '', access: opts.access || '' })
+    const body = buildTicketSms({ ev, seats, siteOrigin: site, viewId: opts.viewId || seats[0]?.view_id || '', access: opts.access || '', groupToken: opts.groupToken || '' })
     const form = new URLSearchParams({ To: to, Body: body })
     if (cfg.msid) form.set('MessagingServiceSid', cfg.msid)
     else form.set('From', cfg.from)

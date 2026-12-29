@@ -81,6 +81,7 @@ export function fromPrice(tiers) {
 
 // ───────────── the QR: highenergy.app/t/<view_id>#c=<code> ─────────────
 export const VIEW_ID_RE = /^[0-9A-Za-z]{16,32}$/
+export const GROUP_TOKEN_RE = /^g_[A-Za-z0-9_-]{20,40}$/
 export const CODE_RE = /^[A-Z2-7]{8}$/
 export const WINDOW_S = 30
 export const REENTRY_WARN_MS = 5 * 60 * 1000
