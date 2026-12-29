@@ -147,13 +147,26 @@ const DETROIT_GROUP_EXTRA = new Set([
 ])
 
 // Owner, Dec 28 2026: nearby cities group under their main city the same way Farmington Hills sits under Detroit.
-// Upper Darby -> Philadelphia, Cleveland Heights -> Cleveland, Silver Spring / Waldorf / Jessup -> Washington.
+// Upper Darby -> Philadelphia, Cleveland Heights -> Cleveland.
+// Dec 29 2026: Baltimore-area suburbs (including Jessup) group under Baltimore, DC-area suburbs under Washington,
+// and Grandville under Grand Rapids. Ann Arbor and Lansing stay their own cities. Detroit grouping is unchanged.
 // A member only groups when its state is missing or matches, so a same-named place in another state stays separate.
-// Grandville stays its own city (not grouped with Detroit or Grand Rapids).
 const REGIONAL_CITY_GROUPS = [
   { city: 'Philadelphia', state: 'PA', members: { 'upper darby': 'PA', 'upper darby township': 'PA' } },
   { city: 'Cleveland', state: 'OH', members: { 'cleveland heights': 'OH' } },
-  { city: 'Washington', state: 'DC', members: { 'silver spring': 'MD', 'waldorf': 'MD', 'jessup': 'MD' } },
+  { city: 'Baltimore', state: 'MD', members: {
+    'parkville': 'MD', 'randallstown': 'MD', 'towson': 'MD', 'owings mills': 'MD', 'catonsville': 'MD',
+    'jessup': 'MD', 'columbia': 'MD', 'glen burnie': 'MD', 'pikesville': 'MD', 'essex': 'MD', 'dundalk': 'MD',
+    'ellicott city': 'MD',
+  } },
+  { city: 'Washington', state: 'DC', members: {
+    'takoma park': 'MD', 'silver spring': 'MD', 'hyattsville': 'MD', 'college park': 'MD',
+    'arlington': 'VA', 'alexandria': 'VA', 'bowie': 'MD', 'largo': 'MD', 'landover': 'MD',
+    'upper marlboro': 'MD', 'oxon hill': 'MD', 'bethesda': 'MD', 'waldorf': 'MD',
+  } },
+  { city: 'Grand Rapids', state: 'MI', members: {
+    'grandville': 'MI', 'wyoming': 'MI', 'kentwood': 'MI',
+  } },
 ]
 
 function regionalGroupOf(low, state) {

@@ -39,9 +39,9 @@ function storageEvent(w, newValue, key = KEY, area = w.localStorage) {
   w.dispatchEvent(e)
 }
 
-const grandville = {
+const leamington = {
   id: 'g1', title: 'Party', event_date: '2027-01-23', start_time: '22:00',
-  venue: 'Hall', venue_address: '100 Main St, Grandville, MI 49418', status: 'active',
+  venue: 'Hall', venue_address: '100 Main St, Leamington, ON', status: 'active',
 }
 
 const { parseCityParam, cityResolver, matchesCity } = await import('./categoryLanding.js')
@@ -60,8 +60,10 @@ for (const [input, expected] of [
   ['atlantis', null], ['', null], ['   ', null], [null, null],
   ['__proto__', null], ['chicago, Nowhere', null],
 ]) assert.equal(parseCityParam(input), expected, String(input))
-assert.equal(parseCityParam('grandville'), null)
-assert.equal(parseCityParam('grandville', ['Grandville']), 'Grandville')
+assert.equal(parseCityParam('grandville'), 'Grand Rapids')
+assert.equal(parseCityParam('grandville', ['Grandville']), 'Grand Rapids')
+assert.equal(parseCityParam('leamington'), null)
+assert.equal(parseCityParam('leamington', ['Leamington']), 'Leamington')
 
 const events = [
   { id: 'd', title: 'D', venue_address: '1 Main St, Detroit, MI 48201' },
@@ -79,7 +81,7 @@ assert.deepEqual(ids('all'), ['d', 't', 'f', 'r', 'c'])
 // Default, then apply and remove the URL parameter
 {
   const w = fakeWindow({ url: '/calendar?city=chicago&utm_source=post#day' })
-  const s = createCityStore(() => w, async () => [grandville])
+  const s = createCityStore(() => w, async () => [leamington])
   assert.equal(s.getSnapshot(), 'Detroit')
   assert.equal(w.localStorage.getItem(KEY), null)
   assert.equal(s.consumeUrl(), '?utm_source=post')
@@ -96,9 +98,9 @@ assert.deepEqual(ids('all'), ['d', 't', 'f', 'r', 'c'])
   assert.equal(s.getSnapshot(), 'Chicago')
   assert.equal(w.localStorage.getItem(KEY), 'Chicago')
 
-  s.consumeUrl('?city=grandville')
+  s.consumeUrl('?city=leamington')
   await tick()
-  assert.equal(s.getSnapshot(), 'Grandville')
+  assert.equal(s.getSnapshot(), 'Leamington')
 
   s.consumeUrl('?city=all')
   assert.equal(s.getSnapshot(), 'all')
@@ -109,10 +111,10 @@ assert.deepEqual(ids('all'), ['d', 't', 'f', 'r', 'c'])
   const w = fakeWindow()
   let finish
   const s = createCityStore(() => w, () => new Promise(r => { finish = r }))
-  s.consumeUrl('?city=grandville')
+  s.consumeUrl('?city=leamington')
   await tick()
   s.set('Detroit')
-  finish([grandville])
+  finish([leamington])
   await tick()
   assert.equal(s.getSnapshot(), 'Detroit')
 }

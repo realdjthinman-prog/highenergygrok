@@ -214,14 +214,14 @@ console.log('categoryLanding tests passed')
   assert.deepEqual(b('2456 Lakeside Avenue East, Cleveland, OH 44114'), { city: 'Cleveland', state: 'OH' })
   assert.deepEqual(b('8131 Georgia Ave, Silver Spring, MD'), { city: 'Washington', state: 'DC' })
   assert.deepEqual(b('2056 Crain Highway, Waldorf, MD 20601'), { city: 'Washington', state: 'DC' })
-  assert.deepEqual(b('8844 Washington Blvd, Jessup, MD'), { city: 'Washington', state: 'DC' })
+  assert.deepEqual(b('8844 Washington Blvd, Jessup, MD'), { city: 'Baltimore', state: 'MD' })
   assert.deepEqual(b('620 T Street Northwest, Washington, DC 20001'), { city: 'Washington', state: 'DC' })
   // Unchanged groupings
   assert.deepEqual(b('32523 Northwestern Hwy, Farmington Hills, MI 48334'), { city: 'Detroit', state: 'MI' })
   assert.deepEqual(b('27206 Grand River Ave, Redford Township, MI 48240'), { city: 'Detroit', state: 'MI' })
   assert.deepEqual(b('4216 Airport Highway, Toledo, OH'), { city: 'Detroit', state: 'MI' })
   assert.deepEqual(b('123 N Michigan Ave, Chicago, IL 60601'), { city: 'Chicago', state: 'IL' })
-  assert.deepEqual(b('3055 Red Mill Avenue, Grandville, MI'), { city: 'Grandville', state: 'MI' })
+  assert.deepEqual(b('3055 Red Mill Avenue, Grandville, MI'), { city: 'Grand Rapids', state: 'MI' })
   // Same name in another state is not grouped
   assert.deepEqual(b('1 Main St, Silver Spring, PA'), { city: 'Silver Spring', state: 'PA' })
 
@@ -241,7 +241,7 @@ console.log('categoryLanding tests passed')
   ]
   const cities = availableCities(list, NOW).map(c => c.city)
   for (const c of ['Upper Darby', 'Cleveland Heights', 'Silver Spring', 'Waldorf', 'Jessup']) assert.equal(cities.includes(c), false, c + ' is not a separate picker city')
-  for (const c of ['Detroit', 'Chicago', 'Philadelphia', 'Cleveland', 'Washington', 'Grandville']) assert.ok(cities.includes(c), c + ' appears in the picker')
+  for (const c of ['Detroit', 'Chicago', 'Philadelphia', 'Cleveland', 'Washington', 'Grand Rapids']) assert.ok(cities.includes(c), c + ' appears in the picker')
   // Membership by the same city filter the landing rows use (rows themselves only show a date window).
   const { cityResolver: resolverG } = await import('./categoryLanding.js')
   const resolveG = resolverG(list)
@@ -251,7 +251,9 @@ console.log('categoryLanding tests passed')
   const cle = ids('Cleveland')
   assert.ok(cle.has('g-cle') && cle.has('g-ch'), 'Cleveland Heights shows under Cleveland')
   const dc = ids('Washington')
-  for (const id of ['g-dc', 'g-ss', 'g-wal', 'g-jes']) assert.ok(dc.has(id), id + ' shows under Washington')
+  for (const id of ['g-dc', 'g-ss', 'g-wal']) assert.ok(dc.has(id), id + ' shows under Washington')
+  assert.ok(ids('Baltimore').has('g-jes'), 'Jessup shows under Baltimore')
+  assert.equal(dc.has('g-jes'), false, 'Jessup does not show under Washington')
   const det = ids('Detroit')
   assert.ok(det.has('g-det') && det.has('g-fh'))
   for (const id of ['g-chi', 'g-phl', 'g-ud', 'g-cle', 'g-ch', 'g-dc', 'g-ss', 'g-wal', 'g-jes', 'g-gv']) assert.equal(det.has(id), false, id + ' must not leak into Detroit')
@@ -262,8 +264,8 @@ console.log('categoryLanding tests passed')
   assert.equal(canonicalPickerCity('Cleveland Heights'), 'Cleveland')
   assert.equal(canonicalPickerCity('Silver Spring'), 'Washington')
   assert.equal(canonicalPickerCity('Waldorf'), 'Washington')
-  assert.equal(canonicalPickerCity('Jessup'), 'Washington')
-  assert.equal(canonicalPickerCity('Grandville'), 'Grandville')
+  assert.equal(canonicalPickerCity('Jessup'), 'Baltimore')
+  assert.equal(canonicalPickerCity('Grandville'), 'Grand Rapids')
   assert.equal(canonicalPickerCity('all'), 'all')
   console.log('nearby-city grouping checks passed', cities.join(', '))
 }
@@ -353,4 +355,30 @@ console.log('categoryLanding tests passed')
   assert.equal(eventDisplayCity(list[8], resolve), '', 'no known city -> empty, never Unknown or the Detroit default')
   assert.equal(eventDisplayCity({ id: 's', venue_address: '123 Main St' }), '', 'a bare street is not a city')
   console.log('landing card city checks passed')
+}
+
+// Metro grouping (Dec 29 2026): each suburb drives the picker and its metro view.
+{
+  const { canonicalPickerCity, parseCityParam, cityResolver } = await import('./categoryLanding.js')
+  const groups = [
+    ['Baltimore', 'MD', 'MD', ['Parkville','Randallstown','Towson','Owings Mills','Catonsville','Jessup','Columbia','Glen Burnie','Pikesville','Essex','Dundalk','Ellicott City']],
+    ['Washington', 'DC', 'MD', ['Takoma Park','Silver Spring','Hyattsville','College Park','Bowie','Largo','Landover','Upper Marlboro','Oxon Hill','Bethesda']],
+    ['Washington', 'DC', 'VA', ['Arlington','Alexandria']],
+    ['Grand Rapids', 'MI', 'MI', ['Grandville','Wyoming','Kentwood']],
+  ]
+  for (const [metro, metroState, state, suburbs] of groups) {
+    for (const suburb of suburbs) {
+      const e = ev({ event_date: '2027-01-02', venue: 'Metro Test Venue', venue_address: '100 Main St, ' + suburb + ', ' + state + ' 20000' })
+      assert.deepEqual(eventCityBucket(e), { city: metro, state: metroState }, suburb)
+      assert.deepEqual(availableCities([e], NOW).map(c => c.city), ['Detroit', metro], suburb + ' picker')
+      assert.equal(matchesCity(e, metro, cityResolver([e])), true, suburb)
+      assert.equal(matchesCity(e, 'Detroit'), false, suburb + ' not Detroit')
+      assert.equal(canonicalPickerCity(suburb), metro, suburb)
+      assert.equal(parseCityParam(suburb + ', ' + state), metro, suburb)
+    }
+  }
+  for (const [city, state] of [['Ann Arbor','MI'],['Lansing','MI'],['Cleveland','OH'],['Philadelphia','PA'],['Chicago','IL'],['South Euclid','OH'],['Parkville','MO'],['Columbia','SC'],['Arlington','TX'],['Wyoming','OH']]) {
+    assert.deepEqual(eventCityBucket(ev({ venue_address: '100 Main St, ' + city + ', ' + state })), { city, state }, city + ', ' + state)
+  }
+  console.log('metro grouping checks passed')
 }
