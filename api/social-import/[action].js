@@ -138,6 +138,34 @@ export function ownMediaUrl(m, ownerId, env) {
   return null
 }
 
+
+// Bring back this owner's revoked row for the same platform + account so the upsert updates that id.
+// Posting targets stay attached to the connection id. Prefer the earliest revoked row: that is the one
+// that was turned on for posting before a disconnect created a later replacement.
+async function reviveRevokedConnection(ctx, ownerId, account) {
+  const key = ctx.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!key || !ownerId || !account?.platform || !account?.account_id) return
+  const headers = { apikey: key, Authorization: `Bearer ${key}`, 'content-type': 'application/json' }
+  const base = `${SUPABASE_URL}/rest/v1/social_connections`
+  const platform = encodeURIComponent(account.platform)
+  const accountId = encodeURIComponent(String(account.account_id))
+  try {
+    const live = await ctx.fetch(`${base}?select=id&platform=eq.${platform}&account_id=eq.${accountId}&status=neq.revoked&limit=1`, { headers })
+    if (!live.ok) return
+    const liveRows = await live.json()
+    if (Array.isArray(liveRows) && liveRows.length) return
+    const prev = await ctx.fetch(`${base}?select=id&owner_id=eq.${encodeURIComponent(ownerId)}&platform=eq.${platform}&account_id=eq.${accountId}&status=eq.revoked&order=created_at.asc&limit=1`, { headers })
+    if (!prev.ok) return
+    const rows = await prev.json()
+    const id = Array.isArray(rows) && rows[0]?.id
+    if (!id || !UUID.test(String(id))) return
+    await ctx.fetch(`${base}?id=eq.${encodeURIComponent(id)}&status=eq.revoked`, {
+      method: 'PATCH', headers: { ...headers, Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'active', disconnected_at: null }),
+    })
+  } catch { /* reconnect still saves a new row if the previous one cannot be restored */ }
+}
+
 const actions = {
   async status(req, ctx) {
     method(req, 'GET')
@@ -209,6 +237,9 @@ const actions = {
     const done = [], failed = []
     for (const a of got.accounts) {
       try {
+        // Disconnect marks the row revoked, and social_connection_upsert only reuses a row that is not revoked.
+        // Reconnecting the same account would otherwise insert a new id, leaving posting targets on the revoked row.
+        await reviveRevokedConnection(ctx, v.userId, a)
         await svc('social_connection_upsert', {
           p_owner: v.userId, p_platform: a.platform, p_auth_kind: a.auth_kind || (v.provider === 'instagram' ? 'instagram_login' : 'facebook_login'),
           p_account_id: a.account_id, p_username: a.username, p_display_name: a.display_name, p_page_id: a.page_id, p_meta_user_id: got.metaUserId,

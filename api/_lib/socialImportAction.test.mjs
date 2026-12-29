@@ -455,4 +455,52 @@ function bizNet({ accounts = [], businesses = [], owned = {}, client = {}, pageT
   assert.ok(!importing.searchParams.get('scope').split(',').includes('instagram_manage_insights'))
 }
 
+
+// Reconnect after disconnect reuses the earliest revoked row for the same owner + account, so posting targets stay attached.
+{
+  const db = fakeDb(), net = fakeNet(); const waits = []
+  const OLD = '8733f53c-36c2-4720-affc-f5f28960be4d'
+  const patches = []
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url)
+    if (u.pathname === '/rest/v1/social_connections') {
+      if ((init.method || 'GET') === 'PATCH') { patches.push({ url: u.toString(), body: JSON.parse(init.body) }); return new Response(null, { status: 204 }) }
+      if (u.searchParams.get('status') === 'neq.revoked') return Response.json([])
+      if (u.searchParams.get('status') === 'eq.revoked') return Response.json([{ id: OLD }])
+      return Response.json([])
+    }
+    return net.fetch(url, init)
+  }
+  const state = signState({ userId: UID, provider: 'facebook', nonce: 'rev-n' }, BASE_ENV.META_IMPORT_STATE_SECRET)
+  const o = await call(req('GET', '/api/social-import/callback?code=abc&state=' + encodeURIComponent(state), { headers: { cookie: 'he_si_csrf=rev-n' } }),
+    { env: BASE_ENV, fetch, svc: db.svc, store: store(), waitUntil: p => waits.push(p) })
+  assert.equal(o.statusCode, 302)
+  assert.ok(patches.length >= 1, 'revoked connection is restored before upsert')
+  assert.ok(patches.every(p => p.url.includes('status=eq.revoked')))
+  assert.deepEqual(patches[0].body, { status: 'active', disconnected_at: null })
+  assert.ok(patches.some(p => p.url.includes(OLD)))
+  await Promise.all(waits)
+}
+
+// A live connection for that account is left alone: do not revive a revoked duplicate beside it.
+{
+  const db = fakeDb(), net = fakeNet(); const waits = []
+  const patches = []
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url)
+    if (u.pathname === '/rest/v1/social_connections') {
+      if ((init.method || 'GET') === 'PATCH') { patches.push(u.toString()); return new Response(null, { status: 204 }) }
+      if (u.searchParams.get('status') === 'neq.revoked') return Response.json([{ id: '9de30d2f-3249-436f-8eff-b3281d0e48be' }])
+      return Response.json([{ id: '8733f53c-36c2-4720-affc-f5f28960be4d' }])
+    }
+    return net.fetch(url, init)
+  }
+  const state = signState({ userId: UID, provider: 'facebook', nonce: 'live-n' }, BASE_ENV.META_IMPORT_STATE_SECRET)
+  const o = await call(req('GET', '/api/social-import/callback?code=abc&state=' + encodeURIComponent(state), { headers: { cookie: 'he_si_csrf=live-n' } }),
+    { env: BASE_ENV, fetch, svc: db.svc, store: store(), waitUntil: p => waits.push(p) })
+  assert.equal(o.statusCode, 302)
+  assert.equal(patches.length, 0, 'live row means no revive')
+  await Promise.all(waits)
+}
+
 console.log('social-import action: all tests passed')
