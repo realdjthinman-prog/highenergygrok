@@ -25,7 +25,8 @@ import { packagePreview, invitePreview, packageSharePreview, ticketViewPreview }
 import { passPreview, fitTitle as fitTitleSafe, shortWhen as shortWhenSafe } from './src/lib/passPreview.js'
 import { rootSlugOf } from './src/lib/passSlug.js'
 import { invitePreviewCard } from './src/lib/profileInvites.js'
-import { entityPageHtml, genrePageHtml, categoryPageHtml, weekendPageHtml, browseLinks } from './src/lib/seoLanding.js'
+import { entityPageHtml, genrePageHtml, categoryPageHtml, weekendPageHtml, cityPageHtml, citiesIndexHtml, browseLinks } from './src/lib/seoLanding.js'
+import { buildCityPages, findCityPage } from './src/lib/cityPages.js'
 
 // Every page path except API routes, built assets and files (anything with a dot: /sitemap.xml, /robots.txt, images).
 // People are passed straight through to the app (next()) except on old-site addresses, which redirect for everyone.
@@ -338,6 +339,18 @@ const PAGE_CACHE = { 'cache-control': 'public, max-age=0, s-maxage=600, stale-wh
 // The old promoter address /p/<slug> (not a pass: passes are answered before this) redirects to /promoter/<slug> for good.
 async function landingPage(path, { origin, searchEngine }) {
   const appHop = (p) => (searchEngine ? '' : `${p}?app=1`)
+  if (/^\/cities\/?$/.test(path)) {
+    const data = await loadLandingData()
+    return html(citiesIndexHtml(buildCityPages(data.events), { origin, redirect: appHop('/cities') }), 200, PAGE_CACHE)
+  }
+  let cm = path.match(/^\/city\/([^/]+)\/?$/)
+  if (cm) {
+    const data = await loadLandingData()
+    const hit = findCityPage(data.events, cm[1])
+    if (!hit) return html(notFoundHtml(), 404, { ...PAGE_CACHE, 'x-robots-tag': 'noindex' })
+    if (hit.redirect) return redirect(`${origin}/city/${hit.redirect}`)
+    return html(cityPageHtml(hit.city, buildCityPages(data.events), { origin, redirect: appHop(`/city/${hit.city.slug}`) }), 200, PAGE_CACHE)
+  }
   if (/^\/this-weekend\/?$/.test(path)) {
     const data = await loadLandingData()
     return html(weekendPageHtml(data.events, { origin, redirect: appHop('/this-weekend') }), 200, { 'cache-control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600' })
