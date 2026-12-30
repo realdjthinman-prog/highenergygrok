@@ -144,7 +144,13 @@
         <li><code>instagram_basic</code>: to read the linked Instagram professional account's username and name, and its recent posts and stories (images, captions, links, and times), to find event flyers.</li>
         <li><code>business_management</code>: so that Pages and Instagram accounts you manage through Meta Business Manager are included when you connect. We do not read anything else from your business.</li>
       </ul>
-      <p>We do not post, comment, or send messages on your Page or Instagram account, and we do not read insights. We use what we receive only to find event flyers and offer to turn them into events. Nothing is published automatically: you review the details read from the flyer and decide whether to publish.</p>
+      <p>For flyer import, we only read posts to find event flyers and never publish automatically. Separately, if you opt in to <strong>Promoter Social Posting</strong> from your event management page, we request publishing permissions so you can share your own High Energy event flyers and animated promo videos directly to your connected accounts when you click <em>Post now</em>:</p>
+      <ul>
+        <li><code>pages_manage_posts</code> (Meta): to publish your chosen event flyer image or animated video and caption to the Facebook Page you select.</li>
+        <li><code>instagram_content_publish</code> (Meta): to publish your chosen event flyer image or animated video Reel and caption to your linked Instagram professional account.</li>
+        <li><code>user.info.basic</code>, <code>video.publish</code>, and <code>video.upload</code> (TikTok): to display your connected TikTok creator profile, load your TikTok posting settings (privacy options, interaction limits, max video duration), and publish your chosen event flyer image or animated video to your TikTok account only after you choose your privacy level, commercial content disclosure, and confirm TikTok's Music Usage Confirmation.</li>
+      </ul>
+      <p>We never post to your Facebook Page, Instagram account, or TikTok account without your explicit click on <em>Post now</em>. We do not comment, send messages, or read private insights. All OAuth access and refresh tokens are encrypted at rest with AES-256-GCM in a private server-only database schema and are never sent to your browser. Full deletion instructions are also available at <a href="/data-deletion">highenergy.app/data-deletion</a>.</p>
 
       <h3>What we store, and how we protect it</h3>
       <ul>
@@ -242,6 +248,7 @@
         <a href="/">Home</a>
         <a href="/privacy" aria-current="page">Privacy Policy</a>
         <a href="/terms">Terms of Service</a>
+        <a href="/data-deletion">Data Deletion</a>
       </nav>
     </div>
   </footer>

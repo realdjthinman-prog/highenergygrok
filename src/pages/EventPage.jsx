@@ -1,3 +1,4 @@
+import { REFUND_POLICY_PATH, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/siteConfig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { loadEventById } from '../lib/events'
@@ -31,6 +32,7 @@ import { engineOn } from '../lib/ticketApi'
 import { useMyTickets } from '../lib/myTicketsStore'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { trackAction } from '../lib/trackAction'
+import { readAdParams } from '../lib/funnelConversion'
 import { metaPixel } from '../lib/metaPixel'
 import { tiktokPixel } from '../lib/tiktokPixel'
 import { useShareActions } from '../lib/useShareActions'
@@ -197,7 +199,7 @@ function Loaded({ ev, pkg, onChanged }) {
   const openEdit = useCallback((_, row = '') => { setEditRow(row || ''); setEditing(true) }, [])
   useEffect(() => { setCurrentEvent(ev, openEdit); return () => setCurrentEvent(null, null) }, [ev, openEdit])
   useEffect(() => {
-    const t = setTimeout(() => { metaPixel.viewContent({ id: ev.id, title: ev.title }); tiktokPixel.viewContent({ id: ev.id, title: ev.title }) }, 1200)
+    const t = setTimeout(() => { const utm = readAdParams(); trackAction('landing_view', { eventId: ev.id, channel: utm.utm_source || 'direct' }); metaPixel.viewContent({ id: ev.id, title: ev.title }); tiktokPixel.viewContent({ id: ev.id, title: ev.title }) }, 1200)
     return () => clearTimeout(t)
   }, [ev.id, ev.title])
 
@@ -435,7 +437,10 @@ function Loaded({ ev, pkg, onChanged }) {
                 allFollowed={allFollowed} followedN={followedN} followLabel={followLabel} description={ev.description} details={ev.special_details} />
             </section>
           )}
-          {canReport && <div className="flex justify-end"><ReportButton ev={ev} userId={uid} /></div>}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/50" data-testid="page-support-line">
+            <span>Questions? <a href={SUPPORT_MAILTO} className="text-brand underline underline-offset-2">{SUPPORT_EMAIL}</a> · <Link to={REFUND_POLICY_PATH} className="underline underline-offset-2 hover:text-white/80">Refund policy</Link></span>
+            {canReport && <ReportButton ev={ev} userId={uid} />}
+          </div>
         </div>
       </div>
 

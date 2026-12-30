@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Data Deletion Instructions | High Energy Events</title>
+  <meta name="description" content="How to disconnect your Facebook, Instagram, or TikTok account and delete your data from High Energy Events (highenergy.app)." />
+  <meta name="theme-color" content="#080808" />
+  <meta name="color-scheme" content="dark" />
+  <link rel="canonical" href="https://highenergy.app/data-deletion" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+  <style>
+    :root { --ink: #080808; --surface: #121212; --line: rgba(255,255,255,.1); --brand: #ecae13; --fg: #fafafa; --muted: #a39c8f; }
+    * { box-sizing: border-box; }
+    html { background: var(--ink); color-scheme: dark; }
+    body { margin: 0; background: var(--ink); color: var(--fg); font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; line-height: 1.65; }
+    a { color: var(--brand); }
+    header { border-bottom: 1px solid var(--line); padding: 1rem 1.25rem; }
+    header .bar, footer .bar, main { max-width: 46rem; margin: 0 auto; }
+    header .bar, footer .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+    main { padding: 2.25rem 1.25rem 4rem; }
+    h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 .5rem; }
+    h2 { font-size: 1.2rem; margin: 2rem 0 .6rem; color: var(--fg); }
+    p, li { color: #d8d4cc; }
+    .meta { color: var(--muted); font-size: .9rem; margin-bottom: 1.5rem; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.25rem; margin: 1.25rem 0; }
+    code { background: rgba(255,255,255,.08); padding: .1rem .35rem; border-radius: 4px; font-size: .9em; }
+    footer { border-top: 1px solid var(--line); padding: 1.25rem; color: var(--muted); font-size: .88rem; }
+    footer nav { display: flex; gap: 1rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <a href="/" style="font-weight:700;text-decoration:none;color:var(--fg)">High Energy Events</a>
+      <nav style="display:flex;gap:1rem;font-size:.9rem">
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>User Data Deletion Instructions</h1>
+    <p class="meta">High Energy Events (highenergy.app) &middot; Facebook, Instagram, and TikTok connected accounts</p>
+
+    <div class="card">
+      <strong>What gets deleted immediately when you disconnect or revoke access:</strong>
+      <ul>
+        <li>All encrypted OAuth access tokens and refresh tokens stored in our private server-only database.</li>
+        <li>Your connected Facebook Page, Instagram professional account, and/or TikTok account connection metadata.</li>
+        <li>Any unpublished imported flyer drafts associated with a disconnected import account.</li>
+      </ul>
+      <p style="margin-bottom:0">Posts already published to Facebook, Instagram, or TikTok live on those platforms and can be deleted directly inside each app.</p>
+    </div>
+
+    <h2>Option 1: Disconnect inside High Energy Events (instant)</h2>
+    <ol>
+      <li>Sign in to <a href="https://highenergy.app/me/events">highenergy.app/me/events</a>.</li>
+      <li>Open <strong>Share to my accounts</strong> on any of your events.</li>
+      <li>Click <strong>Disconnect</strong> next to your Facebook Page, Instagram account, or TikTok account.</li>
+      <li>We immediately delete your encrypted OAuth tokens (and revoke your TikTok token with TikTok) and mark the account disconnected.</li>
+    </ol>
+
+    <h2>Option 2: Remove High Energy on Facebook / Instagram (automated callback)</h2>
+    <ol>
+      <li>Go to Facebook <strong>Settings &amp; privacy &rarr; Settings &rarr; Business Integrations</strong> (or <strong>Apps and Websites</strong>).</li>
+      <li>Select <strong>High Energy Events</strong> and click <strong>Remove</strong>.</li>
+      <li>Facebook automatically sends a signed deletion request to our callback endpoint (<code>https://highenergy.app/api/promoter-social/meta-data-deletion</code>).</li>
+      <li>We immediately delete your Meta connection records and encrypted tokens and return a confirmation code and status link so you can verify completion.</li>
+    </ol>
+
+    <h2>Option 3: Revoke High Energy on TikTok</h2>
+    <ol>
+      <li>Open TikTok and go to <strong>Profile &rarr; Menu &rarr; Settings and privacy &rarr; Security &amp; permissions &rarr; Apps and services permissions</strong>.</li>
+      <li>Select <strong>High Energy Events</strong> and tap <strong>Remove access</strong>.</li>
+      <li>TikTok notifies our webhook (<code>https://highenergy.app/api/promoter-social/tiktok-webhook</code>) and we immediately delete your TikTok connection record and encrypted access/refresh tokens.</li>
+    </ol>
+
+    <h2>Option 4: Full High Energy account &amp; data deletion by email</h2>
+    <p>To request complete deletion of your High Energy Events account and all associated records, email <a href="mailto:support@highenergy.app">support@highenergy.app</a> from the email address on your account with the subject line <strong>Data Deletion Request</strong>. We will process and confirm deletion within 7 days.</p>
+  </main>
+
+  <footer>
+    <div class="bar">
+      <span>High Energy Sound &middot; Detroit, Michigan</span>
+      <nav aria-label="Footer">
+        <a href="/">Home</a>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="/data-deletion" aria-current="page">Data Deletion</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
