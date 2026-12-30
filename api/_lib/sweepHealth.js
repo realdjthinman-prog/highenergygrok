@@ -174,6 +174,12 @@ function store(ctx) {
   }
 }
 
+// ADMIN_NOTIFY_EMAILS (Vercel) wins when set, so alerts reach a real inbox; else the owner account's login e-mail.
+export async function alertRecipient(ctx, db) {
+  const list = emailEnv(ctx?.env || {}).adminEmails
+  return list.length ? list.join(',') : await db.owner()
+}
+
 export async function recordSweepCheck(ctx, username) {
   try {
     const key = ctx.env.SUPABASE_SERVICE_ROLE_KEY
@@ -230,7 +236,7 @@ export async function handleSweepHealth(req, ctx, res, lookup) {
       const previous = await db.load(TEST_ACTION)
       const day = detroitDay(now)
       if (previous?.day === day) return reply(200, { ok: true, mode, sent: false, skipped: 'already_sent_today' })
-      const to = await db.owner()
+      const to = await alertRecipient(ctx, db)
       if (!to) return reply(503, { error: 'owner_email_unavailable' })
       const msg = makeMessage('TEST - email alerts', 'TEST: This is a test email. High Energy event discovery will email you if the daily sweep has a problem, and again when it recovers. No action is needed.')
       const sent = await sendEmail({ ...msg, to, idempotencyKey: 'sweep-health-test-' + day }, { env: ctx.env, fetch: ctx.fetch })
@@ -253,7 +259,7 @@ export async function handleSweepHealth(req, ctx, res, lookup) {
       db.select('event_review_queue', { select: 'id,created_at', created_at: 'gte.' + since, order: 'created_at.desc', limit: '1' }),
     ]).then(v => ({ value: v })).catch(() => ({ error: true })),
     db.load().then(v => ({ value: v || {} })).catch(e => ({ error: String(e?.message || e) })),
-    db.owner().then(v => ({ value: v })).catch(() => ({ value: '' })),
+    alertRecipient(ctx, db).then(v => ({ value: v })).catch(() => ({ value: '' })),
   ])
   checks.instagram = instagram
   if (data.error) {

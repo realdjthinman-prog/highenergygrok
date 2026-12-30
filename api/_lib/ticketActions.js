@@ -1,3 +1,4 @@
+import { stripeCheckoutCustomText } from '../../src/lib/siteConfig.js'
 // The ticketing engine's actions (docs/ticketing/API_CONTRACT.md §6). They live in the one Vercel function api/rsvp/[action].js (Hobby
 // allows 12 functions; files under api/_lib are not functions): that file builds them with makeTicketActions(h) and merges them into its
 // `actions`. Every read and write goes through the tkt_* / link_* SQL functions with the service-role key; the browser never touches a
@@ -124,6 +125,7 @@ export function makeTicketActions(h) {
       client_reference_id: meta.order_id || undefined,
       metadata: meta,
       payment_intent_data: { metadata: meta },
+      custom_text: stripeCheckoutCustomText(origin),
       expires_at: expiresAt,
       success_url: `${origin}${purchaseReturnPath(successPath, meta, lines.filter((l) => l.qty > 0 && l.unit_cents > 0).reduce((n, l) => n + l.qty * l.unit_cents, 0), 'usd')}`,
       cancel_url: `${origin}${cancelPath}`,

@@ -4,6 +4,7 @@
 // When TikTok is off the result is exactly what Meta returned before (undefined, { off: 1 } or the Meta fields), so nothing changes for Meta.
 import { metaPixel } from './metaPixel.js'
 import { tiktokPixel } from './tiktokPixel.js'
+import { readAdParams } from './funnelConversion.js'
 
 export function mergeAttr(meta, tt) {
   if (tt === undefined) return meta
@@ -16,5 +17,12 @@ export function beginCheckout(args) {
   const meta = metaPixel.beginCheckout(args)
   let tt
   try { tt = tiktokPixel.beginCheckout(args) } catch { tt = undefined }
-  return mergeAttr(meta, tt)
+  const base = mergeAttr(meta, tt)
+  if (!base || base.off === 1) return base
+  const utm = readAdParams()
+  const extra = {}
+  if (utm.utm_source) extra.utm_source = utm.utm_source
+  if (utm.utm_medium) extra.utm_medium = utm.utm_medium
+  if (utm.utm_campaign) extra.utm_campaign = utm.utm_campaign
+  return Object.keys(extra).length ? { ...base, ...extra } : base
 }

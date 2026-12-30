@@ -5,7 +5,8 @@ import { todayKey, formatDay } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { ACTIONS, RANGES, TRACKING_STARTED, VERCEL_ANALYTICS_URL, SEARCH_CONSOLE_URL, buildAnalytics, buildSales, buildFunnel, channelLabel, money } from '../lib/adminAnalytics'
 import ShareResults from '../components/ShareResults'
-import { loadSummary, loadTopEvents, loadSales, loadSalesTop, isMissingRpc } from '../lib/adminAnalyticsApi'
+import { loadSummary, loadTopEvents, loadSales, loadSalesTop, loadCheckoutConversion, isMissingRpc } from '../lib/adminAnalyticsApi'
+import { buildConversionRows } from '../lib/funnelConversion'
 
 // Admin "Analytics": what people DO on the site, from our own database (shares, link opens, ticket / reserve taps, calendar saves;
 // tracking started Dec 14, 2026). Page views, visitors and search traffic live in Vercel and Search Console (link cards at the bottom).
@@ -24,6 +25,7 @@ export default function AdminAnalytics() {
   // paid tickets: null = loading, 'missing' = the SQL isn't applied yet (those parts are hidden), else rows
   const [salesRows, setSalesRows] = useState(null)
   const [salesTop, setSalesTop] = useState(null)
+  const [conversionRows, setConversionRows] = useState(null)
 
   useEffect(() => {
     if (!admin) return
@@ -46,12 +48,13 @@ export default function AdminAnalytics() {
     setSalesRows(null); setSalesTop(null)
     loadSales(days).then(r => { if (live) setSalesRows(r || []) }, e => { if (live) setSalesRows(isMissingRpc(e) ? 'missing' : []) })
     loadSalesTop(days, 10).then(r => { if (live) setSalesTop(r || []) }, () => { if (live) setSalesTop([]) })
+    loadCheckoutConversion(days, 20).then(r => { if (live) setConversionRows(buildConversionRows(r || [])) }, e => { if (live) setConversionRows(isMissingRpc(e) ? 'missing' : []) })
     return () => { live = false }
   }, [days, admin])
 
   if (!auth.ready || (auth.user && !auth.accessReady)) return <p className="p-6 text-sm text-gray-400" role="status">Loading…</p>
   if (!admin) return <div className="page-content mx-auto card p-5 text-sm text-gray-400">Admins only. <Link to="/" className="text-primary">Back to events</Link></div>
-  return <AnalyticsView days={days} onDays={setDays} rows={rows} error={error} today={today} topAction={topAction} onTopAction={setTopAction} top={top} topError={topError} salesRows={salesRows} salesTop={salesTop} />
+  return <AnalyticsView days={days} onDays={setDays} rows={rows} error={error} today={today} topAction={topAction} onTopAction={setTopAction} top={top} topError={topError} salesRows={salesRows} salesTop={salesTop} conversionRows={conversionRows} />
 }
 
 const pill = (on) => `flex min-h-[40px] flex-1 items-center justify-center rounded-full px-2 text-sm font-semibold ${on ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`

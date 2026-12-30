@@ -1,9 +1,12 @@
 import { beginCheckout as adBeginCheckout } from '../../lib/adAttr'
+import { trackAction } from '../../lib/trackAction'
+import { readAdParams } from '../../lib/funnelConversion'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import FloatSheet from '../FloatSheet'
 import { Stepper, GoldButton, GhostButton, evWhen } from './TixUi'
-import { BackIcon, CloseIcon, TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon, CalendarCheckIcon, ChevronRightIcon } from '../Icons'
+import { BackIcon, CloseIcon, TicketIcon, CardIcon, HandIcon, ClockIcon, CheckIcon, UsersIcon, UserIcon, CalendarCheckIcon, ChevronRightIcon, LockIcon } from '../Icons'
+import { REFUND_POLICY_PATH, SECURE_CHECKOUT_LINE, SUPPORT_PATH } from '../../lib/siteConfig'
 import { supabase } from '../../lib/supabase'
 import { saveOnReserve } from '../../lib/reserveCalendar'
 import { useSaved } from '../../lib/savedStore'
@@ -364,9 +367,20 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
                 ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
                 : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
             </div>
+            {canPay && (
+              <p className="mt-2.5 flex items-center justify-center gap-1.5 text-center text-[11.5px] leading-snug text-white/55" data-testid="picker-secure-checkout">
+                <LockIcon width="12" height="12" className="shrink-0 text-brand/85" />
+                <span>{SECURE_CHECKOUT_LINE}</span>
+              </p>
+            )}
             {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />{usd(cart.net)} at the door</p>}
             {door && canReserve && <p className="mt-3 text-center text-[11px] leading-snug text-white/35" data-testid="picker-fine">No obligation to buy.</p>}
             {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
+            <p className="mt-2.5 text-center text-[11px] text-white/40" data-testid="picker-policy-links">
+              <a href={REFUND_POLICY_PATH} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-white/70">Refund policy</a>
+              {' · '}
+              <a href={SUPPORT_PATH} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-white/70">Support</a>
+            </p>
             </>
             )}
           </div>

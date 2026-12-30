@@ -8,7 +8,7 @@
 //     database adds the user id itself when signed in. No IP, no user agent, no names.
 //   - skipped for automated browsers (navigator.webdriver / bot user agents), and anywhere but the live site (previews, localhost).
 //   - the same action + event + channel within 3 s is sent once.
-export const TRACK_ACTIONS = ['share', 'share_open', 'ticket_tap', 'reserve_tap', 'calendar_save']
+export const TRACK_ACTIONS = ['share', 'share_open', 'ticket_tap', 'reserve_tap', 'calendar_save', 'landing_view', 'picker_view']
 export const SESSION_KEY = 'he-sid-v1'
 export const BOT_UA = /bot|crawl|spider|slurp|headless|lighthouse|pagespeed|facebookexternalhit|prerender|phantomjs|puppeteer|playwright|selenium/i
 const LIVE_HOSTS = ['highenergy.app', 'www.highenergy.app']

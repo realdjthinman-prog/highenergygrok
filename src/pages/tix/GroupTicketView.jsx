@@ -1,3 +1,4 @@
+import { REFUND_POLICY_PATH, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/siteConfig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getGroup, ticketErrorText } from '../../lib/ticketApi'
@@ -490,6 +491,11 @@ export default function GroupTicketView({ token }) {
           </p>
         </div>
       </div>
+      <p className="mt-4 pb-2 text-center text-[11.5px] text-white/45" data-testid="group-ticket-support">
+        Need help? <a href={SUPPORT_MAILTO} className="text-brand underline underline-offset-2">{SUPPORT_EMAIL}</a>
+        {' · '}
+        <a href={REFUND_POLICY_PATH} className="underline underline-offset-2 hover:text-white/75">Refund policy</a>
+      </p>
     </div>
   )
 }

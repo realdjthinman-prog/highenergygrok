@@ -203,6 +203,14 @@ export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fet
     return { external_id: r.id, permalink: await facebookPermalink(r.id, pageId), kind: 'album' }
   }
 
+
+  async function postFacebookVideo({ pageId, videoUrl, description }) {
+    if (!/^https:\/\//.test(String(videoUrl || ''))) throw new GraphError('validation', 'video must be a public https URL')
+    const r = await call('POST', `${pageId}/videos`, { file_url: videoUrl, description: description || '', published: true }, { safe: false })
+    const id = r.id
+    return { external_id: id, permalink: await facebookPermalink(id, pageId), kind: 'video' }
+  }
+
   async function igQuota(igId) {
     const r = await call('GET', `${igId}/content_publishing_limit`, { fields: 'quota_usage,config' })
     const d = Array.isArray(r?.data) ? r.data[0] : null
@@ -281,7 +289,7 @@ export function createGraph({ version = DEFAULT_GRAPH_VERSION, token, fetch: fet
     return { external_id: pub.id, permalink, kind: urls.length === 1 ? 'photo' : 'carousel' }
   }
 
-  return { call, waitForContainer, postFacebook, postInstagram, postInstagramReel, resumeInstagramReel, igQuota, get dryRun() { return dryRun } }
+  return { call, waitForContainer, postFacebook, postFacebookVideo, postInstagram, postInstagramReel, resumeInstagramReel, igQuota, get dryRun() { return dryRun } }
 }
 
 // Read-only connection check for GET /api/social/meta-status. Never returns the token.
