@@ -1,3 +1,4 @@
+import { supabase } from '../lib/supabase'
 import { REFUND_POLICY_PATH, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/siteConfig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
@@ -127,6 +128,11 @@ function Loaded({ ev, pkg, onChanged }) {
   const [recapStat, setRecapStat] = useState(null)
   const socialOn = recapSocialOn()
   const [goingCount, setGoingCount] = useState(null)
+  const ticketBtn = useRef(null)
+  const shareBtn = useRef(null)
+
+  const status = eventStatus(ev, now)
+  const upcoming = status !== 'past'
   const [socialProof, setSocialProof] = useState(null)
   useEffect(() => {
     if (!ev?.id || !upcoming) { setSocialProof(null); return }
@@ -141,11 +147,6 @@ function Loaded({ ev, pkg, onChanged }) {
     }, () => {})
     return () => { live = false }
   }, [ev?.id, upcoming])
-  const ticketBtn = useRef(null)
-  const shareBtn = useRef(null)
-
-  const status = eventStatus(ev, now)
-  const upcoming = status !== 'past'
   useEffect(() => {
     let live = true
     if (upcoming || !ev?.id) { setRecapStat(null); return }
