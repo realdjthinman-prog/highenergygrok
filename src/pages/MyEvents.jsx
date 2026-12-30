@@ -33,6 +33,7 @@ import { ScanIcon } from '../components/Icons'
 import CreatorStarter from '../components/CreatorStarter'
 import { useEventStats } from '../lib/creatorStatsApi'
 import { statChips } from '../lib/creatorPolish'
+import { getPromoterSocialStatus } from '../lib/promoterSocialApi'
 
 // Content flags: strikes / paused posting, as one small badge next to the title (tap = what it means).
 function StandingBadge() {
@@ -64,7 +65,7 @@ const rawTiers = (v) => { if (typeof v === 'string') { try { return JSON.parse(v
 const BADGE = { removed: 'bg-red-500/15 text-red-300', cancelled: 'bg-amber-500/15 text-amber-300', postponed: 'bg-amber-500/15 text-amber-300', live: 'bg-brand/15 text-brand' }
 const BADGE_LABEL = { removed: 'Removed', cancelled: 'Cancelled', postponed: 'Postponed', live: 'Live' }
 
-function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress = null, stat = null }) {
+function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress = null, stat = null, canPromoterPost = false }) {
   const { user, isAdmin } = useAuth()
   const canPasses = usePassAccess()   // promoter passes: shown when the account may make them (admins, or owners once switched on)
   const press = useRef(0)
@@ -122,6 +123,7 @@ function EventRow({ ev, onChange, rereadOpen = false, admin = false, onLongPress
         {state !== 'removed' && engineOn() && <Link to={'/door/' + encodeURIComponent(ev.id)} className="touch gap-1 rounded-control border border-brand/50 bg-brand/15 px-3 text-sm text-brand" data-testid="my-event-door"><ScanIcon width="16" height="16" /> Door</Link>}
         {state !== 'removed' && packageTiers(rawTiers(ev.ticket_pricing_tiers)).length > 0 && <Link to={`/me/events/${encodeURIComponent(ev.id)}/packages`} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="packages-open">Birthday packages</Link>}
         {state !== 'removed' && canPasses && rawTiers(ev.ticket_pricing_tiers).length > 0 && <Link to={`/me/events/${encodeURIComponent(ev.id)}/passes`} className="touch gap-1 rounded-control bg-raised px-3 text-sm" data-testid="passes-open">Passes</Link>}
+        {state !== 'removed' && canPromoterPost && <Link to={`/me/events/${encodeURIComponent(ev.id)}/share`} className="touch gap-1 rounded-control border border-brand/40 bg-brand/10 px-3 text-sm text-brand" data-testid="promoter-social-share-open">Share to my accounts</Link>}
         {state !== 'removed' && <button type="button" onClick={() => toggle('lineup')} aria-expanded={panel === 'lineup'} className="touch rounded-control bg-raised px-3 text-sm">Lineup</button>}
         {admin && <VisibilityControls ev={ev} onChange={onChange} />}
         {(admin || isAdmin) && state !== 'removed' && <Link to={'/admin/events/' + encodeURIComponent(ev.id) + '/listings'} className="touch rounded-control bg-raised px-3 text-sm" data-testid="listing-kit-open">Listing kit</Link>}
@@ -158,6 +160,8 @@ export default function MyEvents() {
   const shareStatus = useShareStatus(true)
   const canShare = !!shareStatus?.enabled && canCreate
   const sel = useShareSelection()
+  const [canPromoterPost, setCanPromoterPost] = useState(false)
+  useEffect(() => { let live = true; getPromoterSocialStatus().then(r => { if (live) setCanPromoterPost(Boolean(r?.enabled && r?.allowed)) }).catch(() => {}); return () => { live = false } }, [user.id])
   const load = useCallback(async () => {
     setError('')
     if (scope !== 'mine') return
@@ -202,11 +206,11 @@ export default function MyEvents() {
       {error && <p className="card p-3 text-sm text-red-400" role="alert">{error}</p>}
       {scope === 'pending' || scope === 'queue' ? <PendingQueue key={scope} all={scope === 'queue'} onChange={reloadNotes} />
         : scope === 'listed' ? <ListedOn />
-        : scope === 'all' && isAdmin ? <AdminEventsPanel renderRow={(ev, reload) => <EventRow key={ev.id} ev={ev} onChange={reload} admin rereadOpen={ev.id === reread} />} />
+        : scope === 'all' && isAdmin ? <AdminEventsPanel renderRow={(ev, reload) => <EventRow key={ev.id} ev={ev} onChange={reload} admin rereadOpen={ev.id === reread} canPromoterPost={canPromoterPost} />} />
         : rows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
         : rows.length === 0 ? <div className="card p-5 text-sm text-gray-400">Nothing posted yet. Events you post show up here so you can edit or remove them.</div>
         : sel.selecting ? <SelectGrid events={rows.filter(e => e.status !== 'removed' && !e.removed_at)} />
-        : <ul className="space-y-3">{rows.map(ev => <EventRow key={ev.id} ev={ev} stat={stats[ev.id] || null} onChange={load} rereadOpen={ev.id === reread} onLongPress={canShare && scope === 'mine' && !shareBlock(ev) ? (e) => shareSelection.start(toShareItem(e)) : null} />)}</ul>}
+        : <ul className="space-y-3">{rows.map(ev => <EventRow key={ev.id} ev={ev} stat={stats[ev.id] || null} onChange={load} rereadOpen={ev.id === reread} canPromoterPost={canPromoterPost} onLongPress={canShare && scope === 'mine' && !shareBlock(ev) ? (e) => shareSelection.start(toShareItem(e)) : null} />)}</ul>}
       <SelectBar />
     </div>
   )
