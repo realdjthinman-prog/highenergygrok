@@ -320,6 +320,77 @@ export function matchStoredVenue(sub, venues = []) {
   return null
 }
 
+// Reuse existing people before publishing swept events. Instagram wins over names and aliases.
+function foldPersonName(raw) {
+  return cleanStr(raw, 200)
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+}
+
+function personNameForms(raw) {
+  const full = foldPersonName(raw)
+  if (!full) {
+    const literal = cleanStr(raw, 200).toLowerCase()
+    return { full: literal, base: literal, attached: '' }
+  }
+  const base = full.replace(/^(?:d j|dj) (?=.)/, '')
+  const compactFull = full.replace(/ /g, '')
+  return {
+    full: compactFull,
+    base: base.replace(/ /g, ''),
+    // DJRINGO, as printed on some flyers, is also DJ Ringo.
+    attached: base === full && /^dj.+/.test(full) ? compactFull.slice(2) : '',
+  }
+}
+
+function samePersonName(a, b) {
+  if (!a.full || !b.full) return false
+  return a.full === b.full || a.base === b.base ||
+    (!!a.attached && a.attached === b.base) ||
+    (!!b.attached && b.attached === a.full) ||
+    (!!b.attached && b.attached === a.base) ||
+    (!!a.attached && a.attached === b.full)
+}
+
+export function matchExistingPerson(person, existingPeople = []) {
+  if (!person) return null
+  const candidates = (existingPeople || []).filter(p => p && p.id)
+  const pick = (list) => [...list].sort((a, b) => {
+    const compatible = p => Number(!p.roles?.length || p.roles.includes(person.role))
+    return Number(!!b.verified) - Number(!!a.verified) ||
+      compatible(b) - compatible(a) ||
+      Number(!!normalizeHandle(b.ig_handle)) - Number(!!normalizeHandle(a.ig_handle)) ||
+      Number(!!b.handle) - Number(!!a.handle) ||
+      String(a.created_at || '').localeCompare(String(b.created_at || '')) ||
+      String(a.id).localeCompare(String(b.id))
+  })[0] || null
+
+  const ig = normalizeHandle(person.instagram)
+  if (ig) {
+    const byIg = pick(candidates.filter(p => normalizeHandle(p.ig_handle) === ig))
+    if (byIg) return byIg
+    const bySocial = pick(candidates.filter(p => normalizeHandle(p.socials?.instagram) === ig))
+    if (bySocial) return bySocial
+  }
+
+  const wanted = personNameForms(person.name)
+  const byName = pick(candidates.filter(p => samePersonName(wanted, personNameForms(p.name))))
+  if (byName) return byName
+  return pick(candidates.filter(p =>
+    (Array.isArray(p.aliases) ? p.aliases : []).some(alias => samePersonName(wanted, personNameForms(alias)))))
+}
+
+export function linkExistingPeople(people = [], existingPeople = []) {
+  return people.map(person => {
+    const match = matchExistingPerson(person, existingPeople)
+    return match ? { ...person, person_id: match.id } : { ...person }
+  })
+}
+
 // Build arguments for public.publish_event(p_event, p_venue, p_people)
 export function buildPublishArgs(sub, { flyerUrl = '', matchedVenue = null, ownerId = OWNER_USER_ID, backfill = false } = {}) {
   const price = parseSweepPrice(sub.price_text)
@@ -484,6 +555,8 @@ function makeRest(serviceKey, fetchImpl = fetch) {
   }
 }
 
+const PEOPLE_MATCH_SELECT = 'select=id,name,aliases,ig_handle,socials,roles,verified,handle,created_at'
+
 async function selectAllSweepRows(rest, table, query) {
   const all = []
   const pageSize = 500
@@ -564,6 +637,17 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
     return sendJson(res, 200, { status: 'duplicate', event_id: dup.event_id || null, queue_id: dup.queue_id || null, reason: dup.reason })
   }
 
+  // Resolve the lineup before uploading anything; never publish blind if people can't be read.
+  const check = evaluateSweepGuardrails(sub, { today, backfill })
+  let existingPeople = []
+  if (check.ok && (sub.djs.length || sub.promoters.length)) {
+    try {
+      existingPeople = await selectAllSweepRows(rest, 'people', PEOPLE_MATCH_SELECT)
+    } catch {
+      return sendJson(res, 503, { error: 'Could not check existing DJs and promoters. Retry later.', reason: 'lookup_failed' })
+    }
+  }
+
   // 2. Upload flyer to R2 (if provided)
   let flyerUrl = ''
   if (sub.flyer_base64 || sub.flyer_url) {
@@ -575,7 +659,6 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
   }
 
   const matchedVenue = matchStoredVenue(sub, venues)
-  const check = evaluateSweepGuardrails(sub, { today, backfill })
 
   // 3. If guardrails fail -> hold in event_review_queue
   if (!check.ok) {
@@ -609,6 +692,7 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
 
   // 4. Guardrails passed -> call publish_event RPC
   const args = buildPublishArgs(sub, { flyerUrl, matchedVenue, ownerId: OWNER_USER_ID, backfill })
+  args.p_people = linkExistingPeople(args.p_people, existingPeople)
   const pub = await rpc('publish_event', args)
   const eventId = pub?.event_id || pub?.id || null
 
@@ -833,6 +917,14 @@ export async function handleSweepAdmin(req, res, { bearerToken, serviceKey, fetc
       const venues = await rest.select('venues', 'select=id,name,aliases,address,city,state&limit=500').catch(() => [])
       const matchedVenue = matchStoredVenue(merged, venues)
       const args = buildPublishArgs(merged, { flyerUrl: row.flyer_url || '', matchedVenue, ownerId: OWNER_USER_ID })
+      if (args.p_people.length) {
+        try {
+          const existingPeople = await selectAllSweepRows(rest, 'people', PEOPLE_MATCH_SELECT)
+          args.p_people = linkExistingPeople(args.p_people, existingPeople)
+        } catch {
+          return sendJson(res, 503, { error: 'Could not check existing DJs and promoters. Retry later.', reason: 'lookup_failed' })
+        }
+      }
       const pub = await rpc('publish_event', args)
       const eventId = pub?.event_id || pub?.id || null
       await rest.patch('event_review_queue', `id=eq.${body.id}`, {
