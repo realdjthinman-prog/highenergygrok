@@ -60,7 +60,7 @@ export default function AdminAnalytics() {
 const pill = (on) => `flex min-h-[40px] flex-1 items-center justify-center rounded-full px-2 text-sm font-semibold ${on ? 'bg-primary text-primary-foreground' : 'text-gray-300'}`
 
 // Presentational (also used for the mocked screenshot): all data comes in as props.
-export function AnalyticsView({ days, onDays, rows, error, today, topAction, onTopAction, top, topError, salesRows = 'missing', salesTop = null }) {
+export function AnalyticsView({ days, onDays, rows, error, today, topAction, onTopAction, top, topError, salesRows = 'missing', salesTop = null, conversionRows = null }) {
   const sales = useMemo(() => (Array.isArray(salesRows) ? buildSales(salesRows, days, today) : null), [salesRows, days, today])
   const data = useMemo(() => (rows ? buildAnalytics(rows, days, today) : null), [rows, days, today])
   const [series, setSeries] = useState('all')
@@ -129,6 +129,42 @@ export function AnalyticsView({ days, onDays, rows, error, today, topAction, onT
               {salesTop === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
                 : salesTop.length === 0 ? <p className="text-sm text-gray-400">No paid tickets in this range.</p>
                 : <ol className="divide-y divide-white/10" data-testid="top-paid-events">{salesTop.map((t, i) => <PaidTopRow key={t.event_id} i={i + 1} t={t} />)}</ol>}
+            </section>
+          )}
+          {conversionRows !== 'missing' && (
+            <section className="card space-y-3 p-3" aria-label="Checkout conversion by event" data-testid="checkout-conversion">
+              <h2 className="text-sm font-semibold">Checkout conversion by event</h2>
+              <p className="text-xs text-gray-400">Paid orders compared with event page views and ticket picker opens in this range.</p>
+              {conversionRows === null ? <p className="text-sm text-gray-400" role="status">Loading…</p>
+                : conversionRows.length === 0 ? <p className="text-sm text-gray-400">No checkout activity in this range.</p>
+                : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-gray-400">
+                        <tr>
+                          <th className="py-1.5 pr-2 font-medium">Event</th>
+                          <th className="py-1.5 pr-2 text-right font-medium">Page views</th>
+                          <th className="py-1.5 pr-2 text-right font-medium">Picker opens</th>
+                          <th className="py-1.5 pr-2 text-right font-medium">Paid orders</th>
+                          <th className="py-1.5 pr-2 text-right font-medium">Picker → paid</th>
+                          <th className="py-1.5 text-right font-medium">Page → paid</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/10">
+                        {conversionRows.map((c) => (
+                          <tr key={c.event_id}>
+                            <td className="py-1.5 pr-2"><Link to={'/e/' + c.event_id} className="hover:underline">{c.title}</Link></td>
+                            <td className="py-1.5 pr-2 text-right tabular-nums">{c.landingViews.toLocaleString('en-US')}</td>
+                            <td className="py-1.5 pr-2 text-right tabular-nums">{c.pickerViews.toLocaleString('en-US')}</td>
+                            <td className="py-1.5 pr-2 text-right tabular-nums">{c.paidOrders.toLocaleString('en-US')}</td>
+                            <td className="py-1.5 pr-2 text-right tabular-nums">{c.pickerToPaidPct === null ? '–' : c.pickerToPaidPct + '%'}</td>
+                            <td className="py-1.5 text-right tabular-nums">{c.landingToPaidPct === null ? '–' : c.landingToPaidPct + '%'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
             </section>
           )}
         </>

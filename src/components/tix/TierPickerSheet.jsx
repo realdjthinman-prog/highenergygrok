@@ -135,6 +135,12 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const [held, setHeld] = useState(() => { const m = storeMine(); return m ? heldCounts(m, ev.id) : null })   // { total, byTier }: tickets the account already holds for this event; null while loading
   const [heldSeats, setHeldSeats] = useState(() => heldSeatsOf(storeMine()))   // those tickets (engine seats), so a guest who is already at the limit can still get to their QR
   const [browsing, setBrowsing] = useState(false)   // a holder tapped "Get more tickets": the picker (with the held badges) replaces their ticket view
+  // Funnel: one picker_view per opening of the ticket picker, tagged with the ad channel (utm_source) when there is one.
+  useEffect(() => {
+    if (!ev?.id) return
+    const utm = readAdParams()
+    trackAction('picker_view', { eventId: ev.id, channel: utm.utm_source || 'direct' })
+  }, [ev?.id])
   const [cancelling, setCancelling] = useState(false)   // the "Cancel my ticket" confirm step inside the same sheet
   const [cancelBusy, setCancelBusy] = useState(false)
   const [confirmed, setConfirmed] = useState(null)   // { guests, doorNote } after a successful Reserve: the confirmation replaces the picker in the same sheet
