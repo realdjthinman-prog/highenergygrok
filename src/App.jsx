@@ -65,6 +65,7 @@ const PayLinkDetail = lazy(() => import('./pages/tix/PayLinks').then((m) => ({ d
 const PartyRequests = lazy(() => import('./pages/tix/PartyRequests'))
 const PackagePage = lazy(() => import('./pages/tix/PackagePage'))
 const EventPackages = lazy(() => import('./pages/tix/EventPackages'))
+const PromoterSocialShare = lazy(() => import('./pages/PromoterSocialShare'))
 const PassLink = lazy(() => import('./pages/passes/PassLink'))
 const PassNew = lazy(() => import('./pages/passes/PassNew'))
 const EventPasses = lazy(() => import('./pages/passes/EventPasses'))
@@ -190,6 +191,7 @@ export default function App() {
         {/* birthday packages: the host's page (QR, invites, flyer approval, digital flyer) and the promoter's list for one event */}
         <Route path="/me/packages/:id" element={<RequireAuth title="Sign in" blurb=""><PackagePage /></RequireAuth>} />
         <Route path="/me/events/:id/packages" element={<RequireAuth title="Sign in" blurb=""><EventPackages /></RequireAuth>} />
+          <Route path="/me/events/:id/share" element={<RequireAuth title="Sign in" blurb=""><PromoterSocialShare /></RequireAuth>} />
         {/* promoter passes: /p/<name> is the public link page; the rest need sign-in (the API decides who sees what) */}
         <Route path="/pass-stats" element={<Suspense fallback={null}><PassPartner /></Suspense>} />
         <Route path="/me/events/:id/passes" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><EventPasses /></Suspense></RequireAuth>} />
