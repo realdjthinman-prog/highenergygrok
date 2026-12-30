@@ -16,6 +16,7 @@ import { accessKeyName, setKv } from '../../lib/ticketKeys'
 import { metaPixel } from '../../lib/metaPixel'
 import { tiktokPixel } from '../../lib/tiktokPixel'
 import EventPayElements from '../../components/tix/EventPayElements'
+import { cartFeeCents, feeConfig } from '../../lib/buyerFee'
 import { Spinner } from '../../components/tix/TixUi'
 import { BackIcon, LockIcon, MenuIcon, CheckIcon, MailIcon } from '../../components/Icons'
 
@@ -202,6 +203,17 @@ export default function EventPayPage() {
     [paidTiers, counts],
   )
 
+  // buyer service fee (owner, 2026-12-30): 6% + $0.99 per paid ticket, charged by the server; shown here as its own line
+  const feeCents = useMemo(
+    () => cartFeeCents(paidTiers.map((t) => {
+      const due = Number(t.due_cents ?? t.price_cents) || 0
+      const off = user ? Math.max(0, Number(quote?.signup_discount_cents) || 0) : 0
+      return { unit_cents: Math.max(0, due - Math.min(due, off)), qty: Number(counts[t.id]) || 0 }
+    }), feeConfig(quote?.buyer_fee)),
+    [paidTiers, counts, user, quote],
+  )
+  const chargeCents = totalCents + feeCents
+
   const selectedItems = useMemo(
     () => paidTiers
       .filter((t) => (Number(counts[t.id]) || 0) > 0)
@@ -227,8 +239,8 @@ export default function EventPayPage() {
   const startIntent = useCallback(async () => {
     setPayError('')
     const items = selectedItems.map(({ tier_id, qty }) => ({ tier_id, qty }))
-    const attr = metaPixel.beginCheckout({ eventId: ev.id, value: totalCents / 100 })
-    tiktokPixel.beginCheckout({ eventId: ev.id, value: totalCents / 100 })
+    const attr = metaPixel.beginCheckout({ eventId: ev.id, value: chargeCents / 100 })
+    tiktokPixel.beginCheckout({ eventId: ev.id, value: chargeCents / 100 })
     const res = await createTicketIntent({ eventId: ev.id, items, attr })
     if (res?.view_id && res?.access) {
       setKv(accessKeyName(res.view_id), res.access).catch(() => {})
@@ -248,10 +260,10 @@ export default function EventPayPage() {
       seatCount: res?.seat_count || 1,
       ticketPath: res?.ticket_path || null,
       summaryLine: summaryLine || 'Tickets',
-      totalCents,
+      totalCents: chargeCents,
     })
     setStep('receipt')
-  }, [summaryLine, totalCents])
+  }, [summaryLine, chargeCents])
 
   const handleHostedFallback = async () => {
     if (fallbackBusy || !ev || !selectedItems.length) return
@@ -259,8 +271,8 @@ export default function EventPayPage() {
     setPayError('')
     try {
       const items = selectedItems.map(({ tier_id, qty }) => ({ tier_id, qty }))
-      const attr = metaPixel.beginCheckout({ eventId: ev.id, value: totalCents / 100 })
-      tiktokPixel.beginCheckout({ eventId: ev.id, value: totalCents / 100 })
+      const attr = metaPixel.beginCheckout({ eventId: ev.id, value: chargeCents / 100 })
+      tiktokPixel.beginCheckout({ eventId: ev.id, value: chargeCents / 100 })
       const out = user
         ? await book({ eventId: ev.id, mode: 'pay', items, attr })
         : await guestBook({ eventId: ev.id, items, attr })
@@ -461,13 +473,19 @@ export default function EventPayPage() {
             {/* Total summary */}
             {paidTiers.length > 0 && !quote?.sold_out && (
               <>
+                {feeCents > 0 && (
+                  <dl className="space-y-1 px-0.5 text-[13.5px]" data-testid="pay-fee-rows">
+                    <div className="flex justify-between gap-3"><dt className="text-white/55">Subtotal</dt><dd className="text-white/80">{fmtDollars(totalCents)}</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-white/55">Service fee</dt><dd className="text-white/80" data-testid="pay-service-fee">{fmtDollars(feeCents)}</dd></div>
+                  </dl>
+                )}
                 <div className="flex items-end justify-between px-0.5 pt-1" data-testid="pay-total-row">
                   <div className="space-y-0.5">
                     <p className="text-[13px] text-white/60">{summaryLine || 'Select a ticket'}</p>
                     <p className="text-[13px] text-white/50">Total</p>
                   </div>
                   <p className="text-[28px] font-extrabold leading-none text-[#eab308]" data-testid="pay-total-amount">
-                    {fmtDollars(totalCents)}
+                    {fmtDollars(chargeCents)}
                   </p>
                 </div>
 
@@ -480,7 +498,7 @@ export default function EventPayPage() {
                 {useElements ? (
                   <EventPayElements
                     publishableKey={quote.publishable_key}
-                    amountCents={totalCents}
+                    amountCents={chargeCents}
                     disabled={totalQty < 1}
                     start={startIntent}
                     onPaid={handlePaid}
@@ -499,7 +517,7 @@ export default function EventPayPage() {
                       data-testid="event-pay-fallback-submit"
                       className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-[#f6cf4c] to-[#dfa91c] text-[15px] font-bold text-black shadow-sm transition active:scale-[0.99] disabled:opacity-45"
                     >
-                      {fallbackBusy ? <Spinner /> : <><LockIcon width="15" height="15" /> Pay {fmtDollars(totalCents)}</>}
+                      {fallbackBusy ? <Spinner /> : <><LockIcon width="15" height="15" /> Pay {fmtDollars(chargeCents)}</>}
                     </button>
                     <p className="text-center text-xs leading-relaxed text-white/45">
                       Card details are handled securely by Stripe.

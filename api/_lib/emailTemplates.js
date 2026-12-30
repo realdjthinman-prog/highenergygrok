@@ -134,7 +134,8 @@ export function ticketDealLine(seat) {
   const cents = (n) => { const v = Number(n) || 0; return '$' + (v % 100 === 0 ? String(v / 100) : (v / 100).toFixed(2)) }
   let deal = ''
   if (s.pass && Number(s.pass.due_cents) === 0) deal = 'Free pass'
-  else if (s.status === 'paid' && Number(s.paid_cents) > 0) deal = 'Paid ' + cents(s.paid_cents)
+  else if (s.status === 'paid' && Number(s.paid_cents) > 0) deal = 'Paid ' + cents(s.paid_cents) + (Number(s.fee_cents) > 0 ? ' + ' + cents(s.fee_cents) + ' service fee = ' + cents(Number(s.paid_cents) + Number(s.fee_cents)) : '')
+  else if (s.status === 'refunded' && Number(s.fee_refunded_cents) > 0 && s.refunded_cents != null) deal = 'Refunded ' + cents((Number(s.refunded_cents) || 0) + Number(s.fee_refunded_cents)) + ' (incl. ' + cents(s.fee_refunded_cents) + ' service fee)'
   else if ((s.status === 'reserved' || s.reserved) && Number(s.owes_cents) > 0) deal = 'Reserved · ' + cents(s.owes_cents) + ' to pay'
   return [tier, deal].filter(Boolean).join(' · ')
 }

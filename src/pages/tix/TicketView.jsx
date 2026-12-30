@@ -140,9 +140,11 @@ export function Receipt({ r, signedIn, next }) {
   const rows = [
     !(Number(r.paid_cents) > 0) && ['Price', usd(r.price_cents)],
     Number(r.paid_cents) > 0 && ['Paid', money2(r.paid_cents)],
+    Number(r.fee_cents) > 0 && (Number(r.paid_cents) > 0 || r.status === 'refunded' || r.status === 'pending') && ['Service fee', money2(r.fee_cents)],
+    Number(r.fee_cents) > 0 && Number(r.paid_cents) > 0 && r.status !== 'refunded' && ['Total paid', money2(Number(r.paid_cents) + Number(r.fee_cents)), true],
     Number(r.discount_cents) > 0 && ['Discount', `−${money2(r.discount_cents)}`],
     Number(r.owes_cents) > 0 && ['Owes', usd(r.owes_cents), true],
-    Number(r.refunded_cents) > 0 && ['Refunded', `${usd(r.refunded_cents)}${r.refunded_at ? ` · ${whenPaid(r.refunded_at, tz)}` : ''}`],
+    Number(r.refunded_cents) > 0 && ['Refunded', `${usd(Number(r.refunded_cents) + (Number(r.fee_refunded_cents) || 0))}${Number(r.fee_refunded_cents) > 0 ? ` · incl. ${usd(r.fee_refunded_cents)} service fee` : ''}${r.refunded_at ? ` · ${whenPaid(r.refunded_at, tz)}` : ''}`],
     r.paid_at && ['When', whenPaid(r.paid_at, tz)],
     r.paid_via === 'in_person' && ['Paid', 'In person'],
     ['Receipt', r.receipt_no],
