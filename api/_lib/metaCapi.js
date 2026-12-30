@@ -60,6 +60,10 @@ export function attrMeta(req, body, eventId = null) {
     const ip = ipOf(req); if (ip) out.m_ip = ip
     const ua = String(req?.headers?.['user-agent'] || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 300); if (ua) out.m_ua = ua
     if (UUID.test(String(eventId || ''))) out.m_ev = String(eventId).toLowerCase()
+    const cleanUtm = (v) => String(v || '').trim().replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 80)
+    const us = cleanUtm(a.utm_source); if (us) out.m_utm_src = us
+    const um = cleanUtm(a.utm_medium); if (um) out.m_utm_med = um
+    const uc = cleanUtm(a.utm_campaign); if (uc) out.m_utm_cmp = uc
     return out
   } catch { return {} }
 }

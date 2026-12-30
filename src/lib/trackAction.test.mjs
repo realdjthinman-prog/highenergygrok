@@ -51,7 +51,7 @@ assert.equal(trackAction('share', { eventId: EV }, base({ client: m.client, host
 assert.equal(trackAction('ticket_tap', { eventId: 'not-a-uuid; drop table' }, base({ client: m.client })), true)
 await settle()
 assert.equal(m.calls[0][1].p_event_id, null)
-assert.ok(TRACK_ACTIONS.includes('calendar_save') && TRACK_ACTIONS.length === 5)
+assert.ok(TRACK_ACTIONS.includes('calendar_save') && TRACK_ACTIONS.includes('landing_view') && TRACK_ACTIONS.includes('picker_view') && TRACK_ACTIONS.length === 7)
 
 // failure never throws and a missing RPC switches tracking off for the session
 _resetTracking()
