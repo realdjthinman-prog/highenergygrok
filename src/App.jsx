@@ -45,6 +45,8 @@ const MyEvents = lazy(() => import('./pages/MyEvents'))
 const EventRecap = lazy(() => import('./pages/EventRecap'))
 const MemorialView = lazy(() => import('./pages/MemorialView'))
 const NotFound = lazy(() => import('./pages/NotFound'))
+const Refunds = lazy(() => import('./pages/Refunds'))
+const Support = lazy(() => import('./pages/Support'))
 const RootSlug = lazy(() => import('./pages/passes/RootSlug'))
 const EventCalendar = lazy(() => import('./pages/EventCalendar'))
 const MyCalendar = lazy(() => import('./pages/MyCalendar'))
@@ -222,6 +224,9 @@ export default function App() {
         <Route path="/admin/events/:id/listings" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><ListingKit /></Suspense></RequireAuth>} />
         <Route path="/admin/share" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminShare /></Suspense></RequireAuth>} />
         <Route path="/admin/email" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminEmail /></Suspense></RequireAuth>} />
+        <Route path="/refunds" element={<Refunds />} />
+        <Route path="/refund-policy" element={<Navigate to="/refunds" replace />} />
+        <Route path="/support" element={<Support />} />
         <Route path="/unsubscribe" element={<Unsubscribe />} />
         <Route path="/email/unsubscribe" element={<EmailUnsubscribe />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />

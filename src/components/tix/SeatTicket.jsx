@@ -1,3 +1,4 @@
+import { REFUND_POLICY_PATH, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/siteConfig'
 import { useEffect, useState } from 'react'
 import SiteMark from '../SiteMark'
 import { useNavigate } from 'react-router-dom'
@@ -224,6 +225,11 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
           : v.qr === 'live' && !v.foot && foot ? <><RefreshIcon width="14" height="14" className="text-brand" />{foot}</>
           : v.foot ? <><InfoIcon width="14" height="14" className="text-brand" />{foot}</> : foot}
       </p>}
+      <p className="mt-2 pb-1 text-center text-[11.5px] text-white/45" data-testid="seat-ticket-support">
+        Need help? <a href={SUPPORT_MAILTO} className="text-brand underline underline-offset-2">{SUPPORT_EMAIL}</a>
+        {' · '}
+        <a href={REFUND_POLICY_PATH} className="underline underline-offset-2 hover:text-white/75">Refund policy</a>
+      </p>
       {sheets}
     </div>
   )
