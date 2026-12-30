@@ -83,7 +83,7 @@ function fixture() {
     const query = o.query || ''
     const action = o.action || 'sweep-health'
     const auth = Object.hasOwn(o, 'auth') ? o.auth : 'cron-secret'
-    const env = { ...ENV, RESEND_API_KEY: 'resend-test-key', XAI_API_KEY: 'xai-test-key', ADMIN_NOTIFY_EMAILS: 'other@example.com', ...s.env }
+    const env = { ...ENV, RESEND_API_KEY: 'resend-test-key', XAI_API_KEY: 'xai-test-key', ...s.env }
     const req = { method: o.method || 'GET', url: '/api/social/' + action + (query ? '?' + query : ''), query: { action },
       headers: auth == null ? {} : { authorization: 'Bearer ' + auth } }
     const res = { statusCode: 0, headers: {}, body: '', setHeader(k, v) { this.headers[k] = v }, end(b) { this.body = b || '' } }
@@ -318,3 +318,13 @@ for (const targets of [[], [target({ scopes: [] })]]) {
 }
 
 console.log('sweepHealth tests passed')
+
+// alertRecipient: ADMIN_NOTIFY_EMAILS wins over the owner login e-mail
+{
+  const { alertRecipient } = await import('./sweepHealth.js')
+  const db = { owner: async () => 'owner@example.com' }
+  const assert = (await import('node:assert/strict')).default
+  assert.equal(await alertRecipient({ env: { ADMIN_NOTIFY_EMAILS: 'A@x.com, b@y.com' } }, db), 'a@x.com,b@y.com')
+  assert.equal(await alertRecipient({ env: {} }, db), 'owner@example.com')
+  console.log('alertRecipient ok')
+}

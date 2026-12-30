@@ -28,6 +28,10 @@
     "api/admin/ideas.js": {
       "maxDuration": 120,
       "includeFiles": "api/_lib/fonts/**"
+    },
+    "api/promoter-social/[action].js": {
+      "maxDuration": 60,
+      "memory": 1024
     }
   },
   "crons": [
@@ -109,6 +113,14 @@
     {
       "source": "/terms-of-service/",
       "destination": "/terms.html"
+    },
+    {
+      "source": "/data-deletion",
+      "destination": "/data-deletion.html"
+    },
+    {
+      "source": "/data-deletion/",
+      "destination": "/data-deletion.html"
     },
     {
       "source": "/((?!api/|assets/|_vercel/|.*\\..*).*)",

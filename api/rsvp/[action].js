@@ -1,3 +1,4 @@
+import { stripeCheckoutCustomText } from '../../src/lib/siteConfig.js'
 // Free RSVP / reservations: one Vercel function for every /api/rsvp/* action (Hobby allows 12 functions in total, so the actions
 // share one file, like api/social/[action].js).
 //   POST /api/rsvp/reserve   signed in  { event_id, name, email, party_size?, tier_id? } -> { token, ticket_path, tier_*, ... }. 401 "Sign in first"
@@ -286,6 +287,7 @@ const actions = {
         client_reference_id: o.reservation_id,
         metadata: meta,
         payment_intent_data: { metadata: meta },
+        custom_text: stripeCheckoutCustomText(origin),
         expires_at: expiresAt,
         success_url: `${origin}${purchaseReturnPath(`/ticket/${o.token}?paid=1`, meta, Number(o.unit_amount) * Number(o.party_size), o.currency)}`,
         cancel_url: `${origin}/ticket/${o.token}?checkout=cancel`,

@@ -66,7 +66,7 @@ ${robots ? `<meta name="robots" content="${esc(robots)}">\n` : ''}${extraHead}${
 <body>
 <main>
 ${body}
-<nav class="muted"><a href="/">Home</a><a href="/calendar">Calendar</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
+<nav class="muted"><a href="/">Home</a><a href="/calendar">Calendar</a><a href="/refunds">Refunds</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
 </main>${redirect ? `\n<script>location.replace(${JSON.stringify(redirect)})</script>` : ''}
 </body>
 </html>`
