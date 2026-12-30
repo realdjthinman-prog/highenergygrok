@@ -50,6 +50,10 @@
     {
       "path": "/api/social/sweep-health",
       "schedule": "0 16 * * *"
+    },
+    {
+      "path": "/api/social/daily-report",
+      "schedule": "0 14 * * *"
     }
   ],
   "redirects": [

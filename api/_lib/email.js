@@ -39,7 +39,7 @@ export function adminRecipients(env, fallback = []) {
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
-// msg: { to: string | string[], subject, html?, text?, headers?, idempotencyKey?, tags? }
+// msg: { to: string | string[], subject, html?, text?, headers?, idempotencyKey?, tags?, replyTo?, attachments?: [{ filename, content (base64), content_type? }] }
 export async function sendEmail(msg, { env = process.env, fetch: fetchImpl = globalThis.fetch, log = (o) => console.log(JSON.stringify({ email: true, ...o })), timeoutMs = 8000 } = {}) {
   try {
     const cfg = emailEnv(env)
@@ -48,7 +48,7 @@ export async function sendEmail(msg, { env = process.env, fetch: fetchImpl = glo
     if (!to.length) { log({ skipped: 'no_recipients' }); return { ok: false, skipped: 'no_recipients' } }
     if (!msg?.subject || (!msg.html && !msg.text)) { log({ skipped: 'empty_message' }); return { ok: false, skipped: 'empty_message' } }
     const body = { from: cfg.from, to, subject: String(msg.subject).slice(0, 200), ...(msg.html ? { html: msg.html } : {}), ...(msg.text ? { text: msg.text } : {}),
-                   ...(cfg.replyTo ? { reply_to: cfg.replyTo } : {}), ...(Array.isArray(msg.tags) && msg.tags.length ? { tags: msg.tags } : {}),
+                   ...(msg.replyTo ? { reply_to: msg.replyTo } : cfg.replyTo ? { reply_to: cfg.replyTo } : {}), ...(Array.isArray(msg.attachments) && msg.attachments.length ? { attachments: msg.attachments } : {}), ...(Array.isArray(msg.tags) && msg.tags.length ? { tags: msg.tags } : {}),
                    ...(msg.headers && typeof msg.headers === 'object' ? { headers: msg.headers } : {}) }
     const headers = { Authorization: `Bearer ${cfg.key}`, 'content-type': 'application/json', ...(msg.idempotencyKey ? { 'Idempotency-Key': String(msg.idempotencyKey).slice(0, 256) } : {}) }
     const r = await fetchImpl(RESEND_URL, { method: 'POST', headers, body: JSON.stringify(body), signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined })

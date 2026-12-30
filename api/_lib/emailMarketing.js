@@ -1,3 +1,4 @@
+import { forwardInboundEmail } from './inboundEmail.js'
 // E-mail reminders + marketing campaigns (Resend). Lives behind the one Vercel function api/rsvp/[action].js (Hobby allows 12 functions; this adds none):
 // that file builds these with makeEmailActions(h) and merges them into its actions. Every read and write goes through the email_* SQL functions
 // (supabase/deploy/email-reminders/email_marketing.sql) with the service-role key. Resend: RESEND_API_KEY / RESEND_FROM (api/_lib/email.js).
@@ -196,6 +197,12 @@ export function makeEmailActions(h) {
       let ev = null; try { ev = JSON.parse(raw) } catch { throw new ApiError(400, 'validation', 'bad json') }
       const type = String(ev?.type || ''), d = ev?.data || {}
       const status = type === 'email.delivered' ? 'delivered' : type === 'email.bounced' && d?.bounce?.type !== 'Transient' ? 'bounced' : type === 'email.complained' ? 'complained' : null
+      if (type === 'email.received') {
+        const out = await forwardInboundEmail(ev, { env: ctx.env, fetch: ctx.fetch, log: ctx.log, deliveryId: hd('svix-id') })
+        // 5xx makes Resend retry the delivery later; the forward is idempotent per received email id
+        if (!out.ok && out.retryable) throw new ApiError(502, 'forward_failed', String(out.error || 'forward failed').slice(0, 120))
+        return out
+      }
       if (!status) return { ok: true, ignored: type.slice(0, 40) }
       const svc = needSvc(ctx)
       const hit = await db(svc('email_provider_event', { p_provider_id: String(d.email_id || ''), p_status: status }))
