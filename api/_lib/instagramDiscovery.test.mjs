@@ -48,6 +48,11 @@ async function call(o = {}) {
         'x-business-use-case-usage': '{"2001":[{"type":"instagram","call_count":2}]}',
       } })
     }
+    if (u.pathname === '/rest/v1/discovery_sources' && init.method === 'PATCH') {
+      assert.equal(a, SECRET)
+      assert.ok(JSON.parse(init.body).last_checked_at)
+      return new Response(null, { status: 204 })
+    }
     throw new Error('unexpected request to ' + u.host + u.pathname)
   }
   const params = new URLSearchParams(query)
@@ -75,7 +80,7 @@ async function call(o = {}) {
   assert.equal(g.init.headers.Authorization, 'Bearer ' + USER_TOKEN)
   assert.deepEqual([...g.u.searchParams.keys()], ['fields'])
   assert.equal(g.u.searchParams.get('fields'), 'business_discovery.username(vdj_wada){username,name,followers_count,media_count,media.limit(12){id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,children{media_url,media_type,thumbnail_url}}}')
-  assert.deepEqual(r.calls.filter(c => c.u.host !== 'graph.facebook.com').map(c => c.u.pathname), ['/rest/v1/rpc/social_post_targets_for'])
+  assert.deepEqual(r.calls.filter(c => c.u.host !== 'graph.facebook.com').map(c => c.u.pathname), ['/rest/v1/rpc/social_post_targets_for', '/rest/v1/discovery_sources'])
   assert.equal(r.body.account.name, 'VDJ Wada')
   assert.equal(r.body.account.media.length, 2)
   assert.equal(r.body.account.media[0].thumbnail_url, 'https://cdn.test/thumb.jpg')

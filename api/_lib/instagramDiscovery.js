@@ -1,4 +1,4 @@
-// Read-only Instagram Business Discovery for the event sweep. One Graph GET; no database writes.
+// Instagram Business Discovery for the event sweep. This helper makes one read-only Graph GET.
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { GRAPH_HOST, redact } from './meta.js'
 
