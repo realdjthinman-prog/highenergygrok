@@ -54,8 +54,14 @@ export function promoterSocialEnv(env = process.env) {
   const tokenKeyRaw = trimEnv(env, 'TOKEN_ENCRYPTION_KEY') || trimEnv(env, 'META_IMPORT_TOKEN_KEY')
   const tokenKey = parseEncryptionKey(tokenKeyRaw)
 
-  const metaAppId = trimEnv(env, 'META_APP_ID')
-  const metaAppSecret = trimEnv(env, 'META_APP_SECRET')
+  // Promoter posting uses the Events Import Meta app (META_IMPORT_APP_*), with an optional dedicated override.
+  // META_APP_ID / META_APP_SECRET belong to the admin-posting app and are deliberately NOT used for OAuth here.
+  const metaAppId = trimEnv(env, 'PROMOTER_META_APP_ID') || trimEnv(env, 'META_IMPORT_APP_ID')
+  const metaAppSecret = trimEnv(env, 'PROMOTER_META_APP_SECRET') || trimEnv(env, 'META_IMPORT_APP_SECRET')
+  // Data deletion / deauthorize signed_request: accept whichever configured Meta app secret signed it.
+  const deletionSecrets = [...new Set([
+    trimEnv(env, 'PROMOTER_META_APP_SECRET'), trimEnv(env, 'META_IMPORT_APP_SECRET'), trimEnv(env, 'META_APP_SECRET'),
+  ].filter(Boolean))]
   const metaLoginConfigId = trimEnv(env, 'META_LOGIN_CONFIG_ID') || trimEnv(env, 'META_IMPORT_POSTING_CONFIG_ID')
   const metaVersionRaw = trimEnv(env, 'META_GRAPH_VERSION') || DEFAULT_GRAPH_VERSION
   const metaVersion = /^v\d+\.\d+$/.test(metaVersionRaw) ? metaVersionRaw : DEFAULT_GRAPH_VERSION
@@ -67,7 +73,7 @@ export function promoterSocialEnv(env = process.env) {
   const enabled = truthy(trimEnv(env, 'PROMOTER_SOCIAL_ENABLED'))
   const dryRun = truthy(trimEnv(env, 'PROMOTER_SOCIAL_DRY_RUN')) || truthy(trimEnv(env, 'META_DRY_RUN'))
 
-  const stateSecret = trimEnv(env, 'PROMOTER_SOCIAL_STATE_SECRET') || tokenKeyRaw || metaAppSecret || tiktokClientSecret
+  const stateSecret = trimEnv(env, 'PROMOTER_SOCIAL_STATE_SECRET') || tokenKeyRaw || metaAppSecret || trimEnv(env, 'META_IMPORT_STATE_SECRET') || tiktokClientSecret
 
   return {
     enabled,
@@ -82,6 +88,7 @@ export function promoterSocialEnv(env = process.env) {
       appSecret: metaAppSecret,
       configId: metaLoginConfigId,
       version: metaVersion,
+      deletionSecrets,
       redirectUri: `${origin}/api/promoter-social/meta-callback`,
       configured: !!(metaAppId && metaAppSecret && tokenKey),
     },
@@ -98,7 +105,7 @@ export function promoterSocialEnv(env = process.env) {
 export function isPromoterAllowed(cfg, userInfo) {
   if (!cfg?.enabled || !userInfo?.id) return false
   if (cfg.allowAll) return true
-  if (userInfo.is_admin) return true
+  // Allow-list only: admins are not auto-allowed; list their id or email explicitly.
   const id = String(userInfo.id).trim().toLowerCase()
   const email = String(userInfo.email || '').trim().toLowerCase()
   return cfg.allowlist.includes(id) || (!!email && cfg.allowlist.includes(email))
@@ -309,10 +316,11 @@ export async function exchangeMetaOAuthCode(cfg, code, fetchImpl = fetch) {
 
 // ── Meta signed_request verification (for Data Deletion & Deauthorize callbacks) ──
 export function parseMetaSignedRequest(sr, secret) {
-  if (!secret || typeof sr !== 'string' || sr.length > 4096 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(sr)) return null
+  const secrets = (Array.isArray(secret) ? secret : [secret]).filter(Boolean)
+  if (!secrets.length || typeof sr !== 'string' || sr.length > 4096 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(sr)) return null
   const [sig, payload] = sr.split('.')
-  const expected = b64u(createHmac('sha256', secret).update(payload).digest())
-  if (!safeEqual(sig, expected)) return null
+  const matched = secrets.some(sec => safeEqual(sig, b64u(createHmac('sha256', sec).update(payload).digest())))
+  if (!matched) return null
   let data = null
   try { data = JSON.parse(unb64u(payload).toString('utf8')) } catch { return null }
   if (!data || String(data.algorithm || '').toUpperCase() !== 'HMAC-SHA256' || !data.user_id) return null

@@ -190,7 +190,7 @@ async function handleMetaDeletion(req, ctx, source, res) {
   }
   requireMethod(req, 'POST')
   const form = await readFormBody(req)
-  const parsed = parseMetaSignedRequest(form?.signed_request, ctx.cfg.meta.appSecret)
+  const parsed = parseMetaSignedRequest(form?.signed_request, ctx.cfg.meta.deletionSecrets)
   if (!parsed) throw new ApiError(400, 'bad_signed_request', 'Invalid Meta signed_request')
   const svc = needSvc(ctx)
   const code = generateConfirmationCode()
@@ -200,7 +200,10 @@ async function handleMetaDeletion(req, ctx, source, res) {
     p_code: code,
     p_source: source,
   })
-  ctx.log({ meta_deletion: source, accounts_deleted: out?.accounts_deleted ?? 0 })
+  // The Events Import app shares this Meta app, so a deletion request also removes that user's import connections.
+  // Best effort: a missing import function must not fail the promoter deletion.
+  const imp = await svc('social_import_delete_meta_user', { p_meta_user_id: parsed.user_id, p_code: code, p_source: source }).catch(() => null)
+  ctx.log({ meta_deletion: source, accounts_deleted: out?.accounts_deleted ?? 0, import_connections_deleted: imp?.connections_deleted ?? null })
   return {
     url: `${ctx.cfg.origin}/api/promoter-social/deletion-status?code=${code}`,
     confirmation_code: code,

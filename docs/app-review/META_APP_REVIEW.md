@@ -1,5 +1,6 @@
 # Meta App Review Submission Packet — Promoter Social Posting
 
+**Meta app:** the existing **Events Import** app, App ID `1652819492438847` (credentials in Vercel as `META_IMPORT_APP_ID` / `META_IMPORT_APP_SECRET`; optional override `PROMOTER_META_APP_ID` / `PROMOTER_META_APP_SECRET`). Not the admin-posting app (`META_APP_ID` / `META_APP_SECRET`), which must stay unchanged.  
 **App:** High Energy Events (`https://highenergy.app`)  
 **Feature:** Per-promoter publishing of event flyers (images and animated flyer MP4s) to their own connected Facebook Pages and Instagram professional accounts.
 
@@ -15,12 +16,12 @@ Configure these exact URLs in **Meta for Developers → App Settings → Basic**
 | **Site URL** | `https://highenergy.app/` |
 | **Privacy Policy URL** | `https://highenergy.app/privacy` |
 | **Terms of Service URL** | `https://highenergy.app/terms` |
-| **User Data Deletion — Callback URL** | `https://highenergy.app/api/promoter-social/meta-data-deletion` |
+| **User Data Deletion — Callback URL** | Keep the existing `https://highenergy.app/api/social-import/data-deletion`, or use `https://highenergy.app/api/promoter-social/meta-data-deletion`. Both delete the user's flyer-import connections and promoter posting connections + encrypted tokens. |
 | **User Data Deletion — Instructions URL** | `https://highenergy.app/data-deletion` |
-| **Deauthorize Callback URL** | `https://highenergy.app/api/promoter-social/meta-deauthorize` |
-| **Valid OAuth Redirect URIs** | `https://highenergy.app/api/promoter-social/meta-callback` |
+| **Deauthorize Callback URL** | Keep the existing `https://highenergy.app/api/social-import/deauthorize`, or use `https://highenergy.app/api/promoter-social/meta-deauthorize` (same combined deletion). |
+| **Valid OAuth Redirect URIs** | Add `https://highenergy.app/api/promoter-social/meta-callback` and keep the existing `https://highenergy.app/api/social-import/callback`. |
 
-*(Note: Both `meta-data-deletion` and `meta-deauthorize` respond `200 OK` to `GET`/`HEAD` for Meta's dashboard URL validator, and process HMAC-SHA256-verified `POST signed_request` payloads returning `{ url, confirmation_code }` pointing to `https://highenergy.app/api/promoter-social/deletion-status?code=<code>`.)*
+*(Note: The Events Import app already has one data-deletion and one deauthorize URL configured; a Meta app has only one of each, so keep those unless you intentionally switch. Every callback verifies `signed_request` against whichever configured app secret matches (`PROMOTER_META_APP_SECRET`, `META_IMPORT_APP_SECRET`, or `META_APP_SECRET`). Both `meta-data-deletion` and `meta-deauthorize` respond `200 OK` to `GET`/`HEAD` for Meta's dashboard URL validator, and process HMAC-SHA256-verified `POST signed_request` payloads returning `{ url, confirmation_code }` pointing to `https://highenergy.app/api/promoter-social/deletion-status?code=<code>`.)*
 
 ---
 

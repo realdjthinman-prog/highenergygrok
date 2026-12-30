@@ -26,8 +26,8 @@ const baseEnv = {
   PROMOTER_SOCIAL_ALLOWLIST: USER_ID,
   PROMOTER_SOCIAL_DRY_RUN: '1',
   TOKEN_ENCRYPTION_KEY: KEY_HEX,
-  META_APP_ID: 'm_app',
-  META_APP_SECRET: 'm_sec',
+  META_IMPORT_APP_ID: 'm_app',
+  META_IMPORT_APP_SECRET: 'm_sec',
   TIKTOK_CLIENT_KEY: 't_key',
   TIKTOK_CLIENT_SECRET: 't_sec',
   PUBLIC_SITE_ORIGIN: 'https://highenergy.app',
@@ -150,16 +150,49 @@ const baseEnv = {
     body: { signed_request: `${sig}.${payload}` },
   }
   const postRes = makeRes()
+  const calls = []
   const svc = async (fn, args) => {
+    calls.push(fn)
+    if (fn === 'social_import_delete_meta_user') return { connections_deleted: 1 }
     assert.equal(fn, 'promoter_social_delete_provider_user')
     assert.equal(args.p_provider, 'meta')
-    assert.equal(args.p_provider_user_id, 'meta_u7')
+    assert.ok(['meta_u7', 'meta_u8'].includes(args.p_provider_user_id))
     return { accounts_deleted: 2, confirmation_code: args.p_code }
   }
   await handler(postReq, postRes, { env: baseEnv, svc, log: () => {} })
   assert.equal(postRes.statusCode, 200)
   assert.ok(postRes.json().url.includes('/api/promoter-social/deletion-status?code='))
   assert.ok(postRes.json().confirmation_code)
+  assert.deepEqual(calls, ['promoter_social_delete_provider_user', 'social_import_delete_meta_user'])
+
+  // signed_request signed by the admin-posting app secret is also accepted (whichever app secret matches)
+  const payload2 = Buffer.from(JSON.stringify({ algorithm: 'HMAC-SHA256', user_id: 'meta_u8' })).toString('base64url')
+  const sig2 = createHmac('sha256', 'admin_sec').update(payload2).digest().toString('base64url')
+  const res2 = makeRes()
+  await handler({ ...postReq, body: { signed_request: sig2 + '.' + payload2 } }, res2, { env: { ...baseEnv, META_APP_SECRET: 'admin_sec' }, svc, log: () => {} })
+  assert.equal(res2.statusCode, 200)
+  const res3 = makeRes()
+  await handler({ ...postReq, body: { signed_request: sig2 + '.' + payload2 } }, res3, { env: baseEnv, svc, log: () => {} })
+  assert.equal(res3.statusCode, 400)
+}
+
+// 5. Feature enabled but caller not on the allow-list (even an admin) -> 403 not_in_allowlist; anonymous -> 401
+{
+  const svc = async (fn) => {
+    if (fn === 'promoter_social_user_info') return { id: '99999999-9999-4999-8999-999999999999', email: 'someone@test.com', is_admin: true }
+    throw new Error('unexpected rpc ' + fn)
+  }
+  const res = makeRes()
+  await handler({ method: 'GET', url: '/api/promoter-social/event?event_id=' + EVENT_ID, query: { action: 'event' }, headers: { authorization: 'Bearer tok' } }, res, { env: baseEnv, svc, userFromToken: async () => ({ id: 'x' }) })
+  assert.equal(res.statusCode, 403)
+  assert.equal(res.json().error, 'not_in_allowlist')
+  const res2 = makeRes()
+  await handler({ method: 'GET', url: '/api/promoter-social/status', query: { action: 'status' }, headers: {} }, res2, { env: baseEnv, svc, userFromToken: async () => null })
+  assert.equal(res2.statusCode, 401)
+  const res3 = makeRes()
+  await handler({ method: 'GET', url: '/api/promoter-social/status', query: { action: 'status' }, headers: { authorization: 'Bearer tok' } }, res3, { env: { ...baseEnv, PROMOTER_SOCIAL_ENABLED: '' }, svc, userFromToken: async () => ({ id: 'x' }) })
+  assert.equal(res3.statusCode, 200)
+  assert.equal(res3.json().allowed, false)
 }
 
 console.log('promoterSocialAction.test.mjs ok')

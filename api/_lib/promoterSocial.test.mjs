@@ -31,8 +31,8 @@ const KEY_BUF = Buffer.from(KEY_HEX, 'hex')
     PROMOTER_SOCIAL_ENABLED: '1',
     PROMOTER_SOCIAL_ALLOWLIST: 'uuid-1, Promo@Example.com',
     TOKEN_ENCRYPTION_KEY: KEY_HEX,
-    META_APP_ID: 'app1',
-    META_APP_SECRET: 'sec1',
+    META_IMPORT_APP_ID: 'app1',
+    META_IMPORT_APP_SECRET: 'sec1',
     TIKTOK_CLIENT_KEY: 'tk1',
     TIKTOK_CLIENT_SECRET: 'tsec1',
   })
@@ -41,7 +41,7 @@ const KEY_BUF = Buffer.from(KEY_HEX, 'hex')
   assert.equal(isPromoterAllowed(listCfg, { id: 'uuid-1', email: 'x@y.com', is_admin: false }), true)
   assert.equal(isPromoterAllowed(listCfg, { id: 'uuid-2', email: 'promo@example.com', is_admin: false }), true)
   assert.equal(isPromoterAllowed(listCfg, { id: 'uuid-3', email: 'other@example.com', is_admin: false }), false)
-  assert.equal(isPromoterAllowed(listCfg, { id: 'uuid-4', email: 'admin@example.com', is_admin: true }), true)
+  assert.equal(isPromoterAllowed(listCfg, { id: 'uuid-4', email: 'admin@example.com', is_admin: true }), false, 'admins are not auto-allowed')
 
   const allCfg = promoterSocialEnv({ PROMOTER_SOCIAL_ENABLED: 'true', PROMOTER_SOCIAL_ALLOWLIST: '*' })
   assert.equal(isPromoterAllowed(allCfg, { id: 'anyone', email: 'x@y.com', is_admin: false }), true)
@@ -88,8 +88,8 @@ const KEY_BUF = Buffer.from(KEY_HEX, 'hex')
   const cfg = promoterSocialEnv({
     PROMOTER_SOCIAL_ENABLED: '1',
     TOKEN_ENCRYPTION_KEY: KEY_HEX,
-    META_APP_ID: '12345',
-    META_APP_SECRET: 'meta_sec',
+    META_IMPORT_APP_ID: '12345',
+    META_IMPORT_APP_SECRET: 'meta_sec',
   })
   const authUrl = new URL(buildMetaAuthorizeUrl(cfg, 'st1'))
   assert.equal(authUrl.searchParams.get('client_id'), '12345')
@@ -167,6 +167,29 @@ const KEY_BUF = Buffer.from(KEY_HEX, 'hex')
   const fbVid = await g.postFacebookVideo({ pageId: 'p1', videoUrl: 'https://cdn.highenergy.app/flyer.mp4', description: 'hi' })
   assert.equal(fbVid.kind, 'video')
   assert.ok(fbVid.external_id.startsWith('dry_'))
+}
+
+// 8. Meta credentials come from the Events Import app (or PROMOTER_META_* override), never META_APP_*
+{
+  const adminOnly = promoterSocialEnv({ PROMOTER_SOCIAL_ENABLED: '1', TOKEN_ENCRYPTION_KEY: KEY_HEX, META_APP_ID: 'admin_app', META_APP_SECRET: 'admin_sec' })
+  assert.equal(adminOnly.meta.configured, false, 'admin-posting META_APP_* must not configure promoter posting')
+  const imp = promoterSocialEnv({ PROMOTER_SOCIAL_ENABLED: '1', TOKEN_ENCRYPTION_KEY: KEY_HEX, META_APP_ID: 'admin_app', META_APP_SECRET: 'admin_sec', META_IMPORT_APP_ID: 'import_app', META_IMPORT_APP_SECRET: 'import_sec' })
+  assert.equal(imp.meta.appId, 'import_app')
+  assert.equal(imp.meta.appSecret, 'import_sec')
+  assert.equal(imp.meta.configured, true)
+  const ovr = promoterSocialEnv({ TOKEN_ENCRYPTION_KEY: KEY_HEX, META_IMPORT_APP_ID: 'import_app', META_IMPORT_APP_SECRET: 'import_sec', PROMOTER_META_APP_ID: 'ovr_app', PROMOTER_META_APP_SECRET: 'ovr_sec' })
+  assert.equal(ovr.meta.appId, 'ovr_app')
+  assert.equal(new URL(buildMetaAuthorizeUrl(ovr, 's')).searchParams.get('client_id'), 'ovr_app')
+  assert.deepEqual([...imp.meta.deletionSecrets].sort(), ['admin_sec', 'import_sec'])
+
+  const mk = (secret, uid) => {
+    const payload = Buffer.from(JSON.stringify({ algorithm: 'HMAC-SHA256', user_id: uid })).toString('base64url')
+    return createHmac('sha256', secret).update(payload).digest().toString('base64url') + '.' + payload
+  }
+  assert.equal(parseMetaSignedRequest(mk('import_sec', 'u_imp'), imp.meta.deletionSecrets).user_id, 'u_imp')
+  assert.equal(parseMetaSignedRequest(mk('admin_sec', 'u_adm'), imp.meta.deletionSecrets).user_id, 'u_adm')
+  assert.equal(parseMetaSignedRequest(mk('other_sec', 'u_x'), imp.meta.deletionSecrets), null)
+  assert.equal(parseMetaSignedRequest(mk('import_sec', 'u_imp'), []), null)
 }
 
 console.log('promoterSocial.test.mjs ok')

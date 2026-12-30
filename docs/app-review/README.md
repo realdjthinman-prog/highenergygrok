@@ -20,11 +20,13 @@ Set these in Vercel (Production & Preview) only after owner approval. **Never** 
 | Variable | Required | Description |
 |---|---|---|
 | `PROMOTER_SOCIAL_ENABLED` | Yes | Set `1` to enable the feature (unset/`0` keeps the feature dark). |
-| `PROMOTER_SOCIAL_ALLOWLIST` | Yes | Comma-separated Supabase user UUIDs or emails of test promoters during review (e.g. reviewer test account + owner). Set `*` after both reviews pass to open to all promoters. |
+| `PROMOTER_SOCIAL_ALLOWLIST` | Yes | Comma-separated Supabase user UUIDs or emails of test promoters during review (e.g. reviewer test account + owner). Only listed accounts get access; admins are not allowed automatically. Set `*` after both reviews pass to open to all promoters. |
 | `PROMOTER_SOCIAL_DRY_RUN` | Optional | Set `1` during internal testing to log API calls without publishing to real social accounts. Set `0` (or unset) when recording screencasts and for live review. |
 | `TOKEN_ENCRYPTION_KEY` | Yes | 32-byte key (64-char hex or base64, e.g. `openssl rand -hex 32`) used for AES-256-GCM encryption of OAuth access/refresh tokens in `he_private.promoter_social_tokens`. (Falls back to `META_IMPORT_TOKEN_KEY` if already set.) |
-| `META_APP_ID` | For FB/IG | Meta App ID from Meta for Developers. |
-| `META_APP_SECRET` | For FB/IG | Meta App Secret (used for OAuth code exchange and HMAC-SHA256 verification of Data Deletion / Deauthorize `signed_request`). |
+| `META_IMPORT_APP_ID` | For FB/IG | Already set in Vercel production. App ID of the **Events Import** Meta app (1652819492438847), which promoter posting reuses. |
+| `META_IMPORT_APP_SECRET` | For FB/IG | Already set in Vercel production. App Secret of the Events Import app (OAuth code exchange + `signed_request` verification). |
+| `PROMOTER_META_APP_ID` / `PROMOTER_META_APP_SECRET` | Optional | Override only if promoter posting should use a different Meta app than Events Import. |
+| `META_APP_ID` / `META_APP_SECRET` | Not used for OAuth | These belong to the admin-posting Meta app. **Do not overwrite them.** `META_APP_SECRET` is only accepted as one of the secrets that may verify a data-deletion / deauthorize `signed_request`. |
 | `META_LOGIN_CONFIG_ID` | Optional | Facebook Login for Business Configuration ID (if using Login for Business instead of classic OAuth scopes). |
 | `META_GRAPH_VERSION` | Optional | Defaults to `v24.0`. |
 | `TIKTOK_CLIENT_KEY` | For TikTok | TikTok Login Kit / Content Posting API Client Key. |
@@ -50,9 +52,9 @@ Set these in Vercel (Production & Preview) only after owner approval. **Never** 
 1. **Approve & apply migration** `20270201000000_promoter_social_posting.sql` on Supabase prod (`amcigukirevotwxzjlxq`).
 2. **Approve & add Vercel env vars** (generate `TOKEN_ENCRYPTION_KEY`, set `PROMOTER_SOCIAL_ENABLED=1`, set `PROMOTER_SOCIAL_ALLOWLIST` to your test promoter account(s), plus Meta & TikTok app credentials).
 3. **Meta for Developers**:
-   - Create or configure the Meta App (Business type) under your verified Business portfolio (`High Energy Entertainment` / `932005593340751`).
+   - Use the existing **Events Import** Meta app (`1652819492438847`); no new Meta app is needed. Add the publishing permissions to it and submit App Review there. (Business portfolio: `High Energy Entertainment` / `932005593340751`).
    - Complete **Business Verification** if not already verified.
-   - Add OAuth Redirect URI, Data Deletion Callback URL, Deauthorize Callback URL, Privacy Policy URL, Terms URL, and Data Deletion Instructions URL (listed in `META_APP_REVIEW.md`).
+   - Add the OAuth Redirect URI `https://highenergy.app/api/promoter-social/meta-callback` (keep the existing import redirect URI). Keep the existing Data Deletion / Deauthorize callback URLs (`/api/social-import/data-deletion`, `/api/social-import/deauthorize`) or switch them to the promoter ones; both pairs now delete the user's flyer-import connections and promoter posting connections. Details in `META_APP_REVIEW.md`).
    - Record the screencasts using the shot list in `META_APP_REVIEW.md` and submit App Review.
 4. **TikTok for Developers**:
    - Create a TikTok Developer App, add **Login Kit** and **Content Posting API** (Direct Post enabled).

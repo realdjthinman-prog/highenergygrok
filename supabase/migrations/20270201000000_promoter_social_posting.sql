@@ -47,7 +47,8 @@ CREATE POLICY promoter_social_accounts_select_own
   TO authenticated
   USING ((SELECT auth.uid()) = user_id);
 
-REVOKE INSERT, UPDATE, DELETE ON public.promoter_social_accounts FROM anon, authenticated;
+REVOKE ALL ON public.promoter_social_accounts FROM anon;
+REVOKE INSERT, UPDATE, DELETE ON public.promoter_social_accounts FROM authenticated;
 GRANT SELECT ON public.promoter_social_accounts TO authenticated;
 GRANT ALL ON public.promoter_social_accounts TO service_role;
 
@@ -107,7 +108,8 @@ CREATE POLICY promoter_social_posts_select_own
   TO authenticated
   USING ((SELECT auth.uid()) = user_id);
 
-REVOKE INSERT, UPDATE, DELETE ON public.promoter_social_posts FROM anon, authenticated;
+REVOKE ALL ON public.promoter_social_posts FROM anon;
+REVOKE INSERT, UPDATE, DELETE ON public.promoter_social_posts FROM authenticated;
 GRANT SELECT ON public.promoter_social_posts TO authenticated;
 GRANT ALL ON public.promoter_social_posts TO service_role;
 
@@ -474,25 +476,30 @@ BEGIN
     RETURN NULL;
   END IF;
 
+  -- event_media columns on prod: media_type ('image' | 'video' | 'audio'), sort_order, poster_url, status.
+  -- 'kind' is the name the composer uses for image / video.
   SELECT coalesce(jsonb_agg(jsonb_build_object(
     'id', m.id,
-    'kind', m.kind,
+    'kind', m.media_type,
     'url', m.url,
     'poster_url', m.poster_url
-  ) ORDER BY m.position ASC, m.created_at ASC), '[]'::jsonb)
+  ) ORDER BY m.sort_order ASC, m.created_at ASC), '[]'::jsonb)
   INTO v_media
   FROM public.event_media m
   WHERE m.event_id = v_ev.id
-    AND m.status = 'approved';
+    AND m.status = 'approved'
+    AND m.media_type IN ('image', 'video');
 
   RETURN jsonb_build_object(
     'id', v_ev.id,
     'title', v_ev.title,
     'venue', v_ev.venue,
-    'city', v_ev.city,
+    -- events has no city column: city comes from the linked venue (events.venue_id -> venues.city).
+    'city', (SELECT v.city FROM public.venues v WHERE v.id = v_ev.venue_id),
     'starts_at', v_ev.starts_at,
     'ends_at', v_ev.ends_at,
-    'price', v_ev.price,
+    -- events has no price column: ticket_price is the listed admission price.
+    'price', v_ev.ticket_price,
     'slug', v_ev.slug,
     'flyer_url', v_ev.flyer_url,
     'flyer_media_type', v_ev.flyer_media_type,
