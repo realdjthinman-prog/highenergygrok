@@ -14,7 +14,7 @@ export const RESERVED_SLUGS = Object.freeze([
   'about', 'account', 'admin', 'api', 'app', 'apps', 'assets', 'auth', 'calendar', 'callback', 'checkout', 'cities', 'city', 'claim', 'create', 'dashboard', 'dj', 'door',
   'e', 'email', 'event', 'events', 'faq', 'favicon', 'fonts', 'genre', 'genres', 'help', 'home', 'import', 'index', 'login', 'logout', 'me', 'memorial',
   'my-tickets', 'new', 'p', 'pass', 'pass-stats', 'passes', 'pay', 'privacy', 'privacy-policy', 'profile', 'promoter', 'rentals', 'reserve', 'reset-password',
-  'robots', 'rsvp', 'search', 'settings', 'shares', 'signin', 'signout', 'signup', 'sitemap', 'static', 'support', 't', 'terms', 'terms-of-service',
+  'refund-policy', 'refunds', 'robots', 'rsvp', 'search', 'settings', 'shares', 'signin', 'signout', 'signup', 'sitemap', 'static', 'support', 't', 'terms', 'terms-of-service',
   'this-weekend', 'ticket', 'tickets', 'unsubscribe', 'users', 'venue', 'venues', 'welcome', 'www', '_vercel', 'push-sw', 'sw', 'manifest', 'og-default',
 ])
 
