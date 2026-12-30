@@ -32,6 +32,7 @@ import { discoverySecretMatches, parseDiscoveryQuery, fetchDiscovery, scrubDisco
 import { handleSweepSubmit, handleSweepSources, handleReportEvent, handleSweepAdmin } from '../_lib/eventSweep.js'
 import { drainSocialNotify } from '../_lib/socialNotify.js'
 import { handleSweepHealth, recordSweepCheck } from '../_lib/sweepHealth.js'
+import { handleDailyReport } from '../_lib/dailyReport.js'
 import { validateDesignInput, checkDesignLimit, designFlyer, designErrorStatus, DesignError } from '../_lib/flyerDesigner.js'
 import { makeImageGen, imageModel } from '../_lib/ideaFlyer.js'
 import { renderDetails } from '../_lib/flyerDetails.js'
@@ -958,6 +959,13 @@ const actions = {
     if (req.method !== 'GET' && req.method !== 'POST') throw new ApiError(405, 'method', 'GET or POST only')
     const out = await drainSocialNotify({ svc: ctx.svc, env: ctx.env, fetch: ctx.fetch, origin: ctx.origin, log: ctx.log })
     return out
+  },
+
+  // Daily owner report (events added, site funnel, tickets). Cron: GET with Bearer CRON_SECRET, daily 14:00 UTC = 9 AM Detroit.
+  // Test: POST ?test_email=1 with Bearer IG_DISCOVERY_SECRET.
+  async 'daily-report'(req, ctx, res) {
+    await handleDailyReport(req, ctx, res)
+    return undefined
   },
 
   async tick(req, ctx) {
