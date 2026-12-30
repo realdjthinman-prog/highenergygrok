@@ -126,3 +126,38 @@ export function browseLinks(events, entities) {
 }
 
 export const KNOWN_GENRES = GENRES.map(g => g.slug)
+
+
+export function cityPageHtml(city, allCities = [], { now = new Date(), origin = SITE_ORIGIN, redirect = '' } = {}) {
+  const path = city.path
+  const title = `${city.displayName} African & Caribbean Events · Upcoming & Past Parties${SUFFIX}`
+  const next = nextLine(city.upcoming, now)
+  const description = `Afrobeats, dancehall, soca, and reggae parties in ${city.displayName}. ${city.upcoming.length} upcoming and ${city.past.length} past events.${next ? ' ' + next : ''}`
+  const image = imageOf(city.upcoming[0] || city.past[0], origin)
+  const otherLinks = allCities
+    .filter((c) => c.slug !== city.slug)
+    .slice(0, 10)
+    .map((c) => `<a href="${esc(c.path)}">${esc(c.name)}</a>`)
+    .join(' · ')
+  const body = listsBody({
+    h1: `${city.displayName} African & Caribbean Events`,
+    sub: `${city.upcoming.length} upcoming · ${city.past.length} past events`,
+    intro: `Upcoming and past Afrobeats, dancehall, soca, and reggae parties in ${city.displayName}, in date order.`,
+    upcoming: city.upcoming,
+    past: city.past,
+    now,
+    extra: otherLinks ? `<p class="muted">More cities: ${otherLinks}</p>` : '',
+  })
+  const jsonLd = city.upcoming.length ? [itemListLd(city.upcoming, origin, now)] : []
+  return pageHtml({ title, description, path, image, jsonLd, body, redirect })
+}
+
+export function citiesIndexHtml(cities = [], { origin = SITE_ORIGIN, redirect = '' } = {}) {
+  const title = `African & Caribbean Events by City${SUFFIX}`
+  const description = 'Browse upcoming and past Afrobeats, dancehall, soca, and reggae parties by city across Detroit, Chicago, Baltimore, Washington DC, Philadelphia, and more.'
+  const items = cities
+    .map((c) => `<li><a href="${esc(c.path)}">${esc(c.displayName)}</a> <span class="muted">(${c.upcomingCount} upcoming, ${c.count} total)</span></li>`)
+    .join('\n')
+  const body = `<h1>Events by City</h1>\n<p>${esc(description)}</p>\n<ul>${items}</ul>`
+  return pageHtml({ title, description, path: '/cities', body, redirect })
+}

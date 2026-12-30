@@ -18,6 +18,8 @@ import { metaPixel } from '../../lib/metaPixel'
 import { tiktokPixel } from '../../lib/tiktokPixel'
 import { CalendarCheckIcon } from '../../components/Icons'
 import SiteMark from '../../components/SiteMark'
+import PostEventRecapPrompt from '../../components/PostEventRecapPrompt'
+import { REFUND_POLICY_PATH, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/siteConfig'
 
 const POLL_MS = 2000, POLL_FOR_MS = 30000
 const PAID_SAVE_WINDOW_MS = 25000   // the save only follows this page's own payment check, never a later reload of ?paid=1
@@ -161,7 +163,8 @@ export function Receipt({ r, signedIn, next }) {
           <div className="min-w-0">
             <p className="font-display text-[17px] font-semibold uppercase leading-tight">{ev.title || r.link?.title}</p>
             {ev.event_date && <p className="text-[13px] text-brand">{evWhen(ev)}</p>}
-            {ev.venue && <p className="truncate text-[12px] text-white/50">{[ev.venue, ev.venue_address].filter(Boolean).join(' · ')}</p>}
+            {ev.venue && <p className="text-[12px] leading-snug text-white/60">{ev.venue}</p>}
+            {ev.venue_address && <p className="text-[11.5px] leading-snug text-white/45" data-testid="receipt-venue-address">{ev.venue_address}</p>}
           </div>
         </div>
         <div className={`mt-3 flex items-center gap-2 rounded-2xl px-4 py-3 ring-1 ${BOX[st.tone]}`} data-testid="receipt-status">
@@ -170,10 +173,16 @@ export function Receipt({ r, signedIn, next }) {
         </div>
         {(ev.status === 'cancelled' || ev.status === 'postponed') && <p className="mt-2 text-center text-[13px] font-semibold text-red-300">This event has been {ev.status}</p>}
         {ev.ended && <p className="mt-2 text-center text-[13px] text-white/50">Event ended</p>}
+        {ev.ended && <PostEventRecapPrompt ev={ev} className="mt-3" />}
         <dl className="mt-3 divide-y divide-white/[0.06] text-[14.5px]">
           {rows.map(([k, val, bold]) => <div key={k + val} className="flex justify-between gap-3 py-2"><dt className="text-white/50">{k}</dt><dd className={`text-right ${bold ? 'font-bold' : ''}`}>{val}</dd></div>)}
         </dl>
         <p className="mt-1 text-[11px] text-white/35">Sold by {r.sold_by || 'High Energy'}{r.on_behalf_of ? ` on behalf of ${r.on_behalf_of}` : ''}</p>
+        <p className="mt-2 border-t border-white/[0.06] pt-2 text-[11.5px] text-white/50" data-testid="receipt-support">
+          Need help? <a href={SUPPORT_MAILTO} className="text-brand underline underline-offset-2">{SUPPORT_EMAIL}</a>
+          {' · '}
+          <a href={REFUND_POLICY_PATH} className="underline underline-offset-2 hover:text-white/80">Refund policy</a>
+        </p>
       </div>
       {r.viewer === 'other_account'
         ? (

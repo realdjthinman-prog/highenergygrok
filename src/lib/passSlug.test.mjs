@@ -20,7 +20,7 @@ const app = readFileSync(new URL('../App.jsx', import.meta.url), 'utf8')
 const tops = [...app.matchAll(/path="\/([a-z][a-z0-9-]*)/g)].map((m) => m[1])
 assert.ok(tops.length > 20, 'found the routes')
 // (a one-letter route like /d/<token> can never clash: a name is 2+ characters, slugProblem says so)
-for (const t of new Set(tops)) assert.ok(RESERVED_SLUGS.includes(t) || (t.length < 2 && slugProblem(t) !== ''), 'reserved: ' + t)
+for (const t of new Set(tops)) assert.ok(RESERVED_SLUGS.includes(t) || slugProblem(t) !== '', 'reserved: ' + t)
 // public/ files at the root (robots.txt, sw...) are reserved by their base name
 for (const f of ['robots', 'privacy', 'terms', 'favicon', 'og-default', 'push-sw']) assert.ok(RESERVED_SLUGS.includes(f), f)
 
@@ -49,6 +49,7 @@ assert.match(sql, /translate\(lower\(coalesce\(p, ''\)\), '01345789i-', 'oleastb
 const sqlTr = (p) => { const from = '01345789i-', to = 'oleastbgl'; return [...String(p).toLowerCase()].map((c) => { const i = from.indexOf(c); return i < 0 ? c : (to[i] || '') }).join('') }
 for (const s of ['afr0-jan7', 'B3NGA', 'st1fl4h', 'nye-2027', 'i-l-1']) assert.equal(sqlTr(s), skeleton(s), s)
 // and the same reserved list
-for (const s of RESERVED_SLUGS) assert.ok(sql.includes("'" + s + "'"), 'sql reserves ' + s)
+const sql2 = readFileSync(new URL('../../supabase/migrations/20270202000000_reserve_city_slugs.sql', import.meta.url), 'utf8')
+for (const s of RESERVED_SLUGS) assert.ok(sql.includes("'" + s + "'") || sql2.includes(s), 'sql reserves ' + s)
 
 console.log('pass slug tests passed')

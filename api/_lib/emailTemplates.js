@@ -5,6 +5,7 @@ import { esc } from './email.js'
 import { dateKey, dateLines, dayDiff, formatDateRange, formatDay, formatTimeRange, isMultiDate, mapsUrl, todayKey } from '../../src/lib/eventTime.js'
 import { buildIcs } from '../../src/lib/calendar.js'
 import { eventTitle } from '../../src/lib/text.js'
+import { REFUND_POLICY_PATH, SUPPORT_EMAIL } from '../../src/lib/siteConfig.js'
 
 export const SITE_ORIGIN = 'https://highenergy.app'
 export const ADDRESS_PLACEHOLDER = '[Your mailing address: add it in Admin > Email]'
@@ -147,7 +148,7 @@ export function buildTicketEmail({ ev, seats = [], name = '', siteOrigin = SITE_
   const view = hasGroup ? '/t/' + String(groupToken).trim() : (list[0]?.view_path && /^\/t\/[0-9A-Za-z_-]{4,64}$/.test(list[0].view_path) ? list[0].view_path : '')
   const ticket = view ? o + view : o + '/tickets'
   const mine = o + '/tickets'
-  const gcal = googleCalendarUrl(ev), ics = icsUrl(o, ev), page = o + '/e/' + ev.id
+  const gcal = googleCalendarUrl(ev), ics = icsUrl(o, ev), page = o + '/e/' + ev.id, refunds = o + REFUND_POLICY_PATH
   const subject = (n > 1 ? 'Your ' + n + ' tickets: ' : 'Your ticket: ') + f.title
   const deals = [...new Set(list.map(ticketDealLine).filter(Boolean))]
   const perk = ev.rsvp_perk ? String(ev.rsvp_perk).trim() : ''
@@ -159,10 +160,11 @@ ${dealHtml}
 <p style="margin:0 0 16px;">${btn(mine, 'My Tickets', { solid: false })}</p>
 <p style="margin:0;font-size:14px;line-height:1.8;"><a href="${esc(gcal || ics)}" style="color:${GOLD};">Add to Google Calendar</a> &nbsp;·&nbsp; <a href="${esc(ics)}" style="color:${GOLD};">Apple / Outlook (.ics)</a> &nbsp;·&nbsp; <a href="${esc(page)}" style="color:${GOLD};">Event page</a></p>
 <p style="margin:18px 0 0;padding:12px 14px;border:1px solid ${LINE};border-radius:10px;font-size:13px;line-height:1.55;color:${MUTED};">&#10003; <strong style="color:${TEXT};">Verified · highenergy.app</strong><br>Your QR code is live in your account and changes every 30 seconds, so screenshots and forwarded e-mails don’t work at the door. Only open tickets on highenergy.app.</p></div>`
-  const footer = 'You’re getting this because you got a ticket for ' + esc(f.title) + ' on highenergy.app. It’s a receipt for your booking, not a promotion.'
+  const footer = 'Need help? Email <a href="mailto:' + esc(SUPPORT_EMAIL) + '" style="color:' + GOLD + ';text-decoration:underline;">' + esc(SUPPORT_EMAIL) + '</a> &nbsp;·&nbsp; <a href="' + esc(refunds) + '" style="color:' + GOLD + ';text-decoration:underline;">Refund policy</a><br>You’re getting this because you got a ticket for ' + esc(f.title) + ' on highenergy.app. It’s a receipt for your booking, not a promotion.'
   const text = [subject, '', first ? 'Hi ' + first + ', you’re in.' : 'You’re in.', '', f.title, ...f.when.map((w) => 'When: ' + w), f.where ? 'Where: ' + f.where : '', perk || null,
     ...deals, '', 'Open my ticket + QR: ' + ticket, 'My Tickets: ' + mine, 'Add to calendar: ' + (gcal || ics), '.ics file: ' + ics, 'Event page: ' + page, '',
     'Verified · highenergy.app. Your QR code is live in your account and changes every 30 seconds; screenshots and forwarded e-mails don’t work at the door.', '',
+    'Support: ' + SUPPORT_EMAIL, 'Refund policy: ' + refunds, '',
     'You’re getting this because you got a ticket for ' + f.title + ' on highenergy.app.'].filter((l) => l !== null && l !== undefined).join('\n')
   return { subject, html: frame({ preheader: [f.title, f.when[0]].filter(Boolean).join(' · '), inner, footer }), text }
 }
@@ -183,4 +185,17 @@ export function buildCityDigestEmail({ cityName, citySlug, events = [], unsubUrl
   const footer = `You’re getting this Thursday digest because you follow ${esc(cityName)} on highenergy.app.<br><a href="${esc(unsubUrl || '#')}" style="color:${MUTED};text-decoration:underline;">Unsubscribe</a>${address ? '<br>' + esc(address) : ''}`
   const text = [subject, '', ...list.map((ev) => { const f = eventFacts(ev, { now }); return `- ${f.title} (${f.when.join(' · ')})${f.where ? ' @ ' + f.where : ''}: ${o}/e/${ev.id}` }), '', `All ${cityName} events: ${cityUrl}`, `Unsubscribe: ${unsubUrl || ''}`, address].filter(Boolean).join('\n')
   return { subject, html: frame({ preheader: `${list.length} upcoming events in ${cityName} this weekend`, inner, footer }), text }
+}
+
+// ── Post-event attendee recap prompt (built, gated behind POST_EVENT_PROMPT_ENABLED) ──
+export function buildPostEventRecapPromptEmail({ ev, name = '', siteOrigin = SITE_ORIGIN, now = new Date() }) {
+  const o = origin(siteOrigin), f = eventFacts(ev, { now }), first = String(name || '').trim().split(/\s+/)[0]
+  const recapUrl = o + '/events/' + encodeURIComponent(ev.id) + '/recap'
+  const subject = 'How was ' + f.title + '? Share your photos & recap'
+  const inner = eventBlock(ev, f, { flyerLink: recapUrl }) + `
+<div style="padding:4px 22px 24px;"><p style="margin:14px 0 14px;font-size:15px;line-height:1.55;color:${TEXT};">${first ? 'Hi ' + esc(first) + ', thanks' : 'Thanks'} for coming out to <strong style="color:${TEXT};">${esc(f.title)}</strong>. Drop your favorite photos or a quick comment on the event recap so the community can relive the night.</p>
+<p style="margin:14px 0 10px;">${btn(recapUrl, 'Add photos & comment')}</p></div>`
+  const footer = 'You’re getting this because you had a ticket or reservation for ' + esc(f.title) + ' on highenergy.app.'
+  const text = [subject, '', (first ? 'Hi ' + first + ', thanks' : 'Thanks') + ' for coming out to ' + f.title + '. Share your photos or a short comment on the recap:', recapUrl, '', 'You’re getting this because you had a ticket or reservation for ' + f.title + ' on highenergy.app.'].join('\n')
+  return { subject, html: frame({ preheader: 'Share your photos & review from ' + f.title, inner, footer }), text }
 }

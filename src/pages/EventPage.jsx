@@ -1,3 +1,4 @@
+import { REFUND_POLICY_PATH, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../lib/siteConfig'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { loadEventById } from '../lib/events'
@@ -31,6 +32,7 @@ import { engineOn } from '../lib/ticketApi'
 import { useMyTickets } from '../lib/myTicketsStore'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { trackAction } from '../lib/trackAction'
+import { readAdParams } from '../lib/funnelConversion'
 import { metaPixel } from '../lib/metaPixel'
 import { tiktokPixel } from '../lib/tiktokPixel'
 import { useShareActions } from '../lib/useShareActions'
@@ -55,6 +57,7 @@ import MediaViewer from '../components/MediaViewer'
 import FlyerMotion from '../components/FlyerMotion'
 import TicketCodeChip from '../components/TicketCodeChip'
 import VerifiedMark from '../components/VerifiedMark'
+import { computeEventSocialProof } from '../lib/socialProof'
 import { MapPinIcon, CalendarIcon, ShareIcon, TicketIcon, CheckIcon, ScanIcon, PencilIcon } from '../components/Icons'
 import { doorDay } from '../lib/doorDay'
 
@@ -124,6 +127,20 @@ function Loaded({ ev, pkg, onChanged }) {
   const [recapStat, setRecapStat] = useState(null)
   const socialOn = recapSocialOn()
   const [goingCount, setGoingCount] = useState(null)
+  const [socialProof, setSocialProof] = useState(null)
+  useEffect(() => {
+    if (!ev?.id || !upcoming) { setSocialProof(null); return }
+    let live = true
+    supabase.rpc('public_event_social_proof', { p_event_id: ev.id }).then(({ data, error: err }) => {
+      if (!live || err || !data) return
+      const sold = Number(data.sold_count || 0)
+      const badge = data.selling_fast
+        ? { sellingFast: true, soldCount: sold, label: `Selling fast · ${sold.toLocaleString('en-US')} claimed` }
+        : computeEventSocialProof({ soldCount: sold, capacity: null })
+      setSocialProof(badge)
+    }, () => {})
+    return () => { live = false }
+  }, [ev?.id, upcoming])
   const ticketBtn = useRef(null)
   const shareBtn = useRef(null)
 
@@ -182,7 +199,7 @@ function Loaded({ ev, pkg, onChanged }) {
   const openEdit = useCallback((_, row = '') => { setEditRow(row || ''); setEditing(true) }, [])
   useEffect(() => { setCurrentEvent(ev, openEdit); return () => setCurrentEvent(null, null) }, [ev, openEdit])
   useEffect(() => {
-    const t = setTimeout(() => { metaPixel.viewContent({ id: ev.id, title: ev.title }); tiktokPixel.viewContent({ id: ev.id, title: ev.title }) }, 1200)
+    const t = setTimeout(() => { const utm = readAdParams(); trackAction('landing_view', { eventId: ev.id, channel: utm.utm_source || 'direct' }); metaPixel.viewContent({ id: ev.id, title: ev.title }); tiktokPixel.viewContent({ id: ev.id, title: ev.title }) }, 1200)
     return () => clearTimeout(t)
   }, [ev.id, ev.title])
 
@@ -325,7 +342,7 @@ function Loaded({ ev, pkg, onChanged }) {
                     {to
                       ? <Link to={to} className="min-w-0 truncate underline decoration-muted-foreground/40 underline-offset-2 hover:text-foreground">{b.name}</Link>
                       : <span className="min-w-0 truncate">{b.name}</span>}
-                    {b.verified && <VerifiedMark size={12} className="shrink-0" />}
+                    {b.verified && <VerifiedMark roles={['promoter']} size={12} className="shrink-0" />}
                     <SocialIconLinks socials={b.socials} name={b.name} className="ml-0.5" />
                   </span>
                 )
@@ -368,7 +385,17 @@ function Loaded({ ev, pkg, onChanged }) {
           <section aria-label="Tickets" className="space-y-4" data-testid="page-tickets-section">
             {upcoming && !cancelled && (tiers.length > 0 || act.show) && (
               <>
-                <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Tickets</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Tickets</h2>
+                  {socialProof && (
+                    <span
+                      data-testid="event-social-proof"
+                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${socialProof.sellingFast ? 'bg-brand/15 text-brand ring-1 ring-brand/40' : 'bg-white/[0.07] text-white/80'}`}
+                    >
+                      {socialProof.label}
+                    </span>
+                  )}
+                </div>
                 {tiers.length > 0 && (
                   <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border" data-testid="page-tiers">
                     {tiers.map((t, i) => (
@@ -410,7 +437,10 @@ function Loaded({ ev, pkg, onChanged }) {
                 allFollowed={allFollowed} followedN={followedN} followLabel={followLabel} description={ev.description} details={ev.special_details} />
             </section>
           )}
-          {canReport && <div className="flex justify-end"><ReportButton ev={ev} userId={uid} /></div>}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/50" data-testid="page-support-line">
+            <span>Questions? <a href={SUPPORT_MAILTO} className="text-brand underline underline-offset-2">{SUPPORT_EMAIL}</a> · <Link to={REFUND_POLICY_PATH} className="underline underline-offset-2 hover:text-white/80">Refund policy</Link></span>
+            {canReport && <ReportButton ev={ev} userId={uid} />}
+          </div>
         </div>
       </div>
 

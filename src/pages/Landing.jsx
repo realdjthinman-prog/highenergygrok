@@ -24,6 +24,9 @@ import { loadFeatured } from '../lib/featuredApi.js'
 import { attributedUrl, makeAttribution } from '../lib/shareAttribution.js'
 import { useShareRef } from '../lib/useShareRef.js'
 import { supabase } from '../lib/supabase.js'
+import { listEventRecapStats } from '../lib/recapApi.js'
+import { formatRecapBadge } from '../lib/recap.js'
+import { formatFollowerCount } from '../lib/socialProof.js'
 import { myVenues, usePhase2 } from '../lib/accountApi.js'
 const VenueEditSheet = lazy(() => import('../components/profile/VenueEditSheet.jsx'))
 
@@ -223,6 +226,23 @@ export function EntityPage() {
   useEffect(() => { if (hit?.redirect) navigate(`/${kindSeg}/${hit.redirect}`, { replace: true }) }, [hit, kindSeg, navigate])
   const e = hit?.entity
   const about = useVenueAbout(kind === 'venue' ? e?.venue?.id : null)
+  const [followerCount, setFollowerCount] = useState(0)
+  const [recapStats, setRecapStats] = useState({})
+  useEffect(() => {
+    if (!e?.name || !FOLLOW_KIND[kind]) { setFollowerCount(0); return }
+    let live = true
+    supabase.rpc('public_entity_follower_count', { p_kind: FOLLOW_KIND[kind], p_target_key: normalizeName(e.name) })
+      .then(({ data, error: err }) => { if (live && !err) setFollowerCount(Number(data || 0)) }, () => {})
+    return () => { live = false }
+  }, [e?.name, kind])
+  useEffect(() => {
+    if (!e?.events?.length) { setRecapStats({}); return }
+    const pastIds = splitByTime(e.events).past.slice(0, 12).map(x => x.id).filter(Boolean)
+    if (!pastIds.length) { setRecapStats({}); return }
+    let live = true
+    listEventRecapStats(pastIds).then(map => { if (live) setRecapStats(map || {}) }, () => {})
+    return () => { live = false }
+  }, [e?.events])
   useTitle(e ? `${e.name} · ${kind === 'venue' ? 'Events' : 'Upcoming Events'} · High Energy Events` : '')
 
   if (!data && !error) return <Skeleton />
@@ -237,7 +257,8 @@ export function EntityPage() {
   const stored = e.socials || {}
   const socials = { ...stored, ...(e.ig ? { instagram: e.ig } : {}) }
   const extraSocials = Object.fromEntries(Object.entries(socials).filter(([k]) => k !== 'instagram'))
-  const sub = [e.label, e.city].filter(Boolean).join(' · ')
+  const followerLabel = formatFollowerCount(followerCount)
+  const sub = [e.label, e.city, followerLabel].filter(Boolean).join(' · ')
 
   return (
     <div className="page-content mx-auto animate-page-in px-4 pb-20 pt-6" data-testid="landing-entity">
@@ -284,6 +305,35 @@ export function EntityPage() {
         )}
                 {kind === 'venue' && <VenueManage venue={e.venue} />}
       </header>
+      {(() => {
+        const recapEvents = past.filter(ev => {
+          const st = recapStats[ev.id]
+          return st && (Number(st.media_count || 0) > 0 || Number(st.review_count || 0) > 0)
+        }).slice(0, 4)
+        if (!recapEvents.length) return null
+        return (
+          <section className="mt-6" aria-label="Recent recaps" data-testid="profile-recaps">
+            <h2 className="mb-3 font-display text-lg font-semibold uppercase tracking-wide text-white">Recent recaps</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {recapEvents.map(ev => {
+                const badge = formatRecapBadge(recapStats[ev.id])
+                return (
+                  <Link key={ev.id} to={'/events/' + ev.id + '/recap'} className="group overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] transition hover:border-brand/50">
+                    <div className="relative aspect-[4/5] w-full bg-zinc-900">
+                      {ev.flyer_url && <img src={flyerSrc(ev.flyer_url, { w: 400 })} alt={ev.title} loading="lazy" className="h-full w-full object-cover transition group-hover:scale-[1.02]" />}
+                      {badge && <span className="absolute bottom-2 left-2 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-semibold text-brand backdrop-blur-sm">{badge}</span>}
+                    </div>
+                    <div className="p-2.5">
+                      <p className="truncate text-xs font-semibold text-white">{ev.title}</p>
+                      <p className="mt-0.5 text-[11px] text-white/50">See recap</p>
+                    </div>
+                  </Link>
+                )
+              })}
+            </div>
+          </section>
+        )
+      })()}
       <EventSections upcoming={upcoming} past={past} emptyText={`No upcoming events yet. Follow ${e.name} to see new ones first.`} />
     </div>
   )

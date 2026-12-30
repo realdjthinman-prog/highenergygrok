@@ -7,6 +7,7 @@ import AttributionTracker, { seenThisSession } from './components/AttributionTra
 import { supabase } from './lib/supabase'
 import { trackAction } from './lib/trackAction'
 import { metaPixel } from './lib/metaPixel'
+import { captureAdParams } from './lib/funnelConversion'
 import { tiktokPixel } from './lib/tiktokPixel'
 import { useCanonical } from './lib/canonical'
 import AppShell from './components/AppShell'
@@ -20,6 +21,8 @@ import { resolveEventIdCached } from './lib/events'
 
 // Code-split every non-feed route so phone ad/share visitors never download admin, creator, door, import, or edit pages.
 const Landing = lazy(() => import('./pages/Landing'))
+const CityLanding = lazy(() => import('./pages/CityLanding'))
+const CitiesIndexPage = lazy(() => import('./pages/CityLanding').then((m) => ({ default: m.CitiesIndexPage })))
 const CreateGate = lazy(() => import('./pages/CreateGate'))
 const AdminAccess = lazy(() => import('./pages/AdminAccess'))
 const AdminModeration = lazy(() => import('./pages/AdminModeration'))
@@ -45,6 +48,8 @@ const MyEvents = lazy(() => import('./pages/MyEvents'))
 const EventRecap = lazy(() => import('./pages/EventRecap'))
 const MemorialView = lazy(() => import('./pages/MemorialView'))
 const NotFound = lazy(() => import('./pages/NotFound'))
+const Refunds = lazy(() => import('./pages/Refunds'))
+const Support = lazy(() => import('./pages/Support'))
 const RootSlug = lazy(() => import('./pages/passes/RootSlug'))
 const EventCalendar = lazy(() => import('./pages/EventCalendar'))
 const MyCalendar = lazy(() => import('./pages/MyCalendar'))
@@ -65,6 +70,7 @@ const PayLinkDetail = lazy(() => import('./pages/tix/PayLinks').then((m) => ({ d
 const PartyRequests = lazy(() => import('./pages/tix/PartyRequests'))
 const PackagePage = lazy(() => import('./pages/tix/PackagePage'))
 const EventPackages = lazy(() => import('./pages/tix/EventPackages'))
+const PromoterSocialShare = lazy(() => import('./pages/PromoterSocialShare'))
 const PassLink = lazy(() => import('./pages/passes/PassLink'))
 const PassNew = lazy(() => import('./pages/passes/PassNew'))
 const EventPasses = lazy(() => import('./pages/passes/EventPasses'))
@@ -153,8 +159,8 @@ function LegacyEventRedirect() {
 export default function App() {
   useCanonical()
   // Meta Pixel PageView on public pages only; does nothing unless VITE_META_PIXEL_ID is set (src/lib/metaPixel.js)
-  const { pathname } = useLocation()
-  useEffect(() => { metaPixel.pageView(pathname); tiktokPixel.pageView(pathname) }, [pathname])
+  const { pathname, search } = useLocation()
+  useEffect(() => { captureAdParams(search); metaPixel.pageView(pathname); tiktokPixel.pageView(pathname) }, [pathname, search])
   return (
     <AppShell>
       <AttributionTracker />
@@ -190,6 +196,7 @@ export default function App() {
         {/* birthday packages: the host's page (QR, invites, flyer approval, digital flyer) and the promoter's list for one event */}
         <Route path="/me/packages/:id" element={<RequireAuth title="Sign in" blurb=""><PackagePage /></RequireAuth>} />
         <Route path="/me/events/:id/packages" element={<RequireAuth title="Sign in" blurb=""><EventPackages /></RequireAuth>} />
+          <Route path="/me/events/:id/share" element={<RequireAuth title="Sign in" blurb=""><PromoterSocialShare /></RequireAuth>} />
         {/* promoter passes: /p/<name> is the public link page; the rest need sign-in (the API decides who sees what) */}
         <Route path="/pass-stats" element={<Suspense fallback={null}><PassPartner /></Suspense>} />
         <Route path="/me/events/:id/passes" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><EventPasses /></Suspense></RequireAuth>} />
@@ -220,12 +227,17 @@ export default function App() {
         <Route path="/admin/events/:id/listings" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><ListingKit /></Suspense></RequireAuth>} />
         <Route path="/admin/share" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminShare /></Suspense></RequireAuth>} />
         <Route path="/admin/email" element={<RequireAuth title="Sign in" blurb=""><Suspense fallback={null}><AdminEmail /></Suspense></RequireAuth>} />
+        <Route path="/refunds" element={<Refunds />} />
+        <Route path="/refund-policy" element={<Navigate to="/refunds" replace />} />
+        <Route path="/support" element={<Support />} />
         <Route path="/unsubscribe" element={<Unsubscribe />} />
         <Route path="/email/unsubscribe" element={<EmailUnsubscribe />} />
         <Route path="/events/:id/recap" element={<EventRecap />} />
         <Route path="/memorial/:id" element={<MemorialView />} />
         <Route path="/events/:slug" element={<LegacyEventRedirect />} />
         <Route path="/rentals" element={<Navigate to="/dj/high-energy-sound" replace />} />
+        <Route path="/cities" element={<CitiesIndexPage />} />
+        <Route path="/city/:slug" element={<CityLanding />} />
         <Route path="/genre/:slug" element={<Landing />} />
         <Route path="/this-weekend" element={<Landing />} />
         <Route path="/dj/flyers" element={<RequireAuth title="Sign in to share flyers" blurb="Verified DJs can share flyers they’re booked on or bulk-upload past flyers."><Suspense fallback={null}><DjFlyerSubmit /></Suspense></RequireAuth>} />

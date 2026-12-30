@@ -11,7 +11,7 @@ export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,29}$/
 
 // Top-level paths the site already answers (src/App.jsx routes, src/lib/seoHtml.js app routes, public/ files, vercel.json rewrites, the API).
 export const RESERVED_SLUGS = Object.freeze([
-  'about', 'account', 'admin', 'api', 'app', 'apps', 'assets', 'auth', 'calendar', 'callback', 'checkout', 'claim', 'create', 'dashboard', 'dj', 'door',
+  'about', 'account', 'admin', 'api', 'app', 'apps', 'assets', 'auth', 'calendar', 'callback', 'checkout', 'cities', 'city', 'claim', 'create', 'dashboard', 'dj', 'door',
   'e', 'email', 'event', 'events', 'faq', 'favicon', 'fonts', 'genre', 'genres', 'help', 'home', 'import', 'index', 'login', 'logout', 'me', 'memorial',
   'my-tickets', 'new', 'p', 'pass', 'pass-stats', 'passes', 'pay', 'privacy', 'privacy-policy', 'profile', 'promoter', 'rentals', 'reserve', 'reset-password',
   'robots', 'rsvp', 'search', 'settings', 'shares', 'signin', 'signout', 'signup', 'sitemap', 'static', 'support', 't', 'terms', 'terms-of-service',
