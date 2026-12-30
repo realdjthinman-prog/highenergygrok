@@ -7,6 +7,7 @@
 //   GET  /api/social/slide?event_id=&size= admin  302 to the slide in R2
 //   POST /api/social/post                 admin   { set_id, platforms? } post now (idempotent; never posts a set twice)
 //   GET  /api/social/status?set_id=|post_id=  admin
+//   GET  /api/social/sweep-health         cron    Authorization: Bearer CRON_SECRET (vercel.json, daily 16:00 UTC = 11 AM Detroit in winter)
 //   GET  /api/social/tick                 cron    Authorization: Bearer CRON_SECRET (vercel.json, daily 14:00 UTC = 9 AM Detroit; Hobby plan allows daily crons only)
 //   GET|POST /api/social/notify           db      sends the admin e-mail alerts the database queued for newly scheduled posts (Resend).
 //                                                 Takes no input and trusts none: it only sends rows the social_sets trigger queued, to the
@@ -30,6 +31,7 @@ import { resolveTargets, tokenFor, summarize, discoveryCredentials, DISCOVERY_SC
 import { discoverySecretMatches, parseDiscoveryQuery, fetchDiscovery, scrubDiscovery } from '../_lib/instagramDiscovery.js'
 import { handleSweepSubmit, handleSweepSources, handleReportEvent, handleSweepAdmin } from '../_lib/eventSweep.js'
 import { drainSocialNotify } from '../_lib/socialNotify.js'
+import { handleSweepHealth, recordSweepCheck } from '../_lib/sweepHealth.js'
 import { validateDesignInput, checkDesignLimit, designFlyer, designErrorStatus, DesignError } from '../_lib/flyerDesigner.js'
 import { makeImageGen, imageModel } from '../_lib/ideaFlyer.js'
 import { renderDetails } from '../_lib/flyerDetails.js'
@@ -48,6 +50,7 @@ import {
 import { ogPreviewKeyFor, startOgPreview, queueOgPreview, matchingPreviewUrl, previewExists, isAnimationPreviewUrl, animationPreviewKeyFor, previewOwnedBy, approveAnimationPreview } from '../_lib/ogPreview.js'
 import { withFlyerAnimation, flyerAnimationOf, DEFAULT_ANIMATION_TIER, DEFAULT_ANIMATION_DURATION } from '../../src/lib/flyerAnimation.js'
 
+const HEALTH_LOOKUP = Symbol('sweep health lookup')
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PLATFORMS = ['facebook', 'instagram']
 const BUDGET_MS = 50000          // stay under maxDuration 60 s
@@ -717,13 +720,17 @@ const actions = {
     res?.setHeader('Cache-Control', 'no-store')
     let token = ''
     let storedSecrets = []
+    let sweepUsername = ''
     const secrets = () => [token, ...storedSecrets, ctx.env.IG_DISCOVERY_SECRET, ctx.env.META_IMPORT_TOKEN_KEY, ctx.env.SUPABASE_SERVICE_ROLE_KEY, ctx.meta.token]
     const reply = (status, body) => { sendJson(res, status, scrubDiscovery(body, secrets())); return undefined }
     try {
       if (req.method !== 'GET') throw new ApiError(405, 'method', 'GET only')
-      if (!discoverySecretMatches(req, ctx.env)) await requireAdmin(req, ctx)
+      const internal = ctx.healthLookup === HEALTH_LOOKUP
+      const sweepCall = !internal && discoverySecretMatches(req, ctx.env)
+      if (!internal && !sweepCall) await requireAdmin(req, ctx)
       const q = parseDiscoveryQuery(req)
       if (q.error) throw new ApiError(400, 'validation', q.error)
+      if (sweepCall) sweepUsername = q.username
       const plan = resolveTargets('instagram', await loadTargetRows(ctx, 'instagram'), ctx.meta, { now: ctx.now() })
       const candidates = (plan.targets || []).filter(t => t.source !== 'dry')
       let target = candidates.find(t => !t.problem)
@@ -764,7 +771,27 @@ const actions = {
       if (e instanceof ApiError) return reply(e.status, { error: e.code, message: e.message })
       ctx.log({ action: 'instagram-discovery', error: 'Unexpected error during Instagram lookup' })
       return reply(500, { error: 'server_error', message: 'Something went wrong' })
+    } finally {
+      // Record when the external sweep checked a known source. Admin lookups and health checks do not count.
+      if (sweepUsername) await recordSweepCheck(ctx, sweepUsername)
     }
+  },
+
+  async 'sweep-health'(req, ctx, res) {
+    await handleSweepHealth(req, ctx, res, async () => {
+      let status = 500, body = {}
+      const capture = {
+        setHeader() {},
+        set statusCode(v) { status = v },
+        get statusCode() { return status },
+        end(b) { body = JSON.parse(String(b || '{}')) },
+      }
+      await actions['instagram-discovery'](
+        { method: 'GET', url: '/api/social/instagram-discovery?username=club_caribbean_&limit=1', headers: {} },
+        { ...ctx, healthLookup: HEALTH_LOOKUP }, capture)
+      return { status, body }
+    })
+    return undefined
   },
 
   async 'sweep-submit'(req, ctx, res) {
