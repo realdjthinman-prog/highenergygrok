@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { getLink, payLink, ticketErrorText } from '../../lib/ticketApi'
 import { usd } from '../../lib/ticketEngine'
+import { unitFeeCents, feeConfig } from '../../lib/buyerFee'
 import { EMAIL_RE } from '../../lib/rsvp'
 import { Stepper, GoldButton, Empty } from '../../components/tix/TixUi'
 import { ZapIcon, UserIcon, CoinIcon, CalendarIcon, MailIcon, CardIcon, QrIcon } from '../../components/Icons'
@@ -27,7 +28,9 @@ export default function PayPage() {
   if (!d) return <div className="mx-auto max-w-sm py-6"><div className="skeleton h-96" /></div>
   const l = d.link
   const max = Math.max(1, Math.min(l.max_per_payer || 10, l.quantity_left ?? 10))
-  const total = l.price_cents * qty
+  const subtotal = l.price_cents * qty
+  const fee = unitFeeCents(l.price_cents, feeConfig(d.buyer_fee)) * qty   // buyer service fee: online card payment
+  const total = subtotal + fee
   const okEmail = EMAIL_RE.test(email.trim())
   const go = async () => {
     if (!okEmail) { setPayErr('Enter your email'); return }
@@ -64,6 +67,7 @@ export default function PayPage() {
               <Stepper value={qty} onChange={setQty} min={1} max={max} label="quantity" />
             </div>
             <div className="relative -mx-4 my-4 border-t border-dashed border-white/20" aria-hidden="true"><span className="absolute -left-3 -top-3 h-6 w-6 rounded-full bg-ink" /><span className="absolute -right-3 -top-3 h-6 w-6 rounded-full bg-ink" /></div>
+            {fee > 0 && <div className="mb-1.5 space-y-1 px-1 text-[13.5px]" data-testid="pay-fee-rows"><div className="flex justify-between"><span className="text-white/55">Subtotal</span><span className="text-white/80">{usd(subtotal)}</span></div><div className="flex justify-between"><span className="text-white/55">Service fee</span><span className="text-white/80" data-testid="pay-service-fee">{usd(fee)}</span></div></div>}
             <div className="flex items-center justify-between px-1"><span className="text-white/60">Total</span><span className="font-display text-[28px] font-bold" data-testid="pay-total">{usd(total)}</span></div>
             <label className="mt-3 flex min-h-[56px] items-center gap-3 rounded-2xl bg-white/[0.07] px-4 ring-1 ring-white/10 focus-within:ring-brand/60">
               <MailIcon width="20" height="20" className="text-white/50" />

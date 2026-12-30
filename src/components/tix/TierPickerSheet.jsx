@@ -13,6 +13,7 @@ import { book, guestBook, cancelSeats, getQuote, getMine, ticketErrorText, cache
 import { myTicketsStore } from '../../lib/myTicketsStore'
 import { heldCounts, pickerMax, initialPickerQty, perPersonCap, rawTierMap, moreTicketsState } from '../../lib/pickerQty'
 import { cartLine, cartTotal, usd, payAtDoorQuote } from '../../lib/ticketEngine'
+import { cartFeeCents, feeConfig } from '../../lib/buyerFee'
 import { accountBookingName, accountPrefill } from '../../lib/rsvp'
 import { requireContact } from '../../lib/phoneAuth'
 import { tierSoldOut, tierStepperMax, eventSoldOut } from '../../lib/tierStock'
@@ -227,6 +228,11 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const memberSave = cart.lines.reduce((n, l) => n + (l.unit.net > 0 ? Math.min(l.unit.net, memberOff) * l.qty : 0), 0)
   const memberNet = Math.max(0, cart.net - memberSave)
   const guest = !user
+  // buyer service fee (owner, 2026-12-30): 6% + $0.99 per paid ticket on Pay now only; Reserve / pay at the door has none. The server
+  // charges it from the seats' own prices; this only shows it. Signed in: on the member price.
+  const feeCfg = feeConfig(q?.buyer_fee)
+  const payFee = canPay ? cartFeeCents(cart.lines.map(l => ({ unit_cents: l.unit.net > 0 ? (user ? Math.max(0, l.unit.net - Math.min(l.unit.net, memberOff)) : l.unit.net) : 0, qty: l.qty })), feeCfg) : 0
+  const paySubtotal = user && memberSave > 0 ? memberNet : cart.net
   const [signInStep, setSignInStep] = useState(false)     // signed out: the email-code sign-in step inside this sheet
   useEffect(() => { if (user) clearPick(ev.id) }, [user, ev.id])
   // Short checkout (user, 2026-12-23): Pay now goes straight to Stripe, which asks for the email (and payment type) on its own page.
@@ -328,17 +334,23 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
                       {n >= limit && capLeft(t) <= n + max - count && <span className="mt-0.5 pr-1 text-[11.5px] text-white/45" data-testid="picker-max">Max {t.cap}</span>}
                     </span>
                   </div>
-                  <div className="flex min-h-[64px] items-center justify-between gap-3 border-t border-white/[0.08] px-4 py-3">
+                  {payFee > 0 && cart.net > 0 && (
+                    <dl className="space-y-1 border-t border-white/[0.08] px-4 pt-3 text-[13.5px]" data-testid="picker-fee-rows">
+                      <div className="flex justify-between gap-3"><dt className="text-white/55">Subtotal</dt><dd className="text-white/80" data-testid="picker-subtotal">{usd(paySubtotal)}</dd></div>
+                      <div className="flex justify-between gap-3"><dt className="text-white/55">Service fee</dt><dd className="text-white/80" data-testid="picker-service-fee">{usd(payFee)}</dd></div>
+                    </dl>
+                  )}
+                  <div className={`flex min-h-[64px] items-center justify-between gap-3 px-4 py-3 ${payFee > 0 && cart.net > 0 ? '' : 'border-t border-white/[0.08]'}`}>
                     <span className="flex items-center gap-2 text-[17px] font-semibold"><TicketIcon width="20" height="20" className="text-[#F2C744]" />Total</span>
                     <span className="text-right leading-tight">
                       {user && memberSave > 0 && canPay && cart.net > 0 ? (
                         <>
-                          <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{usd(memberNet)}</span>
+                          <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{usd(memberNet + payFee)}</span>
                           <span className="block text-[11.5px] text-white/45" data-testid="picker-member-off"><s>{usd(cart.net)}</s> · member price, {usd(memberOff)} off per ticket</span>
                         </>
                       ) : (
                         <>
-                          <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{cart.net <= 0 ? (cart.lines.some(l => l.net === 0 && Number(l.unit?.price) > 0) ? 'Free' : freeTierLabel(ev)) : usd(cart.net)}</span>
+                          <span className="block font-display text-[24px] font-bold" data-testid="picker-total">{cart.net <= 0 ? (cart.lines.some(l => l.net === 0 && Number(l.unit?.price) > 0) ? 'Free' : freeTierLabel(ev)) : usd(cart.net + payFee)}</span>
                           {cart.off > 0 && <span className="block text-[11.5px] text-white/45"><s>{usd(cart.full)}</s> · {usd(cart.off)} off</span>}
                         </>
                       )}
@@ -359,14 +371,14 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
             {error && <p className="mt-2 text-center text-sm text-red-300" role="alert" data-testid="picker-error">{error}</p>}
             {!(guest && canPay) && <MarketingOptIn opt={opt} tone="sheet" className="mt-3" />}
             <div className="mt-3 flex gap-2.5">
-              {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay' || busy === 'guest'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">{user && memberSave > 0 ? `Pay now · ${usd(memberNet)}` : 'Pay now'}</GoldButton>}
+              {canPay && <GoldButton icon={CardIcon} busy={busy === 'pay' || busy === 'guest'} disabled={!count || !!busy} onClick={() => go('pay')} data-testid="picker-pay" className="!text-[16px]">{user && memberSave > 0 ? `Pay now · ${usd(memberNet + payFee)}` : payFee > 0 && cart.net > 0 ? `Pay now · ${usd(cart.net + payFee)}` : 'Pay now'}</GoldButton>}
               {canReserve && (door || !canPay
                 ? <GoldButton icon={HandIcon} busy={busy === 'reserve'} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">Reserve</GoldButton>
                 : <GhostButton icon={HandIcon} disabled={!count || !!busy} onClick={() => go('reserve')} data-testid="picker-reserve" className="!text-[16px]">{busy === 'reserve' ? '…' : 'Reserve'}</GhostButton>)}
             </div>
             {door && canReserve && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-brand" data-testid="picker-door-note"><ClockIcon width="14" height="14" />{usd(cart.net)} at the door</p>}
             {door && canReserve && <p className="mt-3 text-center text-[11px] leading-snug text-white/35" data-testid="picker-fine">No obligation to buy.</p>}
-            {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door</p>}
+            {!door && canReserve && !plain && cart.net > 0 && <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-white/45"><ClockIcon width="13" height="13" />Reserve now · pay later, even at the door{payFee > 0 ? ' · no service fee if you pay at the door' : ''}</p>}
             </>
             )}
           </div>

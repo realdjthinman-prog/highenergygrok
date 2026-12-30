@@ -5,6 +5,7 @@ import LiveQr, { useOnline } from './LiveQr'
 import QrCode from '../QrCode'
 import FlyerImage from '../FlyerImage'
 import { SendSheet, PayButton, ShareFallbackSheet } from './SendSheets'
+import { feeConfig } from '../../lib/buyerFee'
 import { ActionDot, Chip, FlyerBand, Perforation, RoundBtn, evWhen, timeIn, whenPaid } from './TixUi'
 import { BackIcon, CalendarPlusIcon, CalendarIcon, CalendarXIcon, ClapperboardIcon, ExternalIcon, ShareIcon, LinkIcon, HourglassIcon, UndoIcon, ClockIcon, QrIcon, ArrowInIcon, RefreshIcon, RefundIcon, CloseIcon, BanIcon, CheckIcon, WifiOffIcon, TicketIcon, ZapIcon, InfoIcon, LockIcon, HandIcon } from '../Icons'
 import { flyerSrc } from '../../lib/flyer'
@@ -24,6 +25,7 @@ import { seatNumberLabel } from '../../lib/passes'
 // The holder's live ticket (tix-04 paid, tix-05 checked in, tix-07 waiting for a claim, tix-08 reserved -> pay first to send, tix-25
 // refunded / void, tix-26 postponed, tix-27 ended, tix-28 / tix-29 offline, tix-34 the standalone /t page).
 // One seat = one QR. The QR stays live after check-in: the same QR re-enters (plain re-scan, unlimited).
+// paying a reservation online is an online card payment: the service fee applies (Stripe shows it as its own line)
 const money2 = (c) => `$${(Number(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const STRIP = {
   red: 'bg-red-500/15 text-red-200 ring-red-400/40', amber: 'bg-amber-400/12 text-amber-200 ring-amber-400/40',
@@ -74,6 +76,9 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
     const entered = seat.entry?.first_at
     const rows = [
       Number(seat.paid_cents) > 0 ? ['Paid', money2(seat.paid_cents), true] : null,
+      Number(seat.fee_cents) > 0 && Number(seat.paid_cents) > 0 ? ['Service fee', money2(seat.fee_cents)] : null,
+      Number(seat.fee_cents) > 0 && Number(seat.paid_cents) > 0 ? ['Total paid', money2(Number(seat.paid_cents) + Number(seat.fee_cents)), true] : null,
+      Number(seat.fee_refunded_cents) > 0 ? ['Fee refunded', money2(seat.fee_refunded_cents)] : null,
       Number(seat.discount_cents) > 0 ? ['Discount', `−${money2(seat.discount_cents)}`] : null,
       seat.paid_at ? ['When', whenPaid(seat.paid_at, tz)] : null,
       seat.card ? ['Card', `${seat.card.brand ? seat.card.brand[0].toUpperCase() + seat.card.brand.slice(1) : 'Card'} ·· ${seat.card.last4}`] : seat.paid_via === 'in_person' ? ['Paid', 'In person'] : null,
@@ -178,7 +183,10 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
           <div className="px-4 pb-1 pt-3" data-testid="ticket-receipt-rows">
             <p className="mb-1 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-white/45"><TicketIcon width="14" height="14" />Receipt</p>
             <dl className="divide-y divide-white/[0.07] text-[14.5px]">
-              {[Number(seat.paid_cents) > 0 ? ['Paid', `${money2(seat.paid_cents)}${Number(seat.discount_cents) > 0 ? ` · ${usd(seat.discount_cents)} off` : ''}`, true] : Number(seat.owes_cents) > 0 ? ['Owes', money2(seat.owes_cents), true] : null,
+              {[Number(seat.paid_cents) > 0 ? ['Paid', `${money2(seat.paid_cents)}${Number(seat.discount_cents) > 0 ? ` · ${usd(seat.discount_cents)} off` : ''}`, !(Number(seat.fee_cents) > 0)] : Number(seat.owes_cents) > 0 ? ['Owes', money2(seat.owes_cents), true] : null,
+                Number(seat.fee_cents) > 0 && Number(seat.paid_cents) > 0 ? ['Service fee', money2(seat.fee_cents)] : null,
+                Number(seat.fee_cents) > 0 && Number(seat.paid_cents) > 0 ? ['Total paid', money2(Number(seat.paid_cents) + Number(seat.fee_cents)), true] : null,
+                Number(seat.fee_refunded_cents) > 0 ? ['Fee refunded', money2(seat.fee_refunded_cents)] : null,
                 seat.paid_at ? ['When', whenPaid(seat.paid_at, tz)] : null, ['Receipt', seat.receipt_no]].filter(Boolean)
                 .map(([k, val, bold]) => <div key={k} className="flex justify-between gap-3 py-2.5"><dt className="text-white/50">{k}</dt><dd className={`text-right ${bold ? 'font-bold' : ''}`}>{val}</dd></div>)}
             </dl>
@@ -203,6 +211,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
         ) : v.canPay ? (
           <div className="space-y-2 px-4 pb-4 pt-3">
             <PayButton seats={[seat]} cents={v.payCents} label={`Pay ${usd(v.payCents)}${v.offCents ? ` · ${usd(v.offCents)} off` : ''}`} />
+            {feeConfig(seat.buyer_fee).enabled && Number(v.payCents) > 0 && <p className="text-center text-[12px] text-white/50" data-testid="pay-online-fee">Paying online adds a service fee, shown on the Stripe page · no service fee if you pay at the door</p>}
             <div className="flex justify-center gap-5 pt-1">
               <ActionDot icon={ShareIcon} label="Send" disabled={v.shareMode === 'off'} onClick={onSend} testid="send" />
               <ActionDot icon={LinkIcon} label="Event" onClick={shareEvent} />

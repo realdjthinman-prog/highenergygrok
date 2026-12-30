@@ -412,6 +412,12 @@ export default function GroupTicketView({ token }) {
             <p className="text-[13px] font-medium text-[#facc15]/90">{data.tier_notes}</p>
           )}
 
+          {Number(data?.fee_cents) > 0 && Number(data?.paid_cents) > 0 && (
+            <p className="text-[13px] text-white/60" data-testid="group-fee">
+              Paid <strong>{usd(data.paid_cents)}</strong> + service fee <strong>{usd(data.fee_cents)}</strong> = <strong>{usd(Number(data.paid_cents) + Number(data.fee_cents))}</strong>
+              {Number(data?.fee_refunded_cents) > 0 ? <> · refunded incl. {usd(data.fee_refunded_cents)} service fee</> : null}
+            </p>
+          )}
           {data?.status === 'reserved' && data?.owes_cents > 0 && (
             <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[13px] text-amber-200">
               Reserved — pay <strong>{usd(data.owes_cents)}</strong> at the door. Each guest still scans their own ticket below.

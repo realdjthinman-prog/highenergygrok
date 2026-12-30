@@ -16,6 +16,7 @@ import { smsConfigured, normalizePhone, sendTicketSms } from './ticketSms.js'
 import { allow, clientIp } from './rateLimit.js'
 import { readShareNames, writeShareName, cleanRecipientName, keyOfUrl } from './shareNames.js'
 import { isDoorReq, doorSession, staffScan, staffGuests, makeDoorActions } from './doorLinks.js'
+import { feeConfig } from '../../src/lib/buyerFee.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -321,13 +322,20 @@ export function makeTicketActions(h) {
   }
 
   // book / link-pay / pay: the seats are pending -> a Stripe page (or the one already open). Stripe failing releases them.
-  async function checkoutFor(req, ctx, svc, ans, { ids, meta, successPath, cancelPath, idemKey, releaseArgs }) {
+  async function checkoutFor(req, ctx, svc, ans, { ids, meta, successPath, cancelPath, idemKey, releaseArgs, fee = false }) {
     const again = await maybe(openSessionFor(ctx, svc, ids))
     if (again?.paid) return { paid: true, url: null }
-    if (again?.url) return { url: again.url }
+    // the same Stripe page is still open: it keeps the fee it was opened with
+    if (again?.url) return { url: again.url, fee_cents: fee ? await storedFee(svc, ids) : 0 }
     let opened
+    let lines = ans.line_items || []
+    let feeCents = 0
+    if (fee) {
+      feeCents = await prepareFee(svc, ids)
+      if (feeCents > 0) lines = [...lines, { name: 'Service fee', unit_cents: feeCents, qty: 1 }]
+    }
     try {
-      opened = await openCheckout(req, ctx, { lines: ans.line_items || [], title: ans.title, email: ans.email, meta, successPath, cancelPath, idemKey })
+      opened = await openCheckout(req, ctx, { lines, title: ans.title, email: ans.email, meta, successPath, cancelPath, idemKey })
     } catch (e) {
       if (e instanceof ApiError) { await maybe(svc('tkt_release', { p_seat_ids: ids, ...releaseArgs })); throw e }
       ctx.log({ action: 'checkout', error: String(e?.message || e).slice(0, 300) })
@@ -335,7 +343,24 @@ export function makeTicketActions(h) {
       throw new ApiError(502, 'stripe_error', 'Could not open checkout. Try again.')
     }
     await svc('tkt_attach_session', { p_seat_ids: ids, p_session_id: opened.session.id, p_expires_at: new Date(opened.expiresAt * 1000).toISOString() })
-    return { url: opened.session.url }
+    return { url: opened.session.url, fee_cents: feeCents }
+  }
+
+  // ── buyer service fee (owner, 2026-12-30): 6% + $0.99 per paid online ticket unit; Reserve / pay at the door: none ──
+  // The database works it out from the seats' own prices and stores it on the seats (tkt_fee_prepare). Until that migration is applied the
+  // function is missing and no fee is charged, so deploying the code first changes nothing.
+  async function prepareFee(svc, ids, keep = false) {
+    if (!Array.isArray(ids) || !ids.length) return 0
+    const f = await maybe(svc('tkt_fee_prepare', { p_seat_ids: ids, p_keep: keep }))
+    return Math.max(0, Number(f?.fee_cents) || 0)
+  }
+  async function storedFee(svc, ids) {
+    if (!Array.isArray(ids) || !ids.length) return 0
+    return Math.max(0, Number(await maybe(svc('tkt_fee_of', { p_seat_ids: ids }))) || 0)
+  }
+  async function feeSettings(svc) {
+    const c = await maybe(svc('tkt_fee_config', {}))
+    return c ? feeConfig(c) : null
   }
 
   function shareFor(o, origin) {
@@ -427,7 +452,8 @@ export function makeTicketActions(h) {
         return { ...pub, ...caps, tiers: tiers.map((t) => { const x = by.get(t.id); return x ? { ...t, quantity: x.quantity ?? null, remaining: x.left ?? null } : t }), payments: paymentsOn(ctx.env), express: !!pk, publishable_key: pk, sms_receipts: smsConfigured(ctx.env) }
       }
       const pk = paymentsOn(ctx.env) ? publishableKey(ctx.env) : null
-      return { ...pub, ...caps, ...(tiers ? { tiers } : {}), payments: paymentsOn(ctx.env), express: !!pk, publishable_key: pk, sms_receipts: smsConfigured(ctx.env) }
+      const buyerFee = await feeSettings(svc)
+      return { ...pub, ...caps, ...(tiers ? { tiers } : {}), payments: paymentsOn(ctx.env), express: !!pk, publishable_key: pk, sms_receipts: smsConfigured(ctx.env), ...(buyerFee ? { buyer_fee: buyerFee } : {}) }
     },
 
     // Hosts: every tier with its quantity and what is taken (manager / admin). -> { tiers: [{ id, name, quantity, taken, remaining, sold_out }] }
@@ -476,16 +502,18 @@ export function makeTicketActions(h) {
         p_name: text(b.name, 200), p_email: text(b.email, 300), p_idem: key, p_legacy: false })
       const ids = ans.pending_seat_ids || []
       let checkoutUrl = null
+      let feeCents = 0
       const targetPath = ans.group_token ? `/t/${ans.group_token}` : `/t/${ans.first_view_id}`
       if (b.mode === 'pay' && ids.length) {
         const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', ...(ans.group_token ? { group_token: ans.group_token } : {}), ...attrMeta(req, b, b.event_id), ...tiktokAttrMeta(req, b, b.event_id) }),
-          successPath: `${targetPath}?paid=1`, cancelPath: `${targetPath}?checkout=cancel`, idemKey: `book-${ans.order_id}`, releaseArgs: { p_user_id: user.id } })
+          successPath: `${targetPath}?paid=1`, cancelPath: `${targetPath}?checkout=cancel`, idemKey: `book-${ans.order_id}`, releaseArgs: { p_user_id: user.id }, fee: true })
         checkoutUrl = c.url
+        feeCents = c.fee_cents || 0
       }
       const seats = checkoutUrl ? ans.seats : ((await maybe(svc('tkt_book_answer', { p_order_id: ans.order_id, p_mode: b.mode })))?.seats || ans.seats)
       // booked with nothing left to pay online (an RSVP, a reservation, a no-price ticket): the ticket e-mail now. Pay now waits for the payment.
       if (!checkoutUrl) queueTicketEmail(ctx, { seatIds: (Array.isArray(seats) ? seats : []).map((x) => x?.seat_id), to: user.email || text(b.email, 300), name: text(b.name, 200), groupToken: ans.group_token || '' })
-      return { ok: true, order_id: ans.order_id, mode: b.mode, seats, ...(ans.group_token ? { group_token: ans.group_token, seat_count: ans.seat_count || (Array.isArray(seats) ? seats.length : 1) } : {}), total_due_cents: ans.total_due_cents, checkout_url: checkoutUrl, ticket_path: targetPath }
+      return { ok: true, order_id: ans.order_id, mode: b.mode, seats, ...(ans.group_token ? { group_token: ans.group_token, seat_count: ans.seat_count || (Array.isArray(seats) ? seats.length : 1) } : {}), total_due_cents: ans.total_due_cents, ...(checkoutUrl && feeCents > 0 ? { fee_cents: feeCents, total_charged_cents: (Number(ans.total_due_cents) || 0) + feeCents } : {}), checkout_url: checkoutUrl, ticket_path: targetPath }
     },
 
     // guest checkout (user, 2026-12-19: "Users can purchase tickets without signing up"): a signed-out guest buys paid tickets with a name
@@ -536,9 +564,9 @@ export function makeTicketActions(h) {
       const frag = `#a=${ak}`
       const targetPath = ans.group_token ? `/t/${ans.group_token}` : `/t/${first}`
       const c = await checkoutFor(req, ctx, svc, short ? { ...ans, email: null } : ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, event_id: b.event_id, kind: 'event', guest: '1', ...(short ? { short: '1' } : {}), ...(ans.group_token ? { group_token: ans.group_token } : {}), ...attrMeta(req, b, b.event_id), ...tiktokAttrMeta(req, b, b.event_id) }),
-        successPath: ans.group_token ? `${targetPath}?paid=1` : `${targetPath}?paid=1${frag}`, cancelPath: ans.group_token ? `${targetPath}?checkout=cancel` : `${targetPath}?checkout=cancel${frag}`, idemKey: null, releaseArgs: { p_access_hash: accessHash(ak) } })
+        successPath: ans.group_token ? `${targetPath}?paid=1` : `${targetPath}?paid=1${frag}`, cancelPath: ans.group_token ? `${targetPath}?checkout=cancel` : `${targetPath}?checkout=cancel${frag}`, idemKey: null, releaseArgs: { p_access_hash: accessHash(ak) }, fee: true })
       if (c.paid) throw new ApiError(409, 'already_paid', 'Already paid')
-      return { ok: true, order_id: ans.order_id, checkout_url: c.url, amount_cents: ans.total_due_cents, ...(ans.group_token ? { group_token: ans.group_token, seat_count: ans.seat_count || ids.length } : {}), ticket_path: targetPath }
+      return { ok: true, order_id: ans.order_id, checkout_url: c.url, amount_cents: ans.total_due_cents, ...((c.fee_cents || 0) > 0 ? { fee_cents: c.fee_cents } : {}), ...(ans.group_token ? { group_token: ans.group_token, seat_count: ans.seat_count || ids.length } : {}), ticket_path: targetPath }
     },
 
     async pay(req, ctx) {
@@ -569,8 +597,8 @@ export function makeTicketActions(h) {
       const first = p.first_view_id
       const c = await checkoutFor(req, ctx, svc, { line_items: p.line_items, title: p.title, email: p.email }, {
         ids: payIds, meta: seatMeta(payIds, { kind: seats[0].kind, ...attrMeta(req, b, seats[0].event_id), ...tiktokAttrMeta(req, b, seats[0].event_id) }), successPath: `/t/${first}?paid=1`, cancelPath: `/t/${first}?checkout=cancel`,
-        idemKey: null, releaseArgs: user ? { p_user_id: user.id } : { p_access_hash: ak } })
-      return { ok: true, checkout_url: c.url, amount_cents: p.amount_cents, seats: p.seats || [] }
+        idemKey: null, releaseArgs: user ? { p_user_id: user.id } : { p_access_hash: ak }, fee: true })
+      return { ok: true, checkout_url: c.url, amount_cents: p.amount_cents, ...((c.fee_cents || 0) > 0 ? { fee_cents: c.fee_cents } : {}), seats: p.seats || [] }
     },
 
     // The holder gives back unpaid seats (mockup tix-03 "Cancel"): reserved, a pending checkout or free. An open Stripe page is expired
@@ -813,11 +841,13 @@ export function makeTicketActions(h) {
         throw e
       }
       if (!seats?.length) throw new ApiError(404, 'not_found', 'Ticket not found')
-      const live = seats.filter((s) => s.status === 'paid' && s.paid_cents > s.refunded_cents)
+      // a full refund (event canceled or moved) gives the buyer service fee back too (owner, 2026-12-30)
+      const live = seats.filter((s) => s.status === 'paid' && (s.paid_cents > s.refunded_cents || (s.fee_cents || 0) > (s.fee_refunded_cents || 0)))
       if (!live.length) {
         if (seats.every((s) => s.status === 'refunded')) return { ok: true, refund_status: 'succeeded', seats: [] }
         throw new ApiError(409, 'not_paid', 'Only a paid ticket can be refunded')
       }
+      const feeLeft = (x) => Math.max(0, (Number(x.fee_cents) || 0) - (Number(x.fee_refunded_cents) || 0))
       if (live.some((s) => s.paid_via === 'in_person')) throw new ApiError(409, 'not_stripe', 'Collected in person · refund at the venue')
       if (live.some((s) => !s.payment_intent)) throw new ApiError(409, 'not_paid', 'No card payment to refund')
       const stripe = needStripe(ctx)
@@ -825,7 +855,13 @@ export function makeTicketActions(h) {
       let status = 'succeeded'
       const applied = []
       for (const pi of [...new Set(live.map((s) => s.payment_intent))]) {
-        const part = splitRefund(live.filter((s) => s.payment_intent === pi), left)
+        const mine = live.filter((s) => s.payment_intent === pi)
+        let part = splitRefund(mine, left)
+        if (left == null) {
+          // full refund: each seat's ticket price plus its fee (a fee-only remainder is refunded too)
+          const by = new Map(part.map((x) => [x.seat_id, x.cents]))
+          part = mine.map((x) => ({ seat_id: x.seat_id, cents: (by.get(x.seat_id) || 0) + feeLeft(x) })).filter((x) => x.cents > 0)
+        }
         const cents = part.reduce((a, x) => a + x.cents, 0)
         if (cents <= 0) continue
         if (left != null) left -= cents
@@ -905,7 +941,8 @@ export function makeTicketActions(h) {
       const slug = String(q(req).get('slug') || '').trim().toLowerCase()
       if (!SLUG.test(slug)) throw new ApiError(404, 'not_found', 'Pay link not found')
       const out = await needSvc(ctx)('link_public', { p_slug: slug })
-      return { link: out.link, payments: paymentsOn(ctx.env), mode: stripeMode(ctx.env) }
+      const buyerFee = await feeSettings(needSvc(ctx))
+      return { link: out.link, payments: paymentsOn(ctx.env), mode: stripeMode(ctx.env), ...(buyerFee ? { buyer_fee: buyerFee } : {}) }
     },
 
     async 'link-pay'(req, ctx) {
@@ -935,9 +972,9 @@ export function makeTicketActions(h) {
       const first = ans.first_view_id
       const frag = user ? '' : `#a=${ak}`
       const c = await checkoutFor(req, ctx, svc, ans, { ids, meta: seatMeta(ids, { order_id: ans.order_id, pay_link_id: ans.pay_link_id, kind: 'link', ...attrMeta(req, b), ...tiktokAttrMeta(req, b) }),
-        successPath: `/t/${first}?paid=1${frag}`, cancelPath: `/t/${first}?checkout=cancel${frag}`, idemKey: null, releaseArgs: {} })
+        successPath: `/t/${first}?paid=1${frag}`, cancelPath: `/t/${first}?checkout=cancel${frag}`, idemKey: null, releaseArgs: {}, fee: true })
       if (c.paid) throw new ApiError(409, 'already_paid', 'Already paid')
-      return { ok: true, checkout_url: c.url, order_id: ans.order_id, amount_cents: ans.total_due_cents }
+      return { ok: true, checkout_url: c.url, order_id: ans.order_id, amount_cents: ans.total_due_cents, ...((c.fee_cents || 0) > 0 ? { fee_cents: c.fee_cents } : {}) }
     },
 
     async 'link-create'(req, ctx) {
@@ -1071,6 +1108,8 @@ export function makeTicketActions(h) {
       if (!ids.length) throw new ApiError(409, 'already_paid', 'Already paid')
       const due = Number(ans.total_due_cents) || 0
       if (due <= 0) throw new ApiError(400, 'validation', 'No payment due for these tickets')
+      // buyer service fee: online card payment, so the fee applies (stored on the seats by the database)
+      const feeCents = await prepareFee(svc, ids)
       const meta = seatMeta(ids, {
         order_id: ans.order_id,
         event_id: b.event_id,
@@ -1083,7 +1122,7 @@ export function makeTicketActions(h) {
       let pi
       try {
         pi = await stripe.paymentIntents.create({
-          amount: due,
+          amount: due + feeCents,
           currency: 'usd',
           automatic_payment_methods: { enabled: true },
           description: String(ans.title || 'High Energy Tickets').slice(0, 300),
@@ -1099,7 +1138,9 @@ export function makeTicketActions(h) {
         client_secret: pi.client_secret,
         payment_intent: pi.id,
         publishable_key: pk,
-        amount_cents: due,
+        amount_cents: due + feeCents,
+        ticket_cents: due,
+        fee_cents: feeCents,
         order_id: ans.order_id,
         seat_ids: ids,
         view_id: ans.first_view_id,
