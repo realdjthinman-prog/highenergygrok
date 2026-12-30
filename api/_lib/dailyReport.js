@@ -120,7 +120,7 @@ export function renderReport(s, now, { test = false } = {}) {
     return p('- ' + t + '  ' + SITE + '/event/' + e.id, '- <a href="' + SITE + '/event/' + e.id + '">' + esc(e.title) + '</a>' + esc((city ? ' · ' + city : '') + ' · ' + eventDay(e.event_date) + backfill))
   }
 
-  lines.push('High Energy daily report for ' + dateLabel + ' (last 24 hours, since ' + fmtShort(Date.parse(now - DAY)) + ')')
+  lines.push('High Energy daily report for ' + dateLabel + ' (last 24 hours, since ' + fmtShort(now - DAY) + ')')
   html.push('<div style="font:14px/1.5 Arial,sans-serif"><b>High Energy daily report for ' + esc(dateLabel) + '</b><br><span style="color:#666">Last 24 hours</span></div>')
 
   h('Events added')
