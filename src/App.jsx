@@ -7,6 +7,7 @@ import AttributionTracker, { seenThisSession } from './components/AttributionTra
 import { supabase } from './lib/supabase'
 import { trackAction } from './lib/trackAction'
 import { metaPixel } from './lib/metaPixel'
+import { captureAdParams } from './lib/funnelConversion'
 import { tiktokPixel } from './lib/tiktokPixel'
 import { useCanonical } from './lib/canonical'
 import AppShell from './components/AppShell'
@@ -156,8 +157,8 @@ function LegacyEventRedirect() {
 export default function App() {
   useCanonical()
   // Meta Pixel PageView on public pages only; does nothing unless VITE_META_PIXEL_ID is set (src/lib/metaPixel.js)
-  const { pathname } = useLocation()
-  useEffect(() => { metaPixel.pageView(pathname); tiktokPixel.pageView(pathname) }, [pathname])
+  const { pathname, search } = useLocation()
+  useEffect(() => { captureAdParams(search); metaPixel.pageView(pathname); tiktokPixel.pageView(pathname) }, [pathname, search])
   return (
     <AppShell>
       <AttributionTracker />

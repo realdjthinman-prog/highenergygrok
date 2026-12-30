@@ -32,6 +32,7 @@ import { engineOn } from '../lib/ticketApi'
 import { useMyTickets } from '../lib/myTicketsStore'
 import { heldFor, paidFor } from '../lib/rsvp'
 import { trackAction } from '../lib/trackAction'
+import { readAdParams } from '../lib/funnelConversion'
 import { metaPixel } from '../lib/metaPixel'
 import { tiktokPixel } from '../lib/tiktokPixel'
 import { useShareActions } from '../lib/useShareActions'
@@ -183,7 +184,7 @@ function Loaded({ ev, pkg, onChanged }) {
   const openEdit = useCallback((_, row = '') => { setEditRow(row || ''); setEditing(true) }, [])
   useEffect(() => { setCurrentEvent(ev, openEdit); return () => setCurrentEvent(null, null) }, [ev, openEdit])
   useEffect(() => {
-    const t = setTimeout(() => { metaPixel.viewContent({ id: ev.id, title: ev.title }); tiktokPixel.viewContent({ id: ev.id, title: ev.title }) }, 1200)
+    const t = setTimeout(() => { const utm = readAdParams(); trackAction('landing_view', { eventId: ev.id, channel: utm.utm_source || 'direct' }); metaPixel.viewContent({ id: ev.id, title: ev.title }); tiktokPixel.viewContent({ id: ev.id, title: ev.title }) }, 1200)
     return () => clearTimeout(t)
   }, [ev.id, ev.title])
 
