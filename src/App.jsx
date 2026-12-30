@@ -20,6 +20,8 @@ import { resolveEventIdCached } from './lib/events'
 
 // Code-split every non-feed route so phone ad/share visitors never download admin, creator, door, import, or edit pages.
 const Landing = lazy(() => import('./pages/Landing'))
+const CityLanding = lazy(() => import('./pages/CityLanding'))
+const CitiesIndexPage = lazy(() => import('./pages/CityLanding').then((m) => ({ default: m.CitiesIndexPage })))
 const CreateGate = lazy(() => import('./pages/CreateGate'))
 const AdminAccess = lazy(() => import('./pages/AdminAccess'))
 const AdminModeration = lazy(() => import('./pages/AdminModeration'))
@@ -226,6 +228,8 @@ export default function App() {
         <Route path="/memorial/:id" element={<MemorialView />} />
         <Route path="/events/:slug" element={<LegacyEventRedirect />} />
         <Route path="/rentals" element={<Navigate to="/dj/high-energy-sound" replace />} />
+        <Route path="/cities" element={<CitiesIndexPage />} />
+        <Route path="/city/:slug" element={<CityLanding />} />
         <Route path="/genre/:slug" element={<Landing />} />
         <Route path="/this-weekend" element={<Landing />} />
         <Route path="/dj/flyers" element={<RequireAuth title="Sign in to share flyers" blurb="Verified DJs can share flyers they’re booked on or bulk-upload past flyers."><Suspense fallback={null}><DjFlyerSubmit /></Suspense></RequireAuth>} />

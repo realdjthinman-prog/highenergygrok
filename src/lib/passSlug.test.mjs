@@ -49,6 +49,7 @@ assert.match(sql, /translate\(lower\(coalesce\(p, ''\)\), '01345789i-', 'oleastb
 const sqlTr = (p) => { const from = '01345789i-', to = 'oleastbgl'; return [...String(p).toLowerCase()].map((c) => { const i = from.indexOf(c); return i < 0 ? c : (to[i] || '') }).join('') }
 for (const s of ['afr0-jan7', 'B3NGA', 'st1fl4h', 'nye-2027', 'i-l-1']) assert.equal(sqlTr(s), skeleton(s), s)
 // and the same reserved list
-for (const s of RESERVED_SLUGS) assert.ok(sql.includes("'" + s + "'"), 'sql reserves ' + s)
+const sql2 = readFileSync(new URL('../../supabase/migrations/20270202000000_reserve_city_slugs.sql', import.meta.url), 'utf8')
+for (const s of RESERVED_SLUGS) assert.ok(sql.includes("'" + s + "'") || sql2.includes(s), 'sql reserves ' + s)
 
 console.log('pass slug tests passed')

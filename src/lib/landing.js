@@ -16,6 +16,7 @@ import { normCategory } from './categories.js'
 import { isPastEvent } from './eventSeo.js'
 import { firstDay, lastDay } from './eventTime.js'
 import { matchesChip, chipRange } from './searchDates.js'
+import { citySitemapPaths } from './cityPages.js'
 
 // A page is listed in the sitemap / indexable only with at least this many public events. Thinner pages still work as
 // shareable link-in-bio pages, with noindex.
@@ -193,5 +194,5 @@ export function landingPaths(events, peopleRows, meta = null) {
   const ents = buildEntities(events, peopleRows)
   const p = indexablePages(ents)
   const cats = meta ? CATEGORY_KINDS.flatMap(k => categoryPages(events, meta, k).map(x => x.path)) : []
-  return ['/this-weekend', ...genrePages(events).map(g => g.path), ...cats, ...p.venues.map(x => x.path), ...p.djs.map(x => x.path), ...p.promoters.map(x => x.path)]
+  return ['/this-weekend', ...citySitemapPaths(events), ...genrePages(events).map(g => g.path), ...cats, ...p.venues.map(x => x.path), ...p.djs.map(x => x.path), ...p.promoters.map(x => x.path)]
 }
