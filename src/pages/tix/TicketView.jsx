@@ -18,6 +18,7 @@ import { metaPixel } from '../../lib/metaPixel'
 import { tiktokPixel } from '../../lib/tiktokPixel'
 import { CalendarCheckIcon } from '../../components/Icons'
 import SiteMark from '../../components/SiteMark'
+import PostEventRecapPrompt from '../../components/PostEventRecapPrompt'
 import { REFUND_POLICY_PATH, SUPPORT_EMAIL, SUPPORT_MAILTO } from '../../lib/siteConfig'
 
 const POLL_MS = 2000, POLL_FOR_MS = 30000
@@ -172,6 +173,7 @@ export function Receipt({ r, signedIn, next }) {
         </div>
         {(ev.status === 'cancelled' || ev.status === 'postponed') && <p className="mt-2 text-center text-[13px] font-semibold text-red-300">This event has been {ev.status}</p>}
         {ev.ended && <p className="mt-2 text-center text-[13px] text-white/50">Event ended</p>}
+        {ev.ended && <PostEventRecapPrompt ev={ev} className="mt-3" />}
         <dl className="mt-3 divide-y divide-white/[0.06] text-[14.5px]">
           {rows.map(([k, val, bold]) => <div key={k + val} className="flex justify-between gap-3 py-2"><dt className="text-white/50">{k}</dt><dd className={`text-right ${bold ? 'font-bold' : ''}`}>{val}</dd></div>)}
         </dl>

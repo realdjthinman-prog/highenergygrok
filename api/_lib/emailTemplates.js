@@ -168,3 +168,17 @@ ${dealHtml}
     'You’re getting this because you got a ticket for ' + f.title + ' on highenergy.app.'].filter((l) => l !== null && l !== undefined).join('\n')
   return { subject, html: frame({ preheader: [f.title, f.when[0]].filter(Boolean).join(' · '), inner, footer }), text }
 }
+
+
+// ── Post-event attendee recap prompt (built, gated behind POST_EVENT_PROMPT_ENABLED) ──
+export function buildPostEventRecapPromptEmail({ ev, name = '', siteOrigin = SITE_ORIGIN, now = new Date() }) {
+  const o = origin(siteOrigin), f = eventFacts(ev, { now }), first = String(name || '').trim().split(/\s+/)[0]
+  const recapUrl = o + '/events/' + encodeURIComponent(ev.id) + '/recap'
+  const subject = 'How was ' + f.title + '? Share your photos & recap'
+  const inner = eventBlock(ev, f, { flyerLink: recapUrl }) + `
+<div style="padding:4px 22px 24px;"><p style="margin:14px 0 14px;font-size:15px;line-height:1.55;color:${TEXT};">${first ? 'Hi ' + esc(first) + ', thanks' : 'Thanks'} for coming out to <strong style="color:${TEXT};">${esc(f.title)}</strong>. Drop your favorite photos or a quick comment on the event recap so the community can relive the night.</p>
+<p style="margin:14px 0 10px;">${btn(recapUrl, 'Add photos & comment')}</p></div>`
+  const footer = 'You’re getting this because you had a ticket or reservation for ' + esc(f.title) + ' on highenergy.app.'
+  const text = [subject, '', (first ? 'Hi ' + first + ', thanks' : 'Thanks') + ' for coming out to ' + f.title + '. Share your photos or a short comment on the recap:', recapUrl, '', 'You’re getting this because you had a ticket or reservation for ' + f.title + ' on highenergy.app.'].join('\n')
+  return { subject, html: frame({ preheader: 'Share your photos & review from ' + f.title, inner, footer }), text }
+}
