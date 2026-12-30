@@ -129,7 +129,7 @@ function titleCity(s) {
 //
 // Default landing is Detroit. The Detroit grouping is Detroit, Farmington Hills, Redford Township (any "Twp" spelling)
 // and, because it is close enough to Detroit (owner, Dec 27 2026), Toledo. Detroit-metro suburbs already grouped with
-// Detroit stay grouped. Every other city (Chicago, Laurel MD, Cleveland, Leamington, Windsor, ...) is its own city and
+// Detroit stay grouped. Windsor and Leamington, ON group with Detroit too (Dec 30). Every other city (Chicago, Cleveland, ...) is its own city and
 // shows only when it is picked in the city picker.
 //
 // An event whose address has no city is NOT assumed to be Detroit. Its city is filled, in order, from:
@@ -157,13 +157,15 @@ const REGIONAL_CITY_GROUPS = [
   { city: 'Baltimore', state: 'MD', members: {
     'parkville': 'MD', 'randallstown': 'MD', 'towson': 'MD', 'owings mills': 'MD', 'catonsville': 'MD',
     'jessup': 'MD', 'columbia': 'MD', 'glen burnie': 'MD', 'pikesville': 'MD', 'essex': 'MD', 'dundalk': 'MD',
-    'ellicott city': 'MD',
+    'ellicott city': 'MD', 'laurel': 'MD',
   } },
   { city: 'Washington', state: 'DC', members: {
     'takoma park': 'MD', 'silver spring': 'MD', 'hyattsville': 'MD', 'college park': 'MD',
     'arlington': 'VA', 'alexandria': 'VA', 'bowie': 'MD', 'largo': 'MD', 'landover': 'MD',
     'upper marlboro': 'MD', 'oxon hill': 'MD', 'bethesda': 'MD', 'waldorf': 'MD',
   } },
+  // Dec 30 2026 (owner): Windsor and Leamington, Ontario group under Detroit; Laurel, MD under Baltimore.
+  { city: 'Detroit', state: 'MI', members: { 'windsor': 'ON', 'leamington': 'ON' } },
   { city: 'Grand Rapids', state: 'MI', members: {
     'grandville': 'MI', 'wyoming': 'MI', 'kentwood': 'MI',
   } },
