@@ -170,6 +170,23 @@ ${dealHtml}
 }
 
 
+// ── Weekly Thursday city digest email (feature-flagged behind CITY_DIGEST_ENABLED; not scheduled yet) ──
+export function buildCityDigestEmail({ cityName, citySlug, events = [], unsubUrl = '', address = '', siteOrigin = SITE_ORIGIN, now = new Date() }) {
+  const o = origin(siteOrigin)
+  const list = (Array.isArray(events) ? events : []).filter(Boolean)
+  const cityUrl = withUtm(`${o}/city/${encodeURIComponent(String(citySlug || ''))}`, `digest-${citySlug || 'city'}`)
+  const subject = `This weekend in ${cityName}: ${list.length} ${list.length === 1 ? 'party' : 'parties'} on High Energy`
+  const itemsHtml = list.map((ev) => {
+    const f = eventFacts(ev, { now })
+    const link = withUtm(`${o}/e/${encodeURIComponent(ev.id)}`, `digest-${citySlug || 'city'}`)
+    return `<tr><td style="padding:12px 0;border-bottom:1px solid ${LINE};"><a href="${esc(link)}" style="color:${TEXT};text-decoration:none;font-size:16px;font-weight:700;">${esc(f.title)}</a><br><span style="font-size:13px;color:${GOLD};">${esc(f.when.join(' · '))}</span>${f.where ? `<br><span style="font-size:13px;color:${MUTED};">${esc(f.where)}</span>` : ''}</td></tr>`
+  }).join('')
+  const inner = `<div style="padding:22px;"><p style="margin:0 0 6px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:${GOLD};font-weight:700;">Weekly City Digest</p><h1 style="margin:0 0 14px;font-size:22px;line-height:1.25;color:${TEXT};">This weekend in ${esc(cityName)}</h1><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${itemsHtml}</table><p style="margin:18px 0 0;">${btn(cityUrl, 'See all ' + cityName + ' events')}</p></div>`
+  const footer = `You’re getting this Thursday digest because you follow ${esc(cityName)} on highenergy.app.<br><a href="${esc(unsubUrl || '#')}" style="color:${MUTED};text-decoration:underline;">Unsubscribe</a>${address ? '<br>' + esc(address) : ''}`
+  const text = [subject, '', ...list.map((ev) => { const f = eventFacts(ev, { now }); return `- ${f.title} (${f.when.join(' · ')})${f.where ? ' @ ' + f.where : ''}: ${o}/e/${ev.id}` }), '', `All ${cityName} events: ${cityUrl}`, `Unsubscribe: ${unsubUrl || ''}`, address].filter(Boolean).join('\n')
+  return { subject, html: frame({ preheader: `${list.length} upcoming events in ${cityName} this weekend`, inner, footer }), text }
+}
+
 // ── Post-event attendee recap prompt (built, gated behind POST_EVENT_PROMPT_ENABLED) ──
 export function buildPostEventRecapPromptEmail({ ev, name = '', siteOrigin = SITE_ORIGIN, now = new Date() }) {
   const o = origin(siteOrigin), f = eventFacts(ev, { now }), first = String(name || '').trim().split(/\s+/)[0]
