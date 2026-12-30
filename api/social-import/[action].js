@@ -407,7 +407,10 @@ async function deletion(req, ctx, source, res) {
   const d = await svc('social_import_delete_meta_user', { p_meta_user_id: data.user_id, p_code: code, p_source: source })
   const keys = (Array.isArray(d?.storage_keys) ? d.storage_keys : []).filter(k => typeof k === 'string' && /^u\/[0-9a-f-]{36}\/social-/.test(k))
   try { await ctx.store.del(keys) } catch { /* best effort */ }
-  ctx.log({ meta_deletion: source, connections: d?.connections_deleted ?? 0 })
+  // Same Meta app as promoter social posting: also delete that Meta user's promoter connections + encrypted tokens.
+  // Best effort, so flyer-import deletion keeps working if the promoter tables are not there yet.
+  const promo = await svc('promoter_social_delete_provider_user', { p_provider: 'meta', p_provider_user_id: data.user_id, p_code: code, p_source: source }).catch(() => null)
+  ctx.log({ meta_deletion: source, connections: d?.connections_deleted ?? 0, promoter_accounts_deleted: promo?.accounts_deleted ?? null })
   return { url: `${ctx.cfg.origin}/api/social-import/deletion-status?code=${code}`, confirmation_code: code }
 }
 
