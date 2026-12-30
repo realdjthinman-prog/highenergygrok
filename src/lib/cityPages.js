@@ -1,7 +1,14 @@
 // SEO city landing pages (/city/<slug> and /cities).
 // Shared by the React pages, crawler HTML in middleware.js, and /api/sitemap.
+//
+// Cities follow the same metro grouping as the city picker (src/lib/categoryLanding.js): nearby suburbs group with
+// their metro city (Redford Township, Farmington Hills, Livonia -> Detroit; Toledo counts as Detroit; Jessup ->
+// Baltimore; Silver Spring -> Washington; Upper Darby -> Philadelphia; ...). A suburb slug (/city/toledo) resolves to
+// its metro page with a redirect and never gets its own page or sitemap entry. Chicago events only appear on Chicago.
+// City names that are really unit / suite fragments ("DC Unit 102") are ignored.
 import { cityFromAddress } from './text.js'
 import { splitByTime } from './landing.js'
+import { cityResolver, canonicalPickerCity } from './categoryLanding.js'
 
 export const CORE_CITIES = Object.freeze([
   { slug: 'detroit', name: 'Detroit', state: 'MI', aliases: ['detroit-mi'] },
@@ -36,11 +43,27 @@ function titleCaseCity(raw) {
   return s
 }
 
-// Extract normalized city metadata from an event row (venue_info.city or venue_address fallback).
+// "DC Unit 102", "Unit 4", "Suite 200", "Ste B": an address fragment, not a city.
+const UNIT_FRAGMENT = /(?:^|[\s,#])(?:unit|suite|ste|apt|apartment|bldg|building|floor|rm|room)\b\.?\s*#?\s*[a-z0-9-]*\s*$/i
+export function isUnitFragmentCity(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return false
+  return UNIT_FRAGMENT.test(s) || /^(?:unit|suite|ste|apt)\b/i.test(s)
+}
+
+function slugForMetro(city, state) {
+  const base = slugifyCity(city)
+  if (base === 'washington' && (!state || state === 'DC')) return 'washington-dc'
+  if (base === 'washington-dc' || base === 'dc') return 'washington-dc'
+  return base
+}
+
+// Extract normalized city metadata from an event row (venue_info.city or venue_address fallback), before metro grouping.
 export function eventCityInfo(ev) {
   const rawCity = String(ev?.venue_info?.city || '').trim() || String(cityFromAddress(ev?.venue_address || '') || '').trim()
   const rawState = String(ev?.venue_info?.state || '').trim().toUpperCase()
   if (!rawCity) return null
+  if (isUnitFragmentCity(rawCity)) return null
   const baseSlug = slugifyCity(rawCity)
   if (!baseSlug) return null
 
@@ -51,7 +74,6 @@ export function eventCityInfo(ev) {
   const core = ALIAS_TO_CORE.get(baseSlug)
   if (core) return { slug: core.slug, name: core.name, state: core.state }
 
-  // Normalize township abbreviations like "Redford Twp." -> "Redford Township"
   const cleanName = titleCaseCity(rawCity.replace(/\bTwp\.?$/i, 'Township'))
   return { slug: slugifyCity(cleanName), name: cleanName, state: rawState }
 }
@@ -66,15 +88,43 @@ export function cityPath(slug) {
   return `/city/${encodeURIComponent(String(slug || '').toLowerCase())}`
 }
 
-// Build all city landing page models from public events.
-// Always includes the 5 core cities plus any other city with at least 1 event.
+const METRO_STATE = { Detroit: 'MI', Chicago: 'IL', Baltimore: 'MD', Washington: 'DC', Philadelphia: 'PA', Cleveland: 'OH', 'Grand Rapids': 'MI' }
+
+// The metro city page an event belongs on, or null when no city is known or the city is a unit/suite fragment.
+function metroCityOf(ev, resolve) {
+  if (!ev || typeof ev !== 'object') return null
+  const own = eventCityInfo(ev)
+  const venueCity = String(ev?.venue_info?.city || '').trim()
+  if (venueCity && isUnitFragmentCity(venueCity) && !own) {
+    // The stored venue city is junk; fall back to the address only if it names a real city.
+    const fromAddr = String(cityFromAddress(ev?.venue_address || '') || '').trim()
+    if (!fromAddr || isUnitFragmentCity(fromAddr)) return null
+  }
+  const display = resolve.displayCity(ev)
+  if (!own && !display) return null
+  if (display && isUnitFragmentCity(display)) return null
+  const bucket = resolve(ev)
+  const city = String(bucket?.city || '').trim()
+  if (!city || isUnitFragmentCity(city)) return null
+  const state = String(bucket?.state || METRO_STATE[city] || '').trim().toUpperCase()
+  const slug = slugForMetro(city, state)
+  if (!slug) return null
+  const core = ALIAS_TO_CORE.get(slug)
+  if (core) return { slug: core.slug, name: core.name, state: core.state }
+  return { slug, name: titleCaseCity(city), state }
+}
+
+// Build all city landing page models from public events, grouped by metro city.
+// Always includes the 5 core cities plus any other metro city with at least 1 event.
 export function buildCityPages(events = [], now = new Date()) {
+  const list = Array.isArray(events) ? events.filter(Boolean) : []
+  const resolve = cityResolver(list)
   const bySlug = new Map()
   for (const c of CORE_CITIES) {
     bySlug.set(c.slug, { slug: c.slug, name: c.name, state: c.state, core: true, events: [] })
   }
-  for (const ev of Array.isArray(events) ? events : []) {
-    const info = eventCityInfo(ev)
+  for (const ev of list) {
+    const info = metroCityOf(ev, resolve)
     if (!info || !info.slug) continue
     let entry = bySlug.get(info.slug)
     if (!entry) {
@@ -103,11 +153,25 @@ export function buildCityPages(events = [], now = new Date()) {
     .sort((a, b) => (b.core ? 1 : 0) - (a.core ? 1 : 0) || b.upcomingCount - a.upcomingCount || b.count - a.count || a.name.localeCompare(b.name))
 }
 
+// Suburb slug -> metro slug, from the picker's grouping ("toledo" -> "detroit", "jessup" -> "baltimore").
+function metroSlugForSlug(s) {
+  const name = s.replace(/-/g, ' ')
+  const metro = canonicalPickerCity(name)
+  if (!metro) return ''
+  const slug = slugForMetro(metro, METRO_STATE[metro] || '')
+  return slug && slug !== s ? slug : ''
+}
+
 export function findCityPage(events, rawSlug, now = new Date()) {
   const s = slugifyCity(rawSlug)
   if (!s) return null
+  if (isUnitFragmentCity(s.replace(/-/g, ' '))) return null
   const core = ALIAS_TO_CORE.get(s)
-  const targetSlug = core ? core.slug : s
+  let targetSlug = core ? core.slug : s
+  if (!core) {
+    const metro = metroSlugForSlug(s)
+    if (metro) targetSlug = metro
+  }
   const pages = buildCityPages(events, now)
   const hit = pages.find((c) => c.slug === targetSlug)
   if (!hit) return null
