@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { handlesOfCard, handlesForCards, withMentions, userTagsFor } from './socialMentions.js'
-import { personSocials, venueSocials, personPagePath, venuePagePath, promoterSocialsOf } from './entitySocials.js'
+import { attachSocialHandles } from '../../api/_lib/socialMentions.js'
+import { personSocials, personInstagramHandles, venueSocials, personPagePath, venuePagePath, promoterSocialsOf } from './entitySocials.js'
 import { assignIgTags, tagMatchesName } from './igTagMatch.js'
 import { buildLineupMap } from './lineup.js'
 import { entertainersOf } from './entertainers.js'
@@ -82,4 +83,68 @@ t('flyer ig tags map to the right person or venue only when clear', () => {
   assert.equal(amb.venue, '')
 })
 
+
+const asyncTests = []
+const ta = (name, fn) => { asyncTests.push([name, fn]) }
+
+t('crew members expand to every Instagram handle, deduped and in stored order', () => {
+  const crew = { ig_handle: null, socials: { instagram_members: ['realdjthinman', '@DJKhado', 'REALDJTHINMAN', 'not a handle', null, 3] } }
+  assert.deepEqual(personInstagramHandles(crew), ['realdjthinman', 'djkhado'])
+  assert.deepEqual(personInstagramHandles({ ig_handle: 'own_crew', socials: { instagram_members: ['djkhado', 'own_crew'] } }), ['own_crew', 'djkhado'])
+  assert.deepEqual(personInstagramHandles({ ig_handle: 'vdj_wada', socials: { instagram_members: 'junk' } }), ['vdj_wada'])
+  assert.deepEqual(personInstagramHandles({ socials: { instagram: '@DeejTJ' } }), ['deejtj'])
+  assert.deepEqual(personInstagramHandles(null), [])
+})
+
+ta('loader tags crew members and hosts alongside entertainers, promoters and venue', async () => {
+  const e1 = '552742ab-024b-4184-9423-0a79ceb35ddf'
+  const e2 = 'e37c6dfa-16c0-4a9c-be8a-67d705465b71'
+  const e3 = '11111111-1111-4111-8111-111111111111'
+  const crew = { ig_handle: null, socials: { instagram_members: ['realdjthinman', 'djkhado'] } }
+  const row = (event_id, role, people, status = 'confirmed') => ({ event_id, role, people, status })
+  const rows = [
+    row(e1, 'entertainer', crew),
+    row(e1, 'entertainer', { ig_handle: 'buju_mental_music' }),
+    row(e1, 'entertainer', { ig_handle: 'djkhado' }),
+    row(e1, 'promoter', crew),
+    row(e2, 'entertainer', { ig_handle: 'deejtj' }),
+    row(e2, 'host', { ig_handle: 'chike.ng' }),
+    row(e2, 'host', { socials: { instagram: 'ngallangallaroland' } }),
+    row(e2, 'promoter', { ig_handle: 'splashoffentertainment' }),
+    row(e2, 'host', { ig_handle: 'pending_host' }, 'pending'),
+    row(e2, 'sponsor', { ig_handle: 'some_sponsor' }),
+    row(e3, 'host', { socials: { instagram_members: ['host_one', 'host_two'] } }),
+  ]
+  const ctx = {
+    env: { SUPABASE_SERVICE_ROLE_KEY: 'test-key' },
+    log: (x) => { throw new Error(JSON.stringify(x)) },
+    fetch: async (url) => {
+      const u = new URL(url)
+      let body
+      if (u.pathname.endsWith('/event_people')) {
+        const roles = u.searchParams.get('role').replace(/^in\.\(|\)$/g, '').split(',')
+        const status = u.searchParams.get('status').replace(/^eq\./, '')
+        assert.equal(u.searchParams.get('order'), 'billing_order.asc.nullslast')
+        body = rows.filter(r => roles.includes(r.role) && r.status === status)
+      } else if (u.pathname.endsWith('/events')) {
+        body = [{ id: e1, venues: { socials: { instagram: 'club_caribbean_' } } }]
+      } else throw new Error('unexpected url ' + url)
+      return { ok: true, json: async () => body }
+    },
+  }
+  const cards = await attachSocialHandles([{ id: e1 }, { id: e2 }, { id: e3 }], ctx, 'https://example.test')
+  assert.deepEqual(cards[0].social_handles, { entertainers: ['realdjthinman', 'djkhado', 'buju_mental_music'], hosts: [], promoters: ['realdjthinman', 'djkhado'], venue: 'club_caribbean_' })
+  assert.deepEqual(handlesOfCard(cards[0]), ['realdjthinman', 'djkhado', 'buju_mental_music', 'club_caribbean_'])
+  assert.deepEqual(handlesOfCard(cards[1]), ['deejtj', 'chike.ng', 'ngallangallaroland', 'splashoffentertainment'])
+  assert.deepEqual(handlesOfCard(cards[2]), ['host_one', 'host_two'])
+  const caption = 'At (@club_caribbean_) with @DJKhado'
+  const all = handlesForCards(cards)
+  const result = withMentions(caption, [...all, ...all])
+  assert.deepEqual(result.added, ['realdjthinman', 'buju_mental_music', 'deejtj', 'chike.ng', 'ngallangallaroland', 'splashoffentertainment', 'host_one', 'host_two'])
+  assert.equal(result.caption, caption + '\n\n' + result.added.map(h => '@' + h).join(' '))
+  assert.deepEqual(withMentions(result.caption, all).added, [])
+  assert.deepEqual(userTagsFor(handlesOfCard(cards[0])).map(x => x.username), ['realdjthinman', 'djkhado', 'buju_mental_music', 'club_caribbean_'])
+})
+
+for (const [name, fn] of asyncTests) { await fn(); n++; }
 console.log('socialMentions tests passed:', n)
