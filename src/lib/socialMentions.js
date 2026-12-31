@@ -1,4 +1,4 @@
-// Instagram / Facebook posts from the site: tag the event's DJs, promoters and venue by their stored Instagram handles.
+// Instagram / Facebook posts from the site: tag the event's DJs, hosts, promoters and venue by their stored Instagram handles.
 // Pure: no React, no Supabase, no network. The handles come from the stored records (people.ig_handle / people.socials,
 // venues.socials), loaded by api/social/[action].js and attached to the cards as card.social_handles.
 import { normalizeInstagram } from './socialHandles.js'
@@ -13,10 +13,10 @@ export function cleanHandle(h) {
   return s && HANDLE.test(s) ? s : ''
 }
 
-// Stored handles of one card, in tagging order: DJs / entertainers, then promoters, then the venue. Deduped.
+// Stored handles of one card, in tagging order: DJs / entertainers, then hosts, then promoters, then the venue. Deduped.
 export function handlesOfCard(card) {
   const src = card?.social_handles
-  const list = Array.isArray(src) ? src : src && typeof src === 'object' ? [...(src.entertainers || []), ...(src.promoters || []), ...(src.venue ? [src.venue] : [])] : []
+  const list = Array.isArray(src) ? src : src && typeof src === 'object' ? [...(src.entertainers || []), ...(src.hosts || []), ...(src.promoters || []), ...(src.venue ? [src.venue] : [])] : []
   const out = []
   for (const h of list) { const c = cleanHandle(h?.handle ?? h); if (c && !out.includes(c)) out.push(c) }
   return out

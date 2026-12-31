@@ -1,6 +1,7 @@
 // Social accounts stored on DJ / promoter (public.people) and venue (public.venues) records, and the site pages those
 // records have. Pure: no React, no Supabase.
 //   people : ig_handle (lowercase, no @) and socials jsonb ({"instagram": "...", optionally "facebook" / "tiktok"})
+//            socials.instagram_members: ["member1", "member2"] lists every Instagram account of a crew, in tagging order
 //   venues : socials jsonb ({"instagram": "..."})
 import { normalizeInstagram, normalizeFacebook, normalizeTikTok, socialUrl } from './socialHandles.js'
 import { djPath, promoterPath, venuePath } from './pageUrls.js'
@@ -18,6 +19,18 @@ export function personSocials(person) {
   if (fb) out.facebook = fb
   const tt = normalizeTikTok(s.tiktok || '')
   if (tt) out.tiktok = tt
+  return out
+}
+
+// All Instagram accounts to tag for one person: their own account (if any), then the crew's members, deduped.
+export function personInstagramHandles(person) {
+  const s = person?.socials && typeof person.socials === 'object' ? person.socials : {}
+  const members = Array.isArray(s.instagram_members) ? s.instagram_members.filter(h => typeof h === 'string') : []
+  const out = []
+  for (const h of [personSocials(person).instagram, ...members]) {
+    const ig = normalizeInstagram(h || '')
+    if (ig && !out.includes(ig)) out.push(ig)
+  }
   return out
 }
 
