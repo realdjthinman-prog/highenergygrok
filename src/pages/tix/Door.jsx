@@ -125,11 +125,11 @@ export default function Door({ staff = null, onSignOut = null }) {
           <div className="mt-1 flex flex-1 flex-col">
             <DoorResult result={result} card={seatId ? gl.cards?.bySeat?.get(seatId) || null : null} head={headLine} busy={busy}
               onNext={next} onGuestList={toList}
-              onAdmit={(legacySeat) => run('admit', () => admit({ scanId: result.scan_id, seatId: legacySeat }))}
+              onAdmit={(legacySeat, count) => run('admit', () => admit({ scanId: result.scan_id, seatId: legacySeat, count }))}
               onRefuse={async () => { setBusy('refuse'); try { await refuse(result.scan_id) } catch { /* recorded only */ } setBusy(''); next() }}
               onCollect={() => run('collect', () => collect({ seatId, scanId: result.scan_id }))}
               onRecheck={() => run('scan', () => scan({ qr: lastQr, eventId: id, linkId }))}
-              onUndo={() => run('undo', async () => { await undoEntry(seatId); return { result: 'undone' } })}>
+              onUndo={() => run('undo', async () => { if (result.group_admitted?.length > 1) await undoEntry(seatId, result.scan_id); else await undoEntry(seatId); return { result: 'undone' } })}>
               {offline && <OfflineGuests gl={gl} tz={tz} />}
             </DoorResult>
           </div>

@@ -173,6 +173,7 @@ export default function SeatTicket({ seat: initial, access = '', onBack, standal
             {v.chip && <Chip tone={v.chip.tone} icon={v.key === 'transfer_pending' ? ShareIcon : crossed && v.key === 'refunded' ? UndoIcon : v.chip.tone === 'green' ? CheckIcon : undefined} testid="seat-chip">{v.chip.text}</Chip>}
           </div>
           {v.note && !v.inside && !crossed && v.key !== 'transfer_pending' && <p className="mt-1.5 text-[12.5px] text-white/50">{v.note}</p>}
+          {Number(seat.group_shows) > 1 && !v.inside && !crossed && <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-brand/15 px-3 py-1 text-[13px] font-semibold text-brand" data-testid="ticket-group-shows">Shows for {seat.group_shows} people at the door</p>}
         </div>
         <Perforation />
         {standalone && !crossed && v.key !== 'transfer_pending' && (

@@ -123,7 +123,7 @@ export const claimPreview = (token) => call('claim', { query: { token }, auth: f
 export const claimSeat = (token, name) => call('claim', { method: 'POST', body: { token, agreement_accepted: true, ...(name ? { name } : {}) } })
 // ── door (§6.8-6.12, 6.16) ──
 export const scan = ({ qr, eventId, linkId }) => call('scan', { method: 'POST', body: { qr, ...(eventId ? { event_id: eventId } : { link_id: linkId }) } })
-export const admit = ({ scanId, seatId }) => call('admit', { method: 'POST', body: { scan_id: scanId, ...(seatId ? { seat_id: seatId } : {}), idempotency_key: idem() } })
+export const admit = ({ scanId, seatId, count }) => call('admit', { method: 'POST', body: { scan_id: scanId, ...(seatId ? { seat_id: seatId } : {}), ...(count != null ? { count } : {}), idempotency_key: idem() } })
 export const refuse = (scanId) => call('refuse', { method: 'POST', body: { scan_id: scanId } })
 export const collect = ({ seatId, scanId }) => call('collect', { method: 'POST', body: { seat_id: seatId, ...(scanId ? { scan_id: scanId } : {}), idempotency_key: idem() } })
 // Offline manual admit (API_CONTRACT v1.2 §6.9): the same `admit` action with a seat_id and NO scan_id. Managers only.
@@ -133,7 +133,8 @@ export const manualAdmit = ({ seatId, eventId, linkId, at, idempotencyKey }) => 
   seat_id: seatId, offline: true, idempotency_key: idempotencyKey || `manual-${seatId}-${at}`, at,
   ...(eventId ? { event_id: eventId } : linkId ? { link_id: linkId } : {}),
 } })
-export const undoEntry = (seatId) => call('undo', { method: 'POST', body: { seat_id: seatId } })
+// groupScanId: undo a whole group check-in (every seat that group admit checked in)
+export const undoEntry = (seatId, groupScanId = null) => call('undo', { method: 'POST', body: groupScanId ? { scan_id: groupScanId, group: true } : { seat_id: seatId } })
 export const getDoorGuests = ({ eventId, linkId, q }) => call('guests', { query: { event_id: eventId, link_id: linkId, q } })
 // ── admin (§6.18) ──
 export const refundSeats = (seatIds, amountCents = null) => call('refund', { method: 'POST', body: { seat_ids: seatIds, amount_cents: amountCents, idempotency_key: idem() } })

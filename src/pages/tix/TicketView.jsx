@@ -107,7 +107,7 @@ function SingleTicketView({ id }) {
   // Opened straight from a link (first entry in this tab's history) it is the standalone /t page (tix-34); from inside the app, the ticket (tix-04).
   const fromLink = loc.key === 'default'
   if (r.viewer === 'holder' && r.seat) {
-    const seat = { ...r.seat, card: r.card, sold_by: r.sold_by, refunded_cents: r.refunded_cents, refunded_at: r.refunded_at, receipt_no: r.seat.receipt_no || r.receipt_no }
+    const seat = { ...r.seat, group_shows: r.group_shows, card: r.card, sold_by: r.sold_by, refunded_cents: r.refunded_cents, refunded_at: r.refunded_at, receipt_no: r.seat.receipt_no || r.receipt_no }
     return <><PaidCalendarChip show={calSaved} /><GuestAfterPay viewId={id} access={access || ''} user={user} paid={paidState(seat) === 'paid' || seat.status === 'paid'} /><SeatTicket seat={seat} access={access || ''} standalone={fromLink} onBack={() => nav(user ? '/tickets' : '/')} /></>
   }
   return <><PaidCalendarChip show={calSaved} /><Receipt r={r} signedIn={!!user} next={loc.pathname} /></>

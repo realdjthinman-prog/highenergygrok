@@ -13,6 +13,8 @@ const TABLE = {
   code_stale:       { tone: 'amber', title: 'Old code', subtitle: 'Screenshot? Ask the guest to open the live ticket', actions: ['admit', 'refuse'] },
   static_link:      { tone: 'amber', title: 'Static link, not a live code', subtitle: 'Check ID', actions: ['admit', 'refuse'] },
   legacy_code:      { tone: 'amber', title: 'Old-style ticket', subtitle: 'Check name', actions: ['admit', 'refuse'] },
+  // group check-in: a fresh live code whose order has other unused tickets of the same holder; nothing is checked in yet
+  group_ready:      { tone: 'green', title: 'Valid ticket', subtitle: 'Count the group, then admit', actions: ['admit', 'refuse'] },
   legacy_multi:     { tone: 'amber', title: 'Old-style ticket · several guests', subtitle: 'Pick the guest', actions: ['admit', 'refuse'] },
   refunded:         { tone: 'red', title: 'Refunded', subtitle: 'This ticket is void', actions: ['next'] },
   void:             { tone: 'red', title: 'Cancelled ticket', subtitle: null, actions: ['next'] },
@@ -75,7 +77,7 @@ export function presentScan(facts, { tz = 'America/Detroit', photo = null } = {}
   const seat = facts?.seat ? { seat_id: facts.seat.seat_id, view_id: facts.seat.view_id, seat_label: facts.seat.seat_label, status: facts.seat.status,
     paid_via: facts.seat.paid_via ?? null, tier: facts.seat.tier ? { id: facts.seat.tier.id ?? null, name: facts.seat.tier.name ?? '' } : null } : null
   // the deal line only where the money matters to the door (a wrong-event or not-found scan shows none)
-  const showDeal = ['admit', 'admit_collected', 'reentry_admitted', 'reentry', 'not_paid', 'payment_pending', 'code_reused', 'code_stale', 'static_link', 'legacy_code', 'refunded'].includes(result)
+  const showDeal = ['group_ready', 'admit', 'admit_collected', 'reentry_admitted', 'reentry', 'not_paid', 'payment_pending', 'code_reused', 'code_stale', 'static_link', 'legacy_code', 'refunded'].includes(result)
   return {
     scan_id: facts?.scan_id ?? null,
     result, tone: row.tone, title: row.title, subtitle,
@@ -84,10 +86,14 @@ export function presentScan(facts, { tz = 'America/Detroit', photo = null } = {}
     holder_photo_url: photo,
     deal: showDeal ? dealFor(facts?.seat) : { kind: 'none', line: '', detail: '', owes_cents: 0 },
     entry: entry ? { state: entry.state, entries: entry.entries, first_at: entry.first_at ?? null, last_at: entry.last_at ?? null, minutes_since_last: entry.minutes_since_last ?? null } : null,
-    actions: row.actions,
+    // group check-in: a group admit can be undone as a whole (undo with the scan id)
+    actions: Array.isArray(facts?.group_admitted) && facts.group_admitted.length > 1 && !row.actions.includes('undo') ? [...row.actions, 'undo'] : row.actions,
     counts: facts?.counts ?? null,
     context: facts?.context ?? null,
     legacy_seats: result === 'legacy_multi' ? (facts?.legacy_seats || []) : null,
+    // group check-in: { left, seat_ids, total } while the door chooses how many to admit; { admitted, seat_ids, left } after
+    ...(facts?.group && typeof facts.group === 'object' ? { group: facts.group } : {}),
+    ...(Array.isArray(facts?.group_admitted) ? { group_admitted: facts.group_admitted } : {}),
     // v1.2: wrong_event -> the other event / link { id, kind, title, event_date, flyer_url } (flyer_url null unless it may be shown)
     ...(result === 'wrong_event' && facts?.other?.kind ? { event: { id: facts.other.id ?? null, kind: facts.other.kind, title: facts.other.title ?? '',
       event_date: facts.other.event_date ?? null, flyer_url: facts.other.flyer_url ?? null } } : {}),

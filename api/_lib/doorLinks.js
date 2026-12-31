@@ -73,6 +73,9 @@ export function staffScan(out, allowCollect = false) {
     actions: (Array.isArray(out.actions) ? out.actions : []).filter((a) => allowCollect || a !== 'collect'),
     counts: null,
     context: out.context ? { id: out.context.id ?? null, kind: out.context.kind ?? null, title: out.context.title ?? '' } : null,
+    // group check-in carries only counts and seat ids (no names or amounts)
+    ...(out.group && typeof out.group === 'object' ? { group: { ...(out.group.left != null ? { left: Number(out.group.left) || 0 } : {}), ...(out.group.admitted != null ? { admitted: Number(out.group.admitted) || 0 } : {}), ...(out.group.total != null ? { total: Number(out.group.total) || 0 } : {}), seat_ids: Array.isArray(out.group.seat_ids) ? out.group.seat_ids : [] } } : {}),
+    ...(Array.isArray(out.group_admitted) ? { group_admitted: out.group_admitted } : {}),
     legacy_seats: Array.isArray(out.legacy_seats) ? out.legacy_seats.map((x) => ({ seat_id: x?.seat_id ?? null, seat_label: x?.seat_label ?? null, holder_short: x?.holder_short ?? null, status: x?.status ?? null })) : null,
     offline: out.offline === true, manual: out.manual === true, staff: true,
   }
