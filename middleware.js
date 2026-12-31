@@ -530,6 +530,14 @@ export async function passTokenPage(key, origin, path, fetchImpl = fetch) {
 export default async function middleware(request) {
   const url = new URL(request.url)
   const path = url.pathname
+  // Singular event links open the canonical event, for visitors and link-preview crawlers alike.
+  const singular = path.match(/^\/event\/([^/]+)(?:\/([^/]+))?\/?$/)
+  if (singular) {
+    const target = new URL('/e/' + singular[1] + (singular[2] ? '/' + singular[2] : ''), url.origin)
+    if (url.hostname === 'www.' + CANONICAL_HOST) target.host = CANONICAL_HOST
+    target.search = url.search
+    return new Response(null, { status: 302, headers: { location: target.href, 'cache-control': 'public, max-age=0' } })
+  }
   // www -> the bare domain, for everyone (vercel.json does the same; this covers any path it misses)
   if (url.hostname === 'www.' + CANONICAL_HOST) return redirect(`${SITE_ORIGIN}${path}${url.search}`, 308)
   // a door link (/d/<token>, api/_lib/doorLinks.js): the app for everyone (crawlers too: no preview card), never indexed, cached or sent on as a referrer

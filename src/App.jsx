@@ -140,6 +140,15 @@ function LandingKind() {
   return ['dj', 'venue', 'promoter', 'occasion', 'type', 'c'].includes(kindSeg) ? <Landing /> : <Navigate to="/" replace />
 }
 
+// Alternate singular event address, used by the owner daily report and older links.
+// Keep reservation, package and attribution parameters when opening the canonical event.
+function SingularEventRedirect() {
+  const { id, slug } = useParams()
+  const location = useLocation()
+  const path = '/e/' + encodeURIComponent(id || '') + (slug ? '/' + encodeURIComponent(slug) : '')
+  return <Navigate to={path + location.search + location.hash} replace />
+}
+
 function LegacyEventRedirect() {
   const { slug } = useParams()
   const [to, setTo] = useState(null)
@@ -235,6 +244,8 @@ export default function App() {
         <Route path="/events/:id/recap" element={<EventRecap />} />
         <Route path="/memorial/:id" element={<MemorialView />} />
         <Route path="/events/:slug" element={<LegacyEventRedirect />} />
+        <Route path="/event/:id" element={<SingularEventRedirect />} />
+        <Route path="/event/:id/:slug" element={<SingularEventRedirect />} />
         <Route path="/rentals" element={<Navigate to="/dj/high-energy-sound" replace />} />
         <Route path="/cities" element={<CitiesIndexPage />} />
         <Route path="/city/:slug" element={<CityLanding />} />

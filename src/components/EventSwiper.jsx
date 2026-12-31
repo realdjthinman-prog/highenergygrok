@@ -455,9 +455,9 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
       const pillText = actTicket.pillText || ''
       const pillAnim = pillAnimFor({ deal: actTicket.dealFace, canFlip: actTicket.canFlip }, { disabled: pillAnimOff })
       const ariaText = pillAnim === 'flip' ? `${actTicket.dealFace}, ${actTicket.priceFace}` : pillText
-      // Sells tickets online: the pill says "Buy tickets" (plus the price / perk it shows today) so it reads as buying, not reserving.
+      // Keep Reserve on the event itself; online payment remains available inside the ticket picker.
       const buy = isRsvp && sellsOnline(actEv, actTicket)
-      const aria = buy ? ['Buy tickets', ariaText].filter(Boolean).join(', ') : isRsvp ? ['Reserve', ariaText].filter(Boolean).join(', ') : (ariaText ? `Tickets, ${ariaText}` : 'Tickets')
+      const aria = buy ? ['Reserve', ariaText].filter(Boolean).join(', ') : isRsvp ? ['Reserve', ariaText].filter(Boolean).join(', ') : (ariaText ? `Tickets, ${ariaText}` : 'Tickets')
       const cls = `${pill} ${solid} action-side w-full px-1.5 ${ticketOpen ? 'chrome-on' : ''}`
       const textCls = 'min-w-0 break-words text-center text-base font-semibold leading-tight tracking-tight'
       const inner = <>
