@@ -253,7 +253,7 @@ function Loaded({ ev, pkg, onChanged }) {
       )
     }
     const text = act.mode === 'rsvp' && sellsOnline(ev, act)
-      ? (act.pillText ? 'Buy tickets · ' + act.pillText : 'Buy tickets')
+      ? (act.pillText ? 'Reserve · ' + act.pillText : 'Reserve')
       : act.mode === 'rsvp' || !act.pillText ? (act.pillText ? 'Reserve · ' + act.pillText : 'Reserve') : 'Tickets · ' + act.pillText
     if (canEdit) return <button type="button" onClick={() => setCreatorTicketsOpen(true)} aria-haspopup="dialog" data-testid="page-creator-tickets" className={primary}><TicketIcon width="22" height="22" />{text}</button>
     if (act.mode === 'rsvp') return <button type="button" onClick={openReserve} aria-haspopup="dialog" data-testid="page-rsvp" className={primary}><TicketIcon width="22" height="22" />{text}</button>

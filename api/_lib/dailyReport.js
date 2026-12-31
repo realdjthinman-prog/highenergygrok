@@ -117,7 +117,7 @@ export function renderReport(s, now, { test = false } = {}) {
     const city = cityOf(e)
     const backfill = e.inserted_via === 'sweep_backfill' ? ' (past event)' : ''
     const t = e.title + (city ? ' · ' + city : '') + ' · ' + eventDay(e.event_date) + backfill
-    return p('- ' + t + '  ' + SITE + '/event/' + e.id, '- <a href="' + SITE + '/event/' + e.id + '">' + esc(e.title) + '</a>' + esc((city ? ' · ' + city : '') + ' · ' + eventDay(e.event_date) + backfill))
+    return p('- ' + t + '  ' + SITE + '/e/' + e.id, '- <a href="' + SITE + '/e/' + e.id + '">' + esc(e.title) + '</a>' + esc((city ? ' · ' + city : '') + ' · ' + eventDay(e.event_date) + backfill))
   }
 
   lines.push('High Energy daily report for ' + dateLabel + ' (last 24 hours, since ' + fmtShort(now - DAY) + ')')
@@ -145,7 +145,7 @@ export function renderReport(s, now, { test = false } = {}) {
     if (e.passes) parts.push(e.passes + ' pass-link tickets')
     if (e.free) parts.push(e.free + ' free/RSVP')
     const t = e.title + ' · ' + eventDay(e.date) + ': ' + parts.join(', ')
-    p('- ' + t, '- <a href="' + SITE + '/event/' + e.id + '">' + esc(e.title) + '</a>' + esc(' · ' + eventDay(e.date) + ': ' + parts.join(', ')))
+    p('- ' + t, '- <a href="' + SITE + '/e/' + e.id + '">' + esc(e.title) + '</a>' + esc(' · ' + eventDay(e.date) + ': ' + parts.join(', ')))
   }
   if (s.errors.length) { h('Notes'); p('Some data could not be loaded: ' + s.errors.join('; ')) }
   return { subject, text: lines.join('\n'), html: '<div style="max-width:640px">' + html.join('') + '</div>' }

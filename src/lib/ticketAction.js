@@ -36,7 +36,7 @@ export function ticketAction(ev, siteOrigin = '') {
 }
 
 // Events that sell tickets online on High Energy (Sell tickets switched on) and whose pill opens the in-app ticket sheet.
-// Their outer button says "Buy tickets" instead of reading as Reserve; Reserve stays inside the sheet as the quieter second choice.
+// Their outer button stays Reserve; the ticket picker offers both online payment and Reserve.
 // Reserve-only events (sell_tickets off) and outside ticket links keep their current labels.
 export function sellsOnline(ev, act) {
   return ev?.sell_tickets === true && (act ? act.mode === 'rsvp' : true)
