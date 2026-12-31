@@ -16,7 +16,7 @@ const SESSION_KEY = /^[A-Za-z0-9_-]{43}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/
 // the actions a door session may call (everything else answers it exactly as it answers an anonymous caller)
-export const DOOR_ACTIONS = ['scan', 'admit', 'refuse', 'collect', 'undo', 'guests', 'door-session', 'door-signout']
+export const DOOR_ACTIONS = ['scan', 'admit', 'refuse', 'collect', 'undo', 'guests', 'door-session', 'door-signout', 'door-charge-create', 'door-charge-status', 'door-charge-cancel', 'door-charge-admit']
 
 export const sha256 = (s) => createHash('sha256').update(String(s), 'utf8').digest('hex')
 export const newDoorToken = () => randomBytes(16).toString('base64url')        // 22 characters
