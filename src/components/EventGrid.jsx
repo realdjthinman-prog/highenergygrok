@@ -11,7 +11,7 @@ import { MapPinIcon } from './Icons'
 import GoingCount from './GoingCount'
 import { cityResolver, eventDisplayCity } from '../lib/categoryLanding'
 import { useFeaturedPast } from '../lib/pastFeaturedApi'
-import { featuredPastEvents } from '../lib/pastFeatured'
+import { orderPastWithFeatured } from '../lib/pastFeatured'
 
 // City lookup built from the grid's events, so a missing city can be filled from known venue records.
 const CityLookupContext = createContext(null)
@@ -63,10 +63,10 @@ const GRID = 'grid grid-cols-3 gap-5 xl:grid-cols-4 2xl:grid-cols-5'
 export default function EventGrid({ events, now, filtered = false, matchNotes = null, title = '', top = null, after = null }) {
   const [showPast, setShowPast] = useState(false)
   const { sections, past: allPast } = useMemo(() => groupFeed(events, now), [events, now])
-  // Owner, Dec 31 2026: past browsing shows only past events with reviews or recap media, most activity first.
-  // Search / filter results (filtered) keep every matching past event.
+  // Owner, Dec 31 2026: past events with reviews or recap media come first, most activity first; all others follow.
+  // Search / filter results (filtered) keep their own order.
   const featuredPast = useFeaturedPast()
-  const past = useMemo(() => (filtered ? allPast : featuredPastEvents(allPast, featuredPast)), [filtered, allPast, featuredPast])
+  const past = useMemo(() => (filtered ? allPast : orderPastWithFeatured(allPast, featuredPast)), [filtered, allPast, featuredPast])
   const notes = matchNotes || {}
   const socialOn = recapSocialOn()
   const [goingCounts, setGoingCounts] = useState({})

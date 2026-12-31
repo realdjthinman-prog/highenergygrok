@@ -6,7 +6,7 @@ import { flyerSrc } from '../lib/flyer'
 import { formatDay } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
 import { useFeaturedPast } from '../lib/pastFeaturedApi'
-import { featuredPastEvents } from '../lib/pastFeatured'
+import { orderPastWithFeatured } from '../lib/pastFeatured'
 
 function useCityData() {
   const [state, setState] = useState({ data: null, error: null })
@@ -100,9 +100,9 @@ export default function CityLanding() {
   }, [hit, navigate])
 
   const city = hit?.city
-  // Owner, Dec 31 2026: the past section shows only past events with reviews or recap media, most activity first.
+  // Owner, Dec 31 2026: past events with reviews or recap media come first, most activity first; all others follow.
   const featuredPast = useFeaturedPast()
-  const featuredCityPast = useMemo(() => featuredPastEvents(city?.past || [], featuredPast), [city, featuredPast])
+  const featuredCityPast = useMemo(() => orderPastWithFeatured(city?.past || [], featuredPast), [city, featuredPast])
   useEffect(() => {
     if (!city) return
     document.title = `${city.displayName} African & Caribbean Events · High Energy Events`
