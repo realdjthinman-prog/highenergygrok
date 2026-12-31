@@ -17,11 +17,8 @@ import { pullFocusId } from '../lib/pullRefresh'
 import { loadFeatured } from '../lib/featuredApi'
 import { insertPins, detroitToday } from '../lib/featured'
 import { orderOwnerNye } from '../lib/ownerPriority'
-import { useSelectedCity } from '../lib/useSelectedCity'
-import { cityResolver, matchesCity } from '../lib/categoryLanding'
 import { useFeaturedPast } from '../lib/pastFeaturedApi'
 import { featurePastInTimeline } from '../lib/pastFeatured'
-import { eventStatus } from '../lib/eventTime'
 import { useCategoryMeta } from '../components/CategoryPicker'
 import CategoryChips, { ActiveFilterPill } from '../components/CategoryChips'
 import FeedCarousels, { useFeedRows } from '../components/FeedCarousels'
@@ -104,18 +101,10 @@ export default function Events() {
   // A shared link (?focus=<id>) only applies to the first load; Refresh goes back to "now".
   const [focusId, setFocusId] = useState(() => params.get('focus'))
 
-  // Owner, Dec 31 2026: swiping back into the past shows only past events with reviews or recap media, most
-  // activity first, within the selected city. Search / filter results and the focused event of a direct link stay.
-  const [swiperCity] = useSelectedCity()
+  // Owner, Dec 31 2026: swiping back into the past reaches past events with reviews or recap media first, most
+  // activity first; every other past event follows in its usual order. Search / filter results are unchanged.
   const featuredPast = useFeaturedPast()
-  const timeline = useMemo(() => {
-    if (active) return pinned
-    const resolve = cityResolver(pinned)
-    const nowT = new Date()
-    const inCity = pinned.filter(ev => ev.__pin || eventStatus(ev, nowT) !== 'past' || matchesCity(ev, swiperCity, resolve))
-    const keep = [params.get('focus'), focusId, jump?.id].filter(Boolean)
-    return featurePastInTimeline(inCity, featuredPast, nowT, { keepIds: keep })
-  }, [active, pinned, swiperCity, featuredPast, params, focusId, jump]) // eslint-disable-line react-hooks/exhaustive-deps
+  const timeline = useMemo(() => (active ? pinned : featurePastInTimeline(pinned, featuredPast, new Date())), [active, pinned, featuredPast])
   const swiperEvents = active ? shown : timeline
   // `quiet` refreshes in place (no skeleton) when the app comes back to the foreground; the swiper remounts and
   // opens on the next upcoming event again.

@@ -1,10 +1,9 @@
-// Featured past events (owner, Dec 31 2026): "Feature the past events that have reviews or recap vids. That means
-// users do not have to see all past events when scrolling back. See the ones with most activity first."
+// Featured past events (owner, Dec 31 2026): past events with reviews or recap media appear first when a user
+// scrolls back into the past. Every other past event follows in the order it had before; nothing is hidden.
 //
-// User-facing past-event browsing (phone landing "This weekend" row scrolling back, the phone swipe timeline
-// scrolling back into the past, the desktop "Past events" grid, the city pages' past section) shows ONLY past
-// events that have at least one review or at least one approved recap item (video or photo), ordered by activity.
-// Direct links (/e/<id>, /?focus=<id>), search, profile/DJ/venue pages, admin and the SEO archive are unchanged.
+// Applies to the phone landing "This weekend" row, the phone swipe timeline, the desktop "Past events" grid and the
+// city pages' past section. While the featured list is loading or if it fails, each surface keeps its previous full
+// order. Direct links, search, profile/DJ/venue pages, admin, calendar and the SEO archive are unchanged.
 //
 // Activity (higher = shown first). Reviews and recaps weigh most:
 //   activity = 10 * reviews
@@ -71,7 +70,7 @@ export function compareFeaturedPast(a, b, stats) {
 }
 
 // Past events (already past + public) -> only the qualifying ones, most activity first.
-// stats null/undefined = not loaded yet or failed -> [] (never fall back to all past events).
+// stats null/undefined = not loaded yet or failed -> no featured group.
 export function featuredPastEvents(pastEvents, stats) {
   if (!stats) return []
   return (Array.isArray(pastEvents) ? pastEvents : [])
@@ -79,19 +78,28 @@ export function featuredPastEvents(pastEvents, stats) {
     .sort((a, b) => compareFeaturedPast(a, b, stats))
 }
 
-// A chronological timeline (oldest -> newest, as the swipe feed orders it): upcoming events and pins stay exactly
-// where they are; the past events become only the qualifying ones, ordered so that swiping back from the upcoming
-// events reaches the MOST active first (least active furthest back). keepIds: events that must stay reachable
-// (the focused event of a direct link); a kept past event that does not qualify is placed right before the
-// upcoming events.
-export function featurePastInTimeline(events, stats, now = new Date(), { keepIds = [] } = {}) {
-  const list = Array.isArray(events) ? events : []
-  const keep = new Set((keepIds || []).filter(Boolean))
+// Forward list (desktop grid, city pages): featured past events first, most activity first; then every other past
+// event in its original order. stats null/undefined (loading or failed) -> the original list unchanged.
+export function orderPastWithFeatured(pastEvents, stats) {
+  const list = Array.isArray(pastEvents) ? pastEvents : []
+  if (!stats || stats.size === 0) return list
+  const featured = featuredPastEvents(list, stats)
+  if (!featured.length) return list
+  return [...featured, ...list.filter(ev => !(ev?.id && stats.has(ev.id)))]
+}
+
+// Backward timeline (oldest -> newest): the user scrolls back from the upcoming events. The featured past events
+// sit nearest the upcoming events, most active nearest; before them (further back) every other past event keeps its
+// original order. Only the positions of past events are rearranged; upcoming events and pins do not move.
+export function featurePastInTimeline(events, stats, now = new Date()) {
+  if (!Array.isArray(events)) return []
+  if (!stats || stats.size === 0) return events
   const isPast = (ev) => ev && !ev.__pin && eventStatus(ev, now) === 'past'
-  // Past events normally sit before the upcoming ones; any past event after an upcoming one is handled the same way.
-  const past = list.filter(isPast)
-  const rest = list.filter(ev => !isPast(ev))
-  const qualifying = featuredPastEvents(past, stats).reverse() // ascending activity: most active last = nearest upcoming
-  const keptExtra = past.filter(ev => keep.has(ev.id) && !(stats && stats.has(ev.id)))
-  return [...qualifying, ...keptExtra, ...rest]
+  const past = events.filter(isPast)
+  const featured = featuredPastEvents(past, stats)
+  if (!featured.length) return events
+  const remaining = past.filter(ev => !(stats.has(ev.id)))
+  const ordered = [...remaining, ...featured.reverse()] // most active last = nearest upcoming
+  let k = 0
+  return events.map(ev => (isPast(ev) ? ordered[k++] : ev))
 }

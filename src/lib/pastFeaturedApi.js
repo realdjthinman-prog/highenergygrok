@@ -3,8 +3,7 @@ import { supabase } from './supabase'
 import { featuredPastMap } from './pastFeatured.js'
 
 // Loads public.list_featured_past_events() once per page load (shared by every past-events surface).
-// -> Map(event_id -> stats) when loaded; null while loading or if the call failed (callers then show no past events,
-// never all of them).
+// -> Map(event_id -> stats) when loaded; null while loading or if the call failed (callers then show the previous full list.)
 let cache = null
 let inflight = null
 
