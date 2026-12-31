@@ -17,6 +17,8 @@ import { entertainersOf, normalizeName } from './entertainers'
 import { organizersOf } from './organizer'
 import { todayKey, dateKey } from './eventTime'
 import { applyFilter, facetOptions, normalizeFilter, MAX_SET, postKind, roundupWeekend } from './adminShareFilters'
+import { cityResolver } from './categoryLanding'
+import { slugifyCity } from './cityPages'
 export { roundupWeekend }
 import { buildCaption as mockCaption, IG_CAPTION_MAX } from './adminShareCaption'
 import { explainError, parseErrorCode } from './adminShareErrors'
@@ -64,7 +66,8 @@ async function http(name, path, { method = 'GET', body } = {}, mock) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Public interface (one function per contract call). Filters: { venue_ids, promoter_ids, dj_ids, date_from, date_to }.
+// Public interface (one function per contract call). Filters: { venue_ids, promoter_ids, dj_ids, cities, date_from, date_to }.
+// cities = metro slugs grouped like the site's city picker (["detroit"]); empty / missing = every city.
 // Cards (search / set items): { id, title, event_date, start_time, end_time, venue, city, venue_id, flyer_url, status,
 //   entertainers: [{id,name}], promoters: [{id,name}] }. Sets: the social_get_set object. Platforms: 'facebook' | 'instagram'.
 // ---------------------------------------------------------------------------------------------------------------
@@ -72,7 +75,7 @@ async function http(name, path, { method = 'GET', body } = {}, mock) {
 /** GET /api/social/meta-status -> { configured, graph_version, page:{id,name,connected}, instagram:{id,username,connected}, token:{present,valid} } */
 export const getMetaStatus = () => http('meta-status', '/api/social/meta-status', {}, () => mockMetaStatus())
 
-/** social_filter_options(p_filter) -> { venues:[{id,name,count}], promoters:[...], djs:[...] } */
+/** social_filter_options(p_filter) -> { venues:[{id,name,count}], promoters:[...], djs:[...], cities:[{id: slug, name, count}] } */
 export const filterOptions = (filter) => rpc('social_filter_options', { p_filter: wire(filter) }, async () => facetOptions(await mockCards(), filter, today()))
 
 /** social_search_events(p_filter) -> card[] (shareable, with a flyer, day then start time then title, max 100) */
@@ -147,7 +150,7 @@ const today = () => todayKey('America/Detroit')
 export const siteOrigin = () => (typeof window !== 'undefined' ? window.location.origin : 'https://highenergy.app')
 function wire(filter) {
   const f = normalizeFilter(filter)
-  const out = { venue_ids: f.venue_ids, promoter_ids: f.promoter_ids, dj_ids: f.dj_ids }
+  const out = { venue_ids: f.venue_ids, promoter_ids: f.promoter_ids, dj_ids: f.dj_ids, cities: f.cities }
   if (f.date_from) out.date_from = f.date_from
   if (f.date_to) out.date_to = f.date_to
   return out
@@ -165,14 +168,20 @@ function mockMetaStatus() {
 async function mockCards() {
   if (mock.cards) return mock.cards
   const { events } = await loadEvents()
-  mock.cards = (events || []).filter(e => e.flyer_url && !e.removed_at && !e.is_hidden && !e.is_discontinued && !['cancelled', 'postponed', 'removed'].includes(e.status)).map(e => ({
+  const pool = (events || []).filter(e => e.flyer_url && !e.removed_at && !e.is_hidden && !e.is_discontinued && !['cancelled', 'postponed', 'removed'].includes(e.status))
+  const resolve = cityResolver(events || []) // metro grouping over the whole list, like the city picker
+  mock.cards = pool.map(e => {
+    const b = resolve(e)
+    const base = slugifyCity(b.city)
+    const metro_slug = (base === 'washington' && (!b.state || b.state === 'DC')) || base === 'washington-dc' || base === 'dc' ? 'washington-dc' : base
+    return { metro_slug, metro_name: b.city,
     id: e.id, title: eventTitle(e), event_date: dateKey(e.event_date), start_time: e.start_time || null, end_time: e.end_time || null,
     venue: e.venue || '', city: cityFromAddress(e.venue_address), venue_id: e.venue_id || (e.venue ? `mock-venue:${normalizeName(e.venue)}` : null),
     flyer_url: e.flyer_url, status: e.status,
     entertainers: entertainersOf(e).map(p => ({ id: p.id || `mock-dj:${p.key}`, name: p.name })),
     promoters: organizersOf(e).map(n => ({ id: `mock-promoter:${normalizeName(n)}`, name: n })),
     ticket_pricing_tiers: e.ticket_pricing_tiers, ticket_price: e.ticket_price, ticket_price_raw: e.ticket_price_raw, // mock caption only
-  }))
+  }})
   return mock.cards
 }
 async function cardsFor(ids) { const all = await mockCards(); return ids.map(id => all.find(c => c.id === id)).filter(Boolean) }
@@ -249,10 +258,10 @@ async function mockRoundup() {
   const w = roundupWeekend(today())
   const existing = [...mock.sets.values()].find(s => s.kind === 'roundup' && s.weekend_start === w.weekend_start)
   if (existing) return structuredClone(existing)
-  const cards = applyFilter(await mockCards(), { date_from: w.weekend_start, date_to: w.weekend_end }, w.weekend_start).slice(0, MAX_SET)
+  const cards = applyFilter(await mockCards(), { date_from: w.weekend_start, date_to: w.weekend_end, cities: ['detroit'] }, w.weekend_start).slice(0, MAX_SET)
   if (!cards.length) return null
   const label = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${w.weekend_start}T00:00:00Z`))
-  const { id } = await mockCreate({ name: `This weekend, ${label}`, eventIds: cards.map(c => c.id), filter: { date_from: w.weekend_start, date_to: w.weekend_end }, includeHashtags: false, kind: 'roundup',
+  const { id } = await mockCreate({ name: `This weekend, ${label}`, eventIds: cards.map(c => c.id), filter: { date_from: w.weekend_start, date_to: w.weekend_end, cities: ['detroit'] }, includeHashtags: false, kind: 'roundup',
     extra: { weekend_start: w.weekend_start, weekend_end: w.weekend_end, created_at: `${w.tuesday}T14:00:00.000Z` } })
   return structuredClone(mock.sets.get(id))
 }

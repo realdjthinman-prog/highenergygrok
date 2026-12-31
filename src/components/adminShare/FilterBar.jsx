@@ -1,4 +1,4 @@
-// Multi-select, combinable filters: venues, promoters, DJs (OR within one, AND across), a date range and quick
+// Multi-select, combinable filters: venues, promoters, DJs, cities (OR within one, AND across), a date range and quick
 // weekend chips. Active filters show as removable chips. Options and counts come from social_filter_options.
 import { useMemo, useState } from 'react'
 import { DIMENSIONS, PRESETS, activeChips, removeChip, toggleId, weekendRange, quickChipActive, normalizeFilter, EMPTY_FILTER } from '../../lib/adminShareFilters'
@@ -59,7 +59,7 @@ export default function FilterBar({ filter, onChange, options, today, nameMap, d
       </div>
       {mode !== 'custom' && (
         <p className="px-1 text-xs text-gray-400" data-testid="as-preset-range">
-          {f.date_from === f.date_to ? formatDay(f.date_from) : `${formatDay(f.date_from)} – ${formatDay(f.date_to)}`}{mode === 'month' ? ' (the next 30 days)' : ''}. Pick Custom to filter by venue, promoter, DJ or your own dates.
+          {f.date_from === f.date_to ? formatDay(f.date_from) : `${formatDay(f.date_from)} – ${formatDay(f.date_to)}`}{mode === 'month' ? ' (the next 30 days)' : ''}. Pick Custom to filter by venue, promoter, DJ, city or your own dates.
         </p>
       )}
       {mode === 'custom' && <>
@@ -68,7 +68,7 @@ export default function FilterBar({ filter, onChange, options, today, nameMap, d
         <Pill active={quickChipActive(f, today, 'next')} onClick={() => quick('next')}>Next weekend</Pill>
         <Pill active={open === 'dates' || ((f.date_from || f.date_to) && !quickChipActive(f, today, 'this') && !quickChipActive(f, today, 'next'))} onClick={() => setOpen(o => (o === 'dates' ? '' : 'dates'))} aria-expanded={open === 'dates'}>Dates <Chevron open={open === 'dates'} /></Pill>
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {DIMENSIONS.map(d => {
           const n = f[d.key].length
           return (
@@ -101,7 +101,7 @@ export default function FilterBar({ filter, onChange, options, today, nameMap, d
           {chips.map(c => (
             <button key={`${c.key}:${c.id || ''}`} type="button" onClick={() => onChange(removeChip(f, c))} aria-label={`Remove ${c.group} filter ${c.label}`}
               className="press inline-flex min-h-[36px] max-w-full items-center gap-1.5 rounded-full bg-brand/15 py-1 pl-3 pr-2 text-xs font-medium text-brand ring-1 ring-brand/40">
-              <span className="text-brand/60">{c.group === 'Dates' ? '' : `${c.group.replace(/s$/, '')}:`}</span><span className="truncate">{c.label}</span>
+              <span className="text-brand/60">{c.group === 'Dates' ? '' : `${c.group === 'Cities' ? 'City' : c.group.replace(/s$/, '')}:`}</span><span className="truncate">{c.label}</span>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
             </button>
           ))}
