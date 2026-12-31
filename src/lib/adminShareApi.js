@@ -10,6 +10,8 @@
 // (not_admin, validation, conflict, needs_review, no_flyer, …). The local MOCK (real public events, in-memory sets,
 // nothing posted) only runs when the page is opened with ?socialMock=1, for screenshots and demos.
 import { supabase } from './supabase'
+import { cityStore } from './selectedCityStore.js'
+import { pickerDefaultCities, resolveDefaultCities } from './adminShareDefaultCity.js'
 import { currentAccessToken } from './auth'
 import { loadEvents } from './events'
 import { eventTitle, cityFromAddress } from './text'
@@ -71,6 +73,17 @@ async function http(name, path, { method = 'GET', body } = {}, mock) {
 // Cards (search / set items): { id, title, event_date, start_time, end_time, venue, city, venue_id, flyer_url, status,
 //   entertainers: [{id,name}], promoters: [{id,name}] }. Sets: the social_get_set object. Platforms: 'facebook' | 'instagram'.
 // ---------------------------------------------------------------------------------------------------------------
+
+/** Build a post's starting cities: the public city picker's saved choice, else the signed-in admin's profile. */
+export const pickerDefault = () => pickerDefaultCities(cityStore.savedChoice())
+export const defaultBuildCities = () => resolveDefaultCities({
+  choice: cityStore.savedChoice(),
+  loadProfile: async () => {
+    const { data, error } = await supabase.rpc('my_profile')
+    if (error) throw error
+    return data
+  },
+})
 
 /** GET /api/social/meta-status -> { configured, graph_version, page:{id,name,connected}, instagram:{id,username,connected}, token:{present,valid} } */
 export const getMetaStatus = () => http('meta-status', '/api/social/meta-status', {}, () => mockMetaStatus())

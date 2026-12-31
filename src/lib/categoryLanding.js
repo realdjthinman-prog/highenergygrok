@@ -288,7 +288,7 @@ function parseAddressCity(addr) {
   return { city: '', state: '' }
 }
 
-function bucketOf(raw) {
+export function cityBucket(raw) {
   const low = cityKeyOf(raw.city)
   if (!low) {
     if (!raw.state || raw.state === 'MI') return { city: 'Detroit', state: 'MI' }
@@ -359,7 +359,7 @@ export function cityResolver(events) {
     if (!ev || typeof ev !== 'object') return { city: 'Detroit', state: 'MI' }
     const key = ev.id || ev
     if (cache.has(key)) return cache.get(key)
-    const b = bucketOf(rawFor(ev))
+    const b = cityBucket(rawFor(ev))
     cache.set(key, b)
     return b
   }
@@ -406,13 +406,13 @@ export function eventCityBucket(ev, resolve) {
 export function canonicalPickerCity(city) {
   const c = clean(city)
   if (!c || c.toLowerCase() === 'all') return c
-  return bucketOf({ city: c, state: '' }).city
+  return cityBucket({ city: c, state: '' }).city
 }
 
 export function matchesCity(ev, selectedCity, resolve) {
   if (!selectedCity || selectedCity === 'all') return true
   const bucket = eventCityBucket(ev, resolve)
-  const want = bucketOf({ city: String(selectedCity).trim(), state: '' })
+  const want = cityBucket({ city: String(selectedCity).trim(), state: '' })
   return bucket.city.toLowerCase() === want.city.toLowerCase()
 }
 
@@ -863,7 +863,7 @@ export function parseCityParam(value, extraCities = []) {
   if (want === 'all' || want === 'all-cities') return parts.length === 1 ? 'all' : null
 
   for (const [name, st] of KNOWN_CITIES) {
-    if (citySlug(name) === want && (!state || state === st)) return state ? bucketOf({ city: titleCity(name), state }).city : canonicalPickerCity(name)
+    if (citySlug(name) === want && (!state || state === st)) return state ? cityBucket({ city: titleCity(name), state }).city : canonicalPickerCity(name)
   }
   for (const g of REGIONAL_CITY_GROUPS) {
     if (citySlug(g.city) === want && (!state || state === g.state)) return g.city
@@ -872,11 +872,11 @@ export function parseCityParam(value, extraCities = []) {
     }
   }
   for (const name of [...DETROIT_METRO_CITIES, ...DETROIT_GROUP_EXTRA]) {
-    if (citySlug(name) === want) return bucketOf({ city: titleCity(name), state }).city
+    if (citySlug(name) === want) return cityBucket({ city: titleCity(name), state }).city
   }
   for (const name of extraCities || []) {
     if (name && citySlug(name) === want) {
-      return state ? bucketOf({ city: name, state }).city : canonicalPickerCity(name)
+      return state ? cityBucket({ city: name, state }).city : canonicalPickerCity(name)
     }
   }
   return null

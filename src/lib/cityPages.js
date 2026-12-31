@@ -51,7 +51,7 @@ export function isUnitFragmentCity(raw) {
   return UNIT_FRAGMENT.test(s) || /^(?:unit|suite|ste|apt)\b/i.test(s)
 }
 
-function slugForMetro(city, state) {
+export function slugForMetro(city, state) {
   const base = slugifyCity(city)
   if (base === 'washington' && (!state || state === 'DC')) return 'washington-dc'
   if (base === 'washington-dc' || base === 'dc') return 'washington-dc'

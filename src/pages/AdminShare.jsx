@@ -28,11 +28,11 @@ function MetaBanner({ meta, error }) {
   return <Notice tone={st.tone} action={st.needsReconnect ? manage : null}><b>Connected</b> · {[st.fbName, st.igName].filter(Boolean).join(' · ')}{st.needsReconnect ? ` · ${st.needsReconnect} account needs reconnecting` : ''}</Notice>
 }
 
-function Builder({ meta }) {
+function Builder({ meta, initialCities }) {
   const today = todayKey('America/Detroit')
-  // Opens on "This weekend" (the roundup's Thu–Sun window) with its flyers already picked.
+  // Opens on "This weekend" (the roundup's Thu–Sun window) with its flyers already picked, in the admin's city.
   const [mode, setMode] = useState('weekend')
-  const [filter, setFilter] = useState(() => presetFilter(today, 'weekend'))
+  const [filter, setFilter] = useState(() => ({ ...presetFilter(today, 'weekend'), cities: [...initialCities] }))
   const autoPick = useRef(true) // pick the first 10 results when the next search lands
   const [options, setOptions] = useState(null)
   const [cards, setCards] = useState(null)
@@ -69,11 +69,11 @@ function Builder({ meta }) {
     setSelected(r.selected); setRest(r.rest)
     setCapNote(r.rest.length ? `${r.rest.length} more matched. A post holds ${MAX_SET}, so the first ${MAX_SET} are picked.` : '')
   }
-  // A preset sets the date window (clearing venue / promoter / DJ) and picks its flyers; Custom keeps what is on screen.
+  // A preset sets the date window (clearing venue / promoter / DJ, keeping the cities) and picks its flyers; Custom keeps what is on screen.
   function onPreset(key) {
     setMode(key)
     if (key === 'custom') return
-    const next = presetFilter(today, key)
+    const next = { ...presetFilter(today, key), cities: normalizeFilter(filter).cities }
     if (JSON.stringify(next) === JSON.stringify(filter) && cards) { pickFirst(cards.map(c => c.id)); return }
     autoPick.current = true
     setSelected([]); setRest([]); setCapNote('')
@@ -127,6 +127,19 @@ function Builder({ meta }) {
         )} />
     </div>
   )
+}
+
+// Resolve the starting city before the first search, so the first flyers picked are already in that city.
+function BuilderWithDefaultCity({ meta }) {
+  const [initial, setInitial] = useState(() => api.pickerDefault())
+  useEffect(() => {
+    if (initial) return
+    let live = true
+    api.defaultBuildCities().catch(() => ({ cities: [] })).then(d => { if (live) setInitial(d) })
+    return () => { live = false }
+  }, [initial])
+  if (!initial) return <Section title="Find flyers"><p className="text-sm text-gray-300">Loading your city…</p></Section>
+  return <Builder meta={meta} initialCities={initial.cities} />
 }
 
 // Cities on a roundup draft: multi-select like the builder's Cities filter. Changing it re-picks the weekend's
@@ -218,7 +231,7 @@ function Roundup({ meta }) {
 }
 
 export default function AdminShare() {
-  const { ready, isAdmin } = useAuth()
+  const { ready, isAdmin, user } = useAuth()
   const [params] = useSearchParams()
   const [tab, setTab] = useState(params.get('tab') === 'roundup' ? 'roundup' : 'build') // /admin/share?tab=roundup
   const [meta, setMeta] = useState(null)
@@ -248,7 +261,7 @@ export default function AdminShare() {
           <button key={v} type="button" role="tab" aria-selected={tab === v} onClick={() => setTab(v)} className={`touch rounded-[0.7rem] text-sm ${tab === v ? 'bg-brand font-bold text-brand-fg' : 'text-gray-300'}`}>{l}</button>
         ))}
       </div>
-      <div hidden={tab !== 'build'}><Builder meta={meta} /></div>
+      <div hidden={tab !== 'build'}><BuilderWithDefaultCity key={user?.id || 'admin'} meta={meta} /></div>
       {tab === 'roundup' && <Roundup meta={meta} />}
     </div>
   )

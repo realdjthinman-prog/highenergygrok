@@ -1,7 +1,7 @@
 // Multi-select, combinable filters: venues, promoters, DJs, cities (OR within one, AND across), a date range and quick
 // weekend chips. Active filters show as removable chips. Options and counts come from social_filter_options.
 import { useMemo, useState } from 'react'
-import { DIMENSIONS, PRESETS, activeChips, removeChip, toggleId, weekendRange, quickChipActive, normalizeFilter, EMPTY_FILTER } from '../../lib/adminShareFilters'
+import { DIMENSIONS, PRESETS, activeChips, cityLabel, removeChip, toggleId, weekendRange, quickChipActive, normalizeFilter, EMPTY_FILTER } from '../../lib/adminShareFilters'
 import { Pill } from './bits'
 import { formatDay } from '../../lib/eventTime'
 
@@ -109,6 +109,21 @@ export default function FilterBar({ filter, onChange, options, today, nameMap, d
         </div>
       )}
       </>}
+      {mode !== 'custom' && (
+        <div data-testid="as-preset-cities">
+          {DIMENSIONS.filter(d => d.key === 'cities').map(d => (
+            <div key={d.key}>
+              <button type="button" onClick={() => setOpen(o => (o === d.key ? '' : d.key))} aria-expanded={open === d.key}
+                className={'press touch gap-1 rounded-control px-3 text-sm ' + (f.cities.length ? 'bg-brand/15 font-semibold text-brand ring-1 ring-brand/50' : open === d.key ? 'bg-white/10 ring-1 ring-white/20' : 'bg-white/[0.06] ring-1 ring-white/10')}>
+                <span className="truncate">{d.label}: {f.cities.length ? cityLabel(f, nameMap) : 'All cities'}</span><Chevron open={open === d.key} />
+              </button>
+              {open === d.key && (
+                <OptionList dim={d} options={options?.[d.facet]} selected={f[d.key]} onToggle={(id) => onChange(toggleId(f, d.key, id))} />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
