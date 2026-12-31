@@ -91,13 +91,13 @@ export function makeTicketActions(h) {
         const x = new ApiError(403, 'forbidden', 'This phone runs the door of another event'); x.extra = { result: 'not_staff', scan: scanRefusal('not_staff') }; throw x
       }
       return { id: s.session_id, door: s }
-    }
+      }
     try {
       return kind === 'link' ? await requireAdmin(req, ctx) : await requireManager(req, ctx, id)
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) { const x = new ApiError(403, 'forbidden', e.message); x.extra = { result: 'not_staff', scan: scanRefusal('not_staff') }; throw x }
       throw e
-    }
+      }
   }
   async function doorFor(req, ctx, { scanId = null, seatId = null }) {
     const c = await needSvc(ctx)('tkt_scan_ctx', { p_scan_id: scanId, p_seat_id: seatId })
@@ -187,11 +187,11 @@ export function makeTicketActions(h) {
       const full = await maybe(ctx.stripe().paymentIntents.retrieve(pi.id, { expand: ['latest_charge'] }))
       const card = full?.latest_charge?.payment_method_details?.card
       if (card?.last4) await maybe(svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'card', p_session_id: null, p_seat_ids: ids, p_card_brand: card.brand || null, p_card_last4: card.last4 }))
-    }
+      }
     if (out?.status === 'applied') {
       await saveToCalendar(ctx, svc, ids)
       queueTicketEmail(ctx, { seatIds: ids })
-    }
+      }
     return out
   }
 
@@ -244,7 +244,7 @@ export function makeTicketActions(h) {
       }
     } catch (e) {
       try { ctx.log({ action: 'guest_contact', error: String(e?.message || e).slice(0, 200) }) } catch { /* logging must not fail the payment */ }
-    }
+      }
   }
 
 
@@ -267,7 +267,7 @@ export function makeTicketActions(h) {
         if (s?.status === 'complete' && s.payment_status === 'paid') { await applyCompleted(ctx, svc, s, null); paid = true }
         else if (s?.status !== 'expired') throw new ApiError(502, 'stripe_error', 'Could not reopen checkout. Try again.')
       }
-    }
+      }
     return paid
   }
   const piOf = (s) => (typeof s?.payment_intent === 'string' ? s.payment_intent : (s?.payment_intent?.id || null))
@@ -282,7 +282,7 @@ export function makeTicketActions(h) {
       const p = await maybe(ctx.stripe().paymentIntents.retrieve(pi, { expand: ['latest_charge'] }))
       const card = p?.latest_charge?.payment_method_details?.card
       if (card?.last4) await maybe(svc('tkt_stripe_apply', { p_stripe_event: null, p_type: 'card', p_session_id: s.id, p_card_brand: card.brand || null, p_card_last4: card.last4 }))
-    }
+      }
     if (out?.status === 'applied' && s.payment_status === 'paid' && ids.length) await saveToCalendar(ctx, svc, ids)
     // short guest checkout: Stripe's email / name onto the order first, so the ticket e-mail below goes to the address Stripe collected
     if (s.payment_status === 'paid' && ids.length && s.metadata?.guest === '1') await saveGuestContact(ctx, svc, s)
@@ -295,7 +295,7 @@ export function makeTicketActions(h) {
       const oid = Array.isArray(left) ? left[0]?.order_id : null
       const rows = oid ? await restRows(ctx, `reservations?id=eq.${oid}&select=email`).catch(() => null) : null
       if (Array.isArray(rows) && rows[0] && !isPendingEmail(rows[0].email)) queueTicketEmail(ctx, { seatIds: ids })
-    }
+      }
     return out
   }
   // A paid event ticket also goes into the signed-in buyer's My Calendar (user_calendar_entries), so it is there even if they never come
@@ -319,7 +319,7 @@ export function makeTicketActions(h) {
       if (!r.ok) ctx.log({ action: 'paid_calendar_save', error: `status ${r.status}` })
     } catch (e) {
       try { ctx.log({ action: 'paid_calendar_save', error: String(e?.message || e).slice(0, 200) }) } catch { /* logging must not fail the payment */ }
-    }
+      }
   }
 
   // book / link-pay / pay: the seats are pending -> a Stripe page (or the one already open). Stripe failing releases them.
@@ -335,7 +335,7 @@ export function makeTicketActions(h) {
       ctx.log({ action: 'checkout', error: String(e?.message || e).slice(0, 300) })
       await maybe(svc('tkt_release', { p_seat_ids: ids, ...releaseArgs }))
       throw new ApiError(502, 'stripe_error', 'Could not open checkout. Try again.')
-    }
+      }
     await svc('tkt_attach_session', { p_seat_ids: ids, p_session_id: opened.session.id, p_expires_at: new Date(opened.expiresAt * 1000).toISOString() })
     return { url: opened.session.url }
   }
@@ -360,13 +360,13 @@ export function makeTicketActions(h) {
       const d = typeof raw === 'number' || /^\d{10,16}$/.test(String(raw)) ? new Date(Number(raw) < 1e11 ? Number(raw) * 1000 : Number(raw)) : new Date(String(raw))
       if (Number.isNaN(d.getTime())) throw new ApiError(400, 'validation', 'Bad admitted_at')
       at = d.toISOString()
-    }
+      }
     const { user, c } = await doorFor(req, ctx, { seatId: b.seat_id })
     // the door the offline guest list was open on (optional): a seat of another event / link is refused
     const ev = b.event_id == null ? null : String(b.event_id), ln = b.link_id == null ? null : String(b.link_id)
     if ((ev && (c.ctx_kind !== 'event' || ev.toLowerCase() !== String(c.ctx_id).toLowerCase())) || (ln && (c.ctx_kind !== 'link' || ln.toLowerCase() !== String(c.ctx_id).toLowerCase()))) {
       throw new ApiError(409, 'wrong_event', 'That ticket is for another event')
-    }
+      }
     // no key: the door phone's own tap time identifies the queued item (a replay carries the same time)
     const idemKey = key || (at ? `${user.id}:${String(b.seat_id).toLowerCase()}:${at}` : null)
     const facts = await needSvc(ctx)('tkt_admit_manual', { p_scanner: user.id, p_seat_id: b.seat_id, p_admitted_at: at, p_idem: idemKey })
@@ -616,6 +616,18 @@ export function makeTicketActions(h) {
         } catch (e) { if (!(e instanceof ApiError)) ctx.log({ action: 'view_sync', error: String(e?.message || e).slice(0, 200) }); else throw e }
       }
       if (out) delete out.session_id
+      // group check-in (nice to have): tell the holder this ticket shows for N people at the door, when the same order has other
+      // unused tickets held by the same person. Read-only; any failure leaves the ticket exactly as before.
+      if (out?.seat?.seat_id && out.viewer === 'holder') {
+        try {
+          const rows = await restRows(ctx, 'ticket_seats?view_id=eq.' + encodeURIComponent(viewId) + '&select=id&limit=1')
+          const sid = rows?.[0]?.id
+          if (sid) {
+            const ids = await svc('tkt_group_open', { p_seat_id: sid })
+            if (Array.isArray(ids) && ids.length > 1) out = { ...out, group_shows: ids.length }
+          }
+        } catch { /* group check-in SQL not applied, or lookup failed: no hint */ }
+      }
       // The database receipt has no label for unclaimed passes (status 'issued') and falls back to EXPIRED.
       // Use the seat's own expiry too: a pass can end before its event, and the expiry sweep runs only daily.
       if (out?.status === 'issued') {
@@ -689,18 +701,33 @@ export function makeTicketActions(h) {
       const svc = needSvc(ctx)
       const p = parseQr(qr)
       const base = { p_scanner: user.id, p_ctx_kind: kind, p_ctx_id: id }
+      // Group check-in: scans go through tkt_scan_group (tkt_scan_apply + the group hold). Until that SQL is applied the wrapper is
+      // missing (404 / PGRST202) and the plain tkt_scan_apply runs, exactly as before.
+      let groupScanMissing = false
+      async function scanApply(svc, args) {
+      if (!groupScanMissing) {
+        try { return await svc('tkt_scan_group', args) } catch (e) {
+          if (!isDbMissing(e) && !/tkt_scan_group/.test(String(e?.message || ''))) throw e
+          groupScanMissing = true
+        }
+      }
+      return svc('tkt_scan_apply', args)
+      }
       let facts
-      if (p.kind === 'legacy') facts = await svc('tkt_scan_apply', { ...base, p_seat_id: null, p_mode: 'legacy', p_window: null, p_token: p.token })
+      if (p.kind === 'legacy') facts = await scanApply(svc, { ...base, p_seat_id: null, p_mode: 'legacy', p_window: null, p_token: p.token })
       else if (p.kind === 'live' || p.kind === 'static') {
         const look = await svc('tkt_scan_lookup', { p_view_id: p.view_id, p_token: null })
-        if (!look?.seat_id) facts = await svc('tkt_scan_apply', { ...base, p_seat_id: null, p_mode: 'none', p_window: null, p_token: null })
-        else if (p.kind === 'static') facts = await svc('tkt_scan_apply', { ...base, p_seat_id: look.seat_id, p_mode: 'static', p_window: null, p_token: null })
+        if (!look?.seat_id) facts = await scanApply(svc, { ...base, p_seat_id: null, p_mode: 'none', p_window: null, p_token: null })
+        else if (p.kind === 'static') facts = await scanApply(svc, { ...base, p_seat_id: look.seat_id, p_mode: 'static', p_window: null, p_token: null })
         else {
           const v = verifyCode(look.qr_secret_hex, p.view_id, p.code, ctx.now())
           // a code that never belonged to this seat (typed wrong, forged) is no ticket at all
-          facts = await svc('tkt_scan_apply', { ...base, p_seat_id: v.mode === 'none' ? null : look.seat_id, p_mode: v.mode, p_window: v.window ?? null, p_token: null })
+          facts = await scanApply(svc, { ...base, p_seat_id: v.mode === 'none' ? null : look.seat_id, p_mode: v.mode, p_window: v.window ?? null, p_token: null })
         }
-      } else facts = await svc('tkt_scan_apply', { ...base, p_seat_id: null, p_mode: 'none', p_window: null, p_token: null })
+      } else facts = await scanApply(svc, { ...base, p_seat_id: null, p_mode: 'none', p_window: null, p_token: null })
+      // group check-in: the same scan, but a fresh live code of a seat whose order has other unused tickets held by the same
+      // person is NOT checked in yet; it comes back as 'group_ready' with group.left so the door can admit 1..N at once.
+      // Until the group check-in SQL is applied the wrapper is missing and the plain scan runs, exactly as before.
       return forDoor(user, presentScan(facts))
     },
 
@@ -713,6 +740,12 @@ export function makeTicketActions(h) {
       if (b.seat_id != null && !UUID.test(String(b.seat_id))) throw new ApiError(400, 'validation', 'Bad seat_id')
       idem(b)
       const { user } = await doorFor(req, ctx, { scanId: b.scan_id })
+      // group check-in: { scan_id, count } admits the scanned seat plus count-1 other unused seats of the same holder, all or nothing
+      if (b.count != null && b.count !== '') {
+        const count = Number(b.count)
+        if (!Number.isInteger(count) || count < 1 || count > 50) throw new ApiError(400, 'validation', 'Bad count')
+        return forDoor(user, presentScan(await needSvc(ctx)('tkt_group_admit', { p_scanner: user.id, p_scan_id: b.scan_id, p_count: count })))
+      }
       return forDoor(user, presentScan(await needSvc(ctx)('tkt_admit', { p_scanner: user.id, p_scan_id: b.scan_id, p_seat_id: b.seat_id || null })))
     },
 
@@ -739,6 +772,22 @@ export function makeTicketActions(h) {
     async undo(req, ctx) {
       post(req)
       const b = await body(req)
+      // group check-in: { scan_id, group: true } undoes every seat that group admit checked in
+      if (b.group === true) {
+        if (!UUID.test(String(b.scan_id || ''))) throw new ApiError(400, 'validation', 'scan_id required')
+        const { user } = await doorFor(req, ctx, { scanId: b.scan_id })
+        if (user.door) {
+          const ids = await restRows(ctx, 'ticket_scans?id=eq.' + encodeURIComponent(b.scan_id) + '&select=final&limit=1').catch(() => null)
+          if (!Array.isArray(ids)) throw new ApiError(502, 'db_error', 'Could not check this check-in. Try again.')
+          const seats = Array.isArray(ids[0]?.final?.group_admitted) ? ids[0].final.group_admitted : []
+          for (const sid of seats) {
+            if ((await needSvc(ctx)('door_can_undo', { p_session_id: user.id, p_seat_id: sid })) !== true) {
+              throw new ApiError(403, 'forbidden', 'You can only undo your own check-in, within 10 minutes')
+            }
+          }
+        }
+        return needSvc(ctx)('tkt_group_undo', { p_scanner: user.id, p_scan_id: b.scan_id })
+      }
       if (!UUID.test(String(b.seat_id || ''))) throw new ApiError(400, 'validation', 'seat_id required')
       const { user } = await doorFor(req, ctx, { seatId: b.seat_id })
       // a door phone undoes only its own check-in, within 10 minutes, with nothing after it

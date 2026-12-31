@@ -1,4 +1,5 @@
-import { scanView, initials } from '../../lib/ticketEngine'
+import { useEffect, useState } from 'react'
+import { scanView, initials, groupLabel } from '../../lib/ticketEngine'
 import { Chip } from './TixUi'
 import { CheckIcon, CloseIcon, RefreshIcon, WarnIcon, ClockIcon, UndoIcon, WifiOffIcon, ScanIcon, CardIcon, HandIcon, CoinIcon, CalendarIcon, ImageIcon, QrXIcon, CalendarXIcon, BanIcon, SearchIcon, UsersIcon, ChevronRightIcon } from '../Icons'
 import FlyerImage from '../FlyerImage'
@@ -22,6 +23,11 @@ export default function DoorResult({ result, card = null, head = null, busy = ''
   const Icon = ICON[v.icon] || CloseIcon
   const has = (a) => v.actions.includes(a)
   const DealIcon = v.deal?.owes ? HandIcon : v.deal?.kind === 'collected' ? CoinIcon : CardIcon
+  // group check-in: the stepper starts at everyone left in the group; staff counts down to who is actually here
+  const group = v.group?.pending && has('admit') && !v.legacySeats ? v.group : null
+  const [count, setCount] = useState(group?.left || 1)
+  useEffect(() => { setCount(group?.left || 1) }, [result?.scan_id, group?.left])
+  const admittedN = v.groupAdmitted > 1 ? v.groupAdmitted : 0
   return (
     <div className={`flex min-h-[420px] flex-1 flex-col rounded-[26px] p-4 ring-1 ${L.ring}`} style={{ background: L.panel }} role="status" aria-live="assertive" data-testid="door-result" data-tone={v.tone} data-result={v.result}>
       <div className="flex items-start gap-3">
@@ -32,6 +38,21 @@ export default function DoorResult({ result, card = null, head = null, busy = ''
         </div>
         {has('undo') && <button type="button" onClick={onUndo} disabled={!!busy} aria-label="Undo check-in" className="flex h-9 w-9 items-center justify-center rounded-full bg-black/25 text-white/75" data-testid="door-undo"><UndoIcon width="17" height="17" /></button>}
       </div>
+      {group && (
+        <div className="mt-4 flex items-center gap-3 rounded-2xl bg-brand/15 px-4 py-3 ring-2 ring-brand/60" data-testid="door-group">
+          <UsersIcon width="30" height="30" className="shrink-0 text-brand" />
+          <div className="min-w-0">
+            <p className="font-display text-[26px] font-bold leading-tight text-brand" data-testid="door-group-label">{groupLabel(group)}</p>
+            <p className="text-[12.5px] text-white/70">This QR can admit {group.left} people on this order. Count who is here.</p>
+          </div>
+        </div>
+      )}
+      {admittedN > 0 && (
+        <div className="mt-4 flex items-center gap-3 rounded-2xl bg-black/20 px-4 py-3 ring-1 ring-emerald-300/30" data-testid="door-group-admitted">
+          <UsersIcon width="26" height="26" className="shrink-0 text-emerald-200" />
+          <p className="font-display text-[22px] font-bold leading-tight">{admittedN} people checked in{v.group?.left > 0 ? ` · ${v.group.left} still unused` : ''}</p>
+        </div>
+      )}
       {v.holder && (
         <div className="mt-4 flex items-center gap-3">
           {result?.holder_photo_url || card?.avatar
@@ -86,9 +107,19 @@ export default function DoorResult({ result, card = null, head = null, busy = ''
         ))}</ul>
       )}
       <div className="mt-auto space-y-2 pt-5">
+        {group && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-black/25 px-3 py-2" data-testid="door-group-stepper">
+            <span className="text-[15px] font-semibold">Admitting</span>
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={() => setCount(c => Math.max(1, c - 1))} disabled={!!busy || count <= 1} aria-label="Fewer people" className="flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-[26px] font-bold disabled:opacity-40" data-testid="door-group-minus">−</button>
+              <span className="min-w-[2.5ch] text-center font-display text-[30px] font-bold tabular-nums" data-testid="door-group-count" aria-live="polite">{count}</span>
+              <button type="button" onClick={() => setCount(c => Math.min(group.left, c + 1))} disabled={!!busy || count >= group.left} aria-label="More people" className="flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-[26px] font-bold disabled:opacity-40" data-testid="door-group-plus">+</button>
+            </div>
+          </div>
+        )}
         {has('admit') && has('refuse') && !v.legacySeats && (
           <div className="flex gap-2.5">
-            <button type="button" onClick={() => onAdmit?.()} disabled={!!busy} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-400 text-[17px] font-bold text-emerald-950 disabled:opacity-60" data-testid="door-admit"><CheckIcon width="20" height="20" />Admit</button>
+            <button type="button" onClick={() => onAdmit?.(undefined, group ? count : undefined)} disabled={!!busy} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-400 text-[17px] font-bold text-emerald-950 disabled:opacity-60" data-testid="door-admit"><CheckIcon width="20" height="20" />{group ? `Admit ${count}` : 'Admit'}</button>
             <button type="button" onClick={onRefuse} disabled={!!busy} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-red-500/25 text-[17px] font-bold text-red-100 ring-1 ring-red-300/40 disabled:opacity-60" data-testid="door-refuse"><CloseIcon width="20" height="20" />Refuse</button>
           </div>
         )}

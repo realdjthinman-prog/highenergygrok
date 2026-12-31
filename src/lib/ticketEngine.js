@@ -246,6 +246,7 @@ export const SCAN_TABLE = {
   code_stale:        ['amber', 'image',   'Old code', 'Screenshot? Ask the guest to open the live ticket', ['admit', 'refuse']],
   static_link:       ['amber', 'warn',    'Static link, not a live code', 'Check ID', ['admit', 'refuse']],
   legacy_code:       ['amber', 'warn',    'Old-style ticket', 'Check name', ['admit', 'refuse']],
+  group_ready:       ['green', 'check',   'Valid ticket', 'Count the group, then admit', ['admit', 'refuse']],
   legacy_multi:      ['amber', 'warn',    'Old-style ticket · several guests', 'Pick the guest', ['admit', 'refuse']],
   refunded:          ['red',   'close',   'Refunded', 'This ticket is void', ['next']],
   void:              ['red',   'close',   'Cancelled ticket', '', ['next']],
@@ -262,6 +263,21 @@ export const SCAN_TABLE = {
   engine_pending:    ['grey',  'clock',   'New tickets aren’t live yet', 'Use the guest list', ['next']],
 }
 const TONES = new Set(['green', 'amber', 'red', 'grey'])
+// Group check-in: how many unused tickets of this order the scanned holder still has (including the scanned one), when more than one.
+// null for a single ticket, so single-seat orders show exactly as before.
+export function groupOf(r) {
+  const g = r?.group
+  if (!g || typeof g !== 'object') return null
+  const left = Number(g.left)
+  if (g.admitted != null) return { admitted: Number(g.admitted) || 0, left: Number.isFinite(left) ? left : 0, pending: false }
+  if (!Number.isFinite(left) || left < 2) return null
+  return { left, total: Number(g.total) || left, pending: true }
+}
+export function groupLabel(g) {
+  if (!g?.pending) return ''
+  return `Group · admits ${g.left} (${g.left} left)`
+}
+
 export function scanView(r) {
   const res = SCAN_TABLE[r?.result] ? r.result : 'not_found'
   const [tone, icon, title, sub, actions] = SCAN_TABLE[res]
@@ -280,6 +296,8 @@ export function scanView(r) {
     seatLabel: r?.seat?.seat_label || '',
     tier: r?.seat?.tier?.name || '',
     legacySeats: Array.isArray(r?.legacy_seats) ? r.legacy_seats : null,
+    group: groupOf(r),
+    groupAdmitted: Array.isArray(r?.group_admitted) ? r.group_admitted.length : 0,
     ...scanExtra(res, r),
   }
 }

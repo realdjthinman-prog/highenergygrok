@@ -74,7 +74,7 @@ assert.equal(r.legacy_seats.length, 1); assert.equal(r.seat, null)
 assert.equal(presentScan(facts('admit')).legacy_seats, null)
 assert.equal(presentScan({ result: 'bogus' }).result, 'not_found', 'an unknown result is not a ticket')
 const want = ['admit', 'admit_collected', 'reentry_admitted', 'reentry', 'not_paid', 'payment_pending', 'code_reused', 'code_stale', 'static_link', 'legacy_code',
-  'legacy_multi', 'refunded', 'void', 'expired', 'transfer_pending', 'wrong_event', 'receipt_only', 'not_found', 'not_staff', 'rate_limited']
+  'legacy_multi', 'group_ready', 'refunded', 'void', 'expired', 'transfer_pending', 'wrong_event', 'receipt_only', 'not_found', 'not_staff', 'rate_limited']
 assert.deepEqual([...SCAN_RESULTS].sort(), [...want].sort(), 'exactly the contract results')
 const tones = { admit: 'green', admit_collected: 'green', reentry_admitted: 'green', reentry: 'amber', not_paid: 'red', payment_pending: 'amber', code_reused: 'amber', code_stale: 'amber',
   static_link: 'amber', legacy_code: 'amber', legacy_multi: 'amber', refunded: 'red', void: 'red', expired: 'red', transfer_pending: 'red', wrong_event: 'red', receipt_only: 'amber',
