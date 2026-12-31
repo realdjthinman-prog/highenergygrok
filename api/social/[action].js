@@ -31,6 +31,7 @@ import { resolveTargets, tokenFor, summarize, discoveryCredentials, DISCOVERY_SC
 import { discoverySecretMatches, parseDiscoveryQuery, fetchDiscovery, scrubDiscovery } from '../_lib/instagramDiscovery.js'
 import { handleSweepSubmit, handleSweepSources, handleReportEvent, handleSweepAdmin } from '../_lib/eventSweep.js'
 import { drainSocialNotify } from '../_lib/socialNotify.js'
+import { PLACEMENTS, placementOf, storiesOf, storySummary, withPlacement, updateFilter, makeStore, publishStories, storiesPending, STORY_PLATFORMS } from '../_lib/socialStories.js'
 import { handleSweepHealth, recordSweepCheck } from '../_lib/sweepHealth.js'
 import { handleDailyReport } from '../_lib/dailyReport.js'
 import { validateDesignInput, checkDesignLimit, designFlyer, designErrorStatus, DesignError } from '../_lib/flyerDesigner.js'
@@ -143,6 +144,50 @@ function decoratePost(p) {
 }
 
 
+function storyStore(ctx) {
+  const key = ctx.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!key) throw new ApiError(500, 'not_configured', 'SUPABASE_SERVICE_ROLE_KEY is not set')
+  return ctx.storyStore || makeStore({ supabaseUrl: SUPABASE_URL, serviceKey: key, fetch: ctx.fetch })
+}
+
+async function placementFor(ctx, setId) {
+  try { const s = await storyStore(ctx).getSet(setId); return { placement: placementOf(s?.filter), set: s } }
+  catch (e) { ctx.log({ placement_read_failed: setId, error: String(e?.message || e).slice(0, 200) }); return { placement: 'feed', set: null } }
+}
+
+// Post every slide of the set as a story, in slide order, on each selected platform. Never touches the feed posts.
+async function postStoriesForSet(setId, platforms, ctx, { deadline = ctx.now() + BUDGET_MS } = {}) {
+  const store = storyStore(ctx)
+  const set = await store.getSet(setId)
+  if (!set) throw new ApiError(404, 'not_found', 'no such set')
+  const cards = await store.cards(setId)
+  if (!cards.length) throw new ApiError(422, 'validation', 'the set has no events')
+  const pls = (platforms && platforms.length ? platforms : (set.platforms?.length ? set.platforms : STORY_PLATFORMS)).filter(p => STORY_PLATFORMS.includes(p))
+  let storyUrls = null
+  const out = []
+  for (const platform of pls) {
+    try {
+      const plan = resolveTargets(platform, await loadTargetRows(ctx, platform), ctx.meta, { now: ctx.now() })
+      if (plan.error) { out.push({ platform, status: 'failed', error: `${plan.error.code}: ${plan.error.message}` }); continue }
+      if (!storyUrls) storyUrls = await slidesFor(cards, ctx, 'story')
+      const r = await publishStories({
+        setId, platform, targets: plan.targets, cards, storyUrls, store, now: ctx.now, deadline, dryRun: ctx.meta.dryRun, log: ctx.log,
+        graphFor: async (t, setTok) => {
+          const token = plan.source === 'connections' ? tokenFor(t, { meta: ctx.meta, tokenKey: ctx.tokenKey, openToken }) : ctx.meta.token
+          setTok(token || '')
+          return ctx.graphFactory({ version: ctx.meta.version, token, fetch: ctx.fetch, dryRun: ctx.meta.dryRun, sleep: ctx.sleep, now: ctx.now,
+            log: (l) => { if (ctx.meta.dryRun) ctx.log({ dry_run_call: l, set_id: setId, story: true }) } })
+        },
+      })
+      out.push(r)
+    } catch (e) {
+      out.push({ platform, status: 'failed', error: redact(String(e?.message || e), ctx.meta.token).slice(0, 300) })
+    }
+  }
+  const after = await store.getSet(setId).catch(() => null)
+  return { results: out, stories: storySummary(after?.filter), placement: placementOf(after?.filter) }
+}
+
 // Slide URLs for a list of cards. Dry run without R2 uses placeholder URLs so the Graph sequence can still be checked.
 async function slidesFor(cards, ctx, size = 'feed') {
   if (!ctx.r2) {
@@ -170,6 +215,65 @@ async function reelFor(platform, events, imageUrls, ctx) {
     throw new ApiError(422, e?.code || 'video_unavailable', `${String(e?.message || e).replace(/^[a-z_]+:\s*/, '')}; the Reel was not posted and the picture was not posted instead`)
   }
   return { videoUrl: video.url, coverUrl: imageUrls[0] }
+}
+
+
+// Stories-only: claim the set's rows exactly like a feed post (same locks and idempotency), then close them without posting
+// the feed. The row records that it stood for stories, so the admin UI can label it.
+async function claimForStoriesOnly(svc, setId, platforms, actor, ctx) {
+  return svc('social_post_begin', { p_set_id: setId, p_platforms: platforms, p_actor: actor })
+}
+
+async function finishStoriesOnlyRow(post, setId, ctx, { fromTick = false, deadline = ctx.now() + BUDGET_MS } = {}) {
+  const svc = needSvc(ctx)
+  const r = await postStoriesForSet(setId, [post.platform], ctx, { deadline })
+  const mine = (r.results || []).find(x => x.platform === post.platform)
+  const st = mine?.status
+  const summary = (r.stories || []).find(x => x.platform === post.platform)
+  const ids = (summary?.accounts || []).flatMap(a => (a.slides || []).filter(s => s.status === 'posted').map(s => s.external_id)).filter(Boolean)
+  try {
+    if (st === 'posted' || st === 'already_posted') {
+      await svc('social_post_finish', { p_id: post.id, p_ok: true, p_external_id: ids[0] ?? null, p_permalink: null, p_error: null, p_caption: null, p_requeue: false })
+      return { id: post.id, platform: post.platform, status: 'posted', placement: 'stories', stories: summary || null }
+    }
+    if (st === 'scheduled' || st === 'busy') {
+      await svc('social_post_finish', { p_id: post.id, p_ok: false, p_error: 'stories: not finished in this run; it continues on the next run', p_requeue: true })
+      return { id: post.id, platform: post.platform, status: 'scheduled', placement: 'stories', stories: summary || null }
+    }
+    const err = mine?.error || summary?.error || 'stories failed'
+    await svc('social_post_finish', { p_id: post.id, p_ok: false, p_error: `stories: ${err}`.slice(0, 500), p_requeue: false })
+    return { id: post.id, platform: post.platform, status: 'failed', placement: 'stories', error: err, stories: summary || null }
+  } catch (e) {
+    ctx.log({ stories_finish_failed: post.id, error: String(e?.message || e).slice(0, 200) })
+    return { id: post.id, platform: post.platform, status: st || 'failed', placement: 'stories' }
+  }
+}
+
+// One claimed row (post now or the scheduler), honouring the set's placement.
+async function publishClaimed(c, ctx, opts = {}) {
+  const setId = c?.post?.set_id || c?.set?.id
+  const { placement } = setId ? await placementFor(ctx, setId) : { placement: 'feed' }
+  if (placement === 'stories') return finishStoriesOnlyRow(c.post, setId, ctx, opts)
+  const feed = await publishOne(c, ctx, opts)
+  if (placement !== 'both') return feed
+  // Both: stories run after the feed and never change the feed result.
+  const stories = await postStoriesForSet(setId, [c.post.platform], ctx, { deadline: opts.deadline }).catch(e => ({ error: String(e?.message || e).slice(0, 300) }))
+  return { ...feed, placement: 'both', stories: stories.stories || [], ...(stories.error ? { story_error: stories.error } : {}) }
+}
+
+async function resumeStories(ctx, deadline) {
+  const store = storyStore(ctx)
+  const sets = await store.setsWithStories(20)
+  const out = []
+  for (const s of sets) {
+    if (!storiesPending(s.filter)) continue
+    if (s.status === 'scheduled' || s.status === 'draft' || s.status === 'cancelled') continue
+    const pls = STORY_PLATFORMS.filter(pl => ['scheduled', 'posting'].includes(storiesOf(s.filter)[pl]?.status))
+    if (deadline - ctx.now() < 12000) break
+    const r = await postStoriesForSet(s.id, pls, ctx, { deadline })
+    out.push({ set_id: s.id, results: r.results.map(x => ({ platform: x.platform, status: x.status })) })
+  }
+  return out
 }
 
 // Publish one claimed social_posts row and ALWAYS record the outcome with social_post_finish. If finish itself fails the
@@ -926,6 +1030,43 @@ const actions = {
     return undefined
   },
 
+
+  // Placement for a set: { set_id, placement: feed | stories | both }. Stored in the set's filter jsonb (no schema change).
+  async placement(req, ctx) {
+    if (req.method !== 'POST' && req.method !== 'GET') throw new ApiError(405, 'method', 'GET or POST only')
+    await requireAdmin(req, ctx)
+    const store = storyStore(ctx)
+    if (req.method === 'GET') {
+      const id = new URL(req.url, 'http://local').searchParams.get('set_id')
+      if (!UUID.test(String(id || ''))) throw new ApiError(400, 'validation', 'set_id required')
+      const s = await store.getSet(id)
+      if (!s) throw new ApiError(404, 'not_found', 'no such set')
+      return { set_id: id, placement: placementOf(s.filter), stories: storySummary(s.filter) }
+    }
+    const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'JSON body required')
+    if (!UUID.test(String(b.set_id || ''))) throw new ApiError(400, 'validation', 'set_id required')
+    if (!PLACEMENTS.includes(b.placement)) throw new ApiError(400, 'validation', 'placement is feed, stories or both')
+    const r = await updateFilter(store, b.set_id, (filter) => withPlacement(filter, b.placement))
+    if (r.missing) throw new ApiError(404, 'not_found', 'no such set')
+    return { set_id: b.set_id, placement: b.placement }
+  },
+
+  // Post as stories: { set_id, platforms? }. Posts each slide as a story, in order, and never posts or reposts the feed.
+  // Works on a set that already went out to the feed (e.g. today's posted roundup).
+  async stories(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    await requireAdmin(req, ctx)
+    const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'JSON body required')
+    if (!UUID.test(String(b.set_id || ''))) throw new ApiError(400, 'validation', 'set_id required')
+    const pls = platformsOf(b.platforms)
+    const store = storyStore(ctx)
+    const s = await store.getSet(b.set_id)
+    if (!s) throw new ApiError(404, 'not_found', 'no such set')
+    if (s.kind === 'roundup' && !s.approved_at) throw new ApiError(409, 'not_ready', 'approve the roundup first')
+    const r = await postStoriesForSet(b.set_id, pls, ctx, { deadline: ctx.now() + BUDGET_MS })
+    return { set_id: b.set_id, placement: r.placement, stories: r.stories, results: r.results, ...(ctx.meta.dryRun ? { dry_run: true } : {}) }
+  },
+
   async post(req, ctx) {
     if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
     const { user, rpc } = await requireAdmin(req, ctx)
@@ -934,13 +1075,30 @@ const actions = {
     const svc = needSvc(ctx)
     // Claims (or refuses with conflict) inside one DB transaction with the set row locked: Graph is only called for rows
     // this request now owns.
-    const begun = await svc('social_post_begin', { p_set_id: b.set_id, p_platforms: platformsOf(b.platforms), p_actor: user.id })
+    const want = platformsOf(b.platforms)
+    const { placement } = await placementFor(ctx, b.set_id)
     const deadline = ctx.now() + BUDGET_MS
     const posts = []
-    for (const p of begun.posts || []) posts.push(await publishOne({ post: p, set: begun.set, events: begun.events }, ctx, { deadline }))
+    let begun = null
+    let stories = null
+    if (placement === 'stories') {
+      // Stories only: the feed is never posted. The rows social_roundup_approve / social_schedule made for the feed are claimed
+      // and closed without a feed post, so the scheduler does not post them later.
+      begun = await claimForStoriesOnly(svc, b.set_id, want, user.id, ctx)
+      for (const p of begun.posts || []) posts.push(await finishStoriesOnlyRow(p, b.set_id, ctx, { deadline }))
+    } else {
+      begun = await svc('social_post_begin', { p_set_id: b.set_id, p_platforms: want, p_actor: user.id })
+      for (const p of begun.posts || []) posts.push(await publishOne({ post: p, set: begun.set, events: begun.events }, ctx, { deadline }))
+    }
+    if (placement === 'both' || placement === 'stories') {
+      const pls = [...new Set((begun.posts || []).map(p => p.platform))]
+      stories = await postStoriesForSet(b.set_id, pls.length ? pls : want, ctx, { deadline }).catch(e => ({ error: String(e?.message || e).slice(0, 300) }))
+    }
     const status = await rpc('social_post_status', { p_set_id: b.set_id }).catch(() => null)
     const rawPosts = status?.posts ?? posts
-    return { set_id: b.set_id, set_status: status?.set_status ?? null, posts: Array.isArray(rawPosts) ? rawPosts.map(decoratePost) : rawPosts, results: posts, ...(ctx.meta.dryRun ? { dry_run: true } : {}) }
+    return { set_id: b.set_id, set_status: status?.set_status ?? null, placement, posts: Array.isArray(rawPosts) ? rawPosts.map(decoratePost) : rawPosts, results: posts,
+      ...(stories ? { stories: stories.stories || [], story_results: stories.results || [], ...(stories.error ? { story_error: stories.error } : {}) } : {}),
+      ...(ctx.meta.dryRun ? { dry_run: true } : {}) }
   },
 
   async status(req, ctx) {
@@ -950,7 +1108,12 @@ const actions = {
     const setId = q.get('set_id'), postId = q.get('post_id')
     if (!(setId && UUID.test(setId)) && !(postId && UUID.test(postId))) throw new ApiError(400, 'validation', 'set_id or post_id required')
     const st = await rpc('social_post_status', { p_set_id: setId && UUID.test(setId) ? setId : null, p_post_id: postId && UUID.test(postId) ? postId : null })
-    return st && Array.isArray(st.posts) ? { ...st, posts: st.posts.map(decoratePost) } : st
+    const out = st && Array.isArray(st.posts) ? { ...st, posts: st.posts.map(decoratePost) } : st
+    if (out?.set_id && ctx.svc) {
+      const s = await storyStore(ctx).getSet(out.set_id).catch(() => null)
+      if (s) return { ...out, placement: placementOf(s.filter), stories: storySummary(s.filter) }
+    }
+    return out
   },
 
   // Admin e-mail alerts for scheduled posts. See supabase/deploy/resend-admin-notify/README.md. Safe to call by anyone: no input, no
@@ -978,13 +1141,16 @@ const actions = {
     const roundup = await svc('social_roundup_ensure', {})
     const claimed = await svc('social_posts_claim_due', { p_limit: 2 })
     const results = []
-    for (const c of claimed || []) results.push(await publishOne(c, ctx, { fromTick: true, deadline }))
+    for (const c of claimed || []) results.push(await publishClaimed(c, ctx, { fromTick: true, deadline }))
+    // Continue story slides a previous run could not finish in its time budget (never starts stories for a set still scheduled).
+    const resumed = await resumeStories(ctx, deadline).catch(e => ({ error: String(e?.message || e).slice(0, 200) }))
     // Backstop for the admin e-mail alerts (a poke from the database can be lost). Never affects the tick's own result.
     const notify = ctx.now() > deadline - 15000 ? { skipped: 'out_of_time' }
       : await drainSocialNotify({ svc, env: ctx.env, fetch: ctx.fetch, origin: ctx.origin, log: ctx.log, limit: 2 }).catch(() => ({ skipped: 'error' }))
     return {
       ...(notify.skipped === 'no_resend_key' || notify.skipped === 'rpc_unavailable' ? {} : { notify }),
       roundup: roundup?.roundup ?? null, stuck, claimed: (claimed || []).length,
+      stories: resumed,
       posted: results.filter(r => r.status === 'posted').length, failed: results.filter(r => r.status === 'failed').length,
       requeued: results.filter(r => r.status === 'scheduled').length, ...(ctx.meta.dryRun ? { dry_run: true } : {}),
     }

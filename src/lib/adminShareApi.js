@@ -116,6 +116,22 @@ export const scheduleSet = (id, platforms, scheduledForIso) => rpc('social_sched
 /** social_cancel_schedule(p_id) -> { id, status:'cancelled' } */
 export const cancelSchedule = (id) => rpc('social_cancel_schedule', { p_id: id }, () => mockCancel(id))
 
+const PLACEMENTS = ['feed', 'stories', 'both']
+export const placementOfFilter = (filter) => (PLACEMENTS.includes(filter?._he_placement) ? filter._he_placement : 'feed')
+
+/** POST /api/social/placement { set_id, placement } -> { set_id, placement }. Feed (default) | Stories | Both. */
+export const setPlacement = (setId, placement) => http('placement', '/api/social/placement', { method: 'POST', body: { set_id: setId, placement } },
+  () => { const s = mock.sets.get(setId); if (s) s.filter = { ...(s.filter || {}), _he_placement: placement }; return { set_id: setId, placement, mock: true } })
+
+/** GET /api/social/placement?set_id= -> { set_id, placement, stories } */
+export const getPlacement = (setId) => http('placement-get', `/api/social/placement?set_id=${encodeURIComponent(setId)}`, {},
+  () => { const s = mock.sets.get(setId); return { set_id: setId, placement: placementOfFilter(s?.filter), stories: [], mock: true } })
+
+/** POST /api/social/stories { set_id, platforms? } -> { set_id, stories, results }. Stories only; never posts the feed. */
+export const postStories = (setId, platforms) => http('stories', '/api/social/stories', { method: 'POST', body: { set_id: setId, ...(platforms ? { platforms } : {}) } },
+  () => { const s = mock.sets.get(setId); const pls = platforms || (s?.platforms?.length ? s.platforms : ['facebook', 'instagram'])
+    return { set_id: setId, mock: true, stories: pls.map(platform => ({ platform, placement: 'story', status: 'posted', posted: s?.items?.length || 0, total: s?.items?.length || 0, accounts: [] })) } })
+
 /** GET /api/social/status?set_id= | ?post_id= -> { set_id, set_status, posts } */
 export const getStatus = ({ setId, postId }) => http('status', `/api/social/status?${setId ? `set_id=${encodeURIComponent(setId)}` : `post_id=${encodeURIComponent(postId)}`}`, {},
   () => { const s = mock.sets.get(setId); return { set_id: setId, set_status: s?.status || 'draft', posts: s?.posts || [] } })

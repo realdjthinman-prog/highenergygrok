@@ -47,8 +47,30 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
   const reelPollsRef = useRef(0)
   const [slot, setSlot] = useState(defaultSlot)
   const [showSchedule, setShowSchedule] = useState(false)
+  const [placement, setPlacementState] = useState(api.placementOfFilter(roundup?.filter))
+  const [stories, setStories] = useState([])
+  const [storyBusy, setStoryBusy] = useState(false)
+  const [confirmStories, setConfirmStories] = useState(false)
   const [zipNote, setZipNote] = useState('')
   const capReq = useRef(0)
+
+  // Placement and earlier story results for a saved set (roundup, or a manual set reopened).
+  useEffect(() => {
+    if (!setId) return
+    let live = true
+    api.getPlacement(setId).then(r => { if (!live || !r) return; if (r.placement) setPlacementState(r.placement); if (Array.isArray(r.stories)) setStories(r.stories) }).catch(() => {})
+    return () => { live = false }
+  }, [setId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function postAsStories() {
+    if (!setId || storyBusy) return
+    setStoryBusy(true); setError('')
+    try {
+      const r = await api.postStories(setId, platforms.length ? platforms : undefined)
+      setStories(r.stories || [])
+    } catch (e) { setError(explainError(e.code, e.message, e.status) || e.message || 'Could not post the stories') }
+    finally { setStoryBusy(false); setConfirmStories(false) }
+  }
 
   // Caption from the backend builder whenever the flyers, their order or the hashtag switch change. A caption the admin typed is
   // kept as is, but flagged stale so the rebuild icon lights up. A failed build is shown at the caption (not only far below).
@@ -152,12 +174,15 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
     setBusy(true); setError('')
     try {
       const id = await save()
+      // Saved after save(): a manual set's save rewrites its filter, which would drop the placement.
+      await api.setPlacement(id, placement)
       let r
       if (confirm === 'now') {
         if (kind === 'roundup') await api.approveRoundup(id, platforms, 'now')
         r = await api.postNow(id, platforms)
         const rows = r.posts || r.results || []
         setResult({ posts: rows, results: r.results, dry_run: r.dry_run, mock: r.mock || meta?.mock })
+        if (Array.isArray(r.stories)) setStories(r.stories)
         setSetStatus(r.set_status || r.set?.status || (rows.some(isPendingReel) ? 'scheduled' : rows.some(p => p.status === 'failed') && rows.some(p => p.status === 'posted') ? 'failed' : rows.every(p => p.status === 'posted') ? 'posted' : 'failed'))
       } else {
         const iso = localToUtcIso(slot.date, slot.time, 'America/Detroit')
@@ -213,6 +238,16 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
             })}
           </div>
           {problem && <p className="mt-2 text-xs text-amber-300">{problem}</p>}
+          <div className="mt-3" data-testid="as-placement">
+            <p className="mb-1.5 text-xs font-semibold text-gray-300">Post as</p>
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Post as">
+              {[['feed', 'Feed'], ['stories', 'Stories'], ['both', 'Both']].map(([v, l]) => (
+                <button key={v} type="button" role="radio" aria-checked={placement === v} disabled={locked && v !== placement} onClick={() => setPlacementState(v)}
+                  className={`press touch rounded-control px-2 text-sm font-semibold ring-1 disabled:opacity-60 ${placement === v ? 'bg-brand/15 text-brand ring-brand/60' : 'bg-white/[0.04] text-gray-300 ring-white/10'}`}>{l}</button>
+              ))}
+            </div>
+            {placement !== 'feed' && <p className="mt-1.5 text-xs text-gray-400">Stories post without captions; add link stickers from your phone.</p>}
+          </div>
         </Section>
 
         <div className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
@@ -241,6 +276,26 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
               </div>
               <p className="mt-2 text-xs text-gray-500">Detroit time ({detroitTime(localToUtcIso(slot.date, slot.time, 'America/Detroit')) || 'pick a time'}). Posts go out within 15 minutes of this time.</p>
               <button type="button" disabled={busy} onClick={() => setConfirm('schedule')} className="press touch mt-2 w-full rounded-control bg-brand text-sm font-bold text-brand-fg">{kind === 'roundup' ? 'Approve & schedule' : 'Schedule post'}</button>
+            </div>
+          )}
+          {setId && ['posted', 'failed'].includes(setStatus) && (
+            <div className="mt-3" data-testid="as-post-stories">
+              <button type="button" disabled={storyBusy || busy || !metaOk} onClick={() => setConfirmStories(true)} className="press touch w-full rounded-control bg-raised px-2 text-sm font-semibold ring-1 ring-brand/40 disabled:opacity-40">{storyBusy ? 'Posting stories…' : 'Post as stories'}</button>
+              <p className="mt-1.5 text-xs text-gray-400">Posts each slide as a story on {platforms.map(p => PLATFORM_LABEL[p]).join(' and ') || 'Facebook and Instagram'}, in slide order. The feed post is never posted again. Stories post without captions; add link stickers from your phone.</p>
+            </div>
+          )}
+          {stories.length > 0 && (
+            <div className="mt-3 space-y-1.5" data-testid="as-story-results">
+              {stories.map(st => (
+                <div key={st.platform} className="rounded-control bg-white/[0.04] px-3 py-2 text-sm ring-1 ring-white/10">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate">{PLATFORM_LABEL[st.platform]} <span className="text-gray-500">· Stories{st.total ? ` · ${st.posted}/${st.total} slides` : ''}</span></span>
+                    <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[st.status] || STATUS_TONE.draft}`}>{st.status}</span>
+                  </div>
+                  {(st.accounts || []).flatMap(a => (a.slides || []).filter(sl => sl.status === 'failed').map(sl => <p key={`${a.account_id}-${sl.index}`} className="mt-1 text-xs text-red-300">{a.label ? `${a.label}, ` : ''}slide {sl.index + 1}: {sl.error}</p>))}
+                  {st.error && !(st.accounts || []).some(a => (a.slides || []).some(sl => sl.status === 'failed')) && <p className="mt-1 text-xs text-red-300">{st.error}</p>}
+                </div>
+              ))}
             </div>
           )}
           {error && <div className="mt-2"><Notice tone="error">{error}</Notice></div>}
@@ -283,6 +338,9 @@ export default function PostComposer({ kind = 'manual', cards, onReorder, onRemo
           <p>{ids.length} flyer{ids.length === 1 ? '' : 's'} to {summary}{confirm === 'schedule' ? ` on ${detroitTime(localToUtcIso(slot.date, slot.time, 'America/Detroit'))}` : ', right away'}.</p>
           <p className="mt-2 text-gray-400">{confirm === 'now' ? 'This publishes publicly on the brand accounts and can’t be undone from here.' : 'You can cancel it here until it goes out.'}</p>
         </>} />
+      <Confirm open={confirmStories} busy={storyBusy} onCancel={() => setConfirmStories(false)} onConfirm={postAsStories}
+        title="Post as stories?" confirmLabel="Post stories"
+        body={<><p>{ids.length} slide{ids.length === 1 ? '' : 's'} as stories, in order, on {platforms.map(p => PLATFORM_LABEL[p]).join(' and ') || 'Facebook and Instagram'}.</p><p className="mt-2 text-gray-400">The feed post is not posted again. Stories post without captions; add link stickers from your phone.</p></>} />
     </div>
   )
 }
