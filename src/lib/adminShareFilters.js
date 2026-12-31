@@ -4,11 +4,13 @@
 import { addDays, dateKey } from './eventTime.js'
 
 export const MAX_SET = 10
-export const EMPTY_FILTER = Object.freeze({ venue_ids: [], promoter_ids: [], dj_ids: [], date_from: '', date_to: '' })
+export const EMPTY_FILTER = Object.freeze({ venue_ids: [], promoter_ids: [], dj_ids: [], cities: [], date_from: '', date_to: '' })
 export const DIMENSIONS = [
   { key: 'venue_ids', facet: 'venues', label: 'Venues', field: 'venue' },
   { key: 'promoter_ids', facet: 'promoters', label: 'Promoters', field: 'promoters' },
   { key: 'dj_ids', facet: 'djs', label: 'DJs', field: 'entertainers' },
+  // Metro slugs ("detroit", "chicago", "washington-dc"), grouped like the site's city picker. Empty = every city.
+  { key: 'cities', facet: 'cities', label: 'Cities', field: 'metro' },
 ]
 
 const ids = (list) => (Array.isArray(list) ? list : []).map(p => p?.id).filter(Boolean)
@@ -17,12 +19,13 @@ export function cardIds(card, key) {
   if (key === 'venue_ids') return card?.venue_id ? [card.venue_id] : []
   if (key === 'promoter_ids') return ids(card?.promoters)
   if (key === 'dj_ids') return ids(card?.entertainers)
+  if (key === 'cities') return card?.metro_slug ? [card.metro_slug] : []
   return []
 }
 
 export function normalizeFilter(f = {}) {
   const arr = (v) => [...new Set((Array.isArray(v) ? v : []).filter(Boolean))]
-  return { venue_ids: arr(f.venue_ids), promoter_ids: arr(f.promoter_ids), dj_ids: arr(f.dj_ids), date_from: f.date_from || '', date_to: f.date_to || '' }
+  return { venue_ids: arr(f.venue_ids), promoter_ids: arr(f.promoter_ids), dj_ids: arr(f.dj_ids), cities: arr(f.cities).map(c => String(c).toLowerCase()), date_from: f.date_from || '', date_to: f.date_to || '' }
 }
 
 // Does one card match the filter? `today` is the default date_from when none is set.
@@ -62,7 +65,9 @@ export function facetOptions(cards, filter, today) {
     const counts = new Map()
     for (const c of cards || []) {
       if (!matchesFilter(c, f, today, { skip: d.key })) continue
-      const list = d.key === 'venue_ids' ? (c.venue_id ? [{ id: c.venue_id, name: c.venue || 'Venue' }] : []) : (c[d.field] || [])
+      const list = d.key === 'venue_ids' ? (c.venue_id ? [{ id: c.venue_id, name: c.venue || 'Venue' }] : [])
+        : d.key === 'cities' ? (c.metro_slug ? [{ id: c.metro_slug, name: c.metro_name || c.metro_slug }] : [])
+        : (c[d.field] || [])
       const seen = new Set()
       for (const p of list) {
         if (!p?.id || seen.has(p.id)) continue
@@ -119,7 +124,7 @@ export function quickChipActive(filter, today, which) {
 export function activeChips(filter, names = new Map(), { today } = {}) {
   const f = normalizeFilter(filter)
   const chips = []
-  for (const d of DIMENSIONS) for (const id of f[d.key]) chips.push({ key: d.key, id, label: names.get(id) || 'Unknown', group: d.label })
+  for (const d of DIMENSIONS) for (const id of f[d.key]) chips.push({ key: d.key, id, label: names.get(id) || (d.key === 'cities' ? cityNameFromSlug(id) : 'Unknown'), group: d.label })
   if (f.date_from || f.date_to) {
     const md = (k) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${k}T00:00:00Z`))
     let label = f.date_from && f.date_to ? `${md(f.date_from)} – ${md(f.date_to)}` : f.date_from ? `From ${md(f.date_from)}` : `Until ${md(f.date_to)}`
@@ -196,4 +201,14 @@ export function roundupWeekend(todayKeyStr) {
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay()
   const tue = addDays(todayKeyStr, -((dow - 2 + 7) % 7))
   return { weekend_start: addDays(tue, 2), weekend_end: addDays(tue, 5), tuesday: tue }
+}
+
+// City names for a filter's summary label, e.g. "Detroit & Chicago". `names` maps slug -> name (from the city options).
+export function cityNameFromSlug(c) {
+  return c === 'washington-dc' ? 'Washington, DC' : String(c).split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+}
+export function cityLabel(filter, names = new Map()) {
+  const f = normalizeFilter(filter)
+  const nameOf = (c) => names.get(c) || cityNameFromSlug(c)
+  return f.cities.map(nameOf).join(' & ')
 }

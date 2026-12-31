@@ -56,6 +56,13 @@ export function createCityStore(getWindow = () => (typeof window !== 'undefined'
     }
   }
 
+  // Only a choice the user actually saved; null when the public picker is just showing its Detroit default.
+  function savedChoice() {
+    init()
+    if (memoryOnly) return current
+    return get('localStorage') || get('sessionStorage') || null
+  }
+
   function getSnapshot() {
     init()
     return current
@@ -136,7 +143,7 @@ export function createCityStore(getWindow = () => (typeof window !== 'undefined'
 
   function invalidatePending() { revision += 1 }
 
-  return { getSnapshot, set, subscribe, consumeUrl, invalidatePending, read }
+  return { getSnapshot, savedChoice, set, subscribe, consumeUrl, invalidatePending, read }
 }
 
 export const cityStore = createCityStore()

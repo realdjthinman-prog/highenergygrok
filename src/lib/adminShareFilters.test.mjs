@@ -1,7 +1,7 @@
 import assert from 'node:assert'
 import { addDays } from './eventTime.js'
-import { applyFilter, facetOptions, matchesFilter, weekendRange, activeChips, removeChip, toggleId, validateFilter,
-  presetRange, presetFilter, PRESETS, toggleSelected, selectAll, roundupWeekend, nextBatch, moveItem, postKind, platformProblem, MAX_SET } from './adminShareFilters.js'
+import { normalizeFilter, applyFilter, facetOptions, matchesFilter, weekendRange, activeChips, removeChip, toggleId, validateFilter,
+  cityLabel, presetRange, presetFilter, PRESETS, toggleSelected, selectAll, roundupWeekend, nextBatch, moveItem, postKind, platformProblem, MAX_SET } from './adminShareFilters.js'
 import { buildCaption, printedTicketLine } from './adminShareCaption.js'
 import { zipStore, crc32 } from './zip.js'
 import { slideLayout } from './adminShareSlides.js'
@@ -67,7 +67,7 @@ for (const t of ['2026-12-08', '2026-12-09', '2026-12-10']) { // Tue..Thu: same 
 assert.deepEqual(presetRange('2026-12-10', 'month'), { date_from: '2026-12-10', date_to: '2027-01-09' })
 assert.deepEqual(presetRange('2026-12-31', 'month'), { date_from: '2026-12-31', date_to: '2027-01-30' }) // across the year
 assert.deepEqual(presetRange('2026-12-10', 'custom'), { date_from: '', date_to: '' })
-assert.deepEqual(presetFilter('2026-12-10', 'month'), { venue_ids: [], promoter_ids: [], dj_ids: [], date_from: '2026-12-10', date_to: '2027-01-09' })
+assert.deepEqual(presetFilter('2026-12-10', 'month'), { venue_ids: [], promoter_ids: [], dj_ids: [], cities: [], date_from: '2026-12-10', date_to: '2027-01-09' })
 assert.equal(validateFilter(presetFilter('2026-12-10', 'month')), '')
 
 // Chips: removable, one per id, dates as one chip with the quick label.
@@ -149,3 +149,33 @@ assert.deepEqual(roundupWeekend('2026-12-08'), { weekend_start: '2026-12-10', we
 assert.deepEqual(roundupWeekend('2026-12-05'), { weekend_start: '2026-12-03', weekend_end: '2026-12-06', tuesday: '2026-12-01' })
 assert.equal(roundupWeekend('2026-12-07').weekend_start, '2026-12-03') // Monday still shows last Tuesday's weekend
 console.log('adminShareFilters ok')
+
+// ---- Cities (metro slugs) ----
+const M = (id, date, slug, name) => ({ ...C(id, date, 'V'), metro_slug: slug, metro_name: name })
+const mcards = [
+  M('d1', '2026-12-31', 'detroit', 'Detroit'),
+  M('d2', '2026-12-31', 'detroit', 'Detroit'), // Toledo / Redford grouped under Detroit by the server
+  M('c1', '2026-12-31', 'chicago', 'Chicago'),
+  M('b1', '2027-01-02', 'baltimore', 'Baltimore'),
+  M('w1', '2027-01-02', 'washington-dc', 'Washington'),
+]
+const mids = (f) => applyFilter(mcards, f, '2026-12-31').map(c => c.id)
+assert.deepEqual(mids({}), ['c1', 'd1', 'd2', 'b1', 'w1'])
+assert.deepEqual(mids({ cities: [] }), ['c1', 'd1', 'd2', 'b1', 'w1'])
+assert.deepEqual(mids({ cities: ['detroit'] }), ['d1', 'd2'])
+assert.deepEqual(mids({ cities: ['chicago', 'baltimore'] }), ['c1', 'b1'])
+assert.deepEqual(mids({ cities: ['Detroit'] }), ['d1', 'd2'])
+assert.deepEqual(normalizeFilter({}).cities, [])
+assert.deepEqual(normalizeFilter({ cities: ['detroit', 'detroit'] }).cities, ['detroit'])
+const mf = facetOptions(mcards, {}, '2026-12-31')
+assert.deepEqual(mf.cities.map(o => o.id).sort(), ['baltimore', 'chicago', 'detroit', 'washington-dc'])
+assert.equal(mf.cities.find(o => o.id === 'detroit').count, 2)
+const cityChips = activeChips({ cities: ['detroit', 'washington-dc'] }, new Map([['detroit', 'Detroit']]))
+assert.deepEqual(cityChips.map(c => [c.key, c.label, c.group]), [['cities', 'Detroit', 'Cities'], ['cities', 'Washington, DC', 'Cities']])
+assert.deepEqual(removeChip({ cities: ['detroit', 'chicago'] }, { key: 'cities', id: 'detroit' }).cities, ['chicago'])
+assert.deepEqual(toggleId({ cities: ['detroit'] }, 'cities', 'chicago').cities, ['detroit', 'chicago'])
+assert.equal(cityLabel({ cities: ['detroit', 'chicago'] }, new Map([['detroit', 'Detroit'], ['chicago', 'Chicago']])), 'Detroit & Chicago')
+assert.equal(cityLabel({ cities: ['washington-dc'] }), 'Washington, DC')
+assert.equal(cityLabel({}), '')
+assert.deepEqual(presetFilter('2026-12-31', 'weekend').cities, [])
+console.log('adminShareFilters cities ok')
