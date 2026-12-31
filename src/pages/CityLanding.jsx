@@ -5,6 +5,8 @@ import { buildCityPages, findCityPage } from '../lib/cityPages'
 import { flyerSrc } from '../lib/flyer'
 import { formatDay } from '../lib/eventTime'
 import { eventTitle } from '../lib/text'
+import { useFeaturedPast } from '../lib/pastFeaturedApi'
+import { featuredPastEvents } from '../lib/pastFeatured'
 
 function useCityData() {
   const [state, setState] = useState({ data: null, error: null })
@@ -98,6 +100,9 @@ export default function CityLanding() {
   }, [hit, navigate])
 
   const city = hit?.city
+  // Owner, Dec 31 2026: the past section shows only past events with reviews or recap media, most activity first.
+  const featuredPast = useFeaturedPast()
+  const featuredCityPast = useMemo(() => featuredPastEvents(city?.past || [], featuredPast), [city, featuredPast])
   useEffect(() => {
     if (!city) return
     document.title = `${city.displayName} African & Caribbean Events · High Energy Events`
@@ -160,10 +165,10 @@ export default function CityLanding() {
         )}
       </section>
 
-      {city.past.length > 0 && (
-        <section className="mt-10">
+      {featuredCityPast.length > 0 && (
+        <section className="mt-10" data-testid="city-featured-past">
           <h2 className="mb-3 font-display text-lg font-semibold uppercase tracking-wide text-white/85">Past events in {city.displayName}</h2>
-          <EventCardGrid events={city.past.slice(0, 40)} />
+          <EventCardGrid events={featuredCityPast.slice(0, 40)} />
         </section>
       )}
     </main>
