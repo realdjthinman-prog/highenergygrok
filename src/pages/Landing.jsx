@@ -6,6 +6,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-route
 import { getLandingData } from '../lib/landingClient.js'
 import { findEntity, splitByTime, genrePages, genreEvents, weekendEvents, categoryEvents } from '../lib/landing.js'
 import { categoryMeta } from '../lib/categories.js'
+import { orderOwnerNye } from '../lib/ownerPriority.js'
 import FollowCategoryButton from '../components/FollowCategoryButton.jsx'
 import { GENRES, genreBySlug } from '../lib/genres.js'
 import { pageUrl, genrePath, THIS_WEEKEND_PATH, SITE_ORIGIN } from '../lib/pageUrls.js'
@@ -384,7 +385,7 @@ export function CategoryPage({ kind }) {
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{kind === 'occasion' ? `${item.label} parties and events in Detroit and nearby, in date order.` : `${item.label} events in Detroit and nearby, in date order.`}</p>
       <div className="mt-4 flex gap-2"><FollowCategoryButton kind={kind === 'type' ? 'event_type' : kind} slug={item.slug} label={item.label} /><ShareButtons title={`${item.label} events in Detroit`} path={path} /></div>
       <GenreChips events={data.events} active={path} />
-      <EventSections upcoming={upcoming} past={past.slice(0, 40)} emptyText={`No upcoming ${item.label} events yet. Check back soon.`} />
+      <EventSections upcoming={orderOwnerNye(upcoming)} past={past.slice(0, 40)} emptyText={`No upcoming ${item.label} events yet. Check back soon.`} />
     </div>
   )
 }
@@ -420,7 +421,7 @@ export function WeekendPage() {
       <p className="mt-2 text-sm text-muted-foreground">Afrobeats, dancehall, soca, reggae and amapiano parties happening Friday to Sunday.</p>
       <div className="mt-4 flex gap-2"><ShareButtons title="This weekend: Caribbean & African events in Detroit" path={THIS_WEEKEND_PATH} /></div>
       <GenreChips events={data.events} active={THIS_WEEKEND_PATH} />
-      <EventSections upcoming={list} past={[]} emptyText="Nothing listed for this weekend yet." />
+      <EventSections upcoming={orderOwnerNye(list)} past={[]} emptyText="Nothing listed for this weekend yet." />
     </div>
   )
 }

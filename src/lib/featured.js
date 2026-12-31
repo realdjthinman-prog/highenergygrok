@@ -6,6 +6,7 @@
 //   * Pins are COPIES placed just before today's card (the card the swiper used to open on); the swiper opens on the first pin. The
 //     events keep their normal date spot too, so nothing is hidden or reordered. A shared ?focus=<id> link still opens its own event.
 import { addDays, eventStatus, initialIndex, todayKey } from './eventTime.js'
+import { OWNER_NYE_PRIORITY, isNyeEvent } from './ownerPriority.js'
 
 export const SWIPER_CAP = 2
 export const CALENDAR_DAY_CAP = 3
@@ -94,7 +95,11 @@ export function openingIndex(list, { focusId = null, now = new Date() } = {}) {
   }
   const pin = list.findIndex(e => e.__pin)
   if (pin >= 0) return pin
-  return initialIndex(list, now)
+  const initial = initialIndex(list, now)
+  // An earlier NYE party may already be live: still open on the owner-selected NYE event placed ahead of it.
+  const owner = list.findIndex(e => !e.__pin && OWNER_NYE_PRIORITY.includes(e.id) && eventStatus(e, now) !== 'past' && e.status !== 'cancelled' && e.status !== 'postponed')
+  if (owner >= 0 && owner < initial && isNyeEvent(list[initial])) return owner
+  return initial
 }
 // The real (non-pin) card for an id, for search jumps.
 export const realIndexOf = (list, id) => list.findIndex(e => e.id === id && !e.__pin)

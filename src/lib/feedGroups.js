@@ -2,6 +2,7 @@
 // Past events are returned separately (most recent first) so the grid can offer them behind a button instead of
 // burying the upcoming ones under hundreds of old flyers. Pure, so it is unit-tested (src/lib/desktop/feedGroups.test.mjs).
 import { dateKey, dayDiff, eventStatus, isMultiDate, nextDay, todayKey } from './eventTime.js'
+import { orderOwnerNyeSections } from './ownerPriority.js'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
@@ -41,5 +42,5 @@ export function groupFeed(events, now = new Date()) {
     }
   }
   past.reverse()
-  return { sections, past }
+  return { sections: orderOwnerNyeSections(sections, now), past }
 }

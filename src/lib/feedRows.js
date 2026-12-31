@@ -1,5 +1,6 @@
 import { dateKey, dayDiff, eventStatus, isMultiDate, nextDay } from './eventTime.js'
 import { labelOf, normCategory } from './categories.js'
+import { orderOwnerNye } from './ownerPriority.js'
 
 // The follow-up carousels on the events page (plan rev 2). Pure, so it is unit-tested (src/lib/feedRows.test.mjs).
 // Order: holiday row(s) -> Trending -> For you (genres) -> one theme row -> one type row. At most 5 rows, 12 cards a row,
@@ -62,7 +63,8 @@ export function buildRows({ events, now = new Date(), today, meta, occasions = [
   // followed holidays first
   if (arr(occasionPrefs).length) groups.sort((a, b) => (b.slugs.some(s => occasionPrefs.includes(s)) ? 1 : 0) - (a.slugs.some(s => occasionPrefs.includes(s)) ? 1 : 0))
   for (const g of groups) {
-    const pool = list.filter(ev => g.slugs.some(s => arr(ev.occasions).includes(s)))
+    const matching = list.filter(ev => g.slugs.some(s => arr(ev.occasions).includes(s)))
+    const pool = g.slugs.some(s => ['new_years_eve', 'nye', 'new-years-eve'].includes(s)) ? orderOwnerNye(matching, now) : matching
     const evs = take(pool, MIN.occasion)
     const slug = g.slugs[0]
     if (evs) push({ id: 'occ:' + g.slugs.join('+'), kind: 'occasion', label: g.label, slug, slugs: g.slugs, href: '/occasion/' + slug, events: evs })
@@ -73,7 +75,7 @@ export function buildRows({ events, now = new Date(), today, meta, occasions = [
   const ranked = arr(trending).slice().sort((a, b) => (a.rank || 0) - (b.rank || 0)).map(t => byId.get(t.event_id)).filter(Boolean)
   const tr = take(ranked, MIN.trending)
   if (tr) push({ id: 'trending', kind: 'trending', label: 'Trending', events: tr })
-  if (small) return rows
+  if (small) return rows.map(r => { const ordered = orderOwnerNye(r.events, now); return ordered === r.events ? r : { ...r, events: ordered } })
 
   // 3. Genres: signed in = the genres of what they saved (most first), else / then the biggest genre
   const gCount = {}
@@ -86,7 +88,7 @@ export function buildRows({ events, now = new Date(), today, meta, occasions = [
     const evs = take(list.filter(has('genres', g)), MIN.genre)
     if (evs && push({ id: 'g:' + g, kind: 'genre', label: (signedIn && arr(prefs).includes(g) ? 'For you · ' : '') + labelOf(meta.genres, g), slug: g, href: '/?g=' + g, events: evs })) gRows++
   }
-  if (!signedIn) return rows
+  if (!signedIn) return rows.map(r => { const ordered = orderOwnerNye(r.events, now); return ordered === r.events ? r : { ...r, events: ordered } })
   // 4. One theme row, 5. one type row (not the default "party")
   const best = (field, skip = []) => {
     const c = {}
@@ -102,7 +104,7 @@ export function buildRows({ events, now = new Date(), today, meta, occasions = [
     const evs = take(list.filter(ev => normCategory(ev.category) === t), MIN.type)
     if (evs) { push({ id: 't:' + t, kind: 'type', label: (arr(typePrefs).includes(t) ? 'For you · ' : '') + labelOf(meta.types, t), slug: t, href: '/type/' + t, events: evs }); break }
   }
-  return rows
+  return rows.map(r => { const ordered = orderOwnerNye(r.events, now); return ordered === r.events ? r : { ...r, events: ordered } })
 }
 
 // Signed-in "for you": the genres of the events they saved, most-saved first (top 2).

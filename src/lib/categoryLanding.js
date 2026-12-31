@@ -3,6 +3,7 @@ import { matchesChip } from './searchDates.js'
 import { isPubliclyListable } from './publicGate.js'
 import { stateCode } from './venueAddress.js'
 import { calmTitle } from './text.js'
+import { isNyeEvent, orderOwnerNye } from './ownerPriority.js'
 
 // Phone category landing row builder (approved v5 mockup).
 // Pure module so it is unit-tested directly with node (src/lib/categoryLanding.test.mjs).
@@ -452,15 +453,6 @@ function arr(v) {
   return Array.isArray(v) ? v : []
 }
 
-function isNyeEvent(ev) {
-  const occs = arr(ev.occasions).map(s => String(s).toLowerCase())
-  if (occs.some(s => s === 'new_years_eve' || s === 'nye' || s === 'new-years-eve')) return true
-  const dk = dateKey(ev.event_date)
-  if (dk && dk.slice(5) === '12-31') return true
-  const blob = textBlob(ev)
-  return /\bnew\s*year'?s?\s*eve\b|\bnye\b/i.test(blob)
-}
-
 function isValentinesEvent(ev) {
   const occs = arr(ev.occasions).map(s => String(s).toLowerCase())
   if (occs.some(s => s.includes('valentine'))) return true
@@ -548,6 +540,8 @@ export function buildCategoryLandingRows({
   upAll.sort((a, b) => startKey(a, today).localeCompare(startKey(b, today)))
 
   const rows = []
+  const prioritize = !city || city === 'all' || canonicalPickerCity(city).toLowerCase() === 'detroit'
+  const ownerOrder = (list) => (prioritize ? orderOwnerNye(list, now) : list)
 
   // 1. This weekend: the all-events carousel at the top. Always shown when the city has events.
   //    Past cards run back through last weekend (Fri-Sun before this weekend); upcoming cards run forward
@@ -567,7 +561,7 @@ export function buildCategoryLandingRows({
       return k >= lo && k <= hi
     }
     const weekendPast = pastAll.filter(ev => inWindow(ev, lastFri, thisSun)).slice(-MAX_WEEKEND_ROW)
-    const weekendUp = upAll.filter(ev => inWindow(ev, lastFri, nextSun)).slice(0, MAX_WEEKEND_ROW)
+    const weekendUp = ownerOrder(upAll.filter(ev => inWindow(ev, lastFri, nextSun))).slice(0, MAX_WEEKEND_ROW)
     if (weekendPast.length || weekendUp.length || upAll.length) {
       // Index in the combined [past..., upcoming...] list of the first this-weekend event.
       const combined = [...weekendPast, ...weekendUp]
@@ -585,7 +579,7 @@ export function buildCategoryLandingRows({
         label: 'This weekend',
         seeAll: true,
         past: weekendPast,
-        upcoming: weekendUp.length ? weekendUp : upAll.slice(0, MAX_ROW_UPCOMING),
+        upcoming: weekendUp.length ? weekendUp : ownerOrder(upAll).slice(0, MAX_ROW_UPCOMING),
         focusIndex,
       })
     }
@@ -595,9 +589,10 @@ export function buildCategoryLandingRows({
   //    - New Year's Eve requires >= 4 upcoming events
   //    - Other upcoming holidays (e.g. Valentine's Day, or active upcoming_occasions) require >= 3 upcoming events
   const holidayCandidates = []
-  const nyeUp = upAll.filter(isNyeEvent).slice(0, MAX_ROW_UPCOMING)
+  const nyeAll = upAll.filter(isNyeEvent)
+  const nyeUp = ownerOrder(nyeAll).slice(0, MAX_ROW_UPCOMING)
   if (nyeUp.length >= MIN_NYE_UPCOMING) {
-    const soonest = startKey(nyeUp[0], today)
+    const soonest = startKey(nyeAll[0], today)
     if (dayDiffSimple(today, soonest) <= 45) {
       holidayCandidates.push({
         id: 'holiday-nye',
@@ -727,10 +722,19 @@ export function buildCategoryLandingRows({
       label: 'Upcoming',
       seeAll: false,
       past: NO_PAST,
-      upcoming: upAll.slice(0, MAX_ROW_UPCOMING),
+      upcoming: ownerOrder(upAll).slice(0, MAX_ROW_UPCOMING),
     })
   }
 
+  if (prioritize) {
+    for (const row of rows) {
+      row.upcoming = ownerOrder(row.upcoming)
+      if (row.venues) {
+        for (const v of row.venues) v.upcoming = ownerOrder(v.upcoming)
+        if (row.venues.length) row.upcoming = row.venues[0].upcoming
+      }
+    }
+  }
   return rows
 }
 
