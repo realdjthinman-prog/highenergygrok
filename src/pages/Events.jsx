@@ -16,6 +16,7 @@ import EventsTopControls from '../components/EventsTopControls'
 import { pullFocusId } from '../lib/pullRefresh'
 import { loadFeatured } from '../lib/featuredApi'
 import { insertPins, detroitToday } from '../lib/featured'
+import { orderOwnerNye } from '../lib/ownerPriority'
 import { useCategoryMeta } from '../components/CategoryPicker'
 import CategoryChips, { ActiveFilterPill } from '../components/CategoryChips'
 import FeedCarousels, { useFeedRows } from '../components/FeedCarousels'
@@ -64,7 +65,7 @@ export default function Events() {
   const catOn = hasFilter(catF)
   const catK = filterKey(catF)
   const active = !!(fq || chip || catOn)
-  const shown = useMemo(() => (fq || chip || catOn ? events.filter(e => (!fq || matches(e, fq)) && (!chip || matchesChip(e, chip)) && matchesFilter(e, catF)) : events), [events, fq, chip, catK]) // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => (fq || chip || catOn ? orderOwnerNye(events.filter(e => (!fq || matches(e, fq)) && (!chip || matchesChip(e, chip)) && matchesFilter(e, catF))) : events), [events, fq, chip, catK]) // eslint-disable-line react-hooks/exhaustive-deps
   const catOptions = useMemo(() => chipOptions(events, catMeta, detroitToday(), catF), [events, catMeta, catK]) // eslint-disable-line react-hooks/exhaustive-deps
   const toggleCat = useCallback((k, slug) => setParams(p => toggleFilter(p, k, slug), { replace: true }), [setParams])
   const clearCat = useCallback(() => setParams(p => clearFilter(p), { replace: true }), [setParams])
@@ -91,7 +92,7 @@ export default function Events() {
   // one. Never during a search or a date chip. Nothing featured (or the featured SQL not applied yet) = the list exactly as before.
   const [featured, setFeatured] = useState(() => new Set())
   const [pinSeed, setPinSeed] = useState(() => Math.random())   // which 2 when more are featured: a new pick each time the app opens / refreshes
-  const pinned = useMemo(() => insertPins(events, featured, { seed: pinSeed }).list, [events, featured, pinSeed])
+  const pinned = useMemo(() => insertPins(orderOwnerNye(events), featured, { seed: pinSeed }).list, [events, featured, pinSeed])
   const filtered = active ? shown : pinned
   const gridNow = useMemo(() => new Date(), [events]) // eslint-disable-line react-hooks/exhaustive-deps
 
