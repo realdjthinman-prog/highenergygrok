@@ -10,6 +10,7 @@ import { eventTitle } from '../lib/text'
 import { flyerSrc } from '../lib/flyer'
 import { CloseIcon } from './Icons'
 import FlyerMotion from './FlyerMotion'
+import { useFeaturedPast } from '../lib/pastFeaturedApi'
 
 const GAP = 12
 const PAST_W = 146
@@ -686,6 +687,7 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
 
   const selectCity = setCity
 
+  const featuredPast = useFeaturedPast()
   const rows = useMemo(() => buildCategoryLandingRows({
     events,
     now,
@@ -693,7 +695,8 @@ export default function PhoneCategoryLanding({ events, catMeta, onPickEvent }) {
     city,
     occasions: rpcData.occasions,
     trending: rpcData.trending,
-  }), [events, now, today, city, rpcData])
+    featuredPast,
+  }), [events, now, today, city, rpcData, featuredPast])
   const resolveCity = useMemo(() => cityResolver(events), [events])
   const cityOf = useCallback((ev) => eventDisplayCity(ev, resolveCity), [resolveCity])
 

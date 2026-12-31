@@ -4,6 +4,7 @@ import { isPubliclyListable } from './publicGate.js'
 import { stateCode } from './venueAddress.js'
 import { calmTitle } from './text.js'
 import { isNyeEvent, orderOwnerNye } from './ownerPriority.js'
+import { featuredPastEvents } from './pastFeatured.js'
 
 // Phone category landing row builder (approved v5 mockup).
 // Pure module so it is unit-tested directly with node (src/lib/categoryLanding.test.mjs).
@@ -17,8 +18,8 @@ import { isNyeEvent, orderOwnerNye } from './ownerPriority.js'
 //   4. Dancehall (>= 3 upcoming)
 //   5. Venue (venues with >= 3 upcoming, with selectable venue sub-chips)
 //
-// Only the first row, This weekend, carries past events (oldest -> most recent), so scrolling back there
-// reveals last weekend. Every other category row shows only upcoming events (no past cards, no borrowed
+// Only the first row, This weekend, carries past events, so scrolling back there reveals them. Since Dec 31 2026
+// those are only the past events with reviews or recap media, most activity nearest the upcoming events. Every other category row shows only upcoming events (no past cards, no borrowed
 // past events), and its first upcoming flyer is focused and centered.
 
 export const MIN_CATEGORY_UPCOMING = 3
@@ -518,6 +519,7 @@ export function buildCategoryLandingRows({
   city = 'Detroit',
   occasions = [],
   trending = [],
+  featuredPast = undefined,
 } = {}) {
   const publicCityEvents = []
   const resolveCity = cityResolver(events)
@@ -560,7 +562,12 @@ export function buildCategoryLandingRows({
       const k = startKey(ev, today)
       return k >= lo && k <= hi
     }
-    const weekendPast = pastAll.filter(ev => inWindow(ev, lastFri, thisSun)).slice(-MAX_WEEKEND_ROW)
+    // Owner, Dec 31 2026: scrolling back shows only past events that have reviews or recap media, most activity
+    // first. featuredPast: Map(event_id -> activity) from list_featured_past_events(); null = loading/failed -> no
+    // past cards; undefined = legacy caller -> last weekend as before.
+    const weekendPast = featuredPast === undefined
+      ? pastAll.filter(ev => inWindow(ev, lastFri, thisSun)).slice(-MAX_WEEKEND_ROW)
+      : featuredPastEvents(pastAll, featuredPast).slice(0, MAX_WEEKEND_ROW).reverse()
     const weekendUp = ownerOrder(upAll.filter(ev => inWindow(ev, lastFri, nextSun))).slice(0, MAX_WEEKEND_ROW)
     if (weekendPast.length || weekendUp.length || upAll.length) {
       // Index in the combined [past..., upcoming...] list of the first this-weekend event.
