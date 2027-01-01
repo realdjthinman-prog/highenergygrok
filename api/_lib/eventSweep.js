@@ -256,20 +256,35 @@ function streetKey(addr) {
   return normKey(first)
 }
 
+// One post can announce separate events on different dates. Keep the old permalink match
+// whenever either date is unknown, and when an existing multi-day event covers the submission.
+function permalinkDatesOverlap(sub, existing) {
+  const day = String(sub.date || '').slice(0, 10)
+  const start = String(existing.event_date || '').slice(0, 10)
+  if (!DATE_RE.test(day) || !DATE_RE.test(start)) return true
+  if (day === start) return true
+  const parts = Array.isArray(existing.event_dates) ? existing.event_dates : []
+  if (parts.length) {
+    return parts.some(p => String((p && typeof p === 'object' ? p.date : p) || '').slice(0, 10) === day)
+  }
+  const end = String(existing.end_date || '').slice(0, 10)
+  return DATE_RE.test(end) && start <= day && day <= end
+}
+
 // Deduplicate against existing events (and pending review queue items):
-// 1. Same source_permalink
+// 1. Same source_permalink and date (or an unknown date)
 // 2. Same date + same venue (venue_id, normalized venue name, or street address)
 // 3. Same date + same city bucket + fuzzy title match (>= 0.72)
 export function findDuplicateEvent(sub, existingEvents = [], existingQueue = []) {
   const link = sub.source_permalink
   if (link) {
     for (const ev of existingEvents) {
-      if (normalizePermalink(ev.source_url) === link || normalizePermalink(ev.instagram_post_url) === link) {
+      if ((normalizePermalink(ev.source_url) === link || normalizePermalink(ev.instagram_post_url) === link) && permalinkDatesOverlap(sub, ev)) {
         return { duplicate: true, event_id: ev.id, reason: 'duplicate_permalink' }
       }
     }
     for (const q of existingQueue) {
-      if (normalizePermalink(q.source_permalink) === link) {
+      if (normalizePermalink(q.source_permalink) === link && permalinkDatesOverlap(sub, q)) {
         return { duplicate: true, queue_id: q.id, reason: 'duplicate_queue_permalink' }
       }
     }
@@ -608,10 +623,10 @@ export async function handleSweepSubmit(req, res, { bearerToken, serviceKey, env
   try {
     [existingEvents, existingQueue, venues] = await Promise.all([
       filters.length
-        ? selectAllSweepRows(rest, 'events', `select=id,title,event_date,venue,venue_address,venue_id,source_url,instagram_post_url,removed_at&or=(${filters.join(',')})`)
+        ? selectAllSweepRows(rest, 'events', `select=id,title,event_date,venue,venue_address,venue_id,source_url,instagram_post_url,removed_at,end_date,event_dates&or=(${filters.join(',')})`)
         : Promise.resolve([]),
       sub.source_permalink
-        ? rest.select('event_review_queue', `select=id,source_permalink,status&source_permalink=eq.${encodeURIComponent(sub.source_permalink)}&status=eq.pending&limit=5`)
+        ? selectAllSweepRows(rest, 'event_review_queue', `select=id,source_permalink,status,event_date&source_permalink=eq.${encodeURIComponent(sub.source_permalink)}&status=eq.pending`)
         : Promise.resolve([]),
       sub.venue_name || sub.address
         ? selectAllSweepRows(rest, 'venues', 'select=id,name,aliases,address,city,state')
