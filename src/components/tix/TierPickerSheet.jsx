@@ -157,7 +157,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
     else setHeld({ total: 0, byTier: {} })
     return () => { live = false }
   }, [ev.id, user])
-  // cap per person: free 2, paid 10, reserve-only 2, or the creator's own "Per person" on the tier (read from the event's tiers)
+  // cap per person: free 2, paid 30, reserve-only 2, or the creator's own "Per person" on the tier (read from the event's tiers)
   const raw = useMemo(() => rawTierMap(ev.ticket_pricing_tiers), [ev.ticket_pricing_tiers])
   const flags = { sellTickets: q?.sell_tickets === true, reservePayLater: q?.reserve_pay_later === true }
   const isPkg = (t) => !!packageOf(raw.get(t.id))
@@ -176,7 +176,7 @@ export default function TierPickerSheet({ ev, onClose, initialPackage = '' }) {
   const canReserve = !!q && (plain || q.reserve_pay_later || allFree)
   const door = payAtDoorQuote(q) && !canPay   // reserve-only: card checkout is off, guests pay at the door
   const heldTotal = held?.total || 0
-  const max = pickerMax({ spotsLeft: q?.max_order ?? null, heldTotal })   // more this account can add (10 per account, minus held; spots left)
+  const max = pickerMax({ spotsLeft: q?.max_order ?? null, heldTotal })   // more this account can add (30 per account minus held, at most 10 per checkout; spots left)
   const plainCap = perPersonCap({ dueCents: 0, ...flags })
   const capLeft = (t) => Math.max(0, t.cap - (held?.byTier?.[t.key] || 0))   // more of this tier within its per-person cap, minus what they hold
   const plainLeft = Math.max(0, plainCap - heldTotal)

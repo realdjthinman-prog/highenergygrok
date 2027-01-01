@@ -13,9 +13,14 @@ assert.deepEqual(initialPickerQty([]), {})
 
 // max to add
 assert.equal(pickerMax({}), 10)
-assert.equal(pickerMax({ heldTotal: 2 }), 8)
-assert.equal(pickerMax({ heldTotal: 10 }), 0)
-assert.equal(pickerMax({ heldTotal: 12 }), 0)
+assert.equal(pickerMax({ heldTotal: 2 }), 10, "held 2: a full checkout of 10 more fits under 30")
+assert.equal(pickerMax({ heldTotal: 10 }), 10, 'held 10: can add up to 10 more (account limit 30)')
+assert.equal(pickerMax({ heldTotal: 7 }), 10, 'held 7 paid: 7 more (or up to 10) allowed')
+assert.equal(pickerMax({ heldTotal: 25 }), 5, 'held 25: 5 more to reach 30')
+assert.equal(pickerMax({ heldTotal: 30 }), 0)
+assert.equal(pickerMax({ heldTotal: 0, spotsLeft: 10 }), 10, 'one checkout at most 10')
+assert.equal(pickerMax({ heldTotal: 12 }), 10)
+assert.equal(pickerMax({ heldTotal: 31 }), 0)
 assert.equal(pickerMax({ spotsLeft: 3, heldTotal: 1 }), 3)
 assert.equal(pickerMax({ spotsLeft: 0 }), 0)
 assert.equal(pickerMax({ spotsLeft: null, heldTotal: 0 }), 10)
@@ -46,7 +51,7 @@ console.log('pickerQty ok')
 import { perPersonCap, rawTierMap } from './pickerQty.js'
 import { cleanTiers } from './tiers.js'
 assert.equal(perPersonCap({ dueCents: 0 }), 2)
-assert.equal(perPersonCap({ dueCents: 2000, sellTickets: true }), 10)
+assert.equal(perPersonCap({ dueCents: 2000, sellTickets: true }), 30)
 assert.equal(perPersonCap({ dueCents: 2000, sellTickets: false, reservePayLater: true }), 2)
 assert.equal(perPersonCap({ tier: { max_per_person: 4 }, dueCents: 0 }), 4)
 // the tiers' own number comes from the event's raw tiers, by id (or i1, i2... when a tier has no id), as JSON text too

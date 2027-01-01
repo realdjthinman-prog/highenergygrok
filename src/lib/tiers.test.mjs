@@ -67,7 +67,7 @@ assert.equal(cleanTiers([{ name: 'GA', price: null, discount: 5 }])[0].discount,
   // a $0 tier is the free path: shown Free, cap 2, no card
   assert.equal(T.tierPriceText({ price: 0 }), 'Free')
   assert.equal(K.perPersonCap({ tier: { price: 0 }, dueCents: 0, sellTickets: true, reservePayLater: false }), 2, 'free: 2 per person')
-  assert.equal(K.perPersonCap({ tier: { price: 120 }, dueCents: 12000, sellTickets: true, reservePayLater: false }), 10)
+  assert.equal(K.perPersonCap({ tier: { price: 120 }, dueCents: 12000, sellTickets: true, reservePayLater: false }), 30)
 }
 console.log('tiers tests passed')
 
