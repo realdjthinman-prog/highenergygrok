@@ -411,4 +411,71 @@ assert.deepEqual(cities, ['Detroit', 'Atlanta'], 'new city auto-added; hidden_by
   }
 }
 
+// 11. A lineup post can publish separate dates without duplicating any date.
+{
+  const link = 'https://www.instagram.com/p/Dhnt-IrCUtL'
+  const first = { id: 'jan1', title: 'First Party of 2027', event_date: '2027-01-01T00:00:00Z', venue: 'Le Nocturne', source_url: link }
+  const later = normalizeSweepSubmission({
+    title: 'Good Vibes Friday', date: '2027-01-08', venue_name: 'Le Nocturne',
+    address: '4810 N Broadway, Chicago', city: 'Chicago', state: 'IL',
+    source_permalink: link, confidence: confirmed,
+  })
+  assert.equal(findDuplicateEvent(later, [first]).duplicate, false)
+  assert.equal(findDuplicateEvent({ ...later, date: '2027-01-01' }, [first]).reason, 'duplicate_permalink')
+  assert.equal(findDuplicateEvent({ ...later, date: '2027-01-01', source_permalink: link }, [{ ...first, source_url: null, instagram_post_url: link, removed_at: '2027-01-01' }]).reason, 'duplicate_permalink')
+  assert.equal(findDuplicateEvent({ ...later, date: '' }, [first]).reason, 'duplicate_permalink')
+  assert.equal(findDuplicateEvent(later, [{ ...first, event_date: null }]).reason, 'duplicate_permalink')
+  assert.equal(findDuplicateEvent(later, [{ ...first, end_date: '2027-01-10' }]).reason, 'duplicate_permalink')
+  assert.equal(findDuplicateEvent(later, [{ ...first, end_date: '2027-01-30', event_dates: [{ date: '2027-01-01' }, { date: '2027-01-08' }] }]).reason, 'duplicate_permalink')
+  assert.equal(findDuplicateEvent(later, [{ ...first, end_date: '2027-01-30', event_dates: [{ date: '2027-01-01' }, { date: '2027-01-30' }] }]).duplicate, false)
+  assert.equal(findDuplicateEvent(later, [{ ...first, id: 'other', event_date: '2027-01-08', source_url: 'https://www.instagram.com/p/OTHER' }]).reason, 'duplicate_date_venue')
+  assert.equal(findDuplicateEvent(later, [], [{ id: 'q-jan1', source_permalink: link, event_date: '2027-01-01' }]).duplicate, false)
+  assert.equal(findDuplicateEvent(later, [], [{ id: 'q-jan8', source_permalink: link, event_date: '2027-01-08' }]).reason, 'duplicate_queue_permalink')
+  assert.equal(findDuplicateEvent(later, [], [{ id: 'q-unknown', source_permalink: link, event_date: null }]).reason, 'duplicate_queue_permalink')
+
+  const events = [first]
+  const queue = []
+  const fakeFetch = async (url, init = {}) => {
+    const u = new URL(url)
+    if (u.pathname.includes('/rpc/publish_event')) {
+      const args = JSON.parse(init.body)
+      const body = args.p_event
+      const id = 'new-' + events.length
+      events.push({ ...body, id })
+      return new Response(JSON.stringify({ event_id: id }), { status: 200 })
+    }
+    if (u.pathname === '/rest/v1/events') {
+      assert.match(u.searchParams.get('select'), /end_date,event_dates/)
+      return new Response(JSON.stringify(events), { status: 200 })
+    }
+    if (u.pathname === '/rest/v1/event_review_queue') {
+      if (init.method === 'POST') {
+        const rows = JSON.parse(init.body).map(r => ({ ...r, id: 'q-' + queue.length }))
+        queue.push(...rows)
+        return new Response(JSON.stringify(rows), { status: 201 })
+      }
+      assert.match(u.searchParams.get('select'), /event_date/)
+      return new Response(JSON.stringify(queue), { status: 200 })
+    }
+    return new Response(JSON.stringify([]), { status: 200 })
+  }
+  const submit = async body => {
+    const res = mockRes()
+    await handleSweepSubmit({ method: 'POST', headers: { authorization: 'Bearer secret123' }, body }, res,
+      { bearerToken: 'secret123', serviceKey: 'srv', env: { IG_DISCOVERY_SECRET: 'secret123' }, fetchImpl: fakeFetch, today: '2027-01-01' })
+    assert.equal(res.out.status, 200, JSON.stringify(res.out.body))
+    return res.out.body.status
+  }
+  for (const date of ['2027-01-08', '2027-01-09', '2027-01-15', '2027-01-16', '2027-01-23']) {
+    const body = { ...later, date }
+    assert.equal(await submit(body), 'published', date)
+    assert.equal(await submit(body), 'duplicate', 'repeat ' + date)
+  }
+  for (const date of ['2027-02-01', '2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05', '2027-02-06']) {
+    const body = { ...later, date, confidence: { ...confirmed, venue_confirmed: false } }
+    assert.equal(await submit(body), 'review', date)
+    assert.equal(await submit(body), 'duplicate', 'repeat queued ' + date)
+  }
+}
+
 console.log('eventSweep tests passed')
