@@ -226,7 +226,10 @@ assert.equal(w.mails.length, 1); assert.deepEqual(w.mails[0].to, ['jo.smith@exam
 const code = /\b(\d{6})\b/.exec(w.mails[0].text)[1]
 assert.ok(w.mails[0].text.includes('https://highenergygrok.vercel.app/d/' + TOKEN)); assert.ok(!w.mails[0].subject.includes(code), 'the code is not in the subject (logs)')
 assert.equal(w.did('door_code_new')[0].body.p_code_hash, sha(TOKEN + ':' + code)); assert.equal(w.did('door_code_new')[0].body.p_email_masked, 'j…@e…')
-assert.doesNotMatch(r.body, new RegExp(code), 'the host never sees the code')
+assert.equal(r.json().code, code, 'the host sees the code on screen (owner asked, Dec 31)')
+r = await call(w, 'POST', 'door-send-code', { token: ADMIN, body: { event_id: EV, door_link_id: DLINK, name: 'Kim' } })
+assert.equal(r.statusCode, 200, r.body); assert.match(r.json().code, /^\d{6}$/); assert.equal(r.json().sent, false); assert.equal(w.mails.length, 1, 'no e-mail without an address')
+assert.equal(w.did('door_code_new').at(-1).body.p_code_hash, sha(TOKEN + ':' + r.json().code)); assert.equal(w.did('door_code_new').at(-1).body.p_email_masked, 'shown on screen')
 assert.ok(!w.calls.some((c) => JSON.stringify(c.body).includes('example.org')), 'no full e-mail reaches the database')
 r = await call(w, 'POST', 'door-send-code', { token: MEMBER, body: { event_id: EV, door_link_id: DLINK, email: 'jo@example.org' } }); assert.equal(r.statusCode, 403)
 r = await call(w, 'POST', 'door-send-code', { token: ADMIN, body: { event_id: EV, door_link_id: DLINK, email: 'not-an-email' } }); assert.equal(r.statusCode, 400)

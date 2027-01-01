@@ -68,14 +68,14 @@ export default function DoorStaffSheet({ ctx, title, state, setState, reload, on
   const send = (e) => {
     e.preventDefault()
     const em = email.trim()
-    if (!EMAIL.test(em)) { setErr('Enter the staffer’s e-mail'); return }
+    if (em && !EMAIL.test(em)) { setErr('That e-mail doesn’t look right'); return }
     act('send', async () => { const r = await doorSendCode(ctx, link.id, { email: em, name: name.trim() }); setSent(r); setEmail(''); setName(''); reload() })
   }
   const toggle = () => act('collect', async () => apply(await doorSet(ctx, link.id, !link.allow_collect)))
   const removePhone = (id) => act('phone-' + id, async () => apply(await doorPhoneOff(ctx, id)))
   const turnOff = () => act('off', async () => { apply(await doorOff(ctx, link.id)); setConfirmOff(false); setSent(null) })
   const copy = async () => { try { await navigator.clipboard.writeText(link.url); setCopied(true); setTimeout(() => setCopied(false), 1600) } catch { /* no clipboard */ } }
-  const share = async () => { try { await navigator.share({ title: 'Door · ' + (title || 'event'), text: 'Open this on your phone, then enter the code from your e-mail', url: link.url }) } catch { /* cancelled */ } }
+  const share = async () => { try { await navigator.share({ title: 'Door · ' + (title || 'event'), text: 'Open this on your phone, then enter the door code', url: link.url }) } catch { /* cancelled */ } }
   const loadActivity = () => act('activity', async () => setActivity(await getDoorActivity(ctx)))
   const qr = useMemo(() => (showQr && link?.url ? qrPath(link.url, 2) : null), [showQr, link?.url])
 
@@ -83,7 +83,7 @@ export default function DoorStaffSheet({ ctx, title, state, setState, reload, on
     <FloatSheet label="Door staff" onClose={onClose} testid="door-staff-sheet">
       <div className="px-1 pb-2">
         <p className="flex items-center gap-2 font-display text-[19px] font-bold"><KeyIcon width="20" height="20" className="text-brand" />Door staff</p>
-        <p className="mt-1 text-[13px] text-white/60">Let any phone scan tickets for {title || 'this event'}. No account needed: you e-mail each staffer a one-time code.</p>
+        <p className="mt-1 text-[13px] text-white/60">Let any phone scan tickets for {title || 'this event'}. No account needed: each staffer gets a one-time code shown here.</p>
 
         {!link ? (
           <div className="mt-4 rounded-2xl bg-white/[0.05] p-4 ring-1 ring-white/10" data-testid="door-staff-empty">
@@ -99,15 +99,21 @@ export default function DoorStaffSheet({ ctx, title, state, setState, reload, on
         ) : (
           <>
             <form onSubmit={send} className="mt-4 rounded-2xl bg-white/[0.05] p-3 ring-1 ring-white/10" data-testid="door-staff-send">
-              <p className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-white/50">E-mail a code to a staffer</p>
-              <input value={email} onChange={e => setEmail(e.target.value)} type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" placeholder="staff@email.com" aria-label="Staff e-mail" data-testid="door-staff-email"
+              <p className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-white/50">Get a code for a staffer</p>
+              <input value={email} onChange={e => setEmail(e.target.value)} type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" placeholder="E-mail (optional)" aria-label="Staff e-mail" data-testid="door-staff-email"
                 className="h-12 w-full rounded-xl bg-black/30 px-3 text-base outline-none ring-1 ring-white/10 placeholder:text-white/35 focus:ring-brand/60" />
               <div className="mt-2 flex gap-2">
                 <input value={name} onChange={e => setName(e.target.value)} maxLength={40} placeholder="Name (optional)" aria-label="Staff name" data-testid="door-staff-name"
                   className="h-12 min-w-0 flex-1 rounded-xl bg-black/30 px-3 text-base outline-none ring-1 ring-white/10 placeholder:text-white/35 focus:ring-brand/60" />
-                <button type="submit" disabled={!!busy} data-testid="door-staff-send-btn" className="flex h-12 shrink-0 items-center gap-1.5 rounded-xl bg-brand px-4 font-bold text-brand-fg disabled:opacity-60"><MailIcon width="17" height="17" />{busy === 'send' ? 'Sending…' : 'Send code'}</button>
+                <button type="submit" disabled={!!busy} data-testid="door-staff-send-btn" className="flex h-12 shrink-0 items-center gap-1.5 rounded-xl bg-brand px-4 font-bold text-brand-fg disabled:opacity-60"><KeyIcon width="17" height="17" />{busy === 'send' ? 'Getting…' : 'Get code'}</button>
               </div>
-              {sent && <p className="mt-2 flex items-center gap-1.5 text-[13px] text-emerald-300" role="status" data-testid="door-staff-sent"><CheckIcon width="15" height="15" />Code sent to {sent.to} · works once, for 10 minutes</p>}
+              {sent?.code && (
+                <div className="mt-3 rounded-2xl bg-black/30 p-3 text-center ring-1 ring-brand/50" role="status" data-testid="door-staff-code">
+                  <p className="text-[12px] text-white/60">{sent.staff_name ? 'Code for ' + sent.staff_name : 'Door code'} · works once, on one phone, for 10 minutes</p>
+                  <p className="mt-1 font-mono text-[40px] font-bold tracking-[0.3em] text-brand" data-testid="door-staff-code-value">{sent.code}</p>
+                  <p className="text-[12px] text-white/60">On their phone: open the door link (scan the QR below), then type this code.{sent.to ? ' Also e-mailed to ' + sent.to + '.' : ''}</p>
+                </div>
+              )}
               {Array.isArray(st.codes) && st.codes.length > 0 && (
                 <ul className="mt-2 space-y-1 text-[12.5px] text-white/55" data-testid="door-staff-codes">
                   {st.codes.map(c => <li key={c.id} className="flex items-center gap-1.5"><ClockIcon width="13" height="13" />Waiting: {c.staff_name ? c.staff_name + ' · ' : ''}{c.email_masked} · until {clock(c.expires_at)}</li>)}
@@ -118,7 +124,7 @@ export default function DoorStaffSheet({ ctx, title, state, setState, reload, on
             <div className="mt-3 rounded-2xl bg-white/[0.05] p-3 ring-1 ring-white/10">
               <p className="text-[12px] font-semibold uppercase tracking-wide text-white/50">Door link</p>
               <p className="mt-1 truncate font-mono text-[13px] text-white/80" data-testid="door-staff-url">{link.url}</p>
-              <p className="mt-1 text-[12px] text-white/50">Useless without a code. Staff open it on their phone, then type the code from the e-mail.</p>
+              <p className="mt-1 text-[12px] text-white/50">Useless without a code. Staff open it on their phone, then type the code from this screen.</p>
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={copy} className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] text-[14px] font-semibold"><LinkIcon width="16" height="16" />{copied ? 'Copied' : 'Copy'}</button>
                 {typeof navigator !== 'undefined' && navigator.share && <button type="button" onClick={share} className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] text-[14px] font-semibold"><ShareIcon width="16" height="16" />Share</button>}
