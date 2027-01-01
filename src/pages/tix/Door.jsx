@@ -6,6 +6,7 @@ import { GuestList, OfflineGuests, useDoorGuests } from '../../components/tix/Do
 import { RoundBtn } from '../../components/tix/TixUi'
 import { BackIcon, UsersIcon, ScanIcon, ArrowInIcon, RefreshIcon, CardIcon, HandIcon, CheckIcon, ZapIcon, KeyIcon, ShieldIcon } from '../../components/Icons'
 import { DoorStaffButton } from '../../components/tix/DoorStaffSheet'
+import DoorCharge from '../../components/tix/DoorCharge'
 import { admit, collect, refuse, scan, undoEntry, ticketErrorText } from '../../lib/ticketApi'
 import { formatShortDate } from '../../lib/eventTime'
 
@@ -41,6 +42,7 @@ export default function Door({ staff = null, onSignOut = null }) {
   const [typed, setTyped] = useState('')
   const [typing, setTyping] = useState(false)
   const listRef = useRef(null)
+  const [charging, setCharging] = useState(false)
   const head = gl.head
   useEffect(() => { if (gl.counts) setCounts(gl.counts) }, [gl.counts])
   const show = (r) => { setResult(r); if (r?.counts) setCounts(r.counts) }
@@ -96,6 +98,13 @@ export default function Door({ staff = null, onSignOut = null }) {
       )}
       {/* Host only: the clear "Staff link & code" button (make / share the door link, e-mail staff their code). Hidden for door-link staff phones. */}
       {!staff && <DoorStaffButton ctx={hostCtx} title={head?.title || ''} variant="labelled" className="mt-3" />}
+      {/* Charge a custom amount: show a QR the guest pays on their own phone. Host always; door-link staff only when payment is on. */}
+      {id && !linkId && (!staff || staff.allow_collect) && (
+        <button type="button" onClick={() => setCharging(true)} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-full bg-brand/15 font-display text-[15px] font-bold uppercase text-brand ring-1 ring-brand/50" data-testid="door-charge-open">
+          <CardIcon width="16" height="16" />Charge a custom amount
+        </button>
+      )}
+      {charging && <DoorCharge eventId={id} onClose={() => { setCharging(false); gl.reload?.() }} />}
       {gl.error && !gl.list?.length && gl.error.code !== 'door_signed_out' && <p className="mt-3 text-center text-sm text-red-300" role="alert">{gl.error.status === 403 ? 'You can’t scan for this event' : ticketErrorText(gl.error)}</p>}
       {!result ? (
         <>

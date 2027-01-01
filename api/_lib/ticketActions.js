@@ -17,6 +17,7 @@ import { smsConfigured, normalizePhone, sendTicketSms } from './ticketSms.js'
 import { allow, clientIp } from './rateLimit.js'
 import { readShareNames, writeShareName, cleanRecipientName, keyOfUrl } from './shareNames.js'
 import { isDoorReq, doorSession, staffScan, staffGuests, makeDoorActions } from './doorLinks.js'
+import { makeDoorChargeActions } from './doorCharges.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIER_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -374,9 +375,11 @@ export function makeTicketActions(h) {
   }
 
   const door = makeDoorActions({ ApiError, needSvc, readJson, siteOrigin, requireHost: requireDoor })
+  const doorCharges = makeDoorChargeActions({ ApiError, needSvc, readJson, siteOrigin, requireDoor, optionalUser, needStripe, publishableKey, seatMeta })
 
   return {
     ...door,
+    ...doorCharges,
     // ── party requests (5+ guests): the guest sends a count and a note; admins see the list and send a custom quote by hand ──
     // The SQL is supabase/deploy/ticketing-engine/10_party_requests.sql; until it is run these answer 503 "not_ready".
     async 'party-request'(req, ctx) {

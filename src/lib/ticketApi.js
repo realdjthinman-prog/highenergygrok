@@ -214,3 +214,11 @@ export const ticketErrorText = (e) => {
   if (e?.code === 'full') return fullErrorText(e.message)
   return e?.message && e.code !== 'network' && e.code !== 'error' ? e.message : TEXT[e?.code] || 'Something went wrong. Try again.'
 }
+
+// ── door charges: the door types an amount, shows a QR, the guest pays it on their own phone ──
+export const createDoorCharge = ({ eventId, amountCents, people }) => call('door-charge-create', { method: 'POST', body: { event_id: eventId, amount_cents: amountCents, people } })
+export const getDoorChargeStatus = (chargeId) => call('door-charge-status', { query: { charge_id: chargeId } })
+export const cancelDoorCharge = (chargeId) => call('door-charge-cancel', { method: 'POST', body: { charge_id: chargeId } })
+export const admitDoorCharge = (chargeId, count) => call('door-charge-admit', { method: 'POST', body: { charge_id: chargeId, ...(count != null ? { count } : {}) } })
+export const getDoorCharge = (token) => call('charge', { query: { token }, auth: false })
+export const startDoorChargeIntent = (token, access = '') => call('charge-intent', { method: 'POST', body: { token }, access })
