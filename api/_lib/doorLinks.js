@@ -181,7 +181,8 @@ export function makeDoorActions(h) {
       const b = await body(req), c = need(ctxOf(b))
       if (!UUID.test(String(b.door_link_id || ''))) throw new ApiError(400, 'validation', 'door_link_id required')
       const email = String(b.email || '').trim().toLowerCase()
-      if (email.length > 254 || !EMAIL.test(email)) throw new ApiError(400, 'validation', 'Enter the staffer’s e-mail')
+      // e-mail is optional: without one the code is only shown on the host's screen (host-only endpoint)
+      if (email && (email.length > 254 || !EMAIL.test(email))) throw new ApiError(400, 'validation', 'That e-mail doesn’t look right')
       const name = cleanName(b.name)
       const user = await host(req, ctx, c)
       if (!allow('door-code:' + user.id, 20, 60 * 60_000)) throw new ApiError(429, 'rate_limited', 'Too many codes. Try again later.')
@@ -190,9 +191,10 @@ export function makeDoorActions(h) {
       const token = st?.link?.id === b.door_link_id ? st.link.token : null
       if (!token) throw new ApiError(404, 'not_found', 'Open the door link first')
       const made = await needSvc(ctx)('door_code_new', { p_link_id: b.door_link_id, p_ctx_kind: c.kind, p_ctx_id: c.id, p_code_hash: codeHash(token, code),
-        p_email_masked: maskEmail(email), p_name: name || null, p_by: user.id })
+        p_email_masked: email ? maskEmail(email) : 'shown on screen', p_name: name || null, p_by: user.id })
       const title = made?.ctx?.title || 'the event'
       const url = doorUrl(req, ctx, token)
+      if (!email) return { sent: false, shown: true, code, url, to: null, staff_name: name || null, expires_at: made?.expires_at ?? null }
       const hi = name ? 'Hi ' + name + ',' : 'Hi,'
       const sent = await sendEmail({
         to: email,
@@ -208,7 +210,7 @@ export function makeDoorActions(h) {
         if (sent?.skipped === 'no_resend_key') throw new ApiError(503, 'email_off', 'E-mail is not set up on the server, so no code was sent')
         throw new ApiError(502, 'email_failed', 'The e-mail did not go out. Try again.')
       }
-      return { sent: true, to: maskEmail(email), staff_name: name || null, expires_at: made?.expires_at ?? null }
+      return { sent: true, shown: true, code, url, to: maskEmail(email), staff_name: name || null, expires_at: made?.expires_at ?? null }
     },
     async 'door-activity'(req, ctx) {
       get(req)
