@@ -469,7 +469,7 @@ export function makeTicketActions(h) {
       const key = idem(b)
       if (b.mode === 'pay') needStripe(ctx)   // 503 before anything is booked
       const svc = needSvc(ctx)
-      // per-person caps (free 2, paid 10, reserve-only 2, or the tier's own "Per person"): the database only stops at 10 per account.
+      // per-person caps (free 2, paid 30, reserve-only 2, or the tier's own "Per person"): the database only stops at 30 per account.
       // Best effort: when the quote, the account's tickets or the event row can't be read, the database's own limit still applies.
       const [quote, mineAns, rawTiers] = await Promise.all([maybe(svc('tkt_quote', { p_event_id: b.event_id })), maybe(svc('tkt_mine', { p_user_id: user.id, p_when: null })), maybe(eventTiers(ctx, b.event_id))])
       if (quote) {

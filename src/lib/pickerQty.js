@@ -1,14 +1,15 @@
 // The guest picker (src/components/tix/TierPickerSheet.jsx): starting quantity and "you already have n" counts.
 // Starting quantity (user, 2026-12-09): no tiers (one plain "Guests" stepper) or exactly one tier starts at 1; 2+ tiers all start at 0,
 // so nobody gets a tier they didn't pick. Never preselect when nothing more can be added (per-account limit reached, event full).
-import { ACCOUNT_LIMIT, heldCounts, perPersonCap } from '../../api/_lib/ticketMath.js'
-export { ACCOUNT_LIMIT, heldCounts, perPersonCap }   // the engine: "Up to 10 tickets per event" per account (tkt_book); caps in api/_lib/ticketMath.js
+import { ACCOUNT_LIMIT, CHECKOUT_MAX, heldCounts, perPersonCap } from '../../api/_lib/ticketMath.js'
+export { ACCOUNT_LIMIT, heldCounts, perPersonCap }   // the engine: "Up to 30 tickets per event" per account (tkt_book); caps in api/_lib/ticketMath.js
 
-// How many more this account can add: the per-account limit minus what they hold, and the event's spots left.
+// How many more this account can add in this checkout: the per-account limit (30) minus what they hold, this checkout's own
+// maximum (10), and the event's spots left. So someone holding 7 paid tickets can still pick up to 10 more.
 export function pickerMax({ spotsLeft = null, heldTotal = 0 } = {}) {
   const perAccount = Math.max(0, ACCOUNT_LIMIT - (Number(heldTotal) || 0))
   const spots = spotsLeft == null ? Infinity : Math.max(0, Number(spotsLeft) || 0)
-  return Math.min(perAccount, spots)
+  return Math.min(CHECKOUT_MAX, perAccount, spots)
 }
 
 // keys: the stepper keys ('plain' for the no-tier path, else the tier ids). -> { [key]: 0 | 1 }

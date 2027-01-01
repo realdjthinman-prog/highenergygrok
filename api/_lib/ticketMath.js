@@ -50,20 +50,24 @@ export function transferBlock(seat, { viewerIsHolder = true } = {}) {
 }
 
 // ── per-person caps (user, 2026-12-10) ──
-// Free tickets: 2 per person. Paid tickets: 10. Reserve-only events (card sales off, reserve pay-later on, e.g. JEANS & BLAZERS): 2.
-// A creator can set "Per person" on a tier (tier.max_per_person, 1 to 10), which wins over all of these. The database still stops
-// at 10 per account per event (tkt_book); the 2-caps and the overrides are enforced in the `book` action and shown in the picker.
+// Free tickets: 2 per person. Paid tickets: 30 per account per event, across several checkouts (was 10; user, 2026-12-31).
+// Reserve-only events (card sales off, reserve pay-later on, e.g. JEANS & BLAZERS): 2.
+// A creator can set "Per person" on a tier (tier.max_per_person, 1 to 10), which wins over all of these. The database stops at
+// 30 per account per event (tkt_book); the 2-caps and the overrides are enforced in the `book` action and shown in the picker.
+// One checkout is still at most CHECKOUT_MAX tickets (the "1 to 10 tickets" checks in the API and the database).
 export const FREE_CAP = 2
 export const DOOR_CAP = 2
-export const PAID_CAP = 10
-export const ACCOUNT_LIMIT = 10
+export const PAID_CAP = 30
+export const ACCOUNT_LIMIT = 30
+export const CHECKOUT_MAX = 10
+export const CREATOR_CAP_MAX = 10   // the creator's "Per person" setting stays 1 to 10 (Edit tickets stepper)
 
 // The creator's own per-person number for a tier, or null (auto).
 export function tierOverride(tier) {
   const v = tier?.max_per_person
   if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null
   const n = Number(v)
-  return Number.isInteger(n) && n >= 1 && n <= ACCOUNT_LIMIT ? n : null
+  return Number.isInteger(n) && n >= 1 && n <= CREATOR_CAP_MAX ? n : null
 }
 
 // dueCents: what one ticket costs after its discount (0 = free). sellTickets / reservePayLater: the event's flags.
