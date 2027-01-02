@@ -128,7 +128,12 @@ export default function RecapLightbox({ items, initialIndex = 0, canDeleteItem, 
             ‹
           </button>
         )}
-        {current.media_type === 'video' ? (
+        {current.media_type === 'audio' ? (
+          <div className="flex w-full max-w-sm flex-col items-center gap-4 rounded-xl bg-zinc-900 px-6 py-8 text-center text-white" data-testid="recap-lightbox-audio">
+            <p className="text-sm font-semibold">{current.caption || current.title || 'Live audio'}</p>
+            <audio key={current.id} src={current.url} controls preload="metadata" className="w-full" />
+          </div>
+        ) : current.media_type === 'video' ? (
           <video
             key={current.id}
             src={current.url}

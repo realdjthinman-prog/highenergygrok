@@ -8,6 +8,7 @@ import { flyerSrc } from '../lib/flyer'
 import { formatDay } from '../lib/eventTime'
 import { isPastEvent } from '../lib/recap'
 import { getEventReviewHighlight, listEventRecapMedia, listEventReviews } from '../lib/recapApi'
+import { loadExtraRecapMedia } from '../lib/recapCounts'
 import { shareLink } from '../lib/share'
 import { showToast } from '../lib/toast'
 import { ClapperboardIcon, ImageIcon, ShareIcon, StarIcon } from '../components/Icons'
@@ -60,7 +61,10 @@ export default function EventRecap() {
         listEventReviews(id),
         getEventReviewHighlight(id),
       ])
-      setMedia(medRes.items)
+      // Plus approved live media and recaps on a duplicate listing of the same event (lib/recapCounts.js),
+      // so the Media count matches the recap badge on the card.
+      const extra = await loadExtraRecapMedia(id, medRes.items)
+      setMedia(extra.length ? [...medRes.items, ...extra] : medRes.items)
       setReviewData(revRes)
       setSchemaReady(medRes.schemaReady && revRes.schemaReady)
       setHighlight(hlRes.highlight)
