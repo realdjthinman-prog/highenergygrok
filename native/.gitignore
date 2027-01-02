@@ -1,0 +1,7 @@
+node_modules/
+# Signing material and push credentials stay out of git
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
