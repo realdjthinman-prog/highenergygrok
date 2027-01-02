@@ -14,6 +14,14 @@ function mediaThumb(item) {
 }
 
 function MediaThumb({ item, thumb }) {
+  if (item.media_type === 'audio') {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-zinc-800 to-black px-3 text-center text-white/85" data-testid="recap-audio-thumb">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="rgb(236,174,19)" strokeWidth="1.8" aria-hidden="true"><path d="M9 18V6l11-2v12" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></svg>
+        <span className="line-clamp-2 text-xs font-semibold">{item.caption || item.title || 'Live audio'}</span>
+      </div>
+    )
+  }
   if (thumb) {
     return (
       <img
@@ -96,7 +104,7 @@ export default function RecapMediaSection({
   const inputRef = useRef(null)
 
   const uid = user?.id || null
-  const canDeleteItem = (item) => !!uid && (item.uploaded_by === uid || isEventOwner || isAdmin)
+  const canDeleteItem = (item) => !!uid && item.category !== 'live' && (!item.event_id || item.event_id === eventId) && (item.uploaded_by === uid || isEventOwner || isAdmin)
   function handleRequestReport(item) {
     if (!uid) { onRequireSignIn?.(); return }
     setReportItem(item)

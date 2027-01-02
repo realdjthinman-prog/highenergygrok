@@ -2,6 +2,7 @@
 // Degrades gracefully when event_recaps.sql has not been applied yet.
 import { supabase } from './supabase'
 import { isRecapSchemaMissing } from './recap'
+import { withRecapCounts } from './recapCounts'
 
 export async function listEventRecapMedia(eventId) {
   if (!eventId) return { items: [], schemaReady: true }
@@ -108,14 +109,15 @@ export async function listEventRecapStats(eventIds) {
   if (!ids.length) return {}
   const { data, error } = await supabase.rpc('list_event_recap_stats', { p_event_ids: ids })
   if (error) {
-    if (isRecapSchemaMissing(error)) return {}
-    return {}
+    // Recap stats unavailable: still count approved live media / duplicate listings where possible.
+    return withRecapCounts({}, ids)
   }
   const map = {}
   for (const row of Array.isArray(data) ? data : []) {
     if (row?.event_id) map[row.event_id] = row
   }
-  return map
+  // Approved live media and duplicate listings count too (see lib/recapCounts.js).
+  return withRecapCounts(map, ids)
 }
 
 export async function getEventReviewHighlight(eventId) {
