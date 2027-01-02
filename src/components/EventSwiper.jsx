@@ -1,5 +1,6 @@
 import { verifiedForCards } from '../lib/rolesApi'
 import { listEventRecapStats } from '../lib/recapApi'
+import { mergeRecapStats, recapButtonCount } from '../lib/recapStats'
 import { listEventGoingCounts } from '../lib/recapSocialApi'
 import { recapSocialOn } from '../lib/recapSocial'
 import { lazy, Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -86,11 +87,15 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     const t = setTimeout(() => setNeighborsReady(true), 1400)
     return () => clearTimeout(t)
   }, [neighborsReady])
+  const pastEventIds = useMemo(() => new Set(pastEventIdsKey ? pastEventIdsKey.split(',') : []), [pastEventIdsKey])
+  const requestedRecapIds = useRef(new Set())
+  // Separate batches must merge: a focused event (initially loaded alone) may be outside the first 200 past events
+  // of the full timeline. Keep earlier in-flight results too, since they still apply to their own events.
   useEffect(() => {
-    let live = true
-    if (!pastEventIdsKey || !neighborsReady) return undefined
-    listEventRecapStats(pastEventIdsKey.split(',')).then(map => { if (live) setRecapStats(map) }, () => {})
-    return () => { live = false }
+    if (!pastEventIdsKey || !neighborsReady) return
+    const ids = pastEventIdsKey.split(',')
+    for (const id of ids) requestedRecapIds.current.add(id)
+    listEventRecapStats(ids).then(map => setRecapStats(prev => mergeRecapStats(prev, map)), () => {})
   }, [pastEventIdsKey, neighborsReady])
   // A shared link / search pick (focusId) opens that event's own card; else the first featured pin (Events.jsx adds them); else the
   // live / next event as before.
@@ -365,6 +370,17 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
     return () => clearTimeout(t)
   }, [actEv?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const actUpcoming = actEv ? eventStatus(actEv, now) !== 'past' : false
+  // When the user swipes to a past event beyond the first batch, load that event's stats as well.
+  const missingRecapId = actEv?.id && !actUpcoming && !pastEventIds.has(actEv.id) ? actEv.id : null
+  useEffect(() => {
+    if (!missingRecapId || !neighborsReady || requestedRecapIds.current.has(missingRecapId)) return undefined
+    const t = setTimeout(() => {
+      if (requestedRecapIds.current.has(missingRecapId)) return
+      requestedRecapIds.current.add(missingRecapId)
+      listEventRecapStats([missingRecapId]).then(map => setRecapStats(prev => mergeRecapStats(prev, map)), () => {})
+    }, 150)
+    return () => clearTimeout(t)
+  }, [missingRecapId, neighborsReady])
   const actCanEdit = !!(actEv?.id && canManageEvent(actEv, { userId: uid, isAdmin, owned }))
   const actTicket = actEv ? ticketAction(actEv, typeof window !== 'undefined' ? window.location.origin : '') : { show: false, label: '', mode: 'noop', tiers: [], link: { kind: 'none' } }
   // Booked on this card: warm the ticket sheet's quote now, so tapping the Booked pill opens straight on their tickets (cached a minute).
@@ -431,6 +447,7 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
   // event). SOLID buttons now that nothing scrolls behind them (user, 2026-12-11). Reserving saves the event to My Calendar on its own.
   const renderActions = () => {
     if (!actEv) return null
+    const recapCount = recapButtonCount(recapStats[actEv.id])
     const pill = 'pointer-events-auto relative flex h-11 min-w-0 flex-1 sm:h-12 items-center justify-center rounded-2xl transition-transform active:scale-[0.97]'
     const solid = 'chrome text-white'
     const ticketWrap = 'relative order-3 flex min-w-0 flex-1 sm:order-none'
@@ -508,8 +525,20 @@ export default function EventSwiper({ events, focusId, onEventChanged, matchNote
           <CalendarIcon width="24" height="24" />
         </Link>
         {actUpcoming ? ((actTicket.show || actCanEdit) && ticket()) : (
-          <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label="Recap" data-testid="rail-recap" className={`order-3 sm:order-none ${pill} ${solid} action-side`}>
-            <ClapperboardIcon width="26" height="26" />
+          <Link to={`/events/${encodeURIComponent(actEv.id)}/recap`} aria-label={recapCount > 0 ? `Recap, ${recapCount} ${recapCount === 1 ? 'item' : 'items'}` : 'Recap'} data-testid="rail-recap" className={`order-3 sm:order-none ${pill} ${solid} action-side`}>
+            {recapCount > 0 ? (
+              <span style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
+                <ClapperboardIcon width="26" height="26" />
+                <span aria-hidden="true" data-testid="recap-count-badge" style={{
+                  position: 'absolute', top: -7, left: 14, boxSizing: 'border-box',
+                  minWidth: 20, height: 20, padding: recapCount < 100 ? 0 : '0 3px',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  borderRadius: 9999, background: 'rgb(236,174,19)', border: '1.5px solid #080808',
+                  color: '#111', fontSize: recapCount < 10 ? 12 : 10, fontWeight: 800, lineHeight: 1,
+                  whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 1,
+                }}>{recapCount}</span>
+              </span>
+            ) : <ClapperboardIcon width="26" height="26" />}
           </Link>
         )}
       </div>

@@ -130,3 +130,28 @@ console.log('recap tests passed')
   assert.equal(selectRecapBatch(null).accepted.length, 0)
   console.log('recap batch selection ok')
 }
+
+// Swiper recap counts: separate lookups merge, and the button shows only positive counts.
+{
+  const { mergeRecapStats, recapButtonCount } = await import('./recapStats.js')
+  const nye = { event_id: 'nye', recap_media_count: 2, review_count: 0 }
+  const other = { event_id: 'other', recap_media_count: 3, review_count: 1 }
+  const first = mergeRecapStats({}, { nye })
+  const merged = mergeRecapStats(first, { other })
+  assert.deepEqual(merged, { nye, other })
+  assert.deepEqual(first, { nye }, 'merging must not mutate previous state')
+  assert.equal(mergeRecapStats(merged, {}), merged)
+  assert.equal(mergeRecapStats(merged, null), merged)
+  assert.equal(recapButtonCount(mergeRecapStats(merged, {}).nye), 2)
+  assert.equal(recapButtonCount(mergeRecapStats(merged, { nye: { ...nye, recap_media_count: 0 } }).nye), 0)
+  assert.equal(recapButtonCount({ recap_media_count: '2' }), 2)
+  for (const stat of [null, undefined, {}, { recap_media_count: null }, { recap_media_count: 0 }, { recap_media_count: -1 }, { recap_media_count: 'unknown' }, { recap_media_count: Infinity }, { review_count: 4, recap_media_count: 0 }]) {
+    assert.equal(recapButtonCount(stat), 0)
+  }
+  const swiperSrc = readFileSync(new URL('../components/EventSwiper.jsx', import.meta.url), 'utf8')
+  assert.match(swiperSrc, /listEventRecapStats\(ids\)\.then\(map => setRecapStats\(prev => mergeRecapStats\(prev, map\)\)/)
+  assert.match(swiperSrc, /listEventRecapStats\(\[missingRecapId\]\)\.then\(map => setRecapStats\(prev => mergeRecapStats\(prev, map\)\)/)
+  assert.match(swiperSrc, /data-testid="rail-recap"/)
+  assert.match(swiperSrc, /Recap, \$\{recapCount\}/)
+  console.log('swiper recap count tests passed')
+}
