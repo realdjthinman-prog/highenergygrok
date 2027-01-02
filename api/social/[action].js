@@ -31,6 +31,7 @@ import { resolveTargets, tokenFor, summarize, discoveryCredentials, DISCOVERY_SC
 import { discoverySecretMatches, parseDiscoveryQuery, fetchDiscovery, scrubDiscovery } from '../_lib/instagramDiscovery.js'
 import { handleSweepSubmit, handleSweepSources, handleReportEvent, handleSweepAdmin } from '../_lib/eventSweep.js'
 import { drainSocialNotify } from '../_lib/socialNotify.js'
+import { customOf, jpegUrls, customStoryCards, listCustom, createCustom, updateCustom } from '../_lib/socialCustom.js'
 import { PLACEMENTS, placementOf, storiesOf, storySummary, withPlacement, updateFilter, makeStore, publishStories, storiesPending, STORY_PLATFORMS } from '../_lib/socialStories.js'
 import { handleSweepHealth, recordSweepCheck } from '../_lib/sweepHealth.js'
 import { handleDailyReport } from '../_lib/dailyReport.js'
@@ -160,7 +161,9 @@ async function postStoriesForSet(setId, platforms, ctx, { deadline = ctx.now() +
   const store = storyStore(ctx)
   const set = await store.getSet(setId)
   if (!set) throw new ApiError(404, 'not_found', 'no such set')
-  const cards = await store.cards(setId)
+  const custom = customOf(set.filter)
+  const cards = custom ? customStoryCards(custom.stories) : await store.cards(setId)
+  if (custom && !custom.stories.length) throw new ApiError(422, 'validation', 'this custom post has no story images')
   if (!cards.length) throw new ApiError(422, 'validation', 'the set has no events')
   const pls = (platforms && platforms.length ? platforms : (set.platforms?.length ? set.platforms : STORY_PLATFORMS)).filter(p => STORY_PLATFORMS.includes(p))
   let storyUrls = null
@@ -169,7 +172,7 @@ async function postStoriesForSet(setId, platforms, ctx, { deadline = ctx.now() +
     try {
       const plan = resolveTargets(platform, await loadTargetRows(ctx, platform), ctx.meta, { now: ctx.now() })
       if (plan.error) { out.push({ platform, status: 'failed', error: `${plan.error.code}: ${plan.error.message}` }); continue }
-      if (!storyUrls) storyUrls = await slidesFor(cards, ctx, 'story')
+      if (!storyUrls) storyUrls = custom ? await jpegUrls(custom.stories, ctx) : await slidesFor(cards, ctx, 'story')
       const r = await publishStories({
         setId, platform, targets: plan.targets, cards, storyUrls, store, now: ctx.now, deadline, dryRun: ctx.meta.dryRun, log: ctx.log,
         graphFor: async (t, setTok) => {
@@ -294,10 +297,19 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
     if (!Array.isArray(events) || !events.length) throw new ApiError(422, 'validation', 'the set has no events')
     // Tag the DJs, promoters and venue by their stored Instagram handles: @mentions in the caption (Instagram and Facebook),
     // plus user tags on a single-image Instagram post.
-    events = await attachSocialHandles(events, ctx, SUPABASE_URL)
-    const mentionHandles = handlesForCards(events)
-    caption = withMentions(captionForSet(set, events, { origin: ctx.origin }), mentionHandles, { maxLen: post.platform === 'instagram' ? IG_CAPTION_MAX : 60000 }).caption
-    const userTags = post.platform === 'instagram' ? userTagsFor(mentionHandles) : []
+    // Custom post: uploaded media instead of the anchor event's flyer, and the saved caption exactly as written.
+    const custom = customOf(set?.filter)
+    let userTags = []
+    if (custom) {
+      if (!custom.feed.length && !custom.video) throw new ApiError(422, 'validation', 'this custom post has no feed image or video')
+      caption = typeof set?.caption === 'string' ? set.caption : ''
+      if (!caption.trim()) throw new ApiError(400, 'validation', 'write a caption for this custom post')
+    } else {
+      events = await attachSocialHandles(events, ctx, SUPABASE_URL)
+      const mentionHandles = handlesForCards(events)
+      caption = withMentions(captionForSet(set, events, { origin: ctx.origin }), mentionHandles, { maxLen: post.platform === 'instagram' ? IG_CAPTION_MAX : 60000 }).caption
+      userTags = post.platform === 'instagram' ? userTagsFor(mentionHandles) : []
+    }
     const problem = captionProblem(caption, post.platform)
     if (problem) throw new ApiError(400, 'validation', problem.replace(/^validation: /, ''))
     const plan = resolveTargets(post.platform, await loadTargetRows(ctx, post.platform), ctx.meta, { now: ctx.now() })
@@ -305,7 +317,7 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
       const envHint = ctx.meta.missing.length ? ` Or set ${ctx.meta.missing.join(', ')} in Vercel.` : ''
       throw new ApiError(503, plan.error.code, `${plan.error.message}${envHint}`)
     }
-    if (plan.source === 'connections') return await publishToTargets({ post, events, caption, userTags, plan, fromTick, deadline, finish, calls }, ctx)
+    if (plan.source === 'connections') return await publishToTargets({ post, events, caption, userTags, plan, fromTick, deadline, finish, calls, custom }, ctx)
     const target = plan.targets[0]
     const pendingContainers = post.platform === 'instagram' ? parsePendingReelContainers(post.error) : new Map()
     const existingContainerId = pendingContainers.get(target.account_id) || null
@@ -326,10 +338,14 @@ export async function publishOne({ post, set, events }, ctx, { fromTick = false,
     if (existingContainerId) {
       r = await graph.resumeInstagramReel({ igId: target.account_id, containerId: existingContainerId, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
     } else {
-      const imageUrls = await slidesFor(events, ctx, 'feed')
-      const reel = await reelFor(post.platform, events, imageUrls, ctx)
+      const imageUrls = custom ? await jpegUrls(custom.feed, ctx) : await slidesFor(events, ctx, 'feed')
+      const reel = custom
+        ? (custom.video ? { videoUrl: custom.video, coverUrl: imageUrls[0] || undefined } : null)
+        : await reelFor(post.platform, events, imageUrls, ctx)
       r = post.platform === 'facebook'
-        ? await graph.postFacebook({ pageId: target.account_id, imageUrls, caption })
+        ? (custom?.video
+          ? await graph.postFacebookVideo({ pageId: target.account_id, videoUrl: custom.video, description: caption })
+          : await graph.postFacebook({ pageId: target.account_id, imageUrls, caption }))
         : reel
           ? await graph.postInstagramReel({ igId: target.account_id, videoUrl: reel.videoUrl, coverUrl: reel.coverUrl, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
           : await graph.postInstagram({ igId: target.account_id, imageUrls, caption, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000), userTags })
@@ -374,15 +390,17 @@ async function loadTargetRows(ctx, platform) {
 
 // One Graph post per picked account, each with that account's own Page token. Every account is booked in
 // social_post_deliveries first, so a set is never posted twice to the same account (a retry only does the ones that failed).
-async function publishToTargets({ post, events, caption, userTags = [], plan, fromTick, deadline, finish, calls }, ctx) {
+async function publishToTargets({ post, events, caption, userTags = [], plan, fromTick, deadline, finish, calls, custom = null }, ctx) {
   const svc = needSvc(ctx)
   const dry = ctx.meta.dryRun
   const pendingContainers = post.platform === 'instagram' ? parsePendingReelContainers(post.error) : new Map()
   const needsMedia = plan.targets.some(t => !t.problem && !pendingContainers.has(t.account_id))
-  const imageUrls = needsMedia ? await slidesFor(events, ctx, 'feed') : []
+  const imageUrls = needsMedia ? (custom ? await jpegUrls(custom.feed, ctx) : await slidesFor(events, ctx, 'feed')) : []
   let reel = null
   let reelError = null
-  if (needsMedia && post.platform === 'instagram') {
+  if (needsMedia && custom) {
+    if (custom.video) reel = { videoUrl: custom.video, coverUrl: imageUrls[0] || undefined }
+  } else if (needsMedia && post.platform === 'instagram') {
     try { reel = await reelFor(post.platform, events, imageUrls, ctx) } catch (e) { reelError = e }
   }
   const results = []
@@ -425,7 +443,9 @@ async function publishToTargets({ post, events, caption, userTags = [], plan, fr
       const graph = ctx.graphFactory({ version: ctx.meta.version, token, fetch: ctx.fetch, dryRun: dry, sleep: ctx.sleep, now: ctx.now,
         log: (l) => { calls.push({ target: t.label, ...l }); if (dry) ctx.log({ dry_run_call: l, post_id: post.id, target: t.label }) } })
       const r = post.platform === 'facebook'
-        ? await graph.postFacebook({ pageId: t.account_id, imageUrls, caption })
+        ? (custom?.video
+          ? await graph.postFacebookVideo({ pageId: t.account_id, videoUrl: custom.video, description: caption })
+          : await graph.postFacebook({ pageId: t.account_id, imageUrls, caption }))
         : existingContainerId
           ? await graph.resumeInstagramReel({ igId: t.account_id, containerId: existingContainerId, maxWaitMs: Math.min(IG_WAIT_MS, left - 5000) })
           : reel
@@ -1129,6 +1149,41 @@ const actions = {
   async 'daily-report'(req, ctx, res) {
     await handleDailyReport(req, ctx, res)
     return undefined
+  },
+
+  // Custom posts (uploaded images / video + caption). Admin only. They are social_sets rows marked filter._he_custom and
+  // are posted only when the signed-in admin presses Post, through the same /api/social/post path as every other set.
+  async 'custom-list'(req, ctx) {
+    await requireAdmin(req, ctx)
+    return { sets: await listCustom({ ...ctx, supabaseUrl: SUPABASE_URL }) }
+  },
+
+  async 'custom-create'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    const { user } = await requireAdmin(req, ctx)
+    const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'JSON body required')
+    const c = { ...ctx, supabaseUrl: SUPABASE_URL, svc: needSvc(ctx) }
+    let id
+    try { id = await createCustom(c, b, user.id) } catch (e) { throw new ApiError(e.status || 500, e.code || 'error', e.message) }
+    if (b.placement && PLACEMENTS.includes(b.placement)) {
+      await updateFilter(storyStore(ctx), id, (filter) => withPlacement(filter, b.placement))
+    }
+    const sets = await listCustom(c)
+    return { id, set: sets.find(x => x.id === id) || null }
+  },
+
+  async 'custom-update'(req, ctx) {
+    if (req.method !== 'POST') throw new ApiError(405, 'method', 'POST only')
+    await requireAdmin(req, ctx)
+    const b = await readJson(req); if (!b) throw new ApiError(400, 'validation', 'JSON body required')
+    if (!UUID.test(String(b.id || ''))) throw new ApiError(400, 'validation', 'id required')
+    const c = { ...ctx, supabaseUrl: SUPABASE_URL, svc: needSvc(ctx) }
+    try { await updateCustom(c, b.id, b) } catch (e) { throw new ApiError(e.status || 500, e.code || 'error', e.message) }
+    if (b.placement && PLACEMENTS.includes(b.placement)) {
+      await updateFilter(storyStore(ctx), b.id, (filter) => withPlacement(filter, b.placement))
+    }
+    const sets = await listCustom(c)
+    return { id: b.id, set: sets.find(x => x.id === b.id) || null }
   },
 
   async tick(req, ctx) {

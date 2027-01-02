@@ -160,6 +160,45 @@ export const approveRoundup = (id, platforms, when) => rpc('social_roundup_appro
 
 // ---- helpers ---------------------------------------------------------------------------------------------------
 const today = () => todayKey('America/Detroit')
+export const listCustomPosts = () => http('custom-list', '/api/social/custom-list', {}, async () => ({ sets: [] }))
+export const createCustomPost = (body) => http('custom-create', '/api/social/custom-create', { method: 'POST', body }, async () => ({ id: null }))
+export const updateCustomPost = (body) => http('custom-update', '/api/social/custom-update', { method: 'POST', body }, async () => ({ id: body.id }))
+
+// Upload images / a video for a custom post through the existing presigned R2 upload. Images are converted to JPEG in the
+// browser (Instagram only accepts JPEG); videos go up as they are.
+async function toJpeg(file) {
+  if (file.type === 'image/jpeg') return file
+  const bmp = await createImageBitmap(file)
+  const canvas = document.createElement('canvas')
+  canvas.width = bmp.width; canvas.height = bmp.height
+  const g = canvas.getContext('2d')
+  g.fillStyle = '#000'; g.fillRect(0, 0, canvas.width, canvas.height)
+  g.drawImage(bmp, 0, 0)
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.92))
+  if (!blob) throw new Error(`Could not read ${file.name}`)
+  return blob
+}
+export async function uploadCustomMedia(files, userId, { video = false } = {}) {
+  const token = await currentAccessToken()
+  if (!token) throw new ApiError('unauthorized', 'Sign in first', 401)
+  const out = []
+  for (let i = 0; i < files.length; i++) {
+    const blob = video ? files[i] : await toJpeg(files[i])
+    const ext = video ? (/quicktime/.test(files[i].type) ? 'mov' : 'mp4') : 'jpg'
+    const contentType = video ? (files[i].type || 'video/mp4') : 'image/jpeg'
+    const path = `u/${userId}/${Date.now()}-${i}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+    const body = { files: [{ path, contentType, size: blob.size }], ...(video ? {} : { kind: 'dj_flyer' }) }
+    const pre = await fetch('/api/media-upload', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const json = await pre.json().catch(() => ({}))
+    if (!pre.ok) throw new ApiError(json.code || 'upload_failed', json.error || 'Could not upload the file', pre.status)
+    const slot = json.files[0]
+    const put = await fetch(slot.uploadUrl, { method: 'PUT', headers: slot.headers || { 'content-type': contentType }, body: blob })
+    if (!put.ok) throw new ApiError('upload_failed', `Upload failed (${put.status})`, put.status)
+    out.push(slot.publicUrl)
+  }
+  return out
+}
+
 export const siteOrigin = () => (typeof window !== 'undefined' ? window.location.origin : 'https://highenergy.app')
 function wire(filter) {
   const f = normalizeFilter(filter)

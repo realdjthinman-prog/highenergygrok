@@ -13,6 +13,7 @@ import ResultsGrid from '../components/adminShare/ResultsGrid'
 import PostComposer from '../components/adminShare/PostComposer'
 import { Section, Notice, detroitTime } from '../components/adminShare/bits'
 import { postingState } from '../lib/adminSharePosting'
+import CustomPosts from '../components/adminShare/CustomPosts'
 
 const SETUP_URL = 'https://github.com/realdjthinman-prog/highenergygrok/blob/main/docs/admin-social/META_SETUP.md'
 
@@ -262,7 +263,7 @@ export default function AdminShare() {
         ))}
       </div>
       <div hidden={tab !== 'build'}><BuilderWithDefaultCity key={user?.id || 'admin'} meta={meta} /></div>
-      {tab === 'roundup' && <Roundup meta={meta} />}
+      {tab === 'roundup' && <><Roundup meta={meta} /><CustomPosts meta={meta} userId={user?.id} /></>}
     </div>
   )
 }
