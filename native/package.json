@@ -1,0 +1,25 @@
+{
+  "name": "high-energy-native",
+  "version": "1.0.0",
+  "description": "High Energy Events native shell (Capacitor) for iOS and Android",
+  "scripts": {},
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "private": true,
+  "dependencies": {
+    "@capacitor/app": "9.0.3",
+    "@capacitor/browser": "9.0.3",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/network": "9.0.3",
+    "@capacitor/push-notifications": "9.0.3",
+    "@capacitor/splash-screen": "9.0.3",
+    "@capacitor/status-bar": "9.0.4"
+  },
+  "devDependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/cli": "9.2.1",
+    "@capacitor/ios": "9.2.1"
+  }
+}

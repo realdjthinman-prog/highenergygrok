@@ -1,0 +1,27 @@
+{
+  "appId": "app.highenergy",
+  "appName": "High Energy",
+  "webDir": "www",
+  "server": {
+    "url": "https://highenergy.app",
+    "allowNavigation": ["highenergy.app", "www.highenergy.app"],
+    "errorPath": "offline.html"
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#080808"
+  },
+  "android": {
+    "backgroundColor": "#080808"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "backgroundColor": "#080808",
+      "showSpinner": false
+    },
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}
