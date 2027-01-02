@@ -39,7 +39,7 @@ export function withPlacement(filter, placement) {
 export function keepReserved(stored, next) {
   if (!next || typeof next !== 'object') return next
   const out = { ...next }
-  for (const k of [PLACEMENT_KEY, STORIES_KEY]) {
+  for (const k of [PLACEMENT_KEY, STORIES_KEY, '_he_custom']) {
     if (stored && typeof stored === 'object' && stored[k] !== undefined && out[k] === undefined) out[k] = stored[k]
   }
   return out
